@@ -254,6 +254,32 @@ export const routes: Array<Route> = [
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(obj({ email: str, verified: { type: "boolean", const: true } })) },
   }),
+  get("core", "/api/v1/me/company-verification", {
+    tag: "auth",
+    summary: "Read my company verification",
+    description: "Personal accounts only (403 FORBIDDEN otherwise). null until a company mail is verified. An expired verification stays with expired=true until it is renewed or removed; it no longer counts for the badge or 회사 숨기기. companyName is the business-verified company whose employer members log in with emailDomain, computed on each read; null when there is none or more than one.",
+    responses: { 200: ok(nullable(ref("CompanyVerification"))) },
+  }),
+  post("core", "/api/v1/me/company-verification/email", {
+    tag: "auth",
+    summary: "Send a company mail code",
+    description: "Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.",
+    body: body(obj({ email }, ["email"])),
+    responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
+  }),
+  post("core", "/api/v1/me/company-verification", {
+    tag: "auth",
+    summary: "Verify my company mail",
+    description: "Personal accounts only. The email must be the one the newest company code was sent to. Replaces the caller's earlier verification (one current company) and is valid for 12 months. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 422 FREE_MAIL_DOMAIN, 409 EMAIL_IN_USE when another account holds a live verification with this email.",
+    body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
+    responses: { 200: ok(ref("CompanyVerification")) },
+  }),
+  del("core", "/api/v1/me/company-verification", {
+    tag: "auth",
+    summary: "Remove my company verification",
+    description: "Personal accounts only. Idempotent.",
+    responses: { 204: noContent },
+  }),
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
@@ -554,6 +580,14 @@ export const schemas = {
     phone: { ...nullable(str), description: "E.164, set after an SMS code" },
     email: { ...nullable(str), description: "Contact email, set after a mail code or by choosing the verified login email" },
     loginEmail: { ...nullable(str), description: "The verified login email, or null" },
+  }),
+  CompanyVerification: obj({
+    email: { type: "string", description: "The verified company email, shown only to its owner" },
+    emailDomain: str,
+    companyName: { ...nullable(str), description: "The linked business-verified company, or null" },
+    verifiedAt: dateTime,
+    expiresAt: { ...dateTime, description: "12 months after verifiedAt" },
+    expired: bool,
   }),
   AuthTokens: obj({
     accessToken: str,

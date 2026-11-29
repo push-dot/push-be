@@ -7,6 +7,7 @@ import {
 } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
+import { linkedCompanyName } from "./company-verification.ts";
 import {
   JOB_CATEGORIES,
   unprocessable,
@@ -68,6 +69,7 @@ interface ProfileDto {
   postCount: number;
   resumeSourceId: string | null;
   contact: string | null;
+  verifiedCompany: { name: string } | null;
   updatedAt: ReturnType<typeof ts>;
 }
 
@@ -93,6 +95,7 @@ function profileDto(row: Row, viewerId: string, viewer: ViewerCompany): ProfileD
     postCount: Number(row.post_count ?? 0),
     resumeSourceId: row.resume_source_id === null || row.resume_source_id === undefined ? null : String(row.resume_source_id),
     contact: visibleContact(row, self, following),
+    verifiedCompany: row.verified_company_name === null || row.verified_company_name === undefined ? null : { name: String(row.verified_company_name) },
     updatedAt: ts(row.updated_at),
   };
 }
@@ -119,8 +122,11 @@ const SAME_COMPANY_AS_VIEWER = `EXISTS (
           WHERE career ->> 'endedOn' IS NULL AND ${normalizedCompany("career ->> 'company'")} = ${normalizedCompany("vc.name")}))
       ))`;
 
+// The owner's company domain: a live company verification, else the login email domain.
+const OWNER_DOMAIN = "COALESCE(pcv.email_domain, split_part(lower(COALESCE(u.email, '')), '@', 2))";
+
 const HIDDEN_FROM_VIEWER_COMPANY = `COALESCE(s.hide_from_current_company, false) AND (
-        ($2 <> '' AND $3 = false AND split_part(lower(COALESCE(u.email, '')), '@', 2) = $2)
+        ($2 <> '' AND $3 = false AND ${OWNER_DOMAIN} = $2)
         OR ${SAME_COMPANY_AS_VIEWER}
       )`;
 
@@ -129,7 +135,8 @@ function profileSelect(extra: string): string {
     COALESCE(s.career_status_visibility, 'everyone') AS career_status_visibility,
     COALESCE(s.profile_public, true) AS profile_public,
     COALESCE(s.hide_from_current_company, false) AS hide_from_current_company,
-    split_part(lower(COALESCE(u.email, '')), '@', 2) AS email_domain,
+    ${OWNER_DOMAIN} AS email_domain,
+    ${linkedCompanyName("pcv.email_domain")} AS verified_company_name,
     ${SAME_COMPANY_AS_VIEWER} AS same_company_as_viewer,
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = p.user_id) AS following,
     (SELECT count(*)::int FROM follows f WHERE f.followee_id = p.user_id) AS follower_count,
@@ -141,12 +148,19 @@ function profileSelect(extra: string): string {
     ${extra}
     FROM profiles p
     JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}
-    LEFT JOIN user_settings s ON s.user_id = p.user_id`;
+    LEFT JOIN user_settings s ON s.user_id = p.user_id
+    LEFT JOIN personal_company_verifications pcv ON pcv.user_id = p.user_id AND pcv.expires_at > now()`;
 }
 
 type ViewerCompany = { domain: string; freeMail: boolean };
 
+// A personal viewer's company is its live verified domain; an employer's is its login email domain.
 const viewerCompanyOf = async (ctx: Ctx): Promise<ViewerCompany> => {
+  if (ctx.user.accountType !== "EMPLOYER") {
+    const verified = await one(ctx.deps.query, "SELECT email_domain FROM personal_company_verifications WHERE user_id = $1 AND expires_at > $2", [ctx.user.id, ctx.now.toISOString()]);
+    const domain = verified?.email_domain === null || verified?.email_domain === undefined ? "" : String(verified.email_domain);
+    return { domain, freeMail: FREE_MAIL.has(domain) };
+  }
   const me = await one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [ctx.user.id]);
   const email = me?.email === null || me?.email === undefined ? "" : String(me.email);
   const domain = email.includes("@") ? email.split("@")[1].toLowerCase() : "";

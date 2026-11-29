@@ -867,8 +867,10 @@ const hubProfile = {
   offered: false,
 };
 
+// A personal viewer is matched by the company mail it verified, so the fake answers that lookup with viewerEmail's domain.
 const profileQuery = (viewerEmail: string): Deps["query"] => async (sql) => {
   if (sql.includes("SELECT email FROM users")) {return { rows: [{ email: viewerEmail }], rowCount: 1 };}
+  if (sql.startsWith("SELECT email_domain FROM personal_company_verifications")) {return { rows: [{ email_domain: viewerEmail.split("@")[1] }], rowCount: 1 };}
   if (sql.includes("FROM profiles")) {return { rows: [hubProfile], rowCount: 1 };}
   return empty;
 };
