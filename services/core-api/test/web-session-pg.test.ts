@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
+import { sha256Hex } from "../src/http.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
@@ -29,10 +30,11 @@ const cookieOf = (res: Response): string => (res.headers.get("set-cookie") ?? ""
 test("a web session lives in the cookie: refresh rotates it, logout ends it", { skip: URL_ ? false : SKIP }, async () => {
   resetLimits();
   const email = `web-${crypto.randomUUID().slice(0, 8)}@example.com`;
-  const links: Array<string> = [];
-  const deps = { query: pg!.query, mailer: { send: async (mail: { text: string }) => { links.push(mail.text); } } };
-  await handle(post("email/signup", { email, displayName: "Web", accountType: "EMPLOYER", agreeTerms: true }), env, deps);
-  const token = new URL(links[0]).searchParams.get("token");
+  const deps = { query: pg!.query };
+  const signupId = crypto.randomUUID();
+  const token = `web-${crypto.randomUUID()}`;
+  await pg!.query("INSERT INTO email_signups (id, email, is_employer, display_name, consent_reference, created_at) VALUES ($1, $2, true, 'Web', false, now())", [signupId, email]);
+  await pg!.query("INSERT INTO email_tokens (id, user_id, signup_id, kind, token_hash, expires_at, used_at) VALUES ($1, NULL, $2, 'VERIFY', $3, now() + interval '1 hour', NULL)", [crypto.randomUUID(), signupId, await sha256Hex(token)]);
   const web = { "x-csrf": "1" };
 
   const verified = await handle(post("email/verify", { token, password: "web-password-1" }, web), env, deps);
