@@ -4278,6 +4278,49 @@
         ],
         "type": "object"
       },
+      "CompanyVerification": {
+        "properties": {
+          "companyName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The linked business-verified company, or null"
+          },
+          "email": {
+            "description": "The verified company email, shown only to its owner",
+            "type": "string"
+          },
+          "emailDomain": {
+            "type": "string"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "expiresAt": {
+            "description": "12 months after verifiedAt",
+            "format": "date-time",
+            "type": "string"
+          },
+          "verifiedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "emailDomain",
+          "companyName",
+          "verifiedAt",
+          "expiresAt",
+          "expired"
+        ],
+        "type": "object"
+      },
       "Consents": {
         "properties": {
           "referenceData": {
@@ -6037,7 +6080,7 @@
           "error": {
             "properties": {
               "code": {
-                "description": "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, ...",
+                "description": "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, ...",
                 "type": "string"
               },
               "details": {
@@ -8086,6 +8129,25 @@
           "userId": {
             "format": "uuid",
             "type": "string"
+          },
+          "verifiedCompany": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -8105,6 +8167,7 @@
           "postCount",
           "resumeSourceId",
           "contact",
+          "verifiedCompany",
           "updatedAt"
         ],
         "type": "object"
@@ -8261,6 +8324,25 @@
           "userId": {
             "format": "uuid",
             "type": "string"
+          },
+          "verifiedCompany": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -8280,6 +8362,7 @@
           "postCount",
           "resumeSourceId",
           "contact",
+          "verifiedCompany",
           "updatedAt",
           "following",
           "offered"
@@ -8463,6 +8546,25 @@
           "userId": {
             "format": "uuid",
             "type": "string"
+          },
+          "verifiedCompany": {
+            "anyOf": [
+              {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -8482,6 +8584,7 @@
           "postCount",
           "resumeSourceId",
           "contact",
+          "verifiedCompany",
           "updatedAt",
           "following",
           "offered"
@@ -11760,7 +11863,7 @@
     },
     "/api/v1/auth/email/signup": {
       "post": {
-        "description": "Employer accounts only. The password is chosen when the link is opened (POST /auth/email/verify), not here; a password field in the body is ignored. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email. The mail bucket is shared with password reset and verification resend. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
+        "description": "Employer accounts only. The password is chosen when the link is opened (POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email. The mail bucket is shared with password reset and verification resend. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
         "operationId": "postAuthEmailSignup",
         "requestBody": {
           "content": {
@@ -16905,7 +17008,7 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "ADMIN only. Re-inviting a pending email resends the link. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
+        "description": "ADMIN only. Re-inviting a pending email resends the link. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
         "operationId": "postCompaniesMeInvites",
         "parameters": [
           {
@@ -25131,6 +25234,196 @@
         "summary": "List posts I commented on",
         "tags": [
           "social"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/company-verification": {
+      "delete": {
+        "description": "Personal accounts only. Idempotent.",
+        "operationId": "deleteMeCompanyVerification",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Remove my company verification",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      },
+      "get": {
+        "description": "Personal accounts only (403 FORBIDDEN otherwise). null until a company mail is verified. An expired verification stays with expired=true until it is renewed or removed; it no longer counts for the badge or 회사 숨기기. companyName is the business-verified company whose employer members log in with emailDomain, computed on each read; null when there is none or more than one.",
+        "operationId": "getMeCompanyVerification",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/CompanyVerification"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read my company verification",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "Personal accounts only. The email must be the one the newest company code was sent to. Replaces the caller's earlier verification (one current company) and is valid for 12 months. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 422 FREE_MAIL_DOMAIN, 409 EMAIL_IN_USE when another account holds a live verification with this email.",
+        "operationId": "postMeCompanyVerification",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "pattern": "^\\d{6}$",
+                    "type": "string"
+                  },
+                  "email": {
+                    "format": "email",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CompanyVerification"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Verify my company mail",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/company-verification/email": {
+      "post": {
+        "description": "Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.",
+        "operationId": "postMeCompanyVerificationEmail",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "email": {
+                    "format": "email",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "cooldownSeconds": {
+                          "type": "integer"
+                        },
+                        "expiresAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "cooldownSeconds",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Send a company mail code",
+        "tags": [
+          "auth"
         ],
         "x-owner": "core"
       }

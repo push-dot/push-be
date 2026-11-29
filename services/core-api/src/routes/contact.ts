@@ -1,9 +1,8 @@
 import { isUnique, one, query } from "../db.ts";
-import { HttpError, data, fieldError, sha256Hex } from "../http.ts";
-import { createMailer } from "../mail/mailer.ts";
-import { ts } from "../page.ts";
+import { HttpError, data } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, phoneOf, taken } from "./phone-auth.ts";
+import { checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 // Where an employer reaches a personal applicant: a phone checked by SMS and an email checked by a mail code.
@@ -11,21 +10,10 @@ const CONTACT_PATH = "/api/v1/me/contact";
 const PHONE_PATH = "/api/v1/me/contact/phone";
 const EMAIL_SEND_PATH = "/api/v1/me/contact/email/send";
 const EMAIL_PATH = "/api/v1/me/contact/email";
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const EMAIL_COOLDOWN_SEC = 60;
-const EMAIL_TTL_SEC = 600;
-const EMAIL_ATTEMPTS = 5;
-
 const CONTACT = "SELECT phone, contact_email, email, email_verified_at FROM users WHERE id = $1";
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
 const SET_PHONE = "UPDATE users SET phone = $2 WHERE id = $1";
 const SET_EMAIL = "UPDATE users SET contact_email = $2, contact_email_verified_at = $3 WHERE id = $1";
-const LATEST_MAIL = "SELECT sent_at FROM contact_email_codes WHERE user_id = $1 ORDER BY sent_at DESC LIMIT 1";
-const CONSUME_MAIL_OPEN = "UPDATE contact_email_codes SET consumed_at = $2 WHERE user_id = $1 AND consumed_at IS NULL";
-const INSERT_MAIL = "INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, attempts, sent_at, consumed_at) VALUES ($1,$2,$3,$4,$5,0,$6,NULL)";
-const ACTIVE_MAIL = "SELECT id, email, code_hash, expires_at, attempts FROM contact_email_codes WHERE user_id = $1 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1";
-const TAKE_MAIL_ATTEMPT = "UPDATE contact_email_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2 AND consumed_at IS NULL RETURNING attempts";
-const CONSUME_MAIL = "UPDATE contact_email_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 
 // The other account keeps its own rows; the caller gets a copy of each live document (latest version) and file.
 const COPY_DOCUMENTS = `WITH d AS (
@@ -50,17 +38,6 @@ const text = (value: unknown): string | null => (value === null || value === und
 
 const personal = (ctx: Ctx): void => {
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "contact is for personal accounts");}
-};
-
-const emailOf = (value: unknown): string => {
-  if (typeof value !== "string" || !EMAIL_RE.test(value.trim()) || value.trim().length > 254) {throw fieldError("email", "must be an email");}
-  return value.trim().toLowerCase();
-};
-
-const six = (): string => {
-  const buf = new Uint32Array(1);
-  crypto.getRandomValues(buf);
-  return String(buf[0] % 1_000_000).padStart(6, "0");
 };
 
 const contactOf = async (ctx: Ctx) => {
@@ -130,26 +107,7 @@ const sendEmail = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, SET_EMAIL, [ctx.user.id, email, ctx.now.toISOString()]);
     return data(200, { email, verified: true }, ctx.rid);
   }
-  const latest = await one(ctx.deps.query, LATEST_MAIL, [ctx.user.id]);
-  if (latest?.sent_at !== null && latest?.sent_at !== undefined) {
-    const wait = Math.ceil((Date.parse(String(latest.sent_at)) + EMAIL_COOLDOWN_SEC * 1000 - ctx.now.getTime()) / 1000);
-    if (wait > 0) {throw new HttpError(429, "RATE_LIMITED", "resend cooldown", { retryAfterSec: wait });}
-  }
-  const id = crypto.randomUUID();
-  const code = six();
-  const now = ctx.now.toISOString();
-  const expires = new Date(ctx.now.getTime() + EMAIL_TTL_SEC * 1000);
-  await query(ctx.deps.query, CONSUME_MAIL_OPEN, [ctx.user.id, now]);
-  await query(ctx.deps.query, INSERT_MAIL, [id, ctx.user.id, email, await sha256Hex(`${id}:${code}`), expires.toISOString(), now]);
-  const mailer = ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps.fetch);
-  await mailer.send({
-    to: email,
-    subject: "[Push] 이메일 인증 코드",
-    text: `인증 코드: ${code}\n10분 안에 입력해 주세요.`,
-    html: `<p>인증 코드: <strong>${code}</strong></p><p>10분 안에 입력해 주세요.</p>`,
-    idempotencyKey: id,
-  });
-  return data(202, { cooldownSeconds: EMAIL_COOLDOWN_SEC, expiresAt: ts(expires) }, ctx.rid);
+  return data(202, await sendMailCode(ctx, "CONTACT", email, "[Push] 이메일 인증 코드"), ctx.rid);
 };
 
 const verifyEmail = async (ctx: Ctx): Promise<Response> => {
@@ -157,20 +115,7 @@ const verifyEmail = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = emailOf(body.email);
   const code = codeOf(body);
-  const row = await one(ctx.deps.query, ACTIVE_MAIL, [ctx.user.id]);
-  if (!row || String(row.email) !== email) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
-  if (Date.parse(String(row.expires_at)) <= ctx.now.getTime()) {
-    await query(ctx.deps.query, CONSUME_MAIL, [String(row.id), ctx.now.toISOString()]);
-    throw new HttpError(400, "EMAIL_CODE_EXPIRED", "code is expired");
-  }
-  const attempt = Number(row.attempts) < EMAIL_ATTEMPTS ? await one(ctx.deps.query, TAKE_MAIL_ATTEMPT, [String(row.id), EMAIL_ATTEMPTS]) : null;
-  if (!attempt) {throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: EMAIL_ATTEMPTS });}
-  if (await sha256Hex(`${String(row.id)}:${code}`) !== String(row.code_hash)) {
-    throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid", { attemptsLeft: Math.max(0, EMAIL_ATTEMPTS - Number(attempt.attempts)) });
-  }
-  if (!(await one(ctx.deps.query, CONSUME_MAIL, [String(row.id), ctx.now.toISOString()]))) {
-    throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");
-  }
+  await checkMailCode(ctx, "CONTACT", email, code);
   await query(ctx.deps.query, SET_EMAIL, [ctx.user.id, email, ctx.now.toISOString()]);
   return data(200, { email, verified: true }, ctx.rid);
 };

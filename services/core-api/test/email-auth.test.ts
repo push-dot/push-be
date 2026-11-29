@@ -343,6 +343,22 @@ test("signup accepts an employer account and rejects a personal account", async 
   assert.equal(db.signups.at(-1)?.password_hash, null);
 });
 
+test("employer signup with a free-mail address is 422 FREE_MAIL_DOMAIN before any row or mail", async () => {
+  for (const email of ["ada@gmail.com", "Ada@Naver.com", "ada@hanmail.net"]) {
+    resetLimits();
+    const sent: Array<Mail> = [];
+    const db = createDb();
+    const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+    const res = await handle(post("/api/v1/auth/email/signup", signupBody({ email })), env(), deps(db, mailer));
+    assert.equal(res.status, 422, email);
+    const body = await readJson(res);
+    assert.equal(at(body, "error", "code"), "FREE_MAIL_DOMAIN");
+    assert.equal(at(body, "error", "details", "field"), "email");
+    assert.equal(db.sqls.some((call) => call.sql.includes("email_signups") || call.sql.includes("email_tokens")), false);
+    assert.equal(sent.length, 0);
+  }
+});
+
 test("verify takes the password from the person who opens the link and keeps the link when it is too short or long", async () => {
   resetLimits();
   const sent: Array<Mail> = [];

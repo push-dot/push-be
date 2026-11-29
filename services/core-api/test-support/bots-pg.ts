@@ -8,7 +8,7 @@ import { livePg } from "../test/parity/pg.ts";
 const NOW = "2026-11-12T00:00:00.000Z";
 const env: CoreEnv = { APP_ENV: "production" };
 
-export type Person = { id: string; plan: string };
+export type Person = { id: string; plan: string; companyId?: string };
 type Answer = {
   status: number;
   data: Row;
@@ -36,7 +36,7 @@ export const botsPg = async (url: string) => {
         rows: [{
           id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
           stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z",
-          is_employer: false, company_id: null, company_role: null,
+          is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
         }],
         rowCount: 1,
       };
@@ -68,6 +68,18 @@ export const botsPg = async (url: string) => {
     return id;
   };
 
+  /** An employer account with this login email, the ADMIN of a company that is business-verified unless verified is false. */
+  const employer = async (company: string, email: string, verified = true): Promise<Person> => {
+    const companyId = crypto.randomUUID();
+    const id = crypto.randomUUID();
+    companies.push(companyId);
+    people.push(id);
+    await pg.query("INSERT INTO companies (id, name, verified_at) VALUES ($1::uuid, $2, CASE WHEN $3::boolean THEN now() END)", [companyId, company, verified]);
+    await pg.query("INSERT INTO users (id, provider, provider_subject, display_name, plan, is_employer, email) VALUES ($1::uuid, 'test', $1::uuid::text, 'employer test', 'FREE', true, $2)", [id, email]);
+    await pg.query("INSERT INTO company_members (company_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'ADMIN')", [companyId, id]);
+    return { id, plan: "FREE", companyId };
+  };
+
   const call = async (user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {}): Promise<Answer> => {
     resetLimits();
     const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json" });
@@ -88,7 +100,7 @@ export const botsPg = async (url: string) => {
     await pg.close();
   };
 
-  return { pg, person, posting, call, close };
+  return { pg, person, employer, posting, call, close };
 };
 
 export type BotsPg = Awaited<ReturnType<typeof botsPg>>;

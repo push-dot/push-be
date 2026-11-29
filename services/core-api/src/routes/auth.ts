@@ -2,6 +2,7 @@ import { createSocialAccount } from "./phone-auth.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
+import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
@@ -264,6 +265,10 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
   }, ctx.rid);
 }
 
+// Google sends `hd` only for Workspace accounts; employers may not sign in with a personal Google account.
+const isWorkspaceAccount = (email: string | null, hostedDomain: string): boolean =>
+  hostedDomain !== "" && !FREE_MAIL.has(hostedDomain) && email !== null && email.endsWith("@" + hostedDomain);
+
 export async function oauthCallback(ctx: Ctx): Promise<Response> {
   const provider = ctx.url.pathname.split("/")[4] || "";
   const cfg = providerCfg(ctx.env, provider);
@@ -302,6 +307,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   let name: string;
   let email: string | null = null;
   let emailVerified = false;
+  let hostedDomain = "";
   try {
     // GitHub's API rejects requests without a User-Agent (403); Workers' fetch sends none by default.
     const ident = await fetchImpl(cfg.user, { headers: identityHeaders });
@@ -314,6 +320,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
       const raw = textOf(body.email).trim().toLowerCase();
       email = raw || null;
       emailVerified = body.email_verified === true && email !== null;
+      hostedDomain = textOf(body.hd).trim().toLowerCase();
     }
   } catch {
     throw new HttpError(502, "PROVIDER_ERROR", "provider identity fetch failed");
@@ -323,13 +330,19 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     email = picked.email;
     emailVerified = picked.verified;
   }
+  const accountType = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
+  const finalUri = String(rec.final_uri || "push://auth/callback");
+  if (provider === "google" && accountType === "EMPLOYER" && !isWorkspaceAccount(email, hostedDomain)) {
+    return new Response(null, {
+      status: 302,
+      headers: { location: finalUri + "?error=EMPLOYER_WORKSPACE_REQUIRED", "x-request-id": ctx.rid },
+    });
+  }
   const codeValue = randomToken();
   const expires = new Date(ctx.now.getTime() + EXCHANGE_MS).toISOString();
-  const accountType = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
   await query(ctx.deps.query,
     "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)",
     [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), provider, subject, email, emailVerified, name, accountType]);
-  const finalUri = String(rec.final_uri || "push://auth/callback");
   return new Response(null, {
     status: 302,
     headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue), "x-request-id": ctx.rid },
