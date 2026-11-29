@@ -1,4 +1,3 @@
-import { sha256Hex } from "../src/http.ts";
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
@@ -6,6 +5,7 @@ import type { DbValue, Row as DbRow } from "../src/db.ts";
 import type { Json } from "../src/json.ts";
 import { pkceChallenge } from "../src/crypto.ts";
 import { handle } from '../src/handler.ts';
+import { sha256Hex } from "../src/http.ts";
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { createMailer } from "../src/mail/mailer.ts";
 import { hashPassword, verifyPassword } from "../src/mail/password.ts";
