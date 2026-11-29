@@ -212,9 +212,9 @@ const withLegalName = async <T>(legalName: string | null, withColumn: () => Prom
   }
 };
 
-const verifyBusiness = async (ctx: Ctx): Promise<Response> => {
-  requireEmployer(ctx);
-  const body = await readObject(ctx.request);
+export type Business = { bNo: string; startDt: string; pNm: string; bNm: string; legalName: string | null };
+
+export const readBusiness = (body: JsonObject): Business => {
   const bNo = fieldText(body, "bNo");
   const startDt = fieldText(body, "startDt");
   const pNm = fieldText(body, "pNm");
@@ -222,11 +222,11 @@ const verifyBusiness = async (ctx: Ctx): Promise<Response> => {
   const legalName = "legalName" in body ? legalNameOf(body.legalName) : null;
   if (!/^\d{10}$/.test(bNo)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "bNo" });}
   if (!/^\d{8}$/.test(startDt)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "startDt" });}
-  const existing = await one(ctx.deps.query,
-    "SELECT m.company_id, m.role, c.verified_at FROM company_members m JOIN companies c ON c.id = m.company_id WHERE m.user_id = $1",
-    [ctx.user.id]);
-  const shell = (existing !== null && existing !== undefined) && (existing.verified_at === null || existing.verified_at === undefined) && String(existing.role) === "ADMIN";
-  if (existing && !shell) {throw new HttpError(409, "CONFLICT", "already in a company");}
+  return { bNo, startDt, pNm, bNm, legalName };
+};
+
+/** Asks the NTS that the business matches and is open. 503 NOT_CONFIGURED, 502 PROVIDER_ERROR, 422 BUSINESS_NOT_VERIFIED. */
+export const checkBusiness = async (ctx: Ctx, { bNo, startDt, pNm, bNm }: Business): Promise<void> => {
   const key = ctx.env.NTS_SERVICE_KEY;
   if (!key) {throw new HttpError(503, "NOT_CONFIGURED", "nts is not configured");}
   const validated = await postNts(
@@ -244,6 +244,18 @@ const verifyBusiness = async (ctx: Ctx): Promise<Response> => {
   if (code === "02") {throw businessError("SUSPENDED");}
   if (code === "03") {throw businessError("CLOSED");}
   if (code !== "01") {throw businessError("MISMATCH");}
+};
+
+const verifyBusiness = async (ctx: Ctx): Promise<Response> => {
+  requireEmployer(ctx);
+  const business = readBusiness(await readObject(ctx.request));
+  const { bNo, bNm, legalName } = business;
+  const existing = await one(ctx.deps.query,
+    "SELECT m.company_id, m.role, c.verified_at FROM company_members m JOIN companies c ON c.id = m.company_id WHERE m.user_id = $1",
+    [ctx.user.id]);
+  const shell = (existing !== null && existing !== undefined) && (existing.verified_at === null || existing.verified_at === undefined) && String(existing.role) === "ADMIN";
+  if (existing && !shell) {throw new HttpError(409, "CONFLICT", "already in a company");}
+  await checkBusiness(ctx, business);
   const now = ctx.now.toISOString();
   if (shell && existing) {
     const companyId = String(existing.company_id);

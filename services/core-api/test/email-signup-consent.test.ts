@@ -29,6 +29,13 @@ test("employer email signup verifies and records age14, terms and privacy togeth
   const email = `consent-${crypto.randomUUID().slice(0, 8)}@push.app`;
   const sent: Array<string> = [];
   const deps = { query: pg.query, now: () => new Date(), mailer: { send: async (mail: { text: string }) => { sent.push(mail.text); } } };
+  const texts: Array<string> = [];
+  const nts = (async (input: RequestInfo | URL) => {
+    const row = String(input instanceof Request ? input.url : input).includes("/validate") ? { valid: "01" } : { b_stt_cd: "01" };
+    return new Response(JSON.stringify({ data: [row] }), { status: 200 });
+  }) as typeof fetch;
+  const stepDeps = { ...deps, fetch: nts, sms: { send: async (_to: string, code: string) => { texts.push(code); } } };
+  const stepEnv: CoreEnv = { ...env, NTS_SERVICE_KEY: "nts-key" };
 
   const signup = await handle(post("/api/v1/auth/email/signup", {
     email, accountType: "EMPLOYER", displayName: "Ada", agreeTerms: true,
@@ -42,6 +49,11 @@ test("employer email signup verifies and records age14, terms and privacy togeth
   const token = checkedBody.data?.token;
   assert.ok(token);
 
+  const bNo = String(Date.now()).slice(-10).padStart(10, "8");
+  const phone = `+8210${String(Date.now()).slice(-8)}`;
+  assert.equal((await handle(post("/api/v1/auth/email/signup/business", { token, bNo, startDt: "20200101", pNm: "김대표", bNm: "동의 테스트" }), stepEnv, stepDeps)).status, 200);
+  assert.equal((await handle(post("/api/v1/auth/email/signup/phone/send", { token, phone }), stepEnv, stepDeps)).status, 202);
+  assert.equal((await handle(post("/api/v1/auth/email/signup/phone", { token, phone, code: texts[0] }), stepEnv, stepDeps)).status, 200);
   const verify = await handle(post("/api/v1/auth/email/verify", { token, password: "correct-horse-battery-9" }), env, deps);
   assert.equal(verify.status, 200, await verify.clone().text());
 

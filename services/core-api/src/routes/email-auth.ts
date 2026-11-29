@@ -10,6 +10,7 @@ import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
 import { TERMS_VERSION } from "./consents.ts";
+import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
 import { checkMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -148,7 +149,7 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   return data(202, sent, ctx.rid);
 };
 
-// A right code is spent and traded for a single-use VERIFY token; POST /verify takes it with the password.
+// A right code is spent and traded for a single-use VERIFY token that carries the rest of the wizard.
 const checkSignupCode = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
@@ -159,10 +160,13 @@ const checkSignupCode = async (ctx: Ctx): Promise<Response> => {
   if (!pending) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
   const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
   if (existing) {throw emailTaken(existing);}
+  await query(ctx.deps.query, "UPDATE email_signups SET email_verified_at = $2 WHERE id = $1", [id, ctx.now.toISOString()]);
   return data(200, { token: await issueEmailToken(ctx, "VERIFY", null, id) }, ctx.rid);
 };
 
-// The token is the one /signup/code returns, or a link mailed before signup moved to codes (good for 24 h).
+// The token is the one /signup/code returns, once the business and phone steps are done; that creates the
+// EMPLOYER user with its verified company as ADMIN. A link mailed before codes (good for 24 h) still creates
+// the account alone, and that employer verifies the business afterwards from inside (POST /companies/verify).
 const verify = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const token = requireString(body, "token");
@@ -171,13 +175,21 @@ const verify = async (ctx: Ctx): Promise<Response> => {
   const chosen = body.password === undefined ? null : requirePassword(body.password);
   const hash = await sha256Hex(token);
   const found = await one(ctx.deps.query,
-    "SELECT t.id, t.used_at, t.expires_at, t.signup_id, s.email, s.password_hash, s.is_employer, s.display_name, s.consent_reference, s.created_at FROM email_tokens t JOIN email_signups s ON s.id = t.signup_id WHERE t.token_hash = $1 AND t.kind = 'VERIFY'",
+    `SELECT t.id, t.used_at, t.expires_at, t.signup_id, ${SIGNUP_COLUMNS} FROM email_tokens t JOIN email_signups s ON s.id = t.signup_id WHERE t.token_hash = $1 AND t.kind = 'VERIFY'`,
     [hash]);
   const row = await requireFresh(found, ctx.now, async (r) => String(r.email).toLowerCase());
   if (chosen === null && (row.password_hash === null || row.password_hash === undefined)) {throw fieldError("password", "must be 8 to 128 characters");}
+  const wizard = row.email_verified_at !== null && row.email_verified_at !== undefined;
+  const missing = wizard ? missingStep(row) : null;
+  if (missing) {throw new HttpError(409, "SIGNUP_STEP_REQUIRED", "an earlier signup step is not done", { step: missing });}
   const passwordHash = chosen === null ? String(row.password_hash) : await hashPassword(chosen);
   if (!(await consumeToken(ctx, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
   const email = String(row.email).toLowerCase();
+  if (wizard) {
+    const employerId = await createEmployer(ctx, row, passwordHash);
+    await query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]);
+    return data(200, await issue(ctx, employerId), ctx.rid);
+  }
   const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
   if (existing) {throw emailTaken(existing);}
   const userId = crypto.randomUUID();
@@ -270,5 +282,5 @@ export const dispatchEmailAuth = async (ctx: Ctx, path: string): Promise<Respons
   if (path === "/api/v1/auth/email/login") {return login(ctx);}
   if (path === "/api/v1/auth/email/password-reset") {return requestReset(ctx);}
   if (path === "/api/v1/auth/email/password-reset/confirm") {return confirmReset(ctx);}
-  return null;
+  return dispatchEmployerSignup(ctx, path);
 };

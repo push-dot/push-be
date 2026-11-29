@@ -433,6 +433,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/email/signup/business": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signup step: check the business
+         * @description Same fields and NTS check as POST /companies/verify, before the account exists. Kept on the pending signup; doing it again replaces it. 400 VALIDATION_ERROR (details.field bNo, startDt, pNm, bNm, legalName), 422 BUSINESS_NOT_VERIFIED (details.reason MISMATCH, SUSPENDED or CLOSED), 409 COMPANY_EXISTS when a company already has the number, 503 NOT_CONFIGURED without NTS_SERVICE_KEY, 502 PROVIDER_ERROR. 401 UNAUTHENTICATED for an unknown, used or link-era token, 410 TOKEN_EXPIRED (details.email). 429 RATE_LIMITED after 10 per minute from one IP.
+         */
+        post: operations["postAuthEmailSignupBusiness"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/email/signup/code": {
         parameters: {
             query?: never;
@@ -444,9 +464,49 @@ export interface paths {
         put?: never;
         /**
          * Check the signup code
-         * @description Spends the newest code mailed for this email and returns a single-use token for POST /auth/email/verify, where the password is chosen. A newer code or another token for the same signup stops the older one. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS after 5 wrong codes, or details.retryAfterSec 60 after 20 checks per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.
+         * @description Spends the newest code mailed for this email and returns the signup token for the next steps: POST /auth/email/signup/business, /auth/email/signup/phone/send, /auth/email/signup/phone, then POST /auth/email/verify with the password. The token lasts 24 hours and is spent by verify. A newer code or another token for the same signup stops the older one. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS after 5 wrong codes, or details.retryAfterSec 60 after 20 checks per minute from one IP. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.
          */
         post: operations["postAuthEmailSignupCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/signup/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signup step: check the representative phone code
+         * @description The phone must be the one the code was sent to. 400 PHONE_CODE_INVALID (details.attemptsLeft on a wrong code), 400 PHONE_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE).
+         */
+        post: operations["postAuthEmailSignupPhone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/signup/phone/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Signup step: text a code to the representative phone
+         * @description Needs the business step (409 SIGNUP_STEP_REQUIRED, details.step BUSINESS). Same code, cooldown and errors as POST /auth/phone/send: 429 RATE_LIMITED (details.retryAfterSec) inside the cooldown, 503 NOT_CONFIGURED without an SMS provider. A new number replaces the earlier one and needs its own code.
+         */
+        post: operations["postAuthEmailSignupPhoneSend"];
         delete?: never;
         options?: never;
         head?: never;
@@ -464,7 +524,7 @@ export interface paths {
         put?: never;
         /**
          * Verify email and create the account
-         * @description Takes the token from POST /auth/email/signup/code, or a link mailed before signup moved to codes (24 hours), and the password the person chooses. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
+         * @description Takes the token from POST /auth/email/signup/code and the password the person chooses. With the business and phone steps done it creates, in one statement, the EMPLOYER user (with the verified phone), its verified company and the ADMIN membership, and logs in; 409 SIGNUP_STEP_REQUIRED (details.step BUSINESS or PHONE) before that, and 409 COMPANY_EXISTS if the number was taken meanwhile. A link mailed before signup moved to codes (24 hours) still creates the employer account alone; it verifies the business later with POST /companies/verify. A password of 8 to 128 characters is required (400 VALIDATION_ERROR, details.field password, and the link stays usable); a signup made before this change may omit it and keeps the password it was made with. 409 EMAIL_TAKEN (details.accountType) if a user already has that email. 410 TOKEN_EXPIRED (details.email, the signup email) when the token is unused and past expiry. Unknown or used token is 401 UNAUTHENTICATED.
          */
         post: operations["postAuthEmailVerify"];
         delete?: never;
@@ -7940,6 +8000,48 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postAuthEmailSignupBusiness: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Business name; becomes the company name */
+                    bNm: string;
+                    /** @description Business registration number */
+                    bNo: string;
+                    legalName?: string;
+                    /** @description Representative name */
+                    pNm: string;
+                    /** @description Opening date YYYYMMDD */
+                    startDt: string;
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            bNo: string;
+                            legalName: string | null;
+                            name: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postAuthEmailSignupCode: {
         parameters: {
             query?: never;
@@ -7966,6 +8068,73 @@ export interface operations {
                     "application/json": {
                         data: {
                             token: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postAuthEmailSignupPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    phone: string;
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            phone: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postAuthEmailSignupPhoneSend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    phone: string;
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            cooldownSeconds: number;
+                            /** Format: date-time */
+                            expiresAt: string;
                         };
                     };
                 };
