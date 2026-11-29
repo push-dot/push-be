@@ -5,17 +5,21 @@ import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 
 // A 6-digit code mailed to an address the caller types. Each purpose keeps its own cooldown and open code.
-export type MailPurpose = "CONTACT" | "COMPANY";
+export type MailPurpose = "CONTACT" | "COMPANY" | "SIGNUP";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const MAIL_COOLDOWN_SEC = 60;
 const MAIL_TTL_SEC = 600;
 const MAIL_ATTEMPTS = 5;
 
-const LATEST_MAIL = "SELECT sent_at FROM contact_email_codes WHERE user_id = $1 AND purpose = $2 ORDER BY sent_at DESC LIMIT 1";
-const CONSUME_MAIL_OPEN = "UPDATE contact_email_codes SET consumed_at = $2 WHERE user_id = $1 AND purpose = $3 AND consumed_at IS NULL";
+// A signup code has no account yet, so it belongs to the address; the others belong to the signed-in user.
+const ownerOf = (ctx: Ctx, purpose: MailPurpose, email: string) =>
+  purpose === "SIGNUP" ? { where: "user_id IS NULL AND email = $1", key: email, userId: null } : { where: "user_id = $1", key: ctx.user.id, userId: ctx.user.id };
+
+const latestMail = (where: string) => `SELECT sent_at FROM contact_email_codes WHERE ${where} AND purpose = $2 ORDER BY sent_at DESC LIMIT 1`;
+const consumeMailOpen = (where: string) => `UPDATE contact_email_codes SET consumed_at = $2 WHERE ${where} AND purpose = $3 AND consumed_at IS NULL`;
 const INSERT_MAIL = "INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, attempts, sent_at, consumed_at, purpose) VALUES ($1,$2,$3,$4,$5,0,$6,NULL,$7)";
-const ACTIVE_MAIL = "SELECT id, email, code_hash, expires_at, attempts FROM contact_email_codes WHERE user_id = $1 AND purpose = $2 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1";
+const activeMail = (where: string) => `SELECT id, email, code_hash, expires_at, attempts FROM contact_email_codes WHERE ${where} AND purpose = $2 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1`;
 const TAKE_MAIL_ATTEMPT = "UPDATE contact_email_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2 AND consumed_at IS NULL RETURNING attempts";
 const CONSUME_MAIL = "UPDATE contact_email_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 
@@ -31,18 +35,18 @@ const six = (): string => {
 };
 
 /** Mails a new code and closes the older open one. 429 RATE_LIMITED (details.retryAfterSec) inside the cooldown. */
-export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, subject: string) => {
-  const latest = await one(ctx.deps.query, LATEST_MAIL, [ctx.user.id, purpose]);
+export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, subject: string, id: string = crypto.randomUUID()) => {
+  const owner = ownerOf(ctx, purpose, email);
+  const latest = await one(ctx.deps.query, latestMail(owner.where), [owner.key, purpose]);
   if (latest?.sent_at !== null && latest?.sent_at !== undefined) {
     const wait = Math.ceil((Date.parse(String(latest.sent_at)) + MAIL_COOLDOWN_SEC * 1000 - ctx.now.getTime()) / 1000);
     if (wait > 0) {throw new HttpError(429, "RATE_LIMITED", "resend cooldown", { retryAfterSec: wait });}
   }
-  const id = crypto.randomUUID();
   const code = six();
   const now = ctx.now.toISOString();
   const expires = new Date(ctx.now.getTime() + MAIL_TTL_SEC * 1000);
-  await query(ctx.deps.query, CONSUME_MAIL_OPEN, [ctx.user.id, now, purpose]);
-  await query(ctx.deps.query, INSERT_MAIL, [id, ctx.user.id, email, await sha256Hex(`${id}:${code}`), expires.toISOString(), now, purpose]);
+  await query(ctx.deps.query, consumeMailOpen(owner.where), [owner.key, now, purpose]);
+  await query(ctx.deps.query, INSERT_MAIL, [id, owner.userId, email, await sha256Hex(`${id}:${code}`), expires.toISOString(), now, purpose]);
   const mailer = ctx.deps.mailer ?? createMailer(ctx.env, ctx.deps.fetch);
   await mailer.send({
     to: email,
@@ -54,9 +58,10 @@ export const sendMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string
   return { cooldownSeconds: MAIL_COOLDOWN_SEC, expiresAt: ts(expires) };
 };
 
-/** Consumes the newest open code for this email, or throws EMAIL_CODE_INVALID, EMAIL_CODE_EXPIRED or RATE_LIMITED. */
-export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, code: string): Promise<void> => {
-  const row = await one(ctx.deps.query, ACTIVE_MAIL, [ctx.user.id, purpose]);
+/** Consumes the newest open code for this email and returns its id, or throws EMAIL_CODE_INVALID, EMAIL_CODE_EXPIRED or RATE_LIMITED. */
+export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: string, code: string): Promise<string> => {
+  const owner = ownerOf(ctx, purpose, email);
+  const row = await one(ctx.deps.query, activeMail(owner.where), [owner.key, purpose]);
   if (!row || String(row.email) !== email) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
   if (Date.parse(String(row.expires_at)) <= ctx.now.getTime()) {
     await query(ctx.deps.query, CONSUME_MAIL, [String(row.id), ctx.now.toISOString()]);
@@ -70,4 +75,5 @@ export const checkMailCode = async (ctx: Ctx, purpose: MailPurpose, email: strin
   if (!(await one(ctx.deps.query, CONSUME_MAIL, [String(row.id), ctx.now.toISOString()]))) {
     throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");
   }
+  return String(row.id);
 };

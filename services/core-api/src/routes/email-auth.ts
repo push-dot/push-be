@@ -10,22 +10,25 @@ import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
 import { TERMS_VERSION } from "./consents.ts";
+import { checkMailCode, sendMailCode } from "./mail-code.ts";
+import { codeOf } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 const HOUR_MS = 60 * 60 * 1000;
-const VERIFY_MS = 24 * HOUR_MS;
-const RESEND_AFTER_MS = 60 * 1000;
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 128;
 const LOGIN_PER_MINUTE = 10;
 const LOGIN_PER_HOUR = 30;
 const LOGIN_IP_PER_MINUTE = 20;
 const MAIL_PER_MINUTE = 3;
+const SIGNUP_IP_PER_MINUTE = 10;
+const SIGNUP_CODE_IP_PER_MINUTE = 20;
+const SIGNUP_CODE_SUBJECT = "[Push] 이메일 인증 코드";
 
 let decoy: string | null = null;
 const decoyHash = async (): Promise<string> => (decoy ??= await hashPassword(crypto.randomUUID()));
 
-const limitEmail = async (ctx: Ctx, kind: "login" | "login-h" | "login-ip" | "mail", email: string, limit: number, windowMinutes = 1): Promise<void> => {
+const limitEmail = async (ctx: Ctx, kind: "login" | "login-h" | "login-ip" | "mail" | "signup-ip" | "signup-code-ip", email: string, limit: number, windowMinutes = 1): Promise<void> => {
   if (!(await allow(ctx.deps.query, kind, email, limit, ctx.now.getTime(), 1, windowMinutes))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: windowMinutes * 60 });
   }
@@ -68,13 +71,10 @@ const mailerOf = (ctx: Ctx): Mailer => ctx.deps.mailer ?? createMailer(ctx.env, 
 
 const originOf = (ctx: Ctx): string => (ctx.env.APP_WEB_ORIGIN || "http://localhost:5174").replace(/\/$/, "");
 
-const sendLink = async (ctx: Ctx, to: string, kind: "verify" | "reset", token: string): Promise<void> => {
-  const path = kind === "verify" ? "/auth/verify" : "/auth/reset";
-  const url = `${originOf(ctx)}${path}?token=${encodeURIComponent(token)}`;
-  const subject = kind === "verify" ? "이메일 인증" : "비밀번호 재설정";
-  const text = url;
+const sendResetLink = async (ctx: Ctx, to: string, token: string): Promise<void> => {
+  const url = `${originOf(ctx)}/auth/reset?token=${encodeURIComponent(token)}`;
   const html = `<p><a href="${url}">${url}</a></p>`;
-  await mailerOf(ctx).send({ to, subject, text, html, idempotencyKey: await sha256Hex(token) });
+  await mailerOf(ctx).send({ to, subject: "비밀번호 재설정", text: url, html, idempotencyKey: await sha256Hex(token) });
 };
 
 // Issuing a link revokes the owner's unused links of the same kind, so only the newest one works.
@@ -116,7 +116,8 @@ const resetRow = async (ctx: Ctx, token: string): Promise<Row> => {
   });
 };
 
-// The password is chosen at verify (0067), by whoever holds the mailbox link. Each attempt is its own row (0066).
+// The password is chosen at verify (0067), by whoever read the mailed code. Each attempt is its own row (0066),
+// and its code row (0084) shares its id, so a code only ever opens the signup that mailed it.
 const INSERT_SIGNUP = "INSERT INTO email_signups (id, email, is_employer, display_name, consent_reference, created_at) VALUES ($1,$2,$3,$4,$5,$6)";
 
 const signup = async (ctx: Ctx): Promise<Response> => {
@@ -129,11 +130,14 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   if (body.agreeTerms !== true) {throw fieldError("agreeTerms", "must be true");}
   // Reference data is a personal feature; employer accounts never opt in.
   const consent = false;
+  await limitEmail(ctx, "signup-ip", clientIp(ctx.request), SIGNUP_IP_PER_MINUTE);
   await limitEmail(ctx, "mail", email, MAIL_PER_MINUTE);
   const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
   if (existing) {throw emailTaken(existing);}
   const now = ctx.now.toISOString();
   const id = crypto.randomUUID();
+  // The code goes out first, so a resend inside the 60 s cooldown (429) leaves no signup row behind.
+  const sent = await sendMailCode(ctx, "SIGNUP", email, SIGNUP_CODE_SUBJECT, id);
   const values = [id, email, accountType === "EMPLOYER", displayName, consent, now];
   await query(ctx.deps.query, INSERT_SIGNUP, values).catch(async (error: unknown) => {
     // shortcut: a database without 0066 still has email_signups_email_key; the old replace keeps signup working there. Drop after production runs 0066.
@@ -141,11 +145,24 @@ const signup = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]);
     await query(ctx.deps.query, INSERT_SIGNUP, values);
   });
-  const token = await issueEmailToken(ctx, "VERIFY", null, id);
-  await sendLink(ctx, email, "verify", token);
-  return data(202, { accepted: true }, ctx.rid);
+  return data(202, sent, ctx.rid);
 };
 
+// A right code is spent and traded for a single-use VERIFY token; POST /verify takes it with the password.
+const checkSignupCode = async (ctx: Ctx): Promise<Response> => {
+  const body = await readObject(ctx.request);
+  const email = requireEmail(body.email);
+  const code = codeOf(body);
+  await limitEmail(ctx, "signup-code-ip", clientIp(ctx.request), SIGNUP_CODE_IP_PER_MINUTE);
+  const id = await checkMailCode(ctx, "SIGNUP", email, code);
+  const pending = await one(ctx.deps.query, "SELECT id FROM email_signups WHERE id = $1::uuid", [id]);
+  if (!pending) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
+  const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
+  if (existing) {throw emailTaken(existing);}
+  return data(200, { token: await issueEmailToken(ctx, "VERIFY", null, id) }, ctx.rid);
+};
+
+// The token is the one /signup/code returns, or a link mailed before signup moved to codes (good for 24 h).
 const verify = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const token = requireString(body, "token");
@@ -187,26 +204,6 @@ const verify = async (ctx: Ctx): Promise<Response> => {
   return data(200, await issue(ctx, userId), ctx.rid);
 };
 
-const VERIFY_SIGNUP = "SELECT id FROM email_signups WHERE lower(email) = lower($1::text) ORDER BY created_at DESC LIMIT 1";
-const NEWEST_VERIFY = "SELECT expires_at FROM email_tokens WHERE signup_id = $1::uuid AND kind = 'VERIFY' ORDER BY expires_at DESC LIMIT 1";
-
-// Always 204. The mail limit runs before the lookup, so an unknown address and a real one look the same.
-const resendVerify = async (ctx: Ctx): Promise<Response> => {
-  const body = await readObject(ctx.request);
-  const email = requireEmail(body.email);
-  await limitEmail(ctx, "mail", email, MAIL_PER_MINUTE);
-  const signup = await one(ctx.deps.query, VERIFY_SIGNUP, [email]);
-  if (signup) {
-    const newest = await one(ctx.deps.query, NEWEST_VERIFY, [String(signup.id)]);
-    const issued = newest ? Date.parse(String(newest.expires_at)) - VERIFY_MS : Number.NaN;
-    if (newest && !Number.isNaN(issued) && ctx.now.getTime() - issued > RESEND_AFTER_MS) {
-      const token = await issueEmailToken(ctx, "VERIFY", null, String(signup.id));
-      await sendLink(ctx, email, "verify", token);
-    }
-  }
-  return noContent(ctx.rid);
-};
-
 const login = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
@@ -237,7 +234,7 @@ const requestReset = async (ctx: Ctx): Promise<Response> => {
   const user = await one(ctx.deps.query, "SELECT id FROM users WHERE lower(email) = lower($1)", [email]);
   if (user) {
     const token = await issueEmailToken(ctx, "RESET", String(user.id), null);
-    await sendLink(ctx, email, "reset", token);
+    await sendResetLink(ctx, email, token);
   }
   return data(202, { accepted: true }, ctx.rid);
 };
@@ -268,8 +265,8 @@ export const dispatchEmailAuth = async (ctx: Ctx, path: string): Promise<Respons
   }
   if (ctx.request.method !== "POST") {return null;}
   if (path === "/api/v1/auth/email/signup") {return signup(ctx);}
+  if (path === "/api/v1/auth/email/signup/code") {return checkSignupCode(ctx);}
   if (path === "/api/v1/auth/email/verify") {return verify(ctx);}
-  if (path === "/api/v1/auth/email/verify/resend") {return resendVerify(ctx);}
   if (path === "/api/v1/auth/email/login") {return login(ctx);}
   if (path === "/api/v1/auth/email/password-reset") {return requestReset(ctx);}
   if (path === "/api/v1/auth/email/password-reset/confirm") {return confirmReset(ctx);}

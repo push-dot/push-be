@@ -34,7 +34,12 @@ test("employer email signup verifies and records age14, terms and privacy togeth
     email, accountType: "EMPLOYER", displayName: "Ada", agreeTerms: true,
   }), env, deps);
   assert.equal(signup.status, 202);
-  const token = new URL(sent[0].match(/https?:\/\/\S+/)?.[0] ?? "").searchParams.get("token");
+  const code = sent[0].match(/\d{6}/)?.[0];
+  assert.ok(code);
+  const checked = await handle(post("/api/v1/auth/email/signup/code", { email, code }), env, deps);
+  assert.equal(checked.status, 200, await checked.clone().text());
+  const checkedBody: { data?: { token?: string } } = await checked.json();
+  const token = checkedBody.data?.token;
   assert.ok(token);
 
   const verify = await handle(post("/api/v1/auth/email/verify", { token, password: "correct-horse-battery-9" }), env, deps);
