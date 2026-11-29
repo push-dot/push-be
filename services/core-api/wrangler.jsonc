@@ -22,6 +22,8 @@
     "STORE_SANDBOX_USER_IDS": "",
     // Web origins Stripe Checkout may return employers to (comma list, first is the default).
     "STRIPE_RETURN_ORIGINS": "https://push.devcyjoon.tech",
+    // fo-web origin that verify, reset and invite mail links open.
+    "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
     "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
     "STRIPE_PORTAL_RETURN_URL": "push://billing/portal",
