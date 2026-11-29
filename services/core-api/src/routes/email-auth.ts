@@ -1,5 +1,6 @@
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
+import { requireCompanyMail } from "../free-mail.ts";
 import { HttpError, clientIp, asBool, data, fieldError, noContent, randomToken, sha256Hex } from "../http.ts";
 import { createMailer } from '../mail/mailer.ts';
 import type { Mailer } from '../mail/mailer.ts';
@@ -122,6 +123,7 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
   const accountType = requireAccountType(body.accountType);
+  requireCompanyMail(email);
   const displayName = requireDisplayName(body.displayName);
   // The agreement record (약관·처리방침) needs the client to say yes; a missing box is not a yes.
   if (body.agreeTerms !== true) {throw fieldError("agreeTerms", "must be true");}

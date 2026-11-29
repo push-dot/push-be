@@ -126,7 +126,7 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Email signup (sends verification link)",
     auth: "public",
-    description: "Employer accounts only. The password is chosen when the link is opened (POST /auth/email/verify), not here; a password field in the body is ignored. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email. The mail bucket is shared with password reset and verification resend. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
+    description: "Employer accounts only. The password is chosen when the link is opened (POST /auth/email/verify), not here; a password field in the body is ignored. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail (gmail.com, naver.com, ...), before anything is stored or mailed. 429 RATE_LIMITED (details.retryAfterSec 60) after 3 mails per minute for that email. The mail bucket is shared with password reset and verification resend. 409 EMAIL_TAKEN (details.accountType) if a user already has the email.",
     body: body(obj({
       email,
       accountType: enumOf("EMPLOYER"),
@@ -457,7 +457,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/companies/me/invites", {
     tag: "companies",
     summary: "Invite a member by email",
-    description: "ADMIN only. Re-inviting a pending email resends the link. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
+    description: "ADMIN only. Re-inviting a pending email resends the link. 422 FREE_MAIL_DOMAIN (details.field email) when the email domain is free mail. 403 SEAT_LIMIT when seats are full. 409 CONFLICT if already a member. 502 PROVIDER_ERROR when invite mail fails. A failed resend leaves the old token in place.",
     body: body(obj({ email })),
     responses: { 201: ok(obj({ email: str }), "Created") },
   }),

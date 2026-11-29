@@ -1,5 +1,6 @@
 import { isUndefinedColumn, isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
+import { requireCompanyMail } from "../free-mail.ts";
 import type { JsonObject } from "../json.ts";
 import { HttpError, codePoints, data, noContent, randomToken, sha256Hex } from "../http.ts";
 import { createMailer } from '../mail/mailer.ts';
@@ -409,6 +410,7 @@ const invite = async (ctx: Ctx): Promise<Response> => {
   const mine = await requireAdmin(ctx);
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
+  requireCompanyMail(email);
   const companyId = String(mine.id);
   const member = await one(ctx.deps.query,
     "SELECT m.user_id FROM company_members m JOIN users u ON u.id = m.user_id WHERE m.company_id = $1 AND lower(u.email) = lower($2)",
