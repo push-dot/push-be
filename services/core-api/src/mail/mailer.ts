@@ -39,7 +39,9 @@ export const createMailer = (env: MailEnv, fetchImpl?: typeof fetch): Mailer => 
         }),
       });
       if (!res.ok) {
-        console.info(`[mail] resend status ${res.status}`);
+        const body = (await res.json().catch(() => null)) as { name?: unknown } | null;
+        // Only Resend's error name: its message can echo the recipient address.
+        console.info(`[mail] resend status ${res.status} ${typeof body?.name === "string" ? body.name : "unknown"}`);
         throw new Error("resend failed");
       }
       return;

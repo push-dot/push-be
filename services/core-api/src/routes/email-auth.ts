@@ -74,7 +74,7 @@ const sendLink = async (ctx: Ctx, to: string, kind: "verify" | "reset", token: s
   const subject = kind === "verify" ? "이메일 인증" : "비밀번호 재설정";
   const text = url;
   const html = `<p><a href="${url}">${url}</a></p>`;
-  await mailerOf(ctx).send({ to, subject, text, html, idempotencyKey: token });
+  await mailerOf(ctx).send({ to, subject, text, html, idempotencyKey: await sha256Hex(token) });
 };
 
 // Issuing a link revokes the owner's unused links of the same kind, so only the newest one works.
