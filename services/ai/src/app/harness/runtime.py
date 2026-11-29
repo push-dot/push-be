@@ -13,7 +13,7 @@ from langgraph.types import Command
 
 from app.domain import entities as ent
 from app.domain.quick_starts import quick_start_seed
-from app.domain.access_mode import resolve_access_mode
+from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import INTERNAL, DomainError
 from app.framework.models import _content
 from app.framework.untrusted import strip_exfil
@@ -25,8 +25,8 @@ from app.harness.graph import (
 )
 from app.harness.kstyle import stats
 from app.harness.model import GateModel, StubModel, settle_turn
-from app.harness.personal.tools import bound_services
-from app.harness.personal.resume.graph import bound_core, merge_inputs
+from app.harness.binding import bound_core, bound_services
+from app.harness.personal.resume.graph import merge_inputs
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
@@ -94,24 +94,6 @@ def _stable_ids(job_id) -> tuple:
     return uuid4(), uuid4(), uuid4()
 
 
-_EMPLOYER_INTENTS = ("posting", "review", "interview")
-
-
-def employer_start(payload: dict, conversation: dict) -> dict | None:
-    """A web entry point (intent) starts an employer flow; plain chat goes to the agent."""
-    name = str(payload.get("intent") or "")
-    if name not in _EMPLOYER_INTENTS:
-        return None
-    application_id = (payload.get("application_id") or payload.get("applicationId")
-                      or conversation.get("application_id"))
-    start = {"name": name}
-    if name == "posting" and conversation.get("posting_id"):
-        start["reference_posting_id"] = conversation["posting_id"]
-    if name in ("review", "interview") and application_id:
-        start["application_id"] = str(application_id)
-    return start
-
-
 def _saved_resume(raw) -> dict:
     if isinstance(raw, str):
         try:
@@ -163,6 +145,10 @@ def _state(payload: dict, conversation: dict) -> dict:
     text = payload.get("text") or ""
     mode = resolve_access_mode(payload.get("access_mode"), None)
     company_id = conversation.get("company_id")
+    if company_id and mode is AccessMode.BYPASS:
+        # A company's postings, offers and posts reach people outside it: one member's
+        # "바로 실행" never skips their card (api-spec:821).
+        mode = AccessMode.AUTO
     message_id = _user_message_id(payload.get("job_id"))
     return {
         "messages": [HumanMessage(content=text, id=message_id)] if text else [],
@@ -173,6 +159,7 @@ def _state(payload: dict, conversation: dict) -> dict:
         "access_mode": mode.value,
         "tool_calls_used": 0,
         "bot": conversation.get("bot"),
+        "own_posting": conversation.get("own_posting"),
     }
 
 
@@ -226,6 +213,14 @@ def _pending(snapshot) -> dict | None:
     return None
 
 
+def _already_ran(snapshot, job_id) -> bool:
+    """This job's own message is in the thread: a retry of a turn that already ran (a worker
+    restart). Its text is the question that opened the waiting gate, never an answer to it."""
+    mine = _user_message_id(job_id)
+    messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
+    return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
+
+
 def _rejections(values: dict, result: dict | None = None) -> list:
     content = json.dumps(result or {"rejected": True})
     return [ToolMessage(content=content, tool_call_id=call["id"]) for call in _open_calls(values)]
@@ -276,19 +271,22 @@ class HarnessRuntime:
 
     async def _conversation(self, payload: dict) -> dict:
         context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
-        found = {
-            "company_id": payload.get("company_id") or context.get("company_id"),
-            "resume_state": context.get("resume_state"),
-        }
+        # company_id comes only from the conversation row: a payload or context value would let
+        # whoever writes the job pick the company. A failed read runs no company harness.
+        found = {"company_id": None, "resume_state": context.get("resume_state")}
         try:
             row = await self.svc.db.q().fetchrow(
                 "SELECT c.company_id, c.resume_state, c.posting_id, c.application_id, "
                 "b.kind AS bot_kind, b.display_name AS bot_name, b.company_name AS bot_company, "
                 "b.posting_id AS bot_posting_id, p.title AS bot_posting_title, "
+                "op.title AS own_posting_title, "
                 "(SELECT j.created_at FROM ai_jobs j WHERE j.id = $2) AS job_created_at "
                 "FROM conversations c "
                 "LEFT JOIN bots b ON b.id = c.bot_id AND b.deleted_at IS NULL "
                 "LEFT JOIN job_postings p ON p.id = b.posting_id "
+                # Another company's posting (a reference to write from) never joins.
+                "LEFT JOIN job_postings op ON op.id = c.posting_id "
+                "AND c.company_id IS NOT NULL AND op.company_id = c.company_id "
                 "WHERE c.id = $1",
                 payload.get("conversation_id"),
                 _job_uuid(payload.get("job_id")),
@@ -309,6 +307,9 @@ class HarnessRuntime:
             except (KeyError, IndexError):
                 continue
         found["bot"] = bot_context(row)
+        own_title = _column(row, "own_posting_title")
+        if own_title is not None and found.get("posting_id") and found["company_id"] is not None:
+            found["own_posting"] = {"id": found["posting_id"], "title": str(own_title)}
         if _column(row, "job_created_at") is not None:
             found["job_created_at"] = row["job_created_at"]
         return found
@@ -394,7 +395,8 @@ class HarnessRuntime:
         turn: dict = {}
         started = conversation.get("job_created_at") or datetime.now(UTC)
         run = Run(str(payload.get("job_id") or ""), wire_time(started),
-                  announce=conversation.get("bot") is not None)
+                  announce=conversation.get("bot") is not None,
+                  user_id=str(payload.get("user_id") or ""))
         tokens = [
             (bound_services, bound_services.set(self.svc)),
             (turn_model, turn_model.set(self._model(payload, ai, turn))),
@@ -446,6 +448,9 @@ class HarnessRuntime:
                 state = None
             else:
                 state = Command(resume=_gate_answer(resume))
+        elif (waiting is not None and waiting.get("kind") in _TEXT_GATES
+              and _already_ran(snapshot, payload.get("job_id"))):
+            return
         elif waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
             await self._answer_gate(waiting.get("approval_id"))
             state = Command(resume={"text": text, **await self._inputs(payload)})
@@ -458,8 +463,8 @@ class HarnessRuntime:
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
             state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]
-            if spec.id == "employer":
-                start = employer_start(payload, conversation)
+            if spec.start_flow is not None:
+                start = spec.start_flow(payload, conversation)
                 if start is not None:
                     state["start_flow"] = start
             flowing = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"

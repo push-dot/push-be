@@ -1,3 +1,4 @@
+import type { AuthCache } from "./auth-cache.ts";
 import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
 import type { Mailer } from "./mail/mailer.ts";
@@ -6,8 +7,10 @@ import type { SmsSender } from "./sms/sender.ts";
 
 export interface CoreEnv {
   DATABASE_URL?: string;
-  /** HTTPS origin of the AI service. The postgres chat wake returns 500 when this is empty. */
+  /** HTTPS origin of push-bot. The postgres chat wake returns 500 when this is empty. */
   AI_ORIGIN?: string;
+  /** HTTPS origin of push-agent. The postgres chat wake of a company conversation goes here; empty falls back to AI_ORIGIN. */
+  AGENT_ORIGIN?: string;
   /** postgres keeps the chat_jobs insert. redis uses enqueueJob. */
   QUEUE_BACKEND?: string;
   DISPATCH_ORIGIN?: string;
@@ -88,6 +91,8 @@ export interface Deps {
   stores?: StoreReceipts;
   /** Isolate-local cache for caller-independent reads. Absent in tests, so they always hit the fake database. */
   cache?: ReadCache<QueryResult>;
+  /** Isolate-local access token cache for GET requests. Absent in tests. */
+  authCache?: AuthCache;
 }
 
 export interface UserRow {

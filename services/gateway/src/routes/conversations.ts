@@ -170,9 +170,10 @@ function conversationJson(row: Row) {
 // Reads for a session that is already authenticated. Each is one round
 // trip: visibility, then the page, job, or cancel, in a single statement.
 // $1 conversation, $2 user, $3 the user's company. A company conversation
-// is visible to every member; in a personal one only the author's rows are.
+// is visible to every current member and to no one else, its author included
+// once they leave; in a personal one only the author's rows are.
 const SCOPED_FOUND = "WITH found AS (SELECT id, company_id FROM conversations WHERE id = $1::uuid "
-  + "AND (user_id = $2::uuid OR ($3::uuid IS NOT NULL AND company_id = $3::uuid)))";
+  + "AND ((company_id IS NULL AND user_id = $2::uuid) OR ($3::uuid IS NOT NULL AND company_id = $3::uuid)))";
 
 const SCOPED_MESSAGES_SQL = SCOPED_FOUND + ", page AS ("
   + "SELECT m.id, m.conversation_id, m.role, m.text, m.attachments, m.operation_id, m.created_at "
@@ -189,10 +190,10 @@ const ACTIVE_JOB = "SELECT j.id FROM chat_jobs j JOIN found ON found.id = j.conv
 const ACTIVE_JOB_SQL = SCOPED_FOUND
   + " SELECT (SELECT id FROM found) AS conversation_id, (" + ACTIVE_JOB + ") AS job_id";
 
-// A company conversation is visible to every member, but only the member who
-// created the job may cancel it. `mine` is false when the running job belongs
-// to someone else, and null when there is no running job.
-const CANCEL_JOB = "SELECT j.id, (j.user_id = $2::uuid) AS mine FROM chat_jobs j "
+// A company conversation is shared, so any member may stop its running job. In a
+// personal or bot conversation only the job's creator may. `mine` is false when
+// the caller may not stop the running job, and null when there is no running job.
+const CANCEL_JOB = "SELECT j.id, (j.user_id = $2::uuid OR found.company_id IS NOT NULL) AS mine FROM chat_jobs j "
   + "JOIN found ON found.id = j.conversation_id "
   + "WHERE j.status IN ('PENDING', 'RUNNING') "
   + "ORDER BY j.created_at DESC LIMIT 1";
@@ -203,7 +204,7 @@ const CANCEL_JOB = "SELECT j.id, (j.user_id = $2::uuid) AS mine FROM chat_jobs j
 const cancelSql = (found: string, seen: string): string => found + ", active AS (" + CANCEL_JOB + "), job AS ("
   + "SELECT id FROM active WHERE mine), cancelled AS ("
   + "UPDATE chat_jobs SET status = 'CANCELLED', updated_at = now() "
-  + "WHERE id = (SELECT id FROM job) AND user_id = $2::uuid AND status IN ('PENDING', 'RUNNING') RETURNING id"
+  + "WHERE id = (SELECT id FROM job) AND status IN ('PENDING', 'RUNNING') RETURNING id"
   + ") SELECT " + seen + ", (SELECT id FROM cancelled) AS job_id, "
   + "(SELECT mine FROM active) AS mine, chat_run_resumable((SELECT id FROM found)) AS resumable";
 
@@ -226,6 +227,14 @@ const present = (value: unknown): boolean => (value !== null && value !== undefi
 
 export const isBotThread = async (deps: Deps, conversationId: string): Promise<boolean> =>
   (await deps.query("SELECT 1 FROM conversations WHERE id = $1::uuid AND bot_id IS NOT NULL", [conversationId])).length > 0;
+
+// push-agent owns a company's conversations and push-bot the rest. Without AGENT_ORIGIN one AI service answers both, so nothing is asked.
+export const aiOriginFor = async (env: FrontEnv, deps: Deps, conversationId: string | null): Promise<string> => {
+  const agent = (env.AGENT_ORIGIN || "").trim();
+  if (!agent || !conversationId) {return env.AI_ORIGIN || "";}
+  const company = await deps.query("SELECT 1 FROM conversations WHERE id = $1::uuid AND company_id IS NOT NULL", [conversationId]);
+  return company.length > 0 ? agent : env.AI_ORIGIN || "";
+};
 
 async function listMessagesFor(deps: Deps, userId: string, id: string, cursor: { at: string | null; id: string | null }, limit: number, rid: string, companyId: string | null): Promise<Response> {
   const rows = await deps.query(SCOPED_MESSAGES_SQL, [id, userId, companyId, cursor.at, cursor.id, limit + 1]);
@@ -570,6 +579,11 @@ const EVENT_PAGE = 200;
 const EVENTS_SQL = "SELECT id, type, payload, " + tsText("created_at") + " AS created_at FROM chat_events "
   + `WHERE job_id = $1::uuid AND id > $2 ORDER BY id LIMIT ${EVENT_PAGE}`;
 
+// A connection that would close before sending anything keeps polling while its job is still
+// live: the app reads an empty connection as the end of the run. Capped near the job deadline.
+const LIVE_JOB_SQL = "SELECT 1 FROM chat_jobs WHERE id = $1::uuid AND status IN ('PENDING', 'RUNNING')";
+const LIVE_ROUNDS = 45;
+
 const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false): Promise<Response> => {
   const release = openStream(await sha256Hex(request.headers.get("authorization") || ""));
   if (!release) {return errorResponse(429, "RATE_LIMITED", "too many open streams", rid);}
@@ -589,7 +603,9 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
       send("retry: 400\n\n");
       try {
         let idle = 0;
-        for (let i = 0; i < polls; i++) {
+        let budget = polls;
+        let sent = false;
+        for (let i = 0; i < budget; i++) {
           if (!open) {break;}
           const rows = await deps.query(EVENTS_SQL, [jobId, after]);
           let terminal = false;
@@ -598,6 +614,7 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
             const payload = payloadOf(row);
             if (hidden(row.type, payload, bot, version)) {continue;}
             send(sseFrame(row, payload, jobId, version));
+            sent = true;
             if (row.type === "done" || row.type === "error" || row.type === "cancelled") {
               terminal = true;
               break;
@@ -606,7 +623,9 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
           if (terminal || !open) {break;}
           if (rows.length >= EVENT_PAGE) {continue;}
           idle = rows.length ? 0 : idle + 1;
-          if (i + 1 < polls) {
+          if (i + 1 === budget && !sent && budget < polls * LIVE_ROUNDS
+            && (await deps.query(LIVE_JOB_SQL, [jobId])).length > 0) {budget += polls;}
+          if (i + 1 < budget) {
             if (rows.length === 0) {send(": ping\n\n");}
             await sleep(Math.min(MAX_POLL_MS, POLL_MS * 2 ** Math.max(0, idle - 1)));
           }

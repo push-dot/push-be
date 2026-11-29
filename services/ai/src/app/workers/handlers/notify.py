@@ -1,22 +1,145 @@
+import asyncio
+import logging
+import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from uuid import UUID
 
 import httpx
 
 EXPO_PUSH = "https://exp.host/--/api/v2/push/send"
+EXPO_RECEIPTS = "https://exp.host/--/api/v2/push/getReceipts"
+RECEIPTS_KEY = "expo:receipts"
+# Expo has receipts about 15 minutes after the send and keeps them for a day.
+RECEIPT_AFTER = 15 * 60
+RECEIPT_KEEP = 24 * 60 * 60
+RECEIPT_BATCH = 1000
+
+logger = logging.getLogger(__name__)
 
 
-def expo_push(token: str, client: httpx.AsyncClient):
+def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
+    """Expo answers one ticket per message, in order. DeviceNotRegistered means the app is gone
+    from that device, so its token will never take a push again."""
+    if not isinstance(tickets, list):
+        return []
+    return [
+        message["to"] for message, ticket in zip(messages, tickets, strict=False)
+        if isinstance(ticket, dict) and ticket.get("status") == "error"
+        and (ticket.get("details") or {}).get("error") == "DeviceNotRegistered"]
+
+
+def ticket_ids(messages: list[dict], tickets: object) -> list[tuple[str, str]]:
+    if not isinstance(tickets, list):
+        return []
+    return [
+        (ticket["id"], message["to"]) for message, ticket in zip(messages, tickets, strict=False)
+        if isinstance(ticket, dict) and ticket.get("status") == "ok" and isinstance(ticket.get("id"), str)]
+
+
+def remember_tickets(redis):
+    async def remember(pairs: list[tuple[str, str]]) -> None:
+        now = time.time()
+        await redis.zadd(RECEIPTS_KEY, {f"{ticket}|{now}|{to}": now for ticket, to in pairs})
+    return remember
+
+
+def _ticket(member: str, score: float) -> tuple[str, float, str]:
+    """(ticket id, send time, token). The score is when the ticket is next due; the send time is in the member.
+    A member from before the send time was kept there ("ticket|token") was scored by its send time."""
+    ticket, _, rest = member.partition("|")
+    sent, _, to = rest.partition("|")
+    try:
+        return ticket, float(sent), to
+    except ValueError:
+        return ticket, score, rest
+
+
+async def check_receipts(token: str, client: httpx.AsyncClient, redis,
+                         prune: Callable[[list[str]], Awaitable[object]], now: float | None = None) -> int:
+    """A token can be gone only in the later receipt, not in the ticket. Returns the tokens pruned."""
+    now = time.time() if now is None else now
+    rows = await redis.zrangebyscore(
+        RECEIPTS_KEY, "-inf", now - RECEIPT_AFTER, start=0, num=RECEIPT_BATCH, withscores=True)
+    due = {member: _ticket(member, score) for member, score in rows}
+    expired = [member for member, (_, sent, _) in due.items() if sent < now - RECEIPT_KEEP]
+    if expired:
+        await redis.zrem(RECEIPTS_KEY, *expired)
+    due = {member: parts for member, parts in due.items() if member not in expired}
+    if not due or not token:
+        return 0
+    tokens = {ticket: to for ticket, _, to in due.values()}
+    try:
+        res = await client.post(EXPO_RECEIPTS, json={"ids": list(tokens)}, headers={
+            "authorization": "Bearer " + token, "accept": "application/json"})
+        receipts = res.json().get("data") if res.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        return 0
+    if not isinstance(receipts, dict):
+        logger.warning("expo receipts rejected: %s", res.status_code)
+        return 0
+    dead = sorted({
+        tokens[ticket] for ticket, receipt in receipts.items()
+        if ticket in tokens and isinstance(receipt, dict) and receipt.get("status") == "error"
+        and (receipt.get("details") or {}).get("error") == "DeviceNotRegistered"})
+    if dead:
+        await prune(dead)
+    await redis.zrem(RECEIPTS_KEY, *due)
+    # A ticket Expo has no receipt for yet goes to the back, due again in 15 minutes, so a backlog of them cannot
+    # hold newer tickets out of the batch. It is dropped once its send time is a day old.
+    waiting = {f"{ticket}|{sent}|{to}": now for ticket, sent, to in due.values() if ticket not in receipts}
+    if waiting:
+        await redis.zadd(RECEIPTS_KEY, waiting)
+    return len(dead)
+
+
+async def receipt_loop(token: str, client: httpx.AsyncClient, redis, prune, every: float = 300) -> None:
+    while True:
+        try:
+            await check_receipts(token, client, redis, prune)
+        except Exception:
+            logger.exception("expo receipt check failed")
+        await asyncio.sleep(every)
+
+
+def expo_push(token: str, client: httpx.AsyncClient,
+              prune: Callable[[list[str]], Awaitable[object]] | None = None,
+              remember: Callable[[list[tuple[str, str]]], Awaitable[object]] | None = None):
     async def push(messages: list[dict]) -> int:
         if not token:
             return 0
         try:
-            await client.post(EXPO_PUSH, json=messages, headers={
+            res = await client.post(EXPO_PUSH, json=messages, headers={
                 "authorization": "Bearer " + token, "accept": "application/json"})
-        except httpx.HTTPError:
+            tickets = res.json().get("data") if res.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
             return 0
-        return len(messages)
+        if res.status_code != 200:
+            logger.warning("expo push rejected: %s", res.status_code)
+            return 0
+        dead = dead_tokens(messages, tickets)
+        if dead and prune is not None:
+            try:
+                await prune(dead)
+            except Exception:
+                logger.exception("dead push token cleanup failed")
+        pending = ticket_ids(messages, tickets)
+        if pending and remember is not None:
+            try:
+                await remember(pending)
+            except Exception:
+                logger.exception("expo ticket save failed")
+        failed = sum(1 for t in tickets or [] if isinstance(t, dict) and t.get("status") == "error")
+        if failed:
+            logger.warning("expo push: %d of %d tickets failed", failed, len(messages))
+        return len(messages) - failed
     return push
+
+
+def prune_devices(query):
+    async def prune(tokens: list[str]) -> None:
+        await query().execute("DELETE FROM user_devices WHERE token = ANY($1::text[])", tokens)
+    return prune
 
 
 def make_notify(query, push):

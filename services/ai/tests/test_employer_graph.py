@@ -6,8 +6,8 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
-from app.harness.employer.flows import RoleOption, RoleOptions
-from app.harness.employer.schemas import CompanyProfile, PostingDraft, PostingReview, RoleSpec
+from push_agent.harness.flows import RoleOption, RoleOptions
+from push_agent.harness.schemas import CompanyProfile, PostingDraft, PostingReview, RoleSpec
 from app.harness.graph import build_harness_graph, turn_model
 from app.harness.registry import REGISTRY
 
@@ -147,12 +147,13 @@ def test_entry_tools_are_registered():
 
 
 def test_employer_start_reads_intent_and_conversation():
-    from app.harness.runtime import employer_start
+    from push_agent.harness.spec import employer_start
 
     conv = {"posting_id": "p1", "application_id": "a1"}
     assert employer_start({"intent": "posting"}, conv) == {
         "name": "posting",
         "reference_posting_id": "p1",
+        "asked": "",
     }
     assert employer_start({"intent": "review"}, conv) == {"name": "review", "application_id": "a1"}
     assert employer_start({"intent": "general"}, conv) is None
@@ -164,9 +165,9 @@ import asyncio  # noqa: E402
 
 from langgraph.graph import START, StateGraph  # noqa: E402
 
-from app.harness.employer import flows as flows_module  # noqa: E402
-from app.harness.employer.flows import Matches, build_flows  # noqa: E402
-from app.harness.employer.schemas import Flag, Match, ReviewReport  # noqa: E402
+from push_agent.harness import flows as flows_module  # noqa: E402
+from push_agent.harness.flows import Matches, build_flows  # noqa: E402
+from push_agent.harness.schemas import Flag, Match, ReviewReport  # noqa: E402
 from tests.kstyle_fakes import RoleModel  # noqa: E402
 
 DOCS = "회사 A에서 주문 API를 3년 운영했어요. 장애 대응 문서를 직접 만들었어요."
@@ -319,7 +320,8 @@ async def test_late_research_continues_and_the_save_reply_says_so(monkeypatch):
     assert "대신 정한 것\n• 경력은 3~5년으로 잡았어요" in reply
     assert "확인이 필요한 점\n• 연봉 범위가 비어 있어요" in reply
     assert "회사 조사: 시간 안에 끝나지 않아 빼고 진행했어요" in reply
-    assert "다음\n• 공고 편집에서 고친 뒤 게시해 주세요\n\n```posting-draft" in reply
+    assert ("다음\n• 아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요"
+            "\n\n```posting-draft") in reply
 
 
 async def test_review_cutting_a_named_requirement_asks_once_in_the_confirm_title():
@@ -338,7 +340,7 @@ async def test_review_cutting_a_named_requirement_asks_once_in_the_confirm_title
 
 
 async def test_interview_kit_keeps_only_questions_tied_to_a_flag():
-    from app.harness.employer.schemas import InterviewKit, InterviewQuestion
+    from push_agent.harness.schemas import InterviewKit, InterviewQuestion
 
     class KitStore(ReviewStore):
         saved = None
@@ -478,7 +480,7 @@ class _KitStore(ReviewStore):
 
 
 async def _kit(flags: list[dict], from_flags: list[str | None]):
-    from app.harness.employer.schemas import InterviewKit, InterviewQuestion
+    from push_agent.harness.schemas import InterviewKit, InterviewQuestion
 
     calls = []
 
@@ -524,7 +526,7 @@ async def test_kit_without_check_flags_makes_no_model_call():
 
 
 def test_a_skill_left_only_in_the_title_reads_as_cut_not_moved():
-    from app.harness.employer.flows import _cut_asks
+    from push_agent.harness.flows import _cut_asks
 
     before = PostingDraft(title="Kotlin 백엔드", requirements=["Kotlin 3년 이상", "Python"])
     after = PostingDraft(title="Kotlin 백엔드", requirements=["Python"])
@@ -548,3 +550,47 @@ async def test_a_number_only_in_the_reference_posting_is_cut():
     out = await graph.ainvoke({**BASE, "flow": flow}, config)
     assert _interrupt(out)["gate"] == "pf_confirm_1"
     assert (await _sub_flow(graph, config))["removed"] == ["팀 40명과 일해요"]
+
+
+async def test_the_role_choices_start_from_this_turns_request_only():
+    from langchain_core.messages import HumanMessage
+
+    from push_agent.harness.flows import RoleOptions
+    from push_agent.harness.spec import employer_start
+
+    seen = []
+
+    async def generate(schema, system, user):
+        if schema is RoleOptions:
+            seen.append(user)
+            return RoleOptions(options=[{"id": "data", "label": "데이터 엔지니어"}])
+        raise AssertionError(schema)
+
+    state_type, flows = build_flows(
+        db=None, generate_for=lambda _s: generate, research_text=None, plan_of=lambda _s: "PRO")
+    graph = _sub("posting", flows, state_type)
+    stale = HumanMessage(content="지난주에 물어본 프론트엔드 공고")
+    typed = employer_start(
+        {"intent": "posting", "text": "데이터 엔지니어 공고, 3년 이상, 서울"}, {})
+    button = employer_start({"intent": "posting", "text": ""}, {})
+    assert typed["asked"] == "데이터 엔지니어 공고, 3년 이상, 서울" and button["asked"] == ""
+    for n, start in enumerate((typed, button)):
+        flow = {**start, "step": "role_options", "profile": {"name": "에이전트테스트"}}
+        out = await graph.ainvoke({**BASE, "messages": [stale], "flow": flow},
+                                  {"configurable": {"thread_id": f"asked-{n}"}})
+        assert _interrupt(out)["gate"] == "pf_role"
+    assert "[담당자 요청]\n데이터 엔지니어 공고, 3년 이상, 서울" in seen[0]
+    assert "[담당자 요청]\n없음" in seen[1]
+    assert "프론트엔드" not in seen[1], "an older message is not this request"
+
+
+def test_flow_calls_run_at_the_plan_effort_but_never_above_high(monkeypatch):
+    from app.domain.entities import AiOptions
+    from app.harness.model import GateModel
+    from push_agent.harness import llm
+    from push_agent.harness.graph import flow_generate
+
+    monkeypatch.setattr(llm, "gate_generate", lambda model: model.ai.effort)
+    for plan_effort, used in (("MEDIUM", "MEDIUM"), ("HIGH", "HIGH"), ("MAX", "HIGH")):
+        ai = AiOptions(provider="OPENROUTER", model="m", effort=plan_effort)
+        assert flow_generate(GateModel(None, "u", ai, "j", {})) == used, plan_effort

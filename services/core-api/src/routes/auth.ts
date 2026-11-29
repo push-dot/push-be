@@ -1,4 +1,4 @@
-import { signPendingSignup } from "../auth/pending-signup.ts";
+import { createSocialAccount } from "./phone-auth.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -159,12 +159,21 @@ export async function resolveUser(ctx: Omit<Ctx, "user">, token: string): Promis
     return userFrom(row);
   }
   const hash = await sha256Hex(token);
+  const cache = ctx.deps.authCache;
+  const nowMs = ctx.now.getTime();
+  const reads = ctx.request.method === "GET";
+  const cached = reads ? cache?.get(hash, nowMs) : undefined;
+  if (cached) {return { ...cached };}
   const row = await userBy(ctx, USER_BY_TOKEN, USER_BY_TOKEN_BASE, [hash]);
   if (!row) {throw new HttpError(401, "UNAUTHENTICATED", "invalid access token");}
-  if (ctx.now.getTime() > Date.parse(String(row.token_expires_at))) {
+  const expiresMs = Date.parse(String(row.token_expires_at));
+  if (nowMs > expiresMs) {
     throw new HttpError(401, "TOKEN_EXPIRED", "access token expired");
   }
-  return userFrom(row);
+  const user = userFrom(row);
+  if (reads) {cache?.put(hash, user, nowMs, expiresMs);}
+  else {cache?.dropUser(user.id);}
+  return user;
 }
 
 function sessionBody(access: string, refresh: string, user: UserRow) {
@@ -395,8 +404,7 @@ export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Respon
   const rawEmail = (rec.email === null || rec.email === undefined) || String(rec.email).trim() === "" ? null : String(rec.email).trim().toLowerCase();
   const verified = asBool(rec.email_verified) && (rawEmail !== null && rawEmail !== undefined);
   if (provider !== "apple" && !verified) {throw new HttpError(400, "EMAIL_NOT_VERIFIED", "email is not verified");}
-  const signed = await signPendingSignup(ctx.env, { provider, subject, email: verified ? rawEmail : null }, ctx.now);
-  return data(200, { pendingToken: signed.token, expiresIn: signed.expiresIn }, ctx.rid);
+  return createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null });
 };
 
 export async function exchange(ctx: Ctx): Promise<Response> {

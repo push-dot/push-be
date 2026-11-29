@@ -1,11 +1,12 @@
 import { isUnique, one, query } from "./db.ts";
-import { actAs, userForActAs } from "./internal-auth.ts";
+import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
 import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, me, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
+import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
 import { appleWebhook, billingStatus, checkout, googleWebhook, ledger, portal, topup, verifyIap, webhook } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
@@ -26,6 +27,7 @@ import { dispatchCompanies } from "./routes/companies.ts";
 import { dispatchConsents } from "./routes/consents.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMe } from "./routes/me.ts";
+import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
 import { dispatchOffers } from "./routes/offers.ts";
 import { dispatchPostings } from "./routes/postings.ts";
@@ -34,6 +36,7 @@ import { dispatchProfiles } from "./routes/profiles.ts";
 import { dispatchSearch } from "./routes/search.ts";
 import { dispatchBotApprovals } from "./routes/bot-approvals.ts";
 import { dispatchBotChat } from "./routes/bot-chat.ts";
+import { dispatchBotSchedules, runBotSchedules } from "./routes/bot-schedules.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
@@ -110,15 +113,35 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
     }
+    if (request.method === "POST" && path === "/api/v1/internal/bots/schedules/run") {
+      return await runBotSchedules(base(request, env, deps, rid, url, now, anonymous()));
+    }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
-      const user = await userForActAs(deps.query, acted);
+      // A card goes back only when the write it approved surely did not happen: a refusal before the
+      // route ran, or a 4xx the route answered (it validates before writing, and its transaction
+      // rolls back). A 5xx or a crash may come after a commit, so the card stays spent.
+      let user: UserRow;
+      try {
+        user = await userForActAs(deps.query, acted);
+      } catch (error) {
+        await releaseApproval(deps.query, acted);
+        throw error;
+      }
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
+        await releaseApproval(deps.query, acted);
         return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
       }
       const ctx = base(request, env, deps, rid, url, now, user);
-      if (request.method !== "POST" || path.endsWith("/stream")) {return await dispatch(ctx, path);}
-      return await idempotent(ctx, path);
+      let routed = false;
+      const route = (c: Ctx, p: string): Promise<Response> => {
+        routed = true;
+        return dispatch(c, p);
+      };
+      const res = request.method !== "POST" || path.endsWith("/stream") ? await route(ctx, path) : await idempotent(ctx, path, route);
+      // A 5xx before the route ran (the idempotency record failed) wrote nothing either.
+      if ((res.status >= 400 && res.status < 500) || (res.status >= 500 && !routed)) {await releaseApproval(deps.query, acted);}
+      return res;
     }
     if (isPublic(request.method, path, authz)) {
       if (!(await allow(deps.query, "ip", clientIp(request), 60, now.getTime()))) {
@@ -189,6 +212,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (phoned) {return phoned;}
   const appled = await dispatchAppleAuth(ctx, path);
   if (appled) {return appled;}
+  const contact = await dispatchContact(ctx, path);
+  if (contact) {return contact;}
 
   if (method === "POST" && path === "/api/v1/conversations") {return createConversation(ctx);}
   const conv = path.match(/^\/api\/v1\/conversations\/([^/]+)$/);
@@ -247,6 +272,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (botApprovals) {return botApprovals;}
   const botChat = await dispatchBotChat(ctx, path);
   if (botChat) {return botChat;}
+  const botSchedules = await dispatchBotSchedules(ctx, path);
+  if (botSchedules) {return botSchedules;}
   const bots = await dispatchBots(ctx, path);
   if (bots) {return bots;}
   const materials = await dispatchMaterials(ctx, path);
@@ -259,6 +286,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (blocks) {return blocks;}
   const posts = await dispatchPosts(ctx, path);
   if (posts) {return posts;}
+  const memories = await dispatchMemories(ctx, path);
+  if (memories) {return memories;}
   const mine = await dispatchMe(ctx, path);
   if (mine) {return mine;}
   const companies = await dispatchCompanies(ctx, path);
@@ -295,7 +324,7 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   return errorResponse(404, "NOT_FOUND", "resource not found", ctx.rid);
 }
 
-async function idempotent(ctx: Ctx, path: string): Promise<Response> {
+async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string) => Promise<Response> = dispatch): Promise<Response> {
   const key = parseUuid(ctx.request.headers.get("idempotency-key") || "");
   if (!key) {
     return errorResponse(400, "VALIDATION_ERROR", "must be a UUID", ctx.rid, { field: "Idempotency-Key" });
@@ -334,7 +363,7 @@ async function idempotent(ctx: Ctx, path: string): Promise<Response> {
     const stale = pending && ctx.now.getTime() - Date.parse(String(existing.created_at)) > PENDING_MS;
     if (stale) {
       await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [String(existing.id)]);
-      return idempotent(live, path);
+      return idempotent(live, path, route);
     }
     if (String(existing.request_hash) !== requestHash || pending) {
       return errorResponse(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict", ctx.rid);
@@ -355,7 +384,7 @@ async function idempotent(ctx: Ctx, path: string): Promise<Response> {
   }
   let response: Response;
   try {
-    response = await dispatch(live, path);
+    response = await route(live, path);
   } catch (error) {
     await query(ctx.deps.query, "DELETE FROM idempotency_keys WHERE id = $1 AND response_status IS NULL", [id]);
     if (error instanceof HttpError) {return errorOf(error, ctx.rid);}

@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 import httpx
@@ -5,7 +6,16 @@ import pytest
 from fakeredis.aioredis import FakeRedis
 
 from app.queue.streams import StreamQueue
-from app.workers.handlers.notify import EXPO_PUSH, expo_push, make_notify
+from app.workers.handlers.notify import (
+    EXPO_PUSH,
+    EXPO_RECEIPTS,
+    RECEIPT_AFTER,
+    RECEIPT_KEEP,
+    RECEIPTS_KEY,
+    check_receipts,
+    expo_push,
+    make_notify,
+)
 from tests.test_queue_worker import FIRST, SECOND, USER, MemoryJobs, queued, worker
 
 NOTE = UUID("55555555-5555-4555-8555-555555555555")
@@ -96,3 +106,155 @@ async def test_notify_reads_tokens_only_for_users_not_being_deleted():
     result = await handler(type("Ctx", (), {"job": notify_job(FIRST)})())
     assert "u.deletion_requested_at IS NULL" in seen[0]
     assert pushed == [] and result["pushed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_expo_push_prunes_tokens_expo_says_are_gone():
+    def handler(_request):
+        return httpx.Response(200, json={"data": [
+            {"status": "ok", "id": "t1"},
+            {"status": "error", "message": "gone", "details": {"error": "DeviceNotRegistered"}},
+            {"status": "error", "message": "slow", "details": {"error": "MessageRateExceeded"}},
+        ]})
+
+    pruned = []
+
+    async def prune(tokens):
+        pruned.extend(tokens)
+
+    messages = [{"to": "a"}, {"to": "b"}, {"to": "c"}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await expo_push("expo-secret", client, prune)(messages) == 1
+    assert pruned == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_expo_push_counts_nothing_when_expo_rejects_the_request():
+    transport = httpx.MockTransport(lambda _r: httpx.Response(401, json={}))
+    async with httpx.AsyncClient(transport=transport) as client:
+        assert await expo_push("bad", client)([{"to": "a"}]) == 0
+
+
+@pytest.mark.asyncio
+async def test_expo_push_saves_ok_tickets_for_the_receipt_check():
+    def handler(_request):
+        return httpx.Response(200, json={"data": [
+            {"status": "ok", "id": "r1"},
+            {"status": "error", "details": {"error": "DeviceNotRegistered"}},
+        ]})
+
+    saved = []
+
+    async def remember(pairs):
+        saved.extend(pairs)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        await expo_push("expo-secret", client, None, remember)([{"to": "a"}, {"to": "b"}])
+    assert saved == [("r1", "a")]
+
+
+@pytest.mark.asyncio
+async def test_check_receipts_prunes_a_token_gone_after_the_ticket():
+    redis = FakeRedis(decode_responses=True)
+    sent = 1_000_000.0
+    await redis.zadd(RECEIPTS_KEY, {"r1|a": sent, "r2|b": sent, "r3|c": sent + RECEIPT_AFTER, "old|d": sent - RECEIPT_KEEP})
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"data": {
+            "r1": {"status": "ok"},
+            "r2": {"status": "error", "details": {"error": "DeviceNotRegistered"}},
+        }})
+
+    pruned = []
+
+    async def prune(tokens):
+        pruned.extend(tokens)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await check_receipts("expo-secret", client, redis, prune, now=sent + RECEIPT_AFTER) == 1
+    assert pruned == ["b"]
+    assert str(seen[0].url) == EXPO_RECEIPTS
+    assert sorted(json.loads(seen[0].content)["ids"]) == ["r1", "r2"]
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1) == ["r3|c"]
+
+
+@pytest.mark.asyncio
+async def test_check_receipts_keeps_tickets_when_expo_fails():
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {"r1|a": 0})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: httpx.Response(503))) as client:
+        assert await check_receipts("expo-secret", client, redis, lambda _t: None, now=RECEIPT_AFTER) == 0
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1) == ["r1|a"]
+
+
+@pytest.mark.asyncio
+async def test_check_receipts_keeps_a_ticket_expo_has_no_receipt_for_yet():
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {"r1|a": 0, "late|b": 0})
+    pruned = []
+
+    async def prune(tokens):
+        pruned.extend(tokens)
+
+    def first(_request):
+        return httpx.Response(200, json={"data": {"r1": {"status": "ok"}}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(first)) as client:
+        await check_receipts("expo-secret", client, redis, prune, now=RECEIPT_AFTER)
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True) == [("late|0.0|b", RECEIPT_AFTER)]
+
+    def later(_request):
+        return httpx.Response(200, json={"data": {
+            "late": {"status": "error", "details": {"error": "DeviceNotRegistered"}}}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(later)) as client:
+        assert await check_receipts("expo-secret", client, redis, prune, now=RECEIPT_AFTER + 300) == 0
+        assert await check_receipts("expo-secret", client, redis, prune, now=2 * RECEIPT_AFTER) == 1
+    assert pruned == ["b"]
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1) == []
+
+
+@pytest.mark.asyncio
+async def test_tickets_without_a_receipt_go_to_the_back_and_do_not_starve_newer_ones(monkeypatch):
+    import app.workers.handlers.notify as notify
+
+    monkeypatch.setattr(notify, "RECEIPT_BATCH", 2)
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {"s1|0|a": 0, "s2|0|b": 1, "new|5|c": 5})
+    asked = []
+
+    def silent(request):
+        asked.append(sorted(json.loads(request.content)["ids"]))
+        return httpx.Response(200, json={"data": {}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(silent)) as client:
+        await check_receipts("expo-secret", client, redis, lambda _t: None, now=RECEIPT_AFTER + 10)
+        await check_receipts("expo-secret", client, redis, lambda _t: None, now=RECEIPT_AFTER + 20)
+    assert asked == [["s1", "s2"], ["new"]], "the two slow tickets wait their turn again"
+    assert len(await redis.zrange(RECEIPTS_KEY, 0, -1)) == 3
+
+
+@pytest.mark.asyncio
+async def test_a_ticket_without_a_receipt_is_dropped_a_day_after_its_send():
+    redis = FakeRedis(decode_responses=True)
+    await redis.zadd(RECEIPTS_KEY, {"slow|0|a": RECEIPT_KEEP})
+    seen = []
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(200, json={"data": {}}))) as client:
+        assert await check_receipts("expo-secret", client, redis, lambda _t: None, now=RECEIPT_KEEP + RECEIPT_AFTER) == 0
+    assert seen == []
+    assert await redis.zrange(RECEIPTS_KEY, 0, -1) == []
+
+
+@pytest.mark.asyncio
+async def test_remember_keeps_the_send_time_in_the_member():
+    from app.workers.handlers.notify import remember_tickets
+
+    redis = FakeRedis(decode_responses=True)
+    await remember_tickets(redis)([("t1", "ExponentPushToken[x]")])
+    [(member, score)] = await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True)
+    ticket, sent, to = member.split("|", 2)
+    assert (ticket, to) == ("t1", "ExponentPushToken[x]") and float(sent) == score

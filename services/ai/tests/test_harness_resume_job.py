@@ -119,3 +119,58 @@ async def test_a_retried_gate_answer_finishes_the_run_the_failed_attempt_left():
         pass
     await run(runtime, _payload(JOB_B, **resume))
     assert svc.messages[-1].text == "지원했어요"
+
+
+async def test_a_retried_job_leaves_the_gate_it_opened_for_the_person():
+    rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "mode_select"}})
+    seen: list = []
+    runtime, _svc = _runtime(rows, seen)
+    first = await run(runtime, _payload(JOB_A, "서류 만들어줘", ai=None))
+    assert any(mode == "custom" and chunk.get("type") == "choice" for mode, chunk in first)
+    graph = runtime._graph(runtime_spec())
+    config = {"configurable": {"thread_id": str(CONV)}}
+    before = await graph.aget_state(config)
+    # A worker restart runs the same job again: its own text must not answer its own gate.
+    rows.executed.clear()
+    await run(runtime, _payload(JOB_A, "서류 만들어줘", ai=None))
+    after = await graph.aget_state(config)
+    assert after.next == before.next and after.next, "the gate is still waiting for the person"
+    answered = [sql for sql, _args in rows.executed if "SET status = 'APPROVED'" in sql]
+    assert answered == [], "the retry did not answer the gate with its own question"
+
+
+async def test_a_new_message_still_answers_the_waiting_text_gate():
+    rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "mode_select"}})
+    seen: list = []
+    runtime, _svc = _runtime(rows, seen)
+    first = await run(runtime, _payload(JOB_A, "서류 만들어줘", ai=None))
+    gate_id = next(chunk["id"] for mode, chunk in first
+                   if mode == "custom" and chunk.get("type") == "choice")
+    rows.executed.clear()
+    await run(runtime, _payload(JOB_B, "이력서를 바탕으로 해 주세요", ai=None))
+    answered = [args for sql, args in rows.executed if "SET status = 'APPROVED'" in sql]
+    assert [str(args[0]) for args in answered] == [gate_id], (
+        "a person's new message answers the gate the earlier turn opened")
+
+
+async def test_an_approved_apply_posts_a_json_body_core_accepts():
+    import json as _json
+
+    import httpx as _httpx
+
+    from app.harness.personal.tools import PERSONAL_TOOLS
+    from app.harness.tools import ToolContext
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return _httpx.Response(201, json={"data": {"id": "app-1"}})
+
+    core = CoreClient("http://core.test", "secret", _httpx.MockTransport(handler))
+    tool = next(t for t in PERSONAL_TOOLS if t.name == "apply_to_posting")
+    ctx = ToolContext(user_id=str(USER), company_id=None, conversation_id=str(CONV), job_id=JOB_A,
+                      tool_call_id="call-1", db=None, core=core)
+    await tool.run(ctx, tool.args_model.model_validate({"posting_id": POSTING}))
+    # Staging: an empty body made core answer VALIDATION_ERROR "request body required".
+    assert _json.loads(seen[0].content) == {}

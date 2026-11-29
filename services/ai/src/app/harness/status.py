@@ -84,6 +84,7 @@ TOOL_STATUS = {
     "edit_document": "서류를 고치는 중",
     "start_document": "서류 작성을 준비하는 중",
     "prepare_interview": "면접 준비를 시작하는 중",
+    "remember": "기억해 두는 중",
     "apply_to_posting": "공고에 지원하는 중",
     "accept_offer": "제안을 수락하는 중",
     "decline_offer": "제안을 거절하는 중",
@@ -110,6 +111,7 @@ TOOL_STATUS = {
     "start_posting": "공고 작성을 준비하는 중",
     "review_applicant": "지원자 서류를 검토하는 중",
     "review_attachment": "첨부 서류를 검토하는 중",
+    "list_attachments": "올린 PDF를 찾는 중",
     "find_talent": "맞는 인재를 찾는 중",
 }
 
@@ -187,6 +189,9 @@ class Run:
     since: str
     announce: bool
     last: tuple[str, str] | None = None
+    # Who this job runs for. In a company conversation a teammate's answer resumes another
+    # member's turn, and the writes it unblocks go out in the answerer's name.
+    user_id: str = ""
 
     def status(self, phase: str, text: str) -> dict[str, str] | None:
         """The phase's event, or None when it repeats the last one: a tool loop thinks once."""
@@ -205,6 +210,12 @@ def running_job() -> str:
     """The job running now. A resumed flow's state keeps the job that started it, for card ids."""
     run = current_run.get()
     return run.job_id if run is not None else ""
+
+
+def acting_user(state) -> str:
+    """The user a tool call acts as: the running job's, else the state's."""
+    run = current_run.get()
+    return (run.user_id if run is not None else "") or str(state.get("user_id") or "")
 
 
 def job_of(state) -> str:

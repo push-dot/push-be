@@ -93,7 +93,7 @@ const duplicate = (): Error => {
 
 const takeLedger = (ledger: Array<LedgerRow>) => (sql: string, params: Array<unknown>) => {
   if (!sql.includes("INSERT INTO billing_ledger")) {return null;}
-  const reference = params.find((item): item is string => typeof item === "string" && (item.startsWith("monthly:") || item.startsWith("tx-") || item.startsWith("top-") || item.startsWith("cs_")));
+  const reference = params.find((item): item is string => typeof item === "string" && (item.startsWith("monthly:") || item.startsWith("period:") || item.startsWith("tx-") || item.startsWith("top-") || item.startsWith("cs_")));
   const amount = params.find((item): item is number => typeof item === "number");
   const userId = params.includes(USER) ? USER : null;
   const companyId = params.includes(COMPANY) ? COMPANY : null;
@@ -222,6 +222,7 @@ test("iap verify while stripe is active returns 409", async () => {
           verified += 1;
           return { productId: "ios.pro", originalTransactionId: "tx-pro", expiresAt: null, consumable: false };
         },
+        googleLinkedToken: async () => undefined,
         verifyGoogle: async () => { throw new Error("google"); },
         decodeAppleNotification: async () => { throw new Error("apple"); },
         decodeGoogleNotification: async () => { throw new Error("google"); },
@@ -251,6 +252,7 @@ test("iap top-up is allowed during an active stripe subscription and does not do
       assert.equal(signed, "jws-top");
       return { productId: "ios.topup", originalTransactionId: "top-1", expiresAt: null, consumable: true };
     },
+    googleLinkedToken: async () => undefined,
     verifyGoogle: async () => { throw new Error("google"); },
     decodeAppleNotification: async () => { throw new Error("apple"); },
     decodeGoogleNotification: async () => { throw new Error("google"); },
@@ -284,8 +286,8 @@ test("apple webhook inserts one ledger row and ignores the same transaction id",
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     const taken = capture(sql, params);
     if (taken) {return taken;}
-    if (sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-      return { rows: [{ original_transaction_id: "tx-1" }], rowCount: 1 };
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-1", live: true }], rowCount: 1 };
     }
     if (sql.includes("iap_subscriptions") && sql.toLowerCase().includes("select")) {
       return { rows: [{ user_id: USER }], rowCount: 1 };
@@ -295,6 +297,7 @@ test("apple webhook inserts one ledger row and ignores the same transaction id",
   };
   const stores: NonNullable<Deps["stores"]> = {
     verifyApple: async () => { throw new Error("verify"); },
+    googleLinkedToken: async () => undefined,
     verifyGoogle: async () => { throw new Error("verify"); },
     decodeAppleNotification: async (body) => {
       decoded += 1;
@@ -310,7 +313,7 @@ test("apple webhook inserts one ledger row and ignores the same transaction id",
   assert.equal(decoded, 2);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0]?.amount, 27_000_000);
-  assert.equal(ledger[0]?.reference, "tx-1");
+  assert.equal(ledger[0]?.reference, "period:tx-1:" + Date.parse("2026-11-21T00:00:00.000Z") / 1000);
   assert.equal(ledger[0]?.userId, USER);
   assert.equal(ledger[0]?.companyId, null);
   assert.equal(oneOwner(ledger[0]), true);
@@ -396,6 +399,40 @@ test("top-up completion inserts micro credits and does not change the plan", asy
   assert.equal(ledger[0]?.userId, USER);
   assert.equal(ledger[0]?.companyId, null);
   assert.equal(seen.length, 0);
+});
+
+test("a personal plan checkout sets the period end from its subscription", async () => {
+  resetLimits();
+  const ledger: Array<LedgerRow> = [];
+  const capture = takeLedger(ledger);
+  const seen: Array<Call> = [];
+  const urls: Array<string> = [];
+  const query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: "evt_plan" }], rowCount: 1 };}
+    if (sql.startsWith("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
+    const taken = capture(sql, params);
+    if (taken) {return taken;}
+    seen.push({ sql, params });
+    return empty;
+  };
+  const end = Math.floor(NOW.getTime() / 1000) + 30 * 86_400;
+  const fetchSub: typeof fetch = async (input) => {
+    urls.push(String(input));
+    return new Response(JSON.stringify({ id: "sub_p", status: "active", items: { data: [{ price: { id: "price_pro" }, current_period_end: end }] } }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  const payload = JSON.stringify({
+    id: "evt_plan",
+    type: "checkout.session.completed",
+    data: { object: { id: "cs_plan", customer: "cus_p", subscription: "sub_p", client_reference_id: USER, metadata: { planId: "PRO" } } },
+  });
+  const res = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW, fetch: fetchSub });
+  assert.equal(res.status, 200);
+  assert.deepEqual(urls, ["https://api.stripe.com/v1/subscriptions/sub_p"]);
+  const update = seen.find((call) => call.sql.startsWith("UPDATE users"));
+  assert.deepEqual(update?.params, [USER, "PRO", "cus_p", new Date(end * 1000).toISOString()]);
+  assert.equal(ledger[0]?.reference, "cs_plan");
+  assert.equal(ledger[0]?.amount, 27_000_000);
 });
 
 test("a company stripe customer cancel does not 500 when no user matches", async () => {
@@ -513,6 +550,9 @@ test("personal status keeps the pro monthly amount and prefers an active store",
   const query = authed(seen, false, null, async (sql, params = []) => {
     const taken = capture(sql, params);
     if (taken) {return taken;}
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-1", expires_at: "2026-12-10T00:00:00.000Z", live: true, plan: "PRO" }], rowCount: 1 };
+    }
     if (sql.includes("iap_subscriptions")) {return { rows: [{ platform: "APP_STORE" }], rowCount: 1 };}
     if (sql.includes("balance_after")) {return { rows: [{ balance_after: 30_000_000 }], rowCount: 1 };}
     return empty;
@@ -526,7 +566,7 @@ test("personal status keeps the pro monthly amount and prefers an active store",
   assert.equal(body.data.balanceMicroCredits, 30_000_000);
   assert.equal(ledger.length, 1);
   assert.equal(ledger[0]?.amount, 27_000_000);
-  assert.equal(ledger[0]?.reference, MONTH);
+  assert.equal(ledger[0]?.reference, "period:tx-1:" + Date.parse("2026-12-10T00:00:00.000Z") / 1000);
   assert.equal(ledger[0]?.userId, USER);
   assert.equal(ledger[0]?.companyId, null);
 });
@@ -1054,6 +1094,7 @@ test("a google play push signed for another service account is rejected", async 
 
 const noStores = {
   verifyApple: async () => { throw new Error("apple"); },
+  googleLinkedToken: async () => undefined,
   verifyGoogle: async () => { throw new Error("google"); },
   decodeAppleNotification: async () => { throw new Error("apple"); },
   decodeGoogleNotification: async () => { throw new Error("google"); },
@@ -1142,7 +1183,7 @@ test("device apple verify checks the x5c chain then the App Store Server API", a
   const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
   const apiKey = `-----BEGIN PRIVATE KEY-----\n${b64std(pkcs8)}\n-----END PRIVATE KEY-----`;
-  const signed = (bundleId: string, extra: { revocationDate?: number } = {}) => jws({
+  const signed = (bundleId: string, extra: { revocationDate?: number; isUpgraded?: boolean } = {}) => jws({
     bundleId, productId: "ios.pro", originalTransactionId: "tx-apple", transactionId: "tx-apple", expiresDate: Date.parse("2026-11-21T00:00:00Z"), type: "Auto-Renewable Subscription", ...extra,
   }, chain.privateKey, { x5c: chain.x5c });
   const env = envOf({
@@ -1190,6 +1231,13 @@ test("device apple verify checks the x5c chain then the App Store Server API", a
   const forged = await verify(flipSig(await signed("com.push.app")), "99999999-9999-4999-8999-999999999994");
   assert.equal(forged.status, 400);
   assert.equal(fetched, beforeRejects);
+  const upgradedSeen: Array<Call> = [];
+  echo = await signed("com.push.app", { isUpgraded: true });
+  const upgraded = await verify(echo, "99999999-9999-4999-8999-99999999999e", env, upgradedSeen);
+  assert.equal(upgraded.status, 200);
+  assert.deepEqual(await upgraded.json(), { data: { plan: "FREE", periodEndsAt: null } });
+  assert.equal(upgradedSeen.some((call) => /INSERT INTO (iap_subscriptions|billing_ledger)|UPDATE (users|iap_subscriptions)/.test(call.sql)), false);
+  echo = await signed("com.push.app");
   mode = "other";
   const mismatch = await verify(echo, "99999999-9999-4999-8999-999999999995");
   assert.equal(mismatch.status, 400);
@@ -1342,6 +1390,47 @@ test("google verify grants only a purchased product or a live subscription", asy
   assert.equal(urls.filter((url) => url === OAUTH_TOKEN).length, 1);
 });
 
+test("google verify follows linkedPurchaseToken to the known row, retires it and grants nothing", async () => {
+  resetLimits();
+  const links = new Map([["tok-new", "tok-mid"], ["tok-mid", "tok-old"]]);
+  const urls: Array<string> = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url === OAUTH_TOKEN) {return Response.json({ access_token: "ya29.play", expires_in: 3600 });}
+    const token = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+    return Response.json({
+      subscriptionState: token === "tok-new" ? "SUBSCRIPTION_STATE_ACTIVE" : "SUBSCRIPTION_STATE_EXPIRED",
+      linkedPurchaseToken: links.get(token),
+      lineItems: [{ productId: "ultra", expiryTime: "2026-11-21T00:00:00Z" }],
+    });
+  }) as typeof fetch;
+  const seen: Array<Call> = [];
+  const res = await handle(
+    post("/api/v1/billing/iap/verify", { platform: "GOOGLE_PLAY", productId: "ultra", purchaseToken: "tok-new" }, "99999999-9999-4999-8999-99999999998a"),
+    envOf({
+      GOOGLE_PLAY_KEY: await serviceAccount("play-linked@push.iam.gserviceaccount.com"),
+      GOOGLE_PLAY_PACKAGE: "com.push.app",
+      IAP_PRODUCT_PRO: "pro",
+      IAP_PRODUCT_ULTRA: "ultra",
+    }),
+    {
+      query: authed(seen, false, null, async (sql, params = []) => {
+        if (sql.includes("INSERT INTO iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
+        if (sql.startsWith("SELECT user_id FROM iap_subscriptions") && params[0] === "tok-old") {return { rows: [{ user_id: USER }], rowCount: 1 };}
+        return empty;
+      }),
+      now: () => NOW,
+      fetch: fetchImpl,
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(urls.filter((url) => url.includes("/subscriptionsv2/tokens/tok-mid")).length, 1);
+  const retire = seen.find((call) => call.sql.includes("SET status = 'REPLACED'"));
+  assert.deepEqual(retire?.params, ["tok-old", USER]);
+  assert.equal(seen.find((call) => call.sql.includes("INSERT INTO billing_ledger"))?.params[2], 0);
+});
+
 test("google verify exchanges a service account for an access token", async () => {
   resetLimits();
   const key = await serviceAccount("play-exchange@push.iam.gserviceaccount.com");
@@ -1395,7 +1484,7 @@ test("an active in-app plan can change without a second grant for the same trans
   assert.deepEqual(await first.json(), { data: { plan: "ULTRA", periodEndsAt: "2026-11-21T00:00:00Z" } });
   const second = await handle(post("/api/v1/billing/iap/verify", body, "99999999-9999-4999-8999-9999999999b2"), envOf(), { query, now: () => NOW, stores });
   assert.equal(second.status, 200);
-  assert.equal(ledger.filter((row) => row.reference === "tx-up").length, 1);
+  assert.equal(ledger.filter((row) => row.reference.startsWith("period:tx-up:")).length, 1);
 });
 
 const storeReq = () => storeHook("/api/v1/billing/webhook/app-store", "signed");
@@ -1406,9 +1495,9 @@ test("a store expiration drops the personal plan", async () => {
   const query: Deps["query"] = async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("SELECT user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {return { rows: [{ user_id: USER, topup: false }], rowCount: 1 };}
-    if (sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-      return { rows: [{ original_transaction_id: "tx-1" }], rowCount: 1 };
+    if (sql.includes("status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {return { rows: [{ user_id: USER, topup: false }], rowCount: 1 };}
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-1", live: true }], rowCount: 1 };
     }
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
     return empty;
@@ -1439,8 +1528,8 @@ test("a google pubsub renewal updates the plan once", async () => {
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     const taken = capture(sql, params);
     if (taken) {return taken;}
-    if (sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-      return { rows: [{ original_transaction_id: "tx-renew" }], rowCount: 1 };
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-renew", live: true }], rowCount: 1 };
     }
     if (sql.includes("iap_subscriptions") && sql.toLowerCase().includes("select")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
@@ -1463,6 +1552,7 @@ test("a google pubsub renewal updates the plan once", async () => {
   const port = createStoreReceipts(playEnv, certs, NOW);
   const stores: NonNullable<Deps["stores"]> = {
     ...port,
+    googleLinkedToken: async () => undefined,
     verifyGoogle: async (purchaseToken, productId, subscription) => {
       assert.equal(purchaseToken, "tx-renew");
       assert.equal(productId, "ios.pro");
@@ -1475,7 +1565,7 @@ test("a google pubsub renewal updates the plan once", async () => {
   assert.equal(first.status, 200);
   const second = await handle(req(), playEnv, { query, now: () => NOW, fetch: certs, stores });
   assert.equal(second.status, 200);
-  assert.equal(ledger.filter((row) => row.reference === "tx-renew").length, 1);
+  assert.equal(ledger.filter((row) => row.reference === "period:tx-renew:" + Date.parse(renewedAt) / 1000).length, 1);
   const update = seen.find((call) => call.sql.includes("UPDATE users") && call.params.includes("PRO"));
   assert.equal(update?.params[1], "PRO");
   assert.equal(update?.params[2], renewedAt);
@@ -1499,11 +1589,11 @@ test("a stale store expiration does not downgrade a newer subscription", async (
   const query: Deps["query"] = async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("SELECT user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {
+    if (sql.includes("status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {
       return { rows: [{ user_id: USER, topup: false }], rowCount: 1 };
     }
-    if (sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-      return { rows: [{ original_transaction_id: "tx-new" }], rowCount: 1 };
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-new", live: true }], rowCount: 1 };
     }
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
     return empty;
@@ -1535,8 +1625,8 @@ test("a stale store renewal does not overwrite the current plan", async () => {
     if (sql.includes("SELECT user_id FROM iap_subscriptions WHERE original_transaction_id")) {
       return { rows: [{ user_id: USER }], rowCount: 1 };
     }
-    if (sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-      return { rows: [{ original_transaction_id: "tx-new" }], rowCount: 1 };
+    if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+      return { rows: [{ original_transaction_id: "tx-new", live: true }], rowCount: 1 };
     }
     if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
     return empty;
@@ -1677,11 +1767,11 @@ test("a refunded credit top-up keeps the plan; a refunded subscription still end
     const query: Deps["query"] = async (sql, params = []) => {
       seen.push({ sql, params });
       if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-      if (sql.includes("SELECT user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {
+      if (sql.includes("status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {
         return { rows: [{ user_id: USER, topup: productId === "ios.topup" }], rowCount: 1 };
       }
-      if (downgrades && sql.includes("SELECT original_transaction_id FROM iap_subscriptions WHERE user_id")) {
-        return { rows: [{ original_transaction_id: id }], rowCount: 1 };
+      if (downgrades && sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
+        return { rows: [{ original_transaction_id: id, live: true }], rowCount: 1 };
       }
       return empty;
     };
@@ -1719,4 +1809,49 @@ test("google play: a voided one-time purchase is a refund; a canceled pending pu
     assert.equal(seen.some((call) => call.sql.includes("INSERT INTO billing_ledger") && call.params.includes("REFUND")), refunds, name);
     assert.equal(seen.some((call) => call.sql.includes("plan = 'FREE'")), false, name);
   }
+});
+
+test("google verify keeps a deferred replacement on the line item in effect, in either line order", async () => {
+  const key = await serviceAccount("play-deferred@push.iam.gserviceaccount.com");
+  const env = envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app" });
+  const current = { productId: "ultra", expiryTime: "2026-12-02T09:00:00Z", deferredItemReplacement: { productId: "pro" } };
+  const next = { productId: "pro", expiryTime: "2027-01-02T09:00:00Z" };
+  for (const lineItems of [[current, next], [next, current]]) {
+    const fetchImpl = (async (input: RequestInfo | URL) => String(input) === OAUTH_TOKEN
+      ? Response.json({ access_token: "ya29.deferred", expires_in: 3600 })
+      : Response.json({ subscriptionState: "SUBSCRIPTION_STATE_ACTIVE", linkedPurchaseToken: "tok-old", lineItems })) as typeof fetch;
+    for (const asked of ["ultra", "pro"]) {
+      const receipt = await createStoreReceipts(env, fetchImpl, NOW).verifyGoogle("tok-new", asked, true);
+      assert.equal(receipt.productId, "ultra");
+      assert.equal(receipt.expiresAt, "2026-12-02T09:00:00Z");
+      assert.equal(receipt.deferredProductId, "pro");
+      assert.equal(receipt.linkedPurchaseToken, "tok-old");
+    }
+  }
+});
+
+test("google verify finds the line in effect when the deferred replacement keeps its product, and flags a grace period", async () => {
+  const key = await serviceAccount("play-same@push.iam.gserviceaccount.com");
+  const env = envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app" });
+  const lineItems = [{ productId: "pro", expiryTime: "2026-12-02T09:00:00Z", deferredItemReplacement: { productId: "pro" } }];
+  for (const [state, grace] of [["SUBSCRIPTION_STATE_ACTIVE", false], ["SUBSCRIPTION_STATE_IN_GRACE_PERIOD", true]] as const) {
+    const fetchImpl = (async (input: RequestInfo | URL) => String(input) === OAUTH_TOKEN
+      ? Response.json({ access_token: "ya29.same", expires_in: 3600 })
+      : Response.json({ subscriptionState: state, lineItems })) as typeof fetch;
+    const receipt = await createStoreReceipts(env, fetchImpl, NOW).verifyGoogle("tok-same", "pro", true);
+    assert.equal(receipt.productId, "pro");
+    assert.equal(receipt.expiresAt, "2026-12-02T09:00:00Z");
+    assert.equal(receipt.deferredProductId, "pro");
+    assert.equal(receipt.grace, grace);
+  }
+});
+
+test("a thrown fetch while walking Play links ends the walk instead of failing", async () => {
+  const key = await serviceAccount("play-walk@push.iam.gserviceaccount.com");
+  const env = envOf({ GOOGLE_PLAY_KEY: key, GOOGLE_PLAY_PACKAGE: "com.push.app" });
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    if (String(input) === OAUTH_TOKEN) {return Response.json({ access_token: "ya29.walk", expires_in: 3600 });}
+    throw new TypeError("network down");
+  }) as typeof fetch;
+  assert.equal(await createStoreReceipts(env, fetchImpl, NOW).googleLinkedToken("tok-mid"), undefined);
 });

@@ -5,6 +5,7 @@ import contextvars
 import json
 import logging
 import re
+import unicodedata
 from functools import partial
 from typing import Annotated, Any, Final
 from urllib.parse import unquote, urlsplit
@@ -33,18 +34,34 @@ from app.harness.memory import memory_update, merge_memory
 from app.harness.policy import FLOW_STARTS, TRUSTED_READS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
-from app.harness.status import job_of, running_job, thinking, tool_status, waiting, working
+from app.harness.status import (
+    acting_user, job_of, running_job, thinking, tool_status, waiting, working)
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
     call_retrying,
-    call_structured,
     emit,
     to_structured_tool,
 )
 
 _CAP = 8
 _CAP_NOTE = "도구 호출 한도"
+# The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
+_OVER_NOTE = (
+    "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
+    "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
+)
+# Under ALWAYS_ASK the app asks with a card that shows the change, so a reply that asks "넣을까요?" in plain
+# text makes the user answer twice. Such a reply gets one more, silent try to call the tool instead.
+_TEXT_CONFIRM = re.compile(
+    r"(바꿀|고칠|저장할|추가할|넣을|지울|삭제할|등록할|수정할|반영할|적용할|보낼|지원할|수락할|거절할|올릴|남길|"
+    r"팔로우할|업데이트할|진행할|드릴|이대로 할|그대로 할|이렇게 할)까요\s*[?？]?\s*$")
+_MARKUP = re.compile(r"[*_`~#>|]+")
+_SENTENCE_END = re.compile(r"(?<=[.?!？。])\s+|\n+")
+_CARD_NOTE = (
+    "바꾸는 일은 글로 묻지 말고 그 도구를 바로 불러요. 앱이 바꿀 내용을 담은 승인 카드로 사용자에게 물어요. "
+    "무엇을 바꿀지 아직 모르면 도구를 부르지 말고 그대로 끝내요."
+)
 # Worst case is one agent and one tools step per counted call, plus the over-cap flush and final answer.
 RECURSION_LIMIT: Final = 2 * _CAP + 4
 
@@ -60,6 +77,8 @@ class HarnessState(TypedDict, total=False):
     access_mode: str
     tool_calls_used: int
     bot: dict[str, Any] | None
+    # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
+    own_posting: dict[str, Any] | None
     # The system prompt of the last model call held other users' text (reference templates).
     others_in_prompt: bool
 
@@ -116,9 +135,12 @@ def quick_start_resume(intent: object, current: dict | None = None) -> dict | No
         if draft_text(drafts):
             seed["drafts"] = drafts
     elif intent == "gaps":
+        # A first run lists the gaps in the chat; the resume flow takes over once an analysis exists.
+        if not _present(current.get("analysis")):
+            return None
         seed = {
             "status": "active",
-            "phase": "strategy" if _present(current.get("analysis")) else "intake",
+            "phase": "strategy",
             "work_mode": "resume_based", "scenario": "A",
             "strategy": {"focus": "bottleneck", "steps": [1, 2, 3]},
         }
@@ -416,6 +438,28 @@ async def _complete(chat, messages, *, text_only: bool = False):
     return reply
 
 
+def _asks_in_text(state: dict, reply) -> bool:
+    if reply is None or getattr(reply, "tool_calls", None):
+        return False
+    if (state.get("access_mode") or AccessMode.AUTO) != AccessMode.ALWAYS_ASK.value:
+        return False
+    return bool(_TEXT_CONFIRM.search(_final_sentence(_content(reply))))
+
+
+def _final_sentence(text: str) -> str:
+    """The last sentence of a reply, without markdown and emoji or symbols, so "**넣을까요?** 🙂" ends in the
+    question. Only the final one counts: "넣을까요? 넣었어요." already did the work."""
+    plain = _MARKUP.sub("", text)
+    for part in reversed(_SENTENCE_END.split(plain)):
+        kept = "".join(
+            ch for ch in part
+            if ch == " " or not (unicodedata.category(ch).startswith(("S", "C")) or ch in "\ufe0e\ufe0f"))
+        kept = kept.strip()
+        if kept:
+            return kept
+    return ""
+
+
 def bot_prompt(prompt: str, bot: dict[str, Any] | None) -> str:
     """The system prompt of a thread. A bot thread exists only in the app, where the model is a
     Bot and never an 에이전트, so the bot's line takes the place of the prompt's first line. The app
@@ -466,22 +510,42 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if not messages or not isinstance(messages[0], SystemMessage):
             messages = [SystemMessage(content=content), *messages]
         if spec.id == "personal":
-            remembered = (state.get("summary") or "").strip()
-            if remembered:
-                folded = SystemMessage(content=as_data(remembered, "summary", None))
-                messages = [messages[0], folded, *messages[1:]]
+            from app.harness.personal.memories import memory_lines
+            try:
+                kept = await memory_lines(db, state.get("user_id"))
+            except Exception:
+                kept = []
+            if kept:
+                # After the fixed system prompt, so its cached prefix stays the same across turns.
+                facts = SystemMessage(content=as_data("\n".join(kept), "user_memories", None))
+                messages = [messages[0], facts, *messages[1:]]
+        about = spec.context(state) if spec.context is not None else None
+        if about:
+            # After the fixed system prompt, so its cached prefix stays the same across threads.
+            messages = [messages[0], SystemMessage(content=about), *messages[1:]]
+        remembered = (state.get("summary") or "").strip()
+        if remembered:
+            folded = SystemMessage(content=as_data(remembered, "summary", None))
+            messages = [messages[0], folded, *messages[1:]]
         chat = turn_model.get() or model
         over = int(state.get("tool_calls_used") or 0) >= _CAP
+        if over:
+            messages = [*messages, SystemMessage(content=_OVER_NOTE)]
         target = chat if over else chat.bind_tools(list(structured.values()))
         thinking()
         reply = await _complete(target, messages, text_only=over)
+        if not over and _asks_in_text(state, reply):
+            # Not streamed: the question is already on screen, and only a card may follow it.
+            retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
+            if getattr(retry, "tool_calls", None):
+                reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
         update = {"others_in_prompt": bool(lines)} if spec.id == "personal" else {}
         return {"messages": [reply], **update} if reply is not None else update
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
                  supplied: bool | None = None) -> ToolContext:
         return ToolContext(
-            user_id=str(state.get("user_id") or ""),
+            user_id=acting_user(state),
             company_id=state.get("company_id"),
             conversation_id=str(state.get("conversation_id") or ""),
             job_id=str(state.get("job_id") or ""),
@@ -672,8 +736,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     def after_agent(state: HarnessState) -> str:
         return "tools" if _open_calls(state) else "end"
 
-    if spec.id == "employer":
-        return _build_employer_graph(
+    if spec.build_graph is not None:
+        return spec.build_graph(
             agent, tools, after_agent, checkpointer, db=db, core=core, tools_by_name=tools_by_name)
 
     use_resume = spec.id == "personal"
@@ -782,89 +846,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"resume_flow": "resume_flow", "agent": "agent", "end": END})
     else:
         graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", after_agent, {"tools": "tools", "end": END})
-    return graph.compile(checkpointer=checkpointer)
-
-
-def _build_employer_graph(agent, tools, after_agent, checkpointer, *, db, core=None,
-                          tools_by_name=None):
-    from langchain_core.messages import AIMessage
-
-    from app.domain.employer_chat import current_employer_plan
-    from app.harness.employer.flows import FLOWS, build_flows, flow_of, flow_summary
-    from app.harness.employer.llm import gate_generate
-
-    async def research_text(state, name):
-        from app.harness.personal.tools import bound_services
-
-        svc = bound_services.get()
-        gate = getattr(svc, "ai", None) if svc is not None else None
-        if gate is None:
-            return ""
-        return await gate.company_research(
-            name, user_id=state.get("user_id"), job_id=job_of(state))
-
-    def generate_for(_state):
-        return gate_generate(turn_model.get())
-
-    async def call_tool(state, name, args):
-        tool = (tools_by_name or {}).get(name)
-        if tool is None:
-            return {"error": "UNKNOWN_TOOL"}
-        ctx = ToolContext(
-            user_id=str(state.get("user_id") or ""),
-            company_id=state.get("company_id"),
-            conversation_id=str(state.get("conversation_id") or ""),
-            job_id=str(state.get("job_id") or ""),
-            # One idempotency key per target, so each offer in a batch is its own write.
-            tool_call_id="flow:" + name + ":" + json.dumps(args, sort_keys=True, default=str),
-            db=db,
-            core=core,
-            access_mode=str(state.get("access_mode") or "AUTO"),
-        )
-        result, _ok = await call_structured(tool, tool.args_model.model_validate(args), ctx)
-        return result
-
-    state_type, flows = build_flows(
-        db=db, generate_for=generate_for, research_text=research_text,
-        plan_of=lambda _state: current_employer_plan() or "", call_tool=call_tool,
-        model_for=lambda _state: turn_model.get())
-    flow_nodes = {f"{name}_flow": f"{name}_flow" for name in FLOWS}
-
-    def _target(state) -> str:
-        flow = flow_of(state)
-        if flow.get("name") in FLOWS and flow.get("status") not in ("done", "cancelled"):
-            return f"{flow['name']}_flow"
-        return "agent"
-
-    async def route(state) -> dict:
-        start = state.get("start_flow")
-        if isinstance(start, dict) and start.get("name") in FLOWS and _target(state) == "agent":
-            return {"flow": {"step": "start", **start}, "start_flow": None}
-        return {"start_flow": None}
-
-    async def leave(state) -> dict:
-        flow = flow_of(state)
-        reply = flow.get("reply") or flow_summary(flow)
-        if not flow.get("reply"):
-            emit({"token": reply})
-        return {"messages": [AIMessage(content=reply)], "flow": None}
-
-    def after_flow(state) -> str:
-        target = _target(state)
-        return "leave" if target == "agent" else target
-
-    graph = StateGraph(state_type)
-    graph.add_node("route", route)
-    graph.add_node("agent", agent)
-    graph.add_node("tools", tools)
-    graph.add_node("leave", leave)
-    for name, sub in flows.items():
-        graph.add_node(f"{name}_flow", sub)
-        graph.add_conditional_edges(f"{name}_flow", after_flow, {**flow_nodes, "leave": "leave"})
-    graph.add_edge(START, "route")
-    graph.add_conditional_edges("route", _target, {**flow_nodes, "agent": "agent"})
-    graph.add_edge("leave", END)
     graph.add_conditional_edges("agent", after_agent, {"tools": "tools", "end": END})
     return graph.compile(checkpointer=checkpointer)
 

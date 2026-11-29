@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 
-import { one } from './db.ts';
+import { one, query as run } from './db.ts';
 import type { Query } from './db.ts';
 import { HttpError, parseUuid } from "./http.ts";
 import type { CoreEnv, UserRow } from "./types.ts";
@@ -10,7 +10,9 @@ const ACT_AS_USER = `SELECT id, display_name, locale, plan, subscription_status,
   (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role
   FROM users WHERE id = $1`;
 
-export type ActAs = { userId: string; companyId: string | null };
+// claimed: the card this call holds. A failed call gives it back (releaseApproval), so a request the
+// handler rejects never spends the person's approval.
+export type ActAs = { userId: string; companyId: string | null; claimed: Array<{ id: string; key: string | null }> };
 
 const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/postings$/, new Set(["GET", "POST"])],
@@ -37,45 +39,127 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
 
 // AI calls that commit the user need the TOOL_ACTION card the user approved for the same target, in
 // every access mode (약관 9조3항). services/ai/src/app/harness/policy.py ALWAYS_ASK_TOOLS asks for them.
-// [method, path, tool, path keys, body keys]: every key must equal the approved tool_args.
-const APPROVAL_ROUTES: ReadonlyArray<readonly [string, RegExp, string, ReadonlyArray<string>, ReadonlyArray<string>]> = [
-  ["POST", /^\/api\/v1\/postings\/([^/]+)\/apply$/, "apply_to_posting", ["posting_id"], []],
-  ["POST", /^\/api\/v1\/me\/offers\/([^/]+)\/accept$/, "accept_offer", ["offer_id"], []],
-  ["PATCH", /^\/api\/v1\/postings\/([^/]+)\/applicants\/([^/]+)$/, "change_applicant_stage", ["posting_id", "application_id"], ["stage"]],
-];
-
+// A company's writes that reach people outside it need their card too, whatever headers the call has:
+// the posting's company or the actor's membership decides, not x-push-company.
+// need() names the approved tool and the exact target its tool_args must contain, or null for no card.
 type Json = string | number | boolean | null | Array<Json> | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
+type Need = { tool: string; target: JsonObject } | null;
+type Asked = { match: RegExpExecArray; request: Request; query: Query; userId: string; companyId: string | null };
+type ApprovalRoute = { method: string; pattern: RegExp; need: (asked: Asked) => Promise<Need> };
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const bodyFields = async (request: Request, keys: ReadonlyArray<string>): Promise<JsonObject> => {
-  if (!keys.length) {return {};}
+const jsonBody = async (request: Request): Promise<JsonObject> => {
   const body: unknown = await request.clone().json().catch(() => null);
-  // A missing field stays null, which no approved card contains.
-  return Object.fromEntries(keys.map((key) => [key, (isJsonObject(body) ? body[key] : undefined) ?? null]));
+  return isJsonObject(body) ? body : {};
 };
 
-const CONSUME_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_at, now()), consumed_key = $5::uuid
-  WHERE id = $1 AND user_id = $2 AND kind = 'TOOL_ACTION'
-  AND tool_name = $3 AND status = 'APPROVED' AND option_id = 'approve' AND tool_args @> $4::jsonb
-  AND (consumed_at IS NULL OR consumed_key = $5::uuid)
-  RETURNING id`;
+const refuse = (): never => {
+  throw new HttpError(403, "APPROVAL_REQUIRED", "the user has not approved this action");
+};
 
-const requireApproval = async (request: Request, path: string, userId: string, query: Query): Promise<void> => {
-  for (const [method, pattern, tool, keys, bodyKeys] of APPROVAL_ROUTES) {
-    const match = request.method === method ? pattern.exec(path) : null;
-    if (!match) {continue;}
-    const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
-    const target = {
-      ...Object.fromEntries(keys.map((key, i) => [key, decodeURIComponent(match[i + 1])])),
-      ...await bodyFields(request, bodyKeys),
-    };
-    const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
-    if (!approvalId || !(await one(query, CONSUME_APPROVAL, [approvalId, userId, tool, JSON.stringify(target), retryKey]))) {
-      throw new HttpError(403, "APPROVAL_REQUIRED", "the user has not approved this action");
-    }
+const pathKeys = (match: RegExpExecArray, keys: ReadonlyArray<string>): JsonObject =>
+  Object.fromEntries(keys.map((key, i) => [key, decodeURIComponent(match[i + 1])]));
+
+// A missing field stays null, which no approved card contains.
+const bodyKeys = (body: JsonObject, keys: ReadonlyArray<string>): JsonObject =>
+  Object.fromEntries(keys.map((key) => [key, body[key] ?? null]));
+
+const fixed = (tool: string, keys: ReadonlyArray<string>, fields: ReadonlyArray<string> = []) =>
+  async ({ match, request }: Asked): Promise<Need> => ({ tool, target: { ...pathKeys(match, keys), ...bodyKeys(await jsonBody(request), fields) } });
+
+const companyOf = async ({ query, userId, companyId }: Asked): Promise<string | null> => {
+  if (companyId) {return companyId;}
+  const row = await one(query, "SELECT company_id FROM company_members WHERE user_id = $1", [userId]);
+  return row?.company_id ? String(row.company_id) : null;
+};
+
+const postingOf = async ({ match, query }: Asked): Promise<{ id: string; status: string } | null> => {
+  const id = parseUuid(decodeURIComponent(match[1]));
+  if (!id) {return null;}
+  const row = await one(query, "SELECT status FROM job_postings WHERE id = $1 AND company_id IS NOT NULL", [id]);
+  return row ? { id, status: String(row.status) } : null;
+};
+
+const onlyKeys = (body: JsonObject, allowed: ReadonlyArray<string>): void => {
+  if (Object.keys(body).some((key) => !allowed.includes(key))) {refuse();}
+};
+
+// Publishing binds the one change it makes; editing a live posting binds the text it writes.
+const postingPatch = async (asked: Asked): Promise<Need> => {
+  const posting = await postingOf(asked);
+  if (!posting) {return null;}
+  const body = await jsonBody(asked.request);
+  if ("status" in body) {
+    if (body.status !== "OPEN") {refuse();}
+    onlyKeys(body, ["status", "expectedRevision"]);
+    return { tool: "publish_posting", target: { posting_id: posting.id } };
   }
+  if (posting.status === "DRAFT") {return null;}
+  onlyKeys(body, ["title", "description", "expectedRevision"]);
+  // The tool omits an empty field and its card stores "", so a title-only change matches only a title-only card.
+  return { tool: "update_published_posting", target: { posting_id: posting.id, title: body.title ?? "", description: body.description ?? "" } };
+};
+
+const close = async (asked: Asked): Promise<Need> => {
+  const posting = await postingOf(asked);
+  return posting ? { tool: "close_posting", target: { posting_id: posting.id } } : null;
+};
+
+const asCompany = (tool: string, keys: ReadonlyArray<string>, fields: ReadonlyArray<string>) =>
+  async (asked: Asked): Promise<Need> => ((await companyOf(asked)) ? fixed(tool, keys, fields)(asked) : null);
+
+const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
+  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"]) },
+  { method: "POST", pattern: /^\/api\/v1\/me\/offers\/([^/]+)\/accept$/, need: fixed("accept_offer", ["offer_id"]) },
+  { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)\/applicants\/([^/]+)$/, need: fixed("change_applicant_stage", ["posting_id", "application_id"], ["stage"]) },
+  { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)$/, need: postingPatch },
+  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/close$/, need: close },
+  { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
+  { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
+];
+
+// Cards stored before the AI service wrote tool_args as an object hold a JSON string; unwrap it.
+const CONSUME_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_at, now()), consumed_key = $5::uuid
+  WHERE id = $1 AND $2::uuid IN (user_id, decided_by) AND kind = 'TOOL_ACTION'
+  AND tool_name = $3 AND status = 'APPROVED' AND option_id = 'approve'
+  AND (CASE WHEN jsonb_typeof(tool_args) = 'string' THEN (tool_args #>> '{}')::jsonb ELSE tool_args END) @> $4::jsonb
+  AND (consumed_at IS NULL OR consumed_key = $5::uuid)
+  RETURNING id, (consumed_at = now()) AS fresh`;
+
+const RELEASE_APPROVAL = `UPDATE approvals SET consumed_at = NULL, consumed_key = NULL
+  WHERE id = $1 AND consumed_key IS NOT DISTINCT FROM $2::uuid AND consumed_at IS NOT NULL`;
+
+const requireApproval = async (request: Request, path: string, userId: string, companyId: string | null, query: Query): Promise<ActAs["claimed"]> => {
+  const claimed: ActAs["claimed"] = [];
+  try {
+    await claimEach(request, path, userId, companyId, query, claimed);
+  } catch (error) {
+    // A refusal or a failed read after an earlier claim gives that claim back.
+    for (const card of claimed) {await run(query, RELEASE_APPROVAL, [card.id, card.key]);}
+    throw error;
+  }
+  return claimed;
+};
+
+const claimEach = async (request: Request, path: string, userId: string, companyId: string | null, query: Query, claimed: ActAs["claimed"]): Promise<void> => {
+  for (const route of APPROVAL_ROUTES) {
+    const match = request.method === route.method ? route.pattern.exec(path) : null;
+    if (!match) {continue;}
+    const need = await route.need({ match, request, query, userId, companyId });
+    if (!need) {continue;}
+    const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
+    const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
+    const row = approvalId ? await one(query, CONSUME_APPROVAL, [approvalId, userId, need.tool, JSON.stringify(need.target), retryKey]) : null;
+    if (!row || !approvalId) {refuse();}
+    // A retry of a call that already spent the card holds nothing new to give back.
+    else if (row.fresh === true || row.fresh === "t") {claimed.push({ id: approvalId, key: retryKey });}
+  }
+};
+
+export const releaseApproval = async (query: Query, acted: ActAs): Promise<void> => {
+  for (const card of acted.claimed) {await run(query, RELEASE_APPROVAL, [card.id, card.key]);}
 };
 
 export const actAsAllowed = (method: string, path: string): boolean =>
@@ -140,11 +224,11 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
     const member = await one(query, "SELECT 1 FROM company_members WHERE user_id = $1 AND company_id = $2", [userId, companyId]);
     if (!member) {throw new HttpError(403, "FORBIDDEN", "not a member of this company");}
   }
-  await requireApproval(request, new URL(request.url).pathname, userId, query);
-  return { userId, companyId };
+  const claimed = await requireApproval(request, new URL(request.url).pathname, userId, companyId, query);
+  return { userId, companyId, claimed };
 };
 
-export const userForActAs = async (query: Query, acted: ActAs): Promise<UserRow> => {
+export const userForActAs = async (query: Query, acted: Pick<ActAs, "userId" | "companyId">): Promise<UserRow> => {
   const row = await one(query, ACT_AS_USER, [acted.userId]);
   if (!row) {throw new HttpError(401, "UNAUTHORIZED", "unauthorized");}
   return userFrom(row, acted.companyId);

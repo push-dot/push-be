@@ -1,4 +1,5 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
+import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
@@ -173,6 +174,12 @@ const deadlineWindow = (ctx: Ctx, params: Array<unknown>, where: string): string
   return where + ` AND p.deadline IS NOT NULL AND p.deadline >= $${params.length - 1}::date AND p.deadline <= $${params.length}::date`;
 };
 
+// The view count is bookkeeping: with waitUntil it runs after the response so the detail is not held behind two writes.
+const afterResponse = async (ctx: Ctx, work: Promise<void>): Promise<void> => {
+  if (!ctx.deps.waitUntil) {return work;}
+  ctx.deps.waitUntil(work.catch(() => undefined));
+};
+
 const recordPostingView = async (ctx: Ctx, postingId: string): Promise<void> => {
   // posting_views.user_id references users; the guest id has no row there.
   if (ctx.user.id === GUEST_ID) {return;}
@@ -328,7 +335,7 @@ const listPostingFacets = async (ctx: Ctx): Promise<Response> => {
 
 async function getPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
-  const open = await withPublicStatus((withStatus) => one(ctx.deps.query,
+  const opened = withPublicStatus((withStatus) => one(ctx.deps.query,
     detailSql(withStatus, `p.id = $1 AND ${openClause(withStatus)}`),
     [id, ctx.user.id]));
   const memberOf = async (): Promise<boolean> => {
@@ -337,16 +344,15 @@ async function getPosting(ctx: Ctx, idRaw: string): Promise<Response> {
       [id, ctx.user.id]);
     return Boolean(member);
   };
+  const [open, member] = await Promise.all([opened, ctx.user.id === GUEST_ID ? false : memberOf()]);
   if (open) {
-    const member = ctx.user.id !== GUEST_ID && await memberOf();
-    await recordPostingView(ctx, id);
+    await afterResponse(ctx, recordPostingView(ctx, id));
     return data(200, postingDto(open, true, member), ctx.rid);
   }
-  if (ctx.user.id === GUEST_ID) {throw notFound();}
-  if (!(await memberOf())) {throw notFound();}
+  if (!member) {throw notFound();}
   const closed = await withPublicStatus((withStatus) => one(ctx.deps.query, detailSql(withStatus, "p.id = $1"), [id, ctx.user.id]));
   if (!closed) {throw notFound();}
-  await recordPostingView(ctx, id);
+  await afterResponse(ctx, recordPostingView(ctx, id));
   return data(200, postingDto(closed, true, true), ctx.rid);
 }
 
@@ -497,7 +503,8 @@ function applicationDto(row: Row) {
 }
 
 const companyApplicationDto = (row: Row) => {
-  const { notes: _notes, stageEnteredAt: _stageEnteredAt, ...dto } = applicationDto(row);
+  // notes, nextActionAt and fitScore are the applicant's own tracking: never the company's.
+  const { notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, ...dto } = applicationDto(row);
   return dto;
 };
 
@@ -569,6 +576,8 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     [id]));
   if (!posting) {throw notFound();}
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "employer account required");}
+  const missing = await missingContact(ctx);
+  if (missing.length) {throw new HttpError(403, "CONTACT_REQUIRED", "a verified phone and email are required to apply", { missing });}
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "id"]);
   const documentIds = idList(body.documentIds, "documentIds");
@@ -830,8 +839,7 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 const isRow = (value: unknown): value is Row => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 const APPLICANT_SQL = `SELECT a.id, a.user_id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at,
-  (to_jsonb(a) -> 'applicant_snapshot') AS applicant_snapshot,
-  (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = a.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score
+  (to_jsonb(a) -> 'applicant_snapshot') AS applicant_snapshot
   FROM applications a JOIN jobs j ON j.id = a.job_id
   WHERE a.id = $1 AND j.source_posting_id = $2`;
 
@@ -988,6 +996,58 @@ const tenureOf = (value: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+const strings = (value: unknown): Array<string> => (Array.isArray(value) ? value.map(String) : []);
+const textOr = (value: unknown): string | null => (value === null || value === undefined ? null : String(value));
+
+const reviewDto = (row: Row | null) => {
+  if (!row) {return null;}
+  const report = objectOf(row.report) ?? {};
+  return {
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    createdAt: ts(row.created_at),
+    summary: String(report.summary ?? ""),
+    matches: jsonList(report.matches).map((raw) => {
+      const m = objectOf(raw) ?? {};
+      return { requirement: String(m.requirement ?? ""), status: String(m.status ?? "MISSING"), evidence: textOr(m.evidence) };
+    }),
+    flags: jsonList(report.flags).map((raw) => {
+      const f = objectOf(raw) ?? {};
+      return { title: String(f.title ?? ""), level: String(f.level ?? "UNKNOWN"), reason: String(f.reason ?? ""), quote: textOr(f.quote) };
+    }),
+  };
+};
+
+const kitDto = (row: Row | null) => {
+  if (!row) {return null;}
+  const kit = objectOf(row.kit) ?? {};
+  return {
+    id: String(row.id),
+    conversationId: String(row.conversation_id),
+    createdAt: ts(row.created_at),
+    questions: jsonList(kit.questions).map((raw) => {
+      const q = objectOf(raw) ?? {};
+      return {
+        text: String(q.text ?? ""), verify: String(q.verify ?? ""),
+        goodSignals: strings(q.good_signals), cautionSignals: strings(q.caution_signals), fromFlag: textOr(q.from_flag),
+      };
+    }),
+  };
+};
+
+const latestOf = async (ctx: Ctx, table: "employer_reviews" | "employer_interview_kits", column: "report" | "kit", postingId: string, applicationId: string): Promise<Row | null> => {
+  try {
+    return await one(ctx.deps.query,
+      `SELECT id, conversation_id, ${column}, created_at FROM ${table}
+       WHERE application_id = $1 AND company_id = (SELECT company_id FROM job_postings WHERE id = $2)
+       ORDER BY created_at DESC LIMIT 1`,
+      [applicationId, postingId]);
+  } catch (error) {
+    if (isMissingRelation(error)) {return null;}
+    throw error;
+  }
+};
+
 const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string): Promise<Response> => {
   const postingId = requireUuid(postingRaw, "id");
   const applicationId = requireUuid(applicationRaw, "applicationId");
@@ -1002,15 +1062,17 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
       if (!isUndefinedColumn(error) && !isMissingRelation(error)) {throw error;}
     }
   };
-  const [, documents, files, person] = await Promise.all([
+  const [, documents, files, person, review, kit] = await Promise.all([
     markSeen(),
     snapshotDocuments(ctx, applicationId),
     applicationFiles(ctx, applicationId),
     one(ctx.deps.query,
-      `SELECT u.display_name, u.email, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
+      `SELECT u.display_name, COALESCE(u.contact_email, u.email) AS email, u.phone, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
          (p.user_id IS NOT NULL AND COALESCE(s.profile_public, true) AND ${NOT_DELETING}) AS hub_public
        FROM users u LEFT JOIN profiles p ON p.user_id = u.id LEFT JOIN user_settings s ON s.user_id = u.id WHERE u.id = $1`,
       [String(application.user_id)]),
+    latestOf(ctx, "employer_reviews", "report", postingId, applicationId),
+    latestOf(ctx, "employer_interview_kits", "kit", postingId, applicationId),
   ]);
   const snap = objectOf(application.applicant_snapshot);
   const submitted = snap !== null && snap !== undefined;
@@ -1021,6 +1083,7 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
     applicant: {
       displayName: String(person?.display_name ?? ""),
       email: person?.email === null || person?.email === undefined ? "" : String(person.email),
+      phone: textOrNull(person?.phone),
       headline: submitted ? (snap.headline === null || snap.headline === undefined ? "" : String(snap.headline)) : (person?.headline === null || person?.headline === undefined ? "" : String(person.headline)),
       jobCategory: submitted ? textOrNull(snap.jobCategory) : textOrNull(person?.job_category),
       tenureYears: submitted ? tenureOf(snap.tenureYears) : tenureOf(person?.tenure_years),
@@ -1030,6 +1093,8 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
       profileSource: submitted ? "SUBMITTED" : "CURRENT",
       capturedAt: submitted ? ts(snap.capturedAt) : null,
     },
+    aiReview: reviewDto(review),
+    interviewKit: kitDto(kit),
   }, ctx.rid);
 };
 

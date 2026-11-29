@@ -214,6 +214,7 @@ async def test_tool_cap_8():
     graph, _db = _graph(model, runs)
     await _events(graph, _input("BYPASS"))
     assert len(runs) == 8
+    assert "이어서 해 줘" in model.seen[-1][-1].content, "the capped answer tells the user how to go on"
     assert "도구 호출 한도" in model.seen[-1][-1].content or any(
         isinstance(message, ToolMessage) and "도구 호출 한도" in message.content
         for message in model.seen[-1]
@@ -501,7 +502,7 @@ def _billing_call(case, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
 
-    from app.harness.employer import tools as employer
+    from push_agent.harness import tools as employer
     from app.harness.personal import tools as personal
 
     seen = {}
@@ -756,3 +757,82 @@ async def test_a_tool_checks_against_every_message_the_user_sent():
     await _events(graph, {**_input("AUTO", "경력 첫 줄에 넣어줘"), "messages": [
         HumanMessage(content="전환율 30% 올렸어"), HumanMessage(content="경력 첫 줄에 넣어줘")]})
     assert "30%" in seen[0] and "경력 첫 줄에 넣어줘" in seen[0]
+
+
+async def test_always_ask_turns_a_text_confirm_question_into_the_card():
+    from langchain_core.messages import AIMessage, SystemMessage
+
+    from app.harness.graph import _CARD_NOTE
+
+    runs = []
+    model = ScriptedChat([
+        {"content": "이 공고를 저장할까요?"},
+        {"tool_calls": [_call("bookmark_posting", "c1")]},
+    ])
+    graph, db = _graph(model, runs)
+    events = await _events(graph, _input("ALWAYS_ASK", "이 공고 저장해 줘"))
+    approval = next(event for event in events if event.get("type") == "approval")
+    assert approval["toolName"] == "bookmark_posting"
+    assert runs == []
+    retry = model.seen[1]
+    assert isinstance(retry[-1], SystemMessage) and retry[-1].content == _CARD_NOTE
+    state = await graph.aget_state(_config())
+    asked = [m for m in state.values["messages"] if isinstance(m, AIMessage)]
+    assert asked[-1].content == "이 공고를 저장할까요?" and asked[-1].tool_calls
+
+
+async def test_the_text_question_stands_when_the_retry_still_answers_in_text():
+    runs = []
+    model = ScriptedChat([{"content": "이력서에 넣을까요?"}, {"content": "다른 말"}])
+    graph, _db = _graph(model, runs)
+    events = await _events(graph, _input("ALWAYS_ASK"))
+    tokens = "".join(str(event["token"]) for event in events if "token" in event)
+    assert tokens == "이력서에 넣을까요?"
+    assert not any(event.get("type") == "approval" for event in events)
+    state = await graph.aget_state(_config())
+    assert state.values["messages"][-1].content == "이력서에 넣을까요?"
+
+
+@pytest.mark.parametrize(("mode", "text"), [
+    ("AUTO", "이 공고를 저장할까요?"),
+    ("BYPASS", "이 공고를 저장할까요?"),
+    ("ALWAYS_ASK", "어떤 회사 공고를 찾을까요?"),
+    ("ALWAYS_ASK", "저장했어요."),
+])
+async def test_no_retry_outside_always_ask_or_for_other_questions(mode, text):
+    model = ScriptedChat([{"content": text}])
+    graph, _db = _graph(model, [])
+    await _events(graph, _input(mode))
+    assert len(model.seen) == 1
+
+
+@pytest.mark.parametrize("text", [
+    "**이력서에 넣을까요?**",
+    "이력서에 넣을까요? 🙂",
+    "이력서에 넣을까요?👍️",
+    "이력서에 넣을까요? ✅",
+    "이 내용으로 `헤드라인`을 바꿀까요？",
+    "정리했어요.\n\n> 이대로 저장할까요",
+])
+def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(text):
+    from app.harness.graph import _asks_in_text
+    from langchain_core.messages import AIMessage
+
+    assert _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
+
+
+@pytest.mark.parametrize("text", [
+    "이력서에 넣었어요. 🙂",
+    "어떤 회사 공고를 찾을까요?",
+    "넣을까요? 라고 물었던 건 지난번이에요. 이번엔 바로 넣었어요. 확인해 보세요.",
+    "이력서에 넣을까요? 넣었어요.",
+    "**이력서에 넣을까요?** 넣었어요 🙂",
+    "헤드라인을 바꿀까요?\n바꿨어요.",
+    "이력서에 넣을까요? 확인해 주세요.",
+    "",
+])
+def test_no_confirm_question_unless_it_is_the_final_sentence(text):
+    from app.harness.graph import _asks_in_text
+    from langchain_core.messages import AIMessage
+
+    assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))

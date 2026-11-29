@@ -54,6 +54,7 @@ const tokenRow = (employer: boolean, plan = "FREE") => ({
 const authed = (seen: Array<Call>, employer: boolean, extra: Deps["query"], plan = "FREE"): Deps["query"] => async (sql, params = []) => {
   seen.push({ sql, params });
   if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+  if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
   if (sql.includes("access_tokens")) {return { rows: [tokenRow(employer, plan)], rowCount: 1 };}
   if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {
     return { rows: [{ id: "11111111-1111-4111-8111-111111111111" }], rowCount: 1 };
@@ -249,6 +250,7 @@ test("public list and detail hide closed postings and the company list keeps the
   const guestQuery: Deps["query"] = async (sql, params = []) => {
     guestSeen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     return empty;
   };
   const list = await handle(new Request("https://core.example/api/v1/postings"), env(), deps(guestQuery));
@@ -478,7 +480,7 @@ test("a terminal applicant stage cannot move to OFFER", async () => {
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
 });
 
-test("applicant detail returns the snapshot documents and fit score", async () => {
+test("applicant detail returns the snapshot documents and never the applicant's own tracking", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(
@@ -495,12 +497,11 @@ test("applicant detail returns the snapshot documents and fit score", async () =
     })),
   );
   assert.equal(res.status, 200);
-  const body = await readJson<{ data: { application: { fitScore: number }; documents: Array<{ id: string; title: string; content: string }> } }>(res);
-  assert.equal(body.data.application.fitScore, 80);
+  const body = await readJson<{ data: { application: { id: string; fitScore?: number; nextActionAt?: string }; documents: Array<{ id: string; title: string; content: string }> } }>(res);
+  assert.equal("fitScore" in body.data.application, false, "the applicant's own fit score stays theirs");
+  assert.equal("nextActionAt" in body.data.application, false, "the applicant's own next step stays theirs");
   assert.deepEqual(body.data.documents, [{ id: DOC, title: "Resume", content: "{\"summary\":\"hi\"}" }]);
-  const appSql = seen.find((call) => call.sql.includes("applications") && call.sql.includes("fit_score"));
-  assert.ok(appSql);
-  assert.match(appSql.sql, /gap_analyses/);
+  assert.equal(seen.some((call) => call.sql.includes("gap_analyses")), false, "the company view never reads the applicant's gap analysis");
 });
 
 const settingsRow = (notify: boolean, days: number | null) => ({
@@ -787,6 +788,7 @@ test("guest list requires open status and does not return a draft", async () => 
   const res = await handle(new Request("https://core.example/api/v1/postings"), env(), deps(async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     if (sql.includes("ORDER BY") && sql.includes("job_postings")) {
       return { rows: asksOpen(sql) ? [] : [draft], rowCount: asksOpen(sql) ? 0 : 1 };
     }
@@ -1064,6 +1066,7 @@ test("member detail includes applicantCount and a non-member detail does not", a
   resetLimits();
   const guest = await handle(new Request(`https://core.example/api/v1/postings/${POSTING}`), env(), deps(async (sql) => {
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     if (/p\.status = 'OPEN'|status = 'OPEN'/.test(sql)) {return empty;}
     if (sql.includes("job_postings")) {
       return { rows: [{ id: POSTING, title: "Secret draft", status: "DRAFT", description: "Hidden", closed_at: null }], rowCount: 1 };
@@ -1162,6 +1165,7 @@ test("facets return every career id and category including zeros", async () => {
   ), env(), deps(async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     if (sql.includes("career_0")) {return { rows: [{ career_0: 2, career_7_9: 1 }], rowCount: 1 };}
     if (sql.includes("GROUP BY p.job_category")) {return { rows: [{ id: "dev", count: 3 }], rowCount: 1 };}
     if (sql.includes("GROUP BY p.location")) {return { rows: [{ id: "서울 강남구", count: 1 }], rowCount: 1 };}
@@ -1219,6 +1223,7 @@ test("guest list returns 200 when the status column is missing", async () => {
   const res = await handle(new Request("https://core.example/api/v1/postings"), env(), deps(async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     if (sql.includes("status")) {throw missingRelation("42703", "column \"status\" of relation \"job_postings\" does not exist");}
     if (sql.includes("job_postings") && sql.includes("count(*)")) {return { rows: [{ total: 1 }], rowCount: 1 };}
     if (sql.includes("ORDER BY") && sql.includes("job_postings")) {
@@ -1439,6 +1444,7 @@ test("guest applicant counts are 404", async () => {
     env(),
     deps(async (sql) => {
       if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+      if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
       return empty;
     }),
   );
@@ -1491,7 +1497,8 @@ test("apply checks every document and source in one query each and writes in one
     ENV, { query, now: () => NOW });
   assert.equal(res.status, 201);
   const routeCalls = calls.filter((c) => !/rate_limits|access_tokens|idempotency_keys/.test(c.sql));
-  assert.equal(routeCalls.length, 6);
+  // The extra read is the contact check every apply makes.
+  assert.equal(routeCalls.length, 7);
   assert.equal(routeCalls.filter((c) => c.sql.startsWith("WITH job AS")).length, 1);
   assert.equal(routeCalls.filter((c) => c.sql.includes("INSERT INTO ai_jobs")).length, 1);
 });
@@ -1560,6 +1567,7 @@ test("posting facets run their five counts in parallel", async () => {
   const fallback = setTimeout(release, 200);
   const query: Deps["query"] = async (sql) => {
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.startsWith("SELECT phone, contact_email")) {return { rows: [{ phone: "+821012345678", contact_email: "ada@push.app" }], rowCount: 1 };}
     inFlight += 1;
     started += 1;
     peak = Math.max(peak, inFlight);
@@ -1605,4 +1613,44 @@ test("a viewer on a free-mail address is still hidden from a candidate who hides
   resetLimits();
   const shown = await readJson<{ data: Array<{ careerStatus: string | null }> }>(await list({ ...sameCompany, same_company_as_viewer: false }, []));
   assert.equal(shown.data[0].careerStatus, "seeking");
+});
+
+test("applicant detail carries the company's latest AI review and interview kit", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const review = {
+    id: DOC, conversation_id: POSTING, created_at: "2026-11-26T00:00:00.000Z",
+    report: { summary: "확인할 곳 1곳", matches: [{ requirement: "Java", status: "MET", evidence: "4년" }],
+      flags: [{ title: "Kafka 운영", level: "CHECK", reason: "범위가 모호해요", quote: "운영" }] },
+  };
+  const kit = {
+    id: DOC, conversation_id: POSTING, created_at: "2026-11-26T00:00:00.000Z",
+    kit: { questions: [{ text: "Kafka 장애는?", verify: "본인 운영", good_signals: ["재현"], caution_signals: [], from_flag: "Kafka 운영" }] },
+  };
+  const res = await handle(
+    new Request(`https://core.example/api/v1/postings/${POSTING}/applicants/${APP}`, { headers: { authorization: "Bearer secret-token" } }),
+    env(),
+    deps(authed(seen, true, async (sql) => {
+      if (sql.includes("FROM employer_reviews")) {return { rows: [review], rowCount: 1 };}
+      if (sql.includes("FROM employer_interview_kits")) {return { rows: [kit], rowCount: 1 };}
+      const member = await memberPosting(sql);
+      if (member) {return member;}
+      if (sql.includes("applications")) {return { rows: [applicationRow("OFFER")], rowCount: 1 };}
+      return empty;
+    })),
+  );
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: { aiReview: unknown; interviewKit: unknown } }>(res);
+  assert.deepEqual(body.data.aiReview, {
+    id: DOC, conversationId: POSTING, createdAt: "2026-11-26T00:00:00Z", summary: "확인할 곳 1곳",
+    matches: [{ requirement: "Java", status: "MET", evidence: "4년" }],
+    flags: [{ title: "Kafka 운영", level: "CHECK", reason: "범위가 모호해요", quote: "운영" }],
+  });
+  assert.deepEqual(body.data.interviewKit, {
+    id: DOC, conversationId: POSTING, createdAt: "2026-11-26T00:00:00Z",
+    questions: [{ text: "Kafka 장애는?", verify: "본인 운영", goodSignals: ["재현"], cautionSignals: [], fromFlag: "Kafka 운영" }],
+  });
+  const scoped = seen.filter((call) => call.sql.includes("FROM employer_"));
+  assert.equal(scoped.length, 2);
+  for (const call of scoped) {assert.match(call.sql, /company_id = \(SELECT company_id FROM job_postings WHERE id = \$2\)/);}
 });

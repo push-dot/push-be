@@ -16,10 +16,10 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from app.domain.employer_baseline import baseline_lines
-from app.domain.fair_hiring import banned_in_interview, banned_in_posting, verdicts_in
-from app.harness.employer.recruit_prompts import node_prompt
-from app.harness.employer.schemas import (
+from push_agent.domain.employer_baseline import baseline_lines
+from push_agent.domain.fair_hiring import banned_in_interview, banned_in_posting, verdicts_in
+from push_agent.harness.recruit_prompts import node_prompt
+from push_agent.harness.schemas import (
     CompanyProfile,
     Flag,
     InterviewKit,
@@ -38,6 +38,8 @@ Generate = Callable[[type[M], str, str], Awaitable[M]]
 
 PROFILE_TTL = timedelta(days=30)
 MAX_FLAGS = 5
+# Characters of the applicant's documents a model reads; the flows say when they cut more.
+DOC_LIMIT = 20_000
 MAX_QUESTIONS = 8
 COPY_THRESHOLD = 0.8
 _SENTENCE = re.compile(r"[\n]+|(?<=[.!?。])\s+")
@@ -222,7 +224,7 @@ async def verify_claims(
             None,
             [
                 f"[공고]\n{posting_text[:6000]}",
-                f"[제출 서류]\n{documents_text[:20000]}",
+                f"[제출 서류]\n{documents_text[:DOC_LIMIT]}",
                 f"[요건 매칭]\n{matches_json}",
                 f"[서류에서 확인된 주장]\n{ledger}" if ledger else "",
                 "\n".join(lines),

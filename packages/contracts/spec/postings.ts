@@ -1,6 +1,6 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, post, patch, del, ok, okPage, okList, obj, arr, str, int, num, bool, uuid, dateTime, date, any, nullable, ref, enumOf,
+  get, post, patch, del, ok, okPage, okList, obj, arr, str, int, bool, uuid, dateTime, date, any, nullable, ref, enumOf,
   body, pathParam, query, pageParams, noContent, binary,
 } from "./shared.ts";
 
@@ -135,7 +135,7 @@ export const routes: Array<Route> = [
   patch("core", "/api/v1/postings/{id}/applicants/{applicationId}", {
     tag: "postings",
     summary: "Change an applicant's stage",
-    description: "Company members of the posting only. Same stage returns the application unchanged, including its fitScore. A stage change returns fitScore null. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant.",
+    description: "Company members of the posting only. Same stage returns the application unchanged. The applicant's own notes, nextActionAt and fitScore are never included. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant.",
     params: [pathParam("id"), pathParam("applicationId")],
     body: body(obj({ stage: enumOf("SCREENING", "INTERVIEW", "OFFER", "REJECTED") })),
     responses: { 200: ok(ref("PostingsApplicantApplication")) },
@@ -150,7 +150,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/postings/{id}/apply", {
     tag: "postings",
     summary: "Apply to a posting",
-    description: "Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null.",
+    description: "Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null.",
     params: [pathParam("id")],
     body: body(obj({ documentIds: arr(uuid), sourceIds: arr(uuid) }, [])),
     responses: { 201: ok(ref("Application"), "Created") },
@@ -285,11 +285,9 @@ export const schemas = {
     title: str,
     stage: applicationStage,
     appliedAt: nullable(dateTime),
-    nextActionAt: nullable(dateTime),
     imported: bool,
     createdAt: dateTime,
     updatedAt: dateTime,
-    fitScore: nullable(num),
   }),
   ApplicantDetail: obj({
     application: ref("PostingsApplicantApplication"),
@@ -297,7 +295,8 @@ export const schemas = {
     files: { ...arr(obj({ id: uuid, fileName: str, mimeType: str, size: int, pageCount: nullable(int) })), description: "Files attached at apply time. Download with GET postings/{id}/applicants/{applicationId}/files/{fileId}" },
     applicant: obj({
       displayName: str,
-      email: str,
+      email: { type: "string", description: "The applicant's verified contact email, else the login email, else empty" },
+      phone: { ...nullable(str), description: "The applicant's verified phone (E.164), or null" },
       headline: str,
       jobCategory: nullable(str),
       tenureYears: nullable(int),
@@ -307,6 +306,22 @@ export const schemas = {
       profileSource: { ...enumOf("SUBMITTED", "CURRENT"), description: "SUBMITTED is the profile captured at apply time. CURRENT is the live profile, for an application with no snapshot." },
       capturedAt: { ...nullable(dateTime), description: "When the submitted profile was captured. Null when profileSource is CURRENT." },
     }),
+    aiReview: { ...nullable(ref("ApplicantAiReview")), description: "The latest AI document review of this application by the company's agent, or null. It marks what to check in an interview; it never decides." },
+    interviewKit: { ...nullable(ref("ApplicantInterviewKit")), description: "The latest AI interview kit for this application, or null." },
+  }),
+  ApplicantAiReview: obj({
+    id: uuid,
+    conversationId: { ...uuid, description: "The agent conversation that made it" },
+    createdAt: dateTime,
+    summary: str,
+    matches: arr(obj({ requirement: str, status: enumOf("MET", "PARTIAL", "MISSING"), evidence: nullable(str) })),
+    flags: arr(obj({ title: str, level: enumOf("CHECK", "SUPPORTED", "UNKNOWN"), reason: str, quote: nullable(str) })),
+  }),
+  ApplicantInterviewKit: obj({
+    id: uuid,
+    conversationId: uuid,
+    createdAt: dateTime,
+    questions: arr(obj({ text: str, verify: str, goodSignals: arr(str), cautionSignals: arr(str), fromFlag: nullable(str) })),
   }),
   SearchResult: {
     oneOf: [ref("Posting"), ref("Profile"), ref("Post")],

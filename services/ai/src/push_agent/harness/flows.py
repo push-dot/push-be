@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from functools import partial
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -27,13 +28,14 @@ from langgraph.types import interrupt
 from pydantic import BaseModel
 
 from app.clock import utcnow
-from app.domain.employer_baseline import baseline_stats
-from app.domain.fair_hiring import DECISION_DISCLAIMER, banned_in_posting
+from push_agent.domain.employer_baseline import baseline_stats
+from push_agent.domain.fair_hiring import DECISION_DISCLAIMER, banned_in_posting
 from app.domain.plan_levers import levers_for
 from app.harness.approvals import insert_chat_approval
-from app.harness.employer import nodes
-from app.harness.employer.recruit_prompts import CLAIM_READER, POSTING_REVIEWERS, node_prompt
-from app.harness.employer.schemas import (
+from push_agent.harness import nodes
+from push_agent.harness.nodes import DOC_LIMIT
+from push_agent.harness.recruit_prompts import CLAIM_READER, POSTING_REVIEWERS, node_prompt
+from push_agent.harness.schemas import (
     CompanyProfile,
     Flag,
     InterviewKit,
@@ -52,7 +54,7 @@ from app.harness.kstyle.subagent import Corpus, light_model, line, mid_model, si
 from app.harness.kstyle.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
-from app.infrastructure.store_employer import EmployerStore, posting_text
+from push_agent.infrastructure.store_employer import EmployerStore, posting_text
 
 FLOWS = ("posting", "review", "interview", "sourcing")
 _PLAN_RANK = {"": 0, "BASIC": 1, "PRO": 2, "ULTRA": 3}
@@ -165,6 +167,17 @@ def _title_key(title: str | None) -> str:
     return squash(title or "").strip("'\"「」 ")
 
 
+def agent_light_model() -> str:
+    """The light model that reads applicant documents (claims, fact checks). Empty: LIGHT_MODEL."""
+    return os.environ.get("AGENT_LIGHT_MODEL", "").strip()
+
+
+def _cut_note(documents: str) -> list[str]:
+    if len(documents) <= DOC_LIMIT:
+        return []
+    return [f"서류가 길어서 앞 {DOC_LIMIT:,}자까지만 읽었어요. 뒷부분은 직접 확인해 주세요"]
+
+
 def _career_line(draft: PostingDraft) -> str:
     if draft.career_max:
         return f"경력은 {draft.career_min}~{draft.career_max}년으로 잡았어요"
@@ -182,7 +195,7 @@ def _baseline_line(stats: dict) -> str:
 async def _read_claims(model, documents: str) -> dict:
     summary = "서류에서 확인할 주장을 골라요"
     emit(line("claim_reader", "run", summary, ""))
-    out = await single_call(model, CLAIM_READER, {"documents": documents[:20000]})
+    out = await single_call(model, CLAIM_READER, {"documents": documents[:DOC_LIMIT]})
     claims = [{"quote": str(c.get("quote") or ""), "claim": str(c.get("claim") or "")}
               for c in out.get("claims") or [] if isinstance(c, dict)]
     emit(line("claim_reader", "ok", summary, "", f"주장 {len(claims)}개"))
@@ -202,6 +215,17 @@ def plan_allows(plan: str | None, need: str) -> bool:
     return _PLAN_RANK.get((plan or "").upper(), 0) >= _PLAN_RANK[need]
 
 
+def sent_offers(drafts: list) -> dict:
+    """What the send gate shows: each person and the exact message they will get."""
+    return {"offers": [{"profile_id": str(d["profile_id"]), "message": d["message"]}
+                       for d in drafts]}
+
+
+def gate_card_id(state: dict, gate_id: str) -> str:
+    seed = f"push:employer-gate:{state.get('conversation_id')}:{state.get('job_id')}:{gate_id}"
+    return str(uuid5(NAMESPACE_URL, seed))
+
+
 async def gate(
     state: dict,
     db,
@@ -211,12 +235,14 @@ async def gate(
     *,
     recommended: str | None = None,
     multiple: bool = False,
+    shown: dict | None = None,
 ) -> dict:
-    """Ask one EMPLOYER_GATE question and wait. Returns {"option_id"} or {"text"}."""
-    seed = f"push:employer-gate:{state.get('conversation_id')}:{state.get('job_id')}:{gate_id}"
+    """Ask one EMPLOYER_GATE question and wait. Returns {"option_id"} or {"text"}.
+    shown: the exact writes this card asks about, stored with it so a write can be checked
+    against what the employer saw."""
     event = {
         "type": "choice",
-        "id": str(uuid5(NAMESPACE_URL, seed)),
+        "id": gate_card_id(state, gate_id),
         "kind": "EMPLOYER_GATE",
         "gate": gate_id,
         "title": title,
@@ -231,8 +257,10 @@ async def gate(
         "SELECT id FROM approvals WHERE id = $1", UUID(event["id"])) is None
     if new:
         if db is not None:
+            # One statement: the card never exists without what it showed.
             await insert_chat_approval(
-                db, state.get("user_id"), state.get("conversation_id"), event, None
+                db, state.get("user_id"), state.get("conversation_id"), event, None,
+                tool_args=shown,
             )
         emit(event)
     answer = (
@@ -259,7 +287,8 @@ def _done(state: dict, status: str, **data) -> dict:
 
 
 def build_flows(
-    *, db, generate_for, research_text, plan_of, store=None, read_pdf=None, call_tool=None, model_for=None
+    *, db, generate_for, research_text, plan_of, store=None, read_pdf=None, call_tool=None,
+    model_for=None, claim_gate=None,
 ):
     """``call_tool(state, name, args)`` runs an employer tool through core (sourcing flow).
     ``model_for(state)`` returns the turn's chat model for subagents and reviewers, or None.
@@ -269,6 +298,7 @@ def build_flows(
     if read_pdf is None:
         from app.ingest.pdf_text import read_pdf_text as read_pdf
     from app.harness.graph import HarnessState
+    from app.harness.state import ThreadMemory
 
     def _chat(state):
         return model_for(state) if model_for is not None else None
@@ -277,9 +307,9 @@ def build_flows(
         chat = _chat(state)
         # shortcut: without the managed gate there is no light tier, so the turn model reads; fine for
         # BYO keys and tests, revisit if a non-gate model ever runs in production.
-        return None if chat is None else (light_model(chat) or chat)
+        return None if chat is None else (light_model(chat, agent_light_model()) or chat)
 
-    class EmployerState(HarnessState, total=False):
+    class EmployerState(HarnessState, ThreadMemory, total=False):
         flow: dict | None
         start_flow: dict | None
 
@@ -292,7 +322,7 @@ def build_flows(
         now = utcnow()
         tasks = []
         if not (cached and nodes.profile_is_fresh((company or {}).get("profile_refreshed_at"), now)):
-            emit({"type": "status", "text": "회사 정보를 찾는 중"})
+            emit(line("research_company", "run", "회사 정보 찾기", name))
 
             async def research() -> dict:
                 text = await research_text(state, name)
@@ -318,19 +348,8 @@ def build_flows(
         else:
             # Fresh cache, or research ran late: go on with the stored (even stale) or an empty profile.
             profile = CompanyProfile.model_validate(cached) if cached else CompanyProfile(name=name)
-        emit(
-            {
-                "type": "employer_research",
-                "company": profile.name or name,
-                "summary": profile.summary,
-                "sourceCounts": {
-                    "homepage": profile.homepage_count,
-                    "news": profile.news_count,
-                    "postings": profile.posting_count,
-                },
-                "facts": [f.model_dump(by_alias=True) for f in profile.facts[:3]],
-            }
-        )
+        emit(line("research_company", "ok", "회사 정보 찾기", profile.name or name,
+                  _research_line(profile)))
         return flow_update(
             state,
             step="role_options",
@@ -346,7 +365,10 @@ def build_flows(
         flow = flow_of(state)
         profile = CompanyProfile.model_validate(flow["profile"])
         reference = flow.get("reference") or "없음"
-        user = f"[회사 프로필]\n{profile.model_dump_json()}\n\n[참고 공고]\n{reference}"
+        # What the employer said when starting this flow comes first in the choices.
+        asked = flow.get("asked") or ""
+        user = (f"[담당자 요청]\n{asked or '없음'}\n\n"
+                f"[회사 프로필]\n{profile.model_dump_json()}\n\n[참고 공고]\n{reference}")
         choices = await generate_for(state)(RoleOptions, node_prompt("pf_role"), user)
         options = [
             {"id": o.id or f"r{i}", "label": o.label} for i, o in enumerate(choices.options[:3])
@@ -376,7 +398,9 @@ def build_flows(
         role = await generate_for(state)(
             RoleSpec,
             node_prompt("pf_role_detail"),
-            f"[담당자 답]\n{flow.get('need')}\n\n[회사 프로필]\n{profile.model_dump_json()}",
+            f"[담당자 요청]\n{flow.get('asked') or '없음'}\n\n"
+            f"[담당자 답]\n{flow.get('need')}\n\n"
+            f"[회사 프로필]\n{profile.model_dump_json()}",
         )
         return flow_update(state, step="draft", role=role.model_dump())
 
@@ -435,14 +459,10 @@ def build_flows(
             requests=flow.get("requests") or [],
         )
         version = int(flow.get("version") or 0) + 1
-        emit(
-            {
-                "type": "posting_draft",
-                "version": version,
-                "draft": _draft_event(review.draft),
-                "notes": review.notes,
-            }
-        )
+        # Shown before the confirm gate, so the employer answers it with the draft in view.
+        preview = "초안을 만들었어요. 읽어 보고 아래에서 골라 주세요.\n\n"
+        preview += _fence_text(review.draft)
+        emit({"token": preview})
         notes = _notes(flow)
         asks = _cut_asks(draft, review.draft, role, flow.get("need") or "")
         ask_lines, recut = "", []
@@ -466,6 +486,8 @@ def build_flows(
             late=[*(flow.get("late") or []), *(dropped.get("late") or [])],
             failed=[*(flow.get("failed") or []), *(dropped.get("failed") or [])],
             reviewed=int(flow.get("reviewed") or 0) + len(objections),
+            reply=preview,
+            reply_job=job_of(state),
         )
 
     async def pf_confirm(state):
@@ -482,7 +504,7 @@ def build_flows(
             f"pf_confirm_{flow.get('version')}",
             title,
             [
-                {"id": "save", "label": "초안으로 저장"},
+                {"id": "save", "label": "이 초안 쓰기"},
                 {"id": "rewrite", "label": "다시 쓰기"},
             ],
             recommended="save",
@@ -507,9 +529,7 @@ def build_flows(
     async def pf_save(state):
         flow = flow_of(state)
         draft = PostingDraft.model_validate(flow["draft"])
-        fence = (
-            "```posting-draft\n" + json.dumps(_fence(draft), ensure_ascii=False, indent=2) + "\n```"
-        )
+        fence = _fence_text(draft)
         decided = [_career_line(draft)]
         if flow.get("reference"):
             decided.append("참고 공고는 구조만 따르고 문장은 새로 썼어요")
@@ -533,7 +553,7 @@ def build_flows(
             made=[f"공고 초안: {draft.title}"],
             decided=decided,
             left=left,
-            next="공고 편집에서 고친 뒤 게시해 주세요",
+            next="아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요",
         )
         reply = render(final) + "\n\n" + fence
         emit({"token": reply})
@@ -575,7 +595,7 @@ def build_flows(
             return _done(state, "cancelled", reply=reply)
         docs = await store.snapshots(app_id, state.get("company_id"))
         documents = "\n\n".join(f"# {d['title']}\n{d['content']}" for d in docs)
-        emit({"type": "status", "text": "제출 서류를 읽는 중"})
+        emit(line("read_documents", "ok", "제출 서류 읽기", f"서류 {len(docs)}개"))
         ctx = await store.applicant_context(row["user_id"])
         category = (ctx or {}).get("job_category") or row["job_category"]
         tenure = (ctx or {}).get("tenure_years")
@@ -621,7 +641,7 @@ def build_flows(
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
         text = await read_pdf(bytes(found["content"]))
-        emit({"type": "status", "text": "첨부 서류를 읽는 중"})
+        emit(line("read_documents", "ok", "첨부 서류 읽기", found["file_name"]))
         return flow_update(
             state,
             step="match",
@@ -643,7 +663,7 @@ def build_flows(
             found = await generate(
                 Matches,
                 node_prompt("rv_match"),
-                f"[공고]\n{flow['posting']}\n\n[제출 서류]\n{documents[:20000]}",
+                f"[공고]\n{flow['posting']}\n\n[제출 서류]\n{documents[:DOC_LIMIT]}",
             )
             return {"matches": [m.model_dump() for m in found.matches]}
 
@@ -687,7 +707,7 @@ def build_flows(
         if light is None or not supported:
             return flags, []
         try:
-            wrong = await fact_check(light, "\n".join(supported.values()), documents[:20000], emit,
+            wrong = await fact_check(light, "\n".join(supported.values()), documents[:DOC_LIMIT], emit,
                                      noun="검토 결과")
         except Exception:
             return flags, ["서류 대조를 끝내지 못했어요. '근거 있음' 항목은 직접 확인해 주세요"]
@@ -733,17 +753,7 @@ def build_flows(
                 report,
                 attachment_name=flow.get("attachment_name"),
             )
-        emit(
-            {
-                "type": "review_report",
-                "applicationId": flow.get("application_id"),
-                "attachmentName": flow.get("attachment_name"),
-                "summary": report["summary"],
-                "matches": report["matches"],
-                "flags": report["flags"],
-                "disclaimer": DECISION_DISCLAIMER,
-            }
-        )
+        emit(review_plan(report, flow.get("attachment_name")))
         checks = sum(1 for f in flags if f.level == "CHECK")
         matches = report["matches"]
         final = Final(
@@ -752,7 +762,8 @@ def build_flows(
                 f"면접에서 확인할 곳 {checks}곳을 짚었어요" if checks else "따로 확인할 곳은 찾지 못했어요",
             ],
             decided=[_baseline_line(stats)],
-            left=[*(flow.get("left") or []), *dropped, *_unfinished(flow)],
+            left=[*(flow.get("left") or []), *dropped, *_cut_note(flow["documents"]),
+                  *_unfinished(flow)],
             next="" if flow.get("attachment_name") else "면접 질문 만들기",
         )
         reply = render(final)
@@ -831,8 +842,9 @@ def build_flows(
         report = json.loads(report) if isinstance(report, str) else report
         row = await store.application(app_id, state.get("company_id"))
         docs = await store.snapshots(app_id, state.get("company_id"))
-        emit({"type": "status", "text": "검토 결과를 이어받는 중"})
         flags = [Flag.model_validate(f) for f in report.get("flags") or []]
+        emit(line("carry_review", "ok", "서류 검토 결과 이어받기",
+                  f"확인 필요 {sum(1 for f in flags if f.level == 'CHECK')}곳"))
         # Questions are made only for what the review marked CHECK, and each must name one of them.
         checks = {_title_key(f.title): f.title for f in flags if f.level == "CHECK"}
         if not checks:
@@ -866,29 +878,13 @@ def build_flows(
             found["id"],
             kit.model_dump(),
         )
-        emit(
-            {
-                "type": "interview_kit",
-                "applicationId": app_id,
-                "questions": [
-                    {
-                        "text": q.text,
-                        "verify": q.verify,
-                        "goodSignals": q.good_signals,
-                        "cautionSignals": q.caution_signals,
-                        "fromFlag": q.from_flag,
-                    }
-                    for q in kit.questions
-                ],
-            }
-        )
         final = Final(
             made=[f"면접 질문 {len(tied)}개를 만들었어요"],
             decided=["서류 검토에서 확인이 필요하다고 짚은 곳에 질문을 묶었어요"],
             left=left,
             next="면접에서 질문마다 좋은 신호와 주의 신호를 함께 봐 주세요",
         )
-        reply = render(final)
+        reply = render(final) + "\n\n" + kit_text(kit)
         emit({"token": reply})
         return _done(state, "done", reply=reply)
 
@@ -1006,15 +1002,23 @@ def build_flows(
     async def sc_send(state):
         flow = flow_of(state)
         drafts = flow.get("drafts") or []
+        shown = sent_offers(drafts)
+        card = gate_card_id(state, "sc_send")
         answer = await gate(
             state,
             db,
             "sc_send",
             f"이 메시지로 {len(drafts)}명에게 보낼까요?",
             [{"id": "send", "label": "보내기"}],
+            shown=shown,
         )
         if answer.get("option_id") != "send":
             return _done(state, "cancelled", reply=None)
+        # No claim function means no proof a person answered: send nothing.
+        if claim_gate is None or not await claim_gate(state, card, "send", shown):
+            reply = "보내기 확인이 이미 쓰였거나 메시지가 바뀌었어요. 다시 확인해 주세요."
+            emit({"token": reply})
+            return _done(state, "cancelled", reply=reply)
         sent, failed = 0, []
         for draft in drafts:
             result = await call_tool(
@@ -1025,6 +1029,7 @@ def build_flows(
                     "message": draft["message"],
                     "postingId": flow_of(state).get("posting_id"),
                 },
+                gate=(card, "send"),
             )
             if isinstance(result, dict) and not result.get("error"):
                 sent += 1
@@ -1069,21 +1074,57 @@ def build_flows(
     }
 
 
-def _draft_event(draft: PostingDraft) -> dict:
-    return {
-        "title": draft.title,
-        "jobCategory": draft.job_category,
-        "careerMin": draft.career_min,
-        "careerMax": draft.career_max,
-        "location": draft.location,
-        "employmentType": draft.employment_type,
-        "workStyle": draft.work_style,
-        "salaryRange": draft.salary_range,
-        "description": draft.description,
-        "requirements": draft.requirements,
-        "preferred": draft.preferred,
-        "skills": draft.skills,
-    }
+_MATCH_TAGS = {"MET": "통과", "PARTIAL": "조건부", "MISSING": "보완"}
+_FLAG_TAGS = {"CHECK": "확인", "SUPPORTED": "근거 있음", "UNKNOWN": "판단 못 함"}
+
+
+def review_plan(report: dict, attachment_name: str | None) -> dict:
+    """The review as a plan card: what to check in the interview first, then each requirement."""
+    rows = []
+    for flag in report.get("flags") or []:
+        quote = flag.get("quote")
+        note = flag.get("reason") or ""
+        rows.append({
+            "tag": _FLAG_TAGS.get(flag.get("level"), "확인"),
+            "label": flag.get("title") or "",
+            "note": f"{note}\n“{quote}”" if quote else note,
+        })
+    for match in report.get("matches") or []:
+        rows.append({
+            "tag": _MATCH_TAGS.get(match.get("status"), "보완"),
+            "label": match.get("requirement") or "",
+            "note": match.get("evidence") or "",
+        })
+    if not rows:
+        # The card carries the decision disclaimer, so it goes out even with nothing to list.
+        rows.append({"tag": "확인", "label": "서류에서 따로 확인할 곳을 찾지 못했어요", "note": ""})
+    title = f"서류 검토 · {attachment_name}" if attachment_name else "서류 검토"
+    return {"type": "plan", "id": "review", "title": title,
+            "meta": DECISION_DISCLAIMER, "rows": rows}
+
+
+def kit_text(kit: InterviewKit) -> str:
+    """Numbered questions in the shape fo-web answer-text.ts reads (copy and PDF buttons)."""
+    blocks = []
+    for n, q in enumerate(kit.questions, 1):
+        lines = [f"{n}. {q.text}", f"확인할 점 · {q.verify}"]
+        if q.good_signals:
+            lines.append("좋은 신호 · " + ", ".join(q.good_signals))
+        if q.caution_signals:
+            lines.append("주의 신호 · " + ", ".join(q.caution_signals))
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def _research_line(profile: CompanyProfile) -> str:
+    sources = profile.homepage_count + profile.news_count + profile.posting_count
+    if not profile.facts:
+        return "확인된 사실을 찾지 못했어요"
+    return f"출처 {sources}곳 · 사실 {len(profile.facts)}개"
+
+
+def _fence_text(draft: PostingDraft) -> str:
+    return "```posting-draft\n" + json.dumps(_fence(draft), ensure_ascii=False, indent=2) + "\n```"
 
 
 def _fence(draft: PostingDraft) -> dict:

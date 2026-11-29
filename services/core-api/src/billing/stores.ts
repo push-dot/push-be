@@ -5,8 +5,9 @@ import type { CoreEnv } from "../types.ts";
 import { APPLE_ROOT_G3_PEM } from "./apple-root-g3.ts";
 
 export interface StoreReceipts {
-  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean }>;
-  verifyGoogle(purchaseToken: string, productId: string, subscription: boolean): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean }>;
+  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean }>;
+  verifyGoogle(purchaseToken: string, productId: string, subscription: boolean, signal?: AbortSignal): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; linkedPurchaseToken?: string; deferredProductId?: string; grace?: boolean }>;
+  googleLinkedToken(purchaseToken: string): Promise<string | undefined>;
   decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; expiresAt: string | null; sandbox?: boolean }>;
   decodeGoogleNotification(body: unknown, authorization: string | null): Promise<{ notificationType: string; purchaseToken: string; productId: string; expiresAt: string | null }>;
 }
@@ -443,7 +444,7 @@ const keyId = async (email: string, privateKey: string): Promise<string> => {
   return b64url(digest);
 };
 
-const googleAccessToken = async (env: CoreEnv, fetchImpl: typeof fetch, now: Date): Promise<string> => {
+const googleAccessToken = async (env: CoreEnv, fetchImpl: typeof fetch, now: Date, signal?: AbortSignal): Promise<string> => {
   const raw = env.GOOGLE_PLAY_KEY?.trim() ?? "";
   if (!raw.startsWith("{")) {throw notConfigured("google play is not configured");}
   let json: unknown;
@@ -476,6 +477,7 @@ const googleAccessToken = async (env: CoreEnv, fetchImpl: typeof fetch, now: Dat
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+    signal,
   });
   const body = await readStore(res);
   if (typeof body.access_token !== "string" || !body.access_token) {throw new HttpError(502, "PROVIDER_ERROR", "store request failed");}
@@ -508,6 +510,11 @@ export const googlePlayPubsub = (body: unknown): JsonObject | null => {
   return parsed;
 };
 
+const playApp = (pkg: string): string => "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/" + encodeURIComponent(pkg);
+
+const linkedOf = (body: JsonObject): string | undefined =>
+  typeof body.linkedPurchaseToken === "string" && body.linkedPurchaseToken ? body.linkedPurchaseToken : undefined;
+
 export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
   verifyApple: async (signedTransaction) => {
     if (!env.APPLE_BUNDLE_ID) {throw notConfigured("app store is not configured");}
@@ -526,31 +533,47 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
       expiresAt: expiresOf(confirmed.expiresDate),
       consumable: confirmed.type === "Consumable",
       sandbox: confirmed.environment === "Sandbox",
+      superseded: confirmed.isUpgraded === true,
     };
   },
-  verifyGoogle: async (purchaseToken, productId, subscription) => {
+  verifyGoogle: async (purchaseToken, productId, subscription, signal) => {
     if (!env.GOOGLE_PLAY_KEY || !env.GOOGLE_PLAY_PACKAGE) {throw notConfigured("google play is not configured");}
-    const accessToken = await googleAccessToken(env, fetchImpl, now);
-    const app = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/" + encodeURIComponent(env.GOOGLE_PLAY_PACKAGE);
+    const accessToken = await googleAccessToken(env, fetchImpl, now, signal);
+    const app = playApp(env.GOOGLE_PLAY_PACKAGE);
     const url = subscription
       ? app + "/purchases/subscriptionsv2/tokens/" + encodeURIComponent(purchaseToken)
       : app + "/purchases/products/" + encodeURIComponent(productId) + "/tokens/" + encodeURIComponent(purchaseToken);
-    const res = await fetchImpl(url, { headers: { authorization: "Bearer " + accessToken } });
+    const res = await fetchImpl(url, { headers: { authorization: "Bearer " + accessToken }, signal });
     const body = await readStore(res);
     if (!subscription) {
       if (body.purchaseState !== 0) {throw invalidPurchase();}
       return { productId, originalTransactionId: purchaseToken, expiresAt: null, consumable: true, sandbox: body.purchaseType === 0 };
     }
     if (!LIVE_SUBSCRIPTION.has(String(body.subscriptionState ?? ""))) {throw invalidPurchase();}
-    const first = Array.isArray(body.lineItems) ? body.lineItems[0] : undefined;
-    const line = isJsonObject(first) ? first : undefined;
+    const lines = (Array.isArray(body.lineItems) ? body.lineItems : []).filter(isJsonObject);
+    const deferredOf = (item: JsonObject): string => isJsonObject(item.deferredItemReplacement) ? String(item.deferredItemReplacement.productId ?? "") : "";
+    const deferred = lines.map(deferredOf).find(Boolean);
+    const line = lines.find((item) => isJsonObject(item.deferredItemReplacement))
+      ?? lines.find((item) => String(item.productId ?? "") === productId) ?? lines[0];
     return {
       productId: String(line?.productId ?? ""),
       originalTransactionId: purchaseToken,
       expiresAt: expiresOf(line?.expiryTime),
       consumable: false,
       sandbox: body.testPurchase !== null && body.testPurchase !== undefined,
+      linkedPurchaseToken: linkedOf(body),
+      deferredProductId: deferred,
+      grace: body.subscriptionState === "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
     };
+  },
+  googleLinkedToken: async (purchaseToken) => {
+    if (!env.GOOGLE_PLAY_KEY || !env.GOOGLE_PLAY_PACKAGE) {throw notConfigured("google play is not configured");}
+    const accessToken = await googleAccessToken(env, fetchImpl, now);
+    const res = await fetchImpl(playApp(env.GOOGLE_PLAY_PACKAGE) + "/purchases/subscriptionsv2/tokens/" + encodeURIComponent(purchaseToken),
+      { headers: { authorization: "Bearer " + accessToken } }).catch(() => null);
+    if (!res?.ok) {return undefined;}
+    const body: unknown = await res.json().catch(() => null);
+    return isJsonObject(body) ? linkedOf(body) : undefined;
   },
   decodeAppleNotification: async (body) => {
     const verified = await appleVerified(appleToken(body), appleRootPem(env), now);

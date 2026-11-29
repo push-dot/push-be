@@ -1,4 +1,4 @@
-import { DISPLAY_MICRO, boundTransaction, ensureMonthlyGrant, grantMicro, grantPeriod, iapTopupMicro, keyLevel, lockOwner, monthGranted, monthKey, periodKey, subscriptionLevel } from "../billing/credits.ts";
+import { DISPLAY_MICRO, STRIPE_LAPSED, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantPeriod, grantStorePeriod, iapTopupMicro, keyLevel, lockOwner, monthGranted, monthKey, periodKey, storeCutoff, storeExpiry, subscriptionLevel } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
@@ -8,6 +8,7 @@ import type { Transaction } from '../db.ts';
 import { HttpError, data, pageBody } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
+import { allow } from "../ratelimit.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { TOSS_PRICES } from "../billing/toss.ts";
 
@@ -33,7 +34,7 @@ type StripeObject = {
   id?: string; type?: string; url?: string; expires_at?: number; status?: string; created?: number; currency?: string;
   customer?: string; subscription?: string; invoice?: string; payment_intent?: string; client_reference_id?: string;
   payment_status?: string; amount_total?: number; total?: number; billing_reason?: string; hosted_invoice_url?: string; refunded?: boolean;
-  metadata?: Record<string, string>;
+  metadata?: Record<string, string>; current_period_end?: number;
   items?: { data?: Array<Item> };
   lines?: { data?: Array<Line> };
   data?: Array<StripeObject>;
@@ -225,6 +226,37 @@ const tossStatus = async (ctx: Ctx, companyId: string): Promise<TossStatus | nul
   }
 };
 
+const STORE_REFRESH_MINUTES = 360;
+const STORE_REFRESH_MS = 2500;
+
+const within = <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { reject(new Error("store timeout")); }, ms); });
+  work.catch(() => undefined);
+  return Promise.race([work, late]).finally(() => { clearTimeout(timer); });
+};
+
+const refreshStore = async (ctx: Ctx): Promise<string | undefined> => {
+  const store = await currentStore(ctx.deps.query, ctx.user.id, ctx.now);
+  const expiry = store?.live === true ? storeExpiry(store.expires_at) : null;
+  if (!store || !expiry) {return undefined;}
+  if (Date.parse(expiry) > ctx.now.getTime() || store.platform !== "GOOGLE_PLAY") {return expiry;}
+  const token = String(store.original_transaction_id);
+  if (!await allow(ctx.deps.query, "store-refresh", token, 1, ctx.now.getTime(), 1, STORE_REFRESH_MINUTES)) {return expiry;}
+  try {
+    const receipt = await within(storePort(ctx).verifyGoogle(token, String(store.product_id ?? ""), true, AbortSignal.timeout(STORE_REFRESH_MS)), STORE_REFRESH_MS);
+    if (!receipt.expiresAt || Date.parse(receipt.expiresAt) <= ctx.now.getTime()) {return expiry;}
+    await inTransactionOf(ctx)(async (q) => {
+      await boundTransaction(q, "3s");
+      await storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, "RENEWAL", token, receipt.productId, receipt.expiresAt, receipt.sandbox === true, receipt.grace === true);
+    });
+    return storeExpiry((await currentStore(ctx.deps.query, ctx.user.id, ctx.now))?.expires_at) ?? expiry;
+  } catch (error) {
+    console.error(JSON.stringify({ billing: "store refresh failed", error: String(error) }));
+    return expiry;
+  }
+};
+
 export async function billingStatus(ctx: Ctx): Promise<Response> {
   if (ctx.user.accountType === "EMPLOYER") {
     if (!ctx.user.companyId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
@@ -261,6 +293,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     }, ctx.rid);
   }
   const plan = ctx.user.plan || null;
+  const storeEnd = await refreshStore(ctx);
   await grantMonthly(ctx, "PERSONAL", plan, ctx.user.id);
   const { monthStart, monthEnd } = utcMonth(ctx.now);
   const [spentMicroCredits, available, reserved, iap, byBot] = await Promise.all([
@@ -286,7 +319,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     audience: "PERSONAL",
     source,
     paymentsEnabled: paymentsEnabled(ctx),
-    ...creditsRefill(ctx.now),
+    ...(storeEnd === undefined ? creditsRefill(ctx.now) : Date.parse(storeEnd) > ctx.now.getTime() ? { creditsRefillAt: storeEnd } : {}),
   }, ctx.rid);
 }
 
@@ -747,11 +780,13 @@ async function checkoutCompleted(ctx: Ctx, obj: StripeObject): Promise<void> {
   if (!UUID.test(userId)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid session reference");}
   const planId = String(meta.planId || "");
   if (!PLANS.has(planId) || planId === "FREE") {throw new HttpError(400, "VALIDATION_ERROR", "unsupported plan");}
+  const sub = obj.subscription ? await stripe(ctx, "GET", "/v1/subscriptions/" + encodeURIComponent(obj.subscription)).catch(() => null) : null;
+  const end = sub ? itemOf(sub)?.current_period_end ?? sub.current_period_end : undefined;
   // The lock is its own statement: a lock taken inside the INSERT would read the balance from the snapshot before the wait.
   if (!await lockOwner(ctx.deps.query, "PERSONAL", userId)) {return;}
   await query(ctx.deps.query,
-    "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', stripe_customer_id = COALESCE(NULLIF($3, ''), stripe_customer_id) WHERE id = $1",
-    [userId, planId, String(obj.customer || "")]);
+    "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', stripe_customer_id = COALESCE(NULLIF($3, ''), stripe_customer_id), period_ends_at = COALESCE($4::timestamptz, period_ends_at) WHERE id = $1",
+    [userId, planId, String(obj.customer || ""), end ? new Date(end * 1000).toISOString() : null]);
   await userLedger(ctx, userId, grantMicro("PERSONAL", planId), String(obj.id || ""));
 }
 
@@ -844,7 +879,7 @@ const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
 const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores ?? createStoreReceipts(ctx.env, ctx.deps.fetch ?? fetch, ctx.now);
 
 // A store transaction belongs to the first account that verifies it; replaying it from another account is refused.
-const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, expires_at = EXCLUDED.expires_at, status = EXCLUDED.status, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id";
+const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";
 
 const claimPurchase = async (
   ctx: Ctx,
@@ -855,6 +890,7 @@ const claimPurchase = async (
   const row = await one(ctx.deps.query, CLAIM_PURCHASE,
     [crypto.randomUUID(), ctx.user.id, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true]);
   if (!row) {throw new HttpError(409, "CONFLICT", "purchase belongs to another account");}
+  if (row.status === "REPLACED") {throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");}
 };
 
 const requireKind = (env: CoreEnv, productId: string): "PRO" | "ULTRA" | "TOPUP" => {
@@ -901,6 +937,23 @@ export const topup = async (ctx: Ctx): Promise<Response> => {
   }
 };
 
+const LINK_HOPS = 5;
+
+const knownLink = async (ctx: Ctx, stores: StoreReceipts, linkedToken: string, token: string): Promise<string | null> => {
+  let link = linkedToken;
+  for (let hop = 0; link !== token; hop++) {
+    const row = await one(ctx.deps.query, "SELECT user_id FROM iap_subscriptions WHERE original_transaction_id = $1 AND platform = 'GOOGLE_PLAY'", [link]);
+    if (row) {
+      if (String(row.user_id) !== ctx.user.id) {throw new HttpError(409, "CONFLICT", "purchase belongs to another account");}
+      return link;
+    }
+    const next = hop < LINK_HOPS ? await stores.googleLinkedToken(link) : undefined;
+    if (!next) {return null;}
+    link = next;
+  }
+  return null;
+};
+
 export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const platform = body.platform;
@@ -921,21 +974,29 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "purchaseToken" });
   }
   const stores = storePort(ctx);
-  const receipt = platform === "APP_STORE"
+  const receipt: Awaited<ReturnType<StoreReceipts["verifyGoogle"]>> & { superseded?: boolean } = platform === "APP_STORE"
     ? await stores.verifyApple(String(body.signedTransaction))
     : await stores.verifyGoogle(String(body.purchaseToken), body.productId, kind !== "TOPUP");
   if (receipt.sandbox === true && !sandboxAllowed(ctx, ctx.user.id)) {
     throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");
   }
-  if (requireKind(ctx.env, receipt.productId) !== kind) {
+  if (receipt.superseded === true) {
+    return data(200, { plan: ctx.user.plan || null, periodEndsAt: ts(ctx.user.periodEndsAt) }, ctx.rid);
+  }
+  const current = requireKind(ctx.env, receipt.productId);
+  if (current !== kind && !(receipt.deferredProductId && productKind(ctx.env, receipt.deferredProductId) === kind)) {
     throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });
   }
   if (kind !== "TOPUP" && (receipt.expiresAt !== null && receipt.expiresAt !== undefined) && Date.parse(receipt.expiresAt) <= ctx.now.getTime()) {
     throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");
   }
+  const linked = receipt.linkedPurchaseToken
+    ? await knownLink(ctx, stores, receipt.linkedPurchaseToken, receipt.originalTransactionId)
+    : null;
   await inTransactionOf(ctx)(async (q) => {
     const tx: Ctx = { ...ctx, deps: { ...ctx.deps, query: q } };
     await lockOwner(q, "PERSONAL", ctx.user.id);
+    const known = await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1", [receipt.originalTransactionId]);
     await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE");
     if (kind === "TOPUP") {
       await userLedger(tx, ctx.user.id, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), receipt.originalTransactionId);
@@ -943,11 +1004,24 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     }
     await query(q,
       "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1",
-      [ctx.user.id, kind, receipt.expiresAt]);
-    await userLedger(tx, ctx.user.id, grantMicro("PERSONAL", kind), receipt.originalTransactionId);
+      [ctx.user.id, current, receipt.expiresAt]);
+    const lapsed = linked
+      ? await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1 AND (status = 'CANCELED' OR (status = 'ACTIVE' AND expires_at <= $2::timestamptz))", [linked, ctx.now.toISOString()])
+      : null;
+    if (linked) {
+      await query(q,
+        "UPDATE iap_subscriptions SET status = 'REPLACED' WHERE original_transaction_id = $1 AND user_id = $2 AND status NOT IN ('CONSUMED', 'REFUNDED')",
+        [linked, ctx.user.id]);
+    }
+    const replacement = Boolean(receipt.linkedPurchaseToken) && !lapsed && !known;
+    await grantStorePeriod(q, {
+      userId: ctx.user.id, token: receipt.originalTransactionId, expiresAt: receipt.expiresAt,
+      amount: replacement || receipt.grace === true ? 0 : grantMicro("PERSONAL", current), now: ctx.now, fresh: !known, sandbox: receipt.sandbox === true,
+      receipt: receipt.grace === true ? "grace" : "paid",
+    });
   });
   if (kind === "TOPUP") {return data(200, { plan: ctx.user.plan || null, periodEndsAt: ts(ctx.user.periodEndsAt) }, ctx.rid);}
-  return data(200, { plan: kind, periodEndsAt: ts(receipt.expiresAt) }, ctx.rid);
+  return data(200, { plan: current, periodEndsAt: ts(receipt.expiresAt) }, ctx.rid);
 };
 
 // One transaction per notice, holding the user row lock as the Stripe webhook does: a refund reads what is left and writes it
@@ -959,17 +1033,16 @@ const grantNote = (
   productId: string,
   expiresAt: string | null,
   sandbox = false,
+  grace = false,
 ): Promise<void> => {
-  return inTransactionOf(ctx)((q) => storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, notificationType, transactionId, productId, expiresAt, sandbox));
+  return inTransactionOf(ctx)((q) => storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, notificationType, transactionId, productId, expiresAt, sandbox, grace));
 };
 
 const lockUser = (ctx: Ctx, userId: unknown) => lockOwner(ctx.deps.query, "PERSONAL", String(userId));
 
 const currentStoreSubscription = async (ctx: Ctx, userId: string): Promise<string | null> => {
-  const row = await one(ctx.deps.query,
-    "SELECT original_transaction_id FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' ORDER BY expires_at DESC NULLS FIRST LIMIT 1",
-    [userId]);
-  return (row?.original_transaction_id === null || row?.original_transaction_id === undefined) ? null : String(row.original_transaction_id);
+  const row = await currentStore(ctx.deps.query, userId, ctx.now);
+  return row?.live === true ? String(row.original_transaction_id) : null;
 };
 
 const storeNote = async (
@@ -979,20 +1052,24 @@ const storeNote = async (
   productId: string,
   expiresAt: string | null,
   sandbox: boolean,
+  grace: boolean,
 ): Promise<void> => {
   const upper = notificationType.toUpperCase();
   if (upper === "REFUND" || upper === "EXPIRED" || upper === "REVOKE" || upper === "GRACE_PERIOD_EXPIRED") {
     // A top-up row is CONSUMED from verify (REFUNDED once refunded), whatever the product id is configured as today.
     const row = await one(ctx.deps.query,
-      "SELECT user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
+      "SELECT status = 'REPLACED' AS replaced, user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
       [transactionId]);
     if (row?.user_id) {await lockUser(ctx, row.user_id);}
     let drivesPlan = false;
-    if (row?.user_id && row.topup !== true) {
-      drivesPlan = (await currentStoreSubscription(ctx, String(row.user_id))) === transactionId;
+    let orphan = false;
+    if (row?.user_id && row.topup !== true && row.replaced !== true) {
+      const current = await currentStoreSubscription(ctx, String(row.user_id));
+      drivesPlan = current === transactionId || current === null;
+      orphan = current === null;
     }
     await query(ctx.deps.query,
-      "UPDATE iap_subscriptions SET status = CASE WHEN status IN ('CONSUMED', 'REFUNDED') THEN 'REFUNDED' ELSE 'CANCELED' END, expires_at = COALESCE($2::timestamptz, expires_at), sandbox = $3 WHERE original_transaction_id = $1",
+      "UPDATE iap_subscriptions SET status = CASE WHEN status IN ('CONSUMED', 'REFUNDED') THEN 'REFUNDED' WHEN status = 'REPLACED' THEN status ELSE 'CANCELED' END, expires_at = COALESCE($2::timestamptz, expires_at), sandbox = $3 WHERE original_transaction_id = $1",
       [transactionId, expiresAt, sandbox]);
     if (!row?.user_id) {return;}
     // A refunded credit top-up is not the subscription: the plan stays and the pack's credits go.
@@ -1002,8 +1079,8 @@ const storeNote = async (
     }
     if (drivesPlan) {
       await query(ctx.deps.query,
-        "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED', period_ends_at = COALESCE($2::timestamptz, period_ends_at) WHERE id = $1",
-        [String(row.user_id), expiresAt]);
+        "UPDATE users SET plan = 'FREE', subscription_status = 'CANCELED', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1 AND (NOT $4::boolean OR " + STRIPE_LAPSED + ")",
+        [String(row.user_id), storeCutoff(ctx.now), expiresAt, orphan]);
     }
     return;
   }
@@ -1011,7 +1088,7 @@ const storeNote = async (
   if (!grants || !transactionId) {return;}
   const kind = requireKind(ctx.env, productId);
   const row = await one(ctx.deps.query,
-    "SELECT user_id FROM iap_subscriptions WHERE original_transaction_id = $1",
+    "SELECT user_id FROM iap_subscriptions WHERE original_transaction_id = $1 AND status <> 'REPLACED'",
     [transactionId]);
   if (!row) {return;}
   const userId = String(row.user_id);
@@ -1021,14 +1098,18 @@ const storeNote = async (
     await userLedger(ctx, userId, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), transactionId);
     return;
   }
-  await query(ctx.deps.query,
-    "UPDATE iap_subscriptions SET status = 'ACTIVE', product_id = $2, expires_at = COALESCE($3::timestamptz, expires_at), sandbox = $4 WHERE original_transaction_id = $1",
+  const updated = await one(ctx.deps.query,
+    "UPDATE iap_subscriptions SET status = 'ACTIVE', product_id = $2, expires_at = COALESCE($3::timestamptz, expires_at), sandbox = $4 WHERE original_transaction_id = $1 RETURNING expires_at",
     [transactionId, productId, expiresAt, sandbox]);
   if ((await currentStoreSubscription(ctx, userId)) === transactionId) {
     await query(ctx.deps.query,
       "UPDATE users SET plan = $2, subscription_status = 'ACTIVE', period_ends_at = COALESCE($3::timestamptz, period_ends_at) WHERE id = $1",
       [userId, kind, expiresAt]);
-    await userLedger(ctx, userId, grantMicro("PERSONAL", kind), transactionId);
+    const end = updated?.expires_at;
+    await grantStorePeriod(ctx.deps.query, {
+      userId, token: transactionId, expiresAt: storeExpiry(end) ?? expiresAt,
+      amount: grace ? 0 : grantMicro("PERSONAL", kind), now: ctx.now, fresh: false, sandbox, receipt: grace ? "grace" : "paid",
+    });
   }
 };
 
@@ -1052,6 +1133,8 @@ export const googleWebhook = async (ctx: Ctx): Promise<Response> => {
   const note = await storePort(ctx).decodeGoogleNotification(body, ctx.request.headers.get("authorization"));
   let expiresAt = note.expiresAt;
   let sandbox = false;
+  let grace = false;
+  let productId = note.productId;
   const pushed = googlePlayPubsub(body);
   const hasSubscriptionNotification = Boolean(pushed?.subscriptionNotification) && typeof pushed?.subscriptionNotification === "object";
   if (hasSubscriptionNotification) {
@@ -1061,8 +1144,10 @@ export const googleWebhook = async (ctx: Ctx): Promise<Response> => {
       const verified = await storePort(ctx).verifyGoogle(note.purchaseToken, note.productId, true);
       expiresAt = verified.expiresAt;
       sandbox = verified.sandbox === true;
+      grace = verified.grace === true;
+      productId = verified.productId || productId;
     }
   }
-  await grantNote(ctx, note.notificationType, note.purchaseToken, note.productId, expiresAt, sandbox);
+  await grantNote(ctx, note.notificationType, note.purchaseToken, productId, expiresAt, sandbox, grace);
   return data(200, { received: true }, ctx.rid);
 };

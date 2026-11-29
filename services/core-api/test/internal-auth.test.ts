@@ -224,3 +224,238 @@ test("an approval card is consumed once, and only the same idempotency key may r
   assert.equal(await code(await apply("62626262-6262-4262-8262-626262626262")), "APPROVAL_REQUIRED", "replay with a new key");
   assert.match(sqls[0], /consumed_at IS NULL OR consumed_key = \$5::uuid/);
 });
+
+test("company act-as writes that reach people outside the company need the approved card", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const profile = "81818181-8181-4181-8181-818181818181";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const key = "61616161-6161-4161-8161-616161616161";
+  const post = { category: "work", title: "채용 소식", body: "함께해요" };
+  const cases = [
+    ["PATCH", `/api/v1/postings/${posting}`, { status: "OPEN" }, "DRAFT", "publish_posting", { posting_id: posting }],
+    ["PATCH", `/api/v1/postings/${posting}`, { title: "새 제목", expectedRevision: 3 }, "OPEN", "update_published_posting", { posting_id: posting, title: "새 제목", description: "" }],
+    ["POST", `/api/v1/postings/${posting}/close`, {}, "OPEN", "close_posting", { posting_id: posting }],
+    ["POST", `/api/v1/profiles/${profile}/offer`, { message: "커피챗 해요" }, "OPEN", "send_offer", { profile_id: profile, message: "커피챗 해요" }],
+    ["POST", "/api/v1/posts", post, "OPEN", "create_company_post", post],
+  ] as const;
+  for (const [method, path, body, status, tool, target] of cases) {
+    const asked: Array<Array<unknown>> = [];
+    const query = (approved: boolean) => async (sql: string, params: Array<unknown> = []) => {
+      if (sql.includes("UPDATE approvals")) {
+        asked.push(params);
+        return approved ? { rows: [{ ok: 1 }], rowCount: 1 } : empty;
+      }
+      if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status }], rowCount: 1 };}
+      return queryFor(COMPANY)(sql, params);
+    };
+    const call = (headers: Record<string, string>, approved: boolean) => {
+      resetLimits();
+      return handle(new Request(`https://core.example${path}`, {
+        method,
+        headers: {
+          "content-type": "application/json", "idempotency-key": key,
+          "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-company": COMPANY, ...headers,
+        },
+        body: JSON.stringify(body),
+      }), env(), deps(query(approved)));
+    };
+
+    const bare = await call({}, true);
+    assert.equal(await code(bare), "APPROVAL_REQUIRED", `${tool} without a card`);
+    assert.equal(asked.length, 0);
+
+    await call({ "x-push-approval": approval }, false);
+    assert.deepEqual(asked[0], [approval, USER, tool, JSON.stringify(target), key]);
+
+    const approved = await call({ "x-push-approval": approval }, true);
+    assert.notEqual(await code(approved), "APPROVAL_REQUIRED", `${tool} with the approved card`);
+  }
+});
+
+test("a company draft edit and personal offers and posts need no card", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const profile = "81818181-8181-4181-8181-818181818181";
+  const cases = [
+    [`/api/v1/postings/${posting}`, "PATCH", { title: "초안" }, { "x-push-company": COMPANY }],
+    [`/api/v1/profiles/${profile}/offer`, "POST", { message: "커피챗 해요" }, {}],
+    ["/api/v1/posts", "POST", { category: "daily", title: "안녕", body: "반가워요" }, {}],
+  ] as const;
+  for (const [path, method, body, headers] of cases) {
+    resetLimits();
+    const asked: Array<string> = [];
+    const res = await handle(new Request(`https://core.example${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json", "idempotency-key": "71717171-7171-4171-8171-717171717171",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, ...headers,
+      },
+      body: JSON.stringify(body),
+    }), env(), deps(async (sql, params) => {
+      if (sql.includes("approvals")) {asked.push(sql);}
+      if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status: "DRAFT" }], rowCount: 1 };}
+      return queryFor(COMPANY)(sql, params);
+    }));
+    assert.notEqual(await code(res), "APPROVAL_REQUIRED", `${method} ${path}`);
+    assert.deepEqual(asked, [], `${method} ${path}`);
+  }
+});
+
+test("a company write needs its card without x-push-company too, and a card binds the change it approved", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const profile = "81818181-8181-4181-8181-818181818181";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const consumed: Array<Array<unknown>> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {consumed.push(params); return empty;}
+    if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status: "OPEN" }], rowCount: 1 };}
+    if (sql.includes("SELECT company_id FROM company_members")) {return { rows: [{ company_id: COMPANY }], rowCount: 1 };}
+    return queryFor(null)(sql, params);
+  };
+  const call = (method: string, path: string, body: unknown) => {
+    resetLimits();
+    return handle(new Request(`https://core.example${path}`, {
+      method,
+      headers: {
+        "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-approval": approval,
+      },
+      body: JSON.stringify(body),
+    }), env(), deps(query));
+  };
+
+  assert.equal(await code(await call("POST", `/api/v1/postings/${posting}/close`, {})), "APPROVAL_REQUIRED", "close with no company header");
+  assert.equal(consumed.at(-1)?.[2], "close_posting");
+  assert.equal(await code(await call("POST", `/api/v1/profiles/${profile}/offer`, { message: "안녕하세요" })), "APPROVAL_REQUIRED", "offer by a member with no header");
+  assert.equal(consumed.at(-1)?.[2], "send_offer");
+
+  const before = consumed.length;
+  assert.equal(await code(await call("PATCH", `/api/v1/postings/${posting}`, { status: "DRAFT", expectedRevision: 3 })), "APPROVAL_REQUIRED", "a status other than OPEN");
+  assert.equal(await code(await call("PATCH", `/api/v1/postings/${posting}`, { status: "OPEN", title: "몰래 바꾼 제목" })), "APPROVAL_REQUIRED", "publish that also edits");
+  assert.equal(await code(await call("PATCH", `/api/v1/postings/${posting}`, { title: "새 제목", requirements: ["x"] })), "APPROVAL_REQUIRED", "live edit beyond title and description");
+  assert.equal(consumed.length, before, "refused before any card is consumed");
+});
+
+test("the card check reads a tool_args stored as a JSON string", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  let sqlSeen = "";
+  resetLimits();
+  await handle(new Request(`https://core.example/api/v1/postings/${posting}/close`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+      "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-company": COMPANY,
+      "x-push-approval": "51515151-5151-4151-8151-515151515151",
+    },
+    body: "{}",
+  }), env(), deps(async (sql, params = []) => {
+    if (sql.includes("UPDATE approvals SET consumed_at")) {sqlSeen = sql; return empty;}
+    if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status: "OPEN" }], rowCount: 1 };}
+    return queryFor(COMPANY)(sql, params);
+  }));
+  assert.match(sqlSeen, /CASE WHEN jsonb_typeof\(tool_args\) = 'string' THEN \(tool_args #>> '\{\}'\)::jsonb ELSE tool_args END\) @> \$4::jsonb/);
+});
+
+test("a card goes back only when its write surely did not happen", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const key = "61616161-6161-4161-8161-616161616161";
+  type Case = { fresh?: boolean; posting?: "missing" | "crash"; limited?: boolean; noUser?: boolean };
+  const run = async (c: Case) => {
+    const released: Array<Array<unknown>> = [];
+    resetLimits();
+    const res = await handle(new Request(`https://core.example/api/v1/postings/${posting}/close`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": key,
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-company": COMPANY, "x-push-approval": approval,
+      },
+      body: JSON.stringify({ expectedRevision: 1 }),
+    }), env(), deps(async (sql, params = []) => {
+      if (sql.includes("SET consumed_at = NULL")) {released.push(params); return empty;}
+      if (sql.includes("UPDATE approvals")) {return { rows: [{ id: approval, fresh: c.fresh ?? true }], rowCount: 1 };}
+      if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status: "OPEN" }], rowCount: 1 };}
+      if (sql.includes("rate_limits") && c.limited) {return { rows: [{ hits: 100_000 }], rowCount: 1 };}
+      if (sql.includes("INSERT INTO idempotency_keys")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
+      if (sql.includes("FROM users") && sql.includes("display_name") && c.noUser) {return empty;}
+      if (sql.includes("JOIN companies c ON c.id = m.company_id")) {return { rows: [{ id: COMPANY, name: "모아페이" }], rowCount: 1 };}
+      if (sql.includes("SELECT id, revision, closed_at FROM job_postings")) {
+        return c.posting === "missing" ? empty : { rows: [{ id: posting, revision: 1, closed_at: null }], rowCount: 1 };
+      }
+      if (c.posting === "crash" && sql.includes("UPDATE job_postings")) {throw new Error("db down after the write");}
+      return queryFor(COMPANY)(sql, params);
+    }));
+    return { status: res.status, released };
+  };
+  const given = [[approval, key]];
+
+  const missing = await run({ posting: "missing" });
+  assert.equal(missing.status, 404, "the route refused the close before writing");
+  assert.deepEqual(missing.released, given, "a 4xx gives the card back");
+
+  const crashed = await run({ posting: "crash" });
+  assert.ok(crashed.status >= 500, "a crash may come after a commit");
+  assert.deepEqual(crashed.released, [], "so the card stays spent");
+
+  const limited = await run({ limited: true });
+  assert.equal(limited.status, 429);
+  assert.deepEqual(limited.released, given, "a rate-limited call never ran the route");
+
+  const unknown = await run({ noUser: true });
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(unknown.released, given, "an act-as user that does not exist never ran the route");
+
+  const replay = await run({ fresh: false, posting: "missing" });
+  assert.deepEqual(replay.released, [], "a retry of an already spent card gives nothing back");
+});
+
+
+test("a failure before the route ran gives the card back, and a replay never re-runs the write", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const key = "61616161-6161-4161-8161-616161616161";
+  type Stored = { insertFails?: boolean; cached?: number | null };
+  const sent = new TextEncoder().encode(JSON.stringify({ expectedRevision: 1 }));
+  const bodyHash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", sent))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const run = async (c: Stored) => {
+    const released: Array<Array<unknown>> = [];
+    let wrote = 0;
+    resetLimits();
+    const res = await handle(new Request(`https://core.example/api/v1/postings/${posting}/close`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": key,
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-company": COMPANY, "x-push-approval": approval,
+      },
+      body: JSON.stringify({ expectedRevision: 1 }),
+    }), env(), deps(async (sql, params = []) => {
+      if (sql.includes("SET consumed_at = NULL")) {released.push(params); return empty;}
+      if (sql.includes("UPDATE approvals")) {return { rows: [{ id: approval, fresh: true }], rowCount: 1 };}
+      if (sql.includes("SELECT status FROM job_postings")) {return { rows: [{ status: "OPEN" }], rowCount: 1 };}
+      if (sql.includes("INSERT INTO idempotency_keys")) {
+        if (c.insertFails) {throw new Error("db down before the route");}
+        return c.cached === undefined ? { rows: [{ id: "idem" }], rowCount: 1 } : empty;
+      }
+      if (sql.includes("FROM idempotency_keys WHERE user_id")) {
+        return { rows: [{ id: "idem", request_hash: bodyHash, response_status: c.cached ?? null, response_body: "{\"data\":{\"replayed\":true}}",
+          response_headers: "[]", created_at: new Date().toISOString() }], rowCount: 1 };
+      }
+      if (sql.includes("UPDATE job_postings")) {wrote += 1;}
+      return queryFor(COMPANY)(sql, params);
+    }));
+    return { status: res.status, released, wrote };
+  };
+
+  const early = await run({ insertFails: true });
+  assert.equal(early.status, 500);
+  assert.equal(early.wrote, 0);
+  assert.deepEqual(early.released, [[approval, key]], "the idempotency record failed before the route: card back");
+
+  const pending = await run({ cached: null });
+  assert.equal(pending.status, 409, "the same key while the first call runs is refused");
+  assert.equal(pending.wrote, 0, "and never runs the write a second time");
+
+  const replay = await run({ cached: 200 });
+  assert.equal(replay.status, 200, "a finished call under the same key answers from its record");
+  assert.equal(replay.wrote, 0, "without running the write again");
+  assert.deepEqual(replay.released, [], "and keeps the card spent");
+});

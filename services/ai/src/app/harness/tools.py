@@ -57,6 +57,13 @@ class HarnessSpec:
     id: str
     prompt: str
     tools: list[ToolSpec]
+    # build_graph(agent, tools, after_agent, checkpointer, *, db, core, tools_by_name): the service's own
+    # graph around the shared agent and tools nodes. None builds the default one.
+    build_graph: Callable[..., Any] | None = None
+    # start_flow(payload, conversation) -> the flow this turn opens, or None for plain chat.
+    start_flow: Callable[[dict, dict], dict | None] | None = None
+    # context(state) -> a system line about this conversation, placed after the fixed prompt.
+    context: Callable[[dict], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -67,7 +74,7 @@ class ToolSpec:
     run: Callable[[ToolContext, BaseModel], Awaitable[dict]]
     summarize: Callable[[BaseModel], str]
     approval_kind: str = "TOOL_ACTION"
-    # display(args, db) -> rows for the approval card. None for every tool but one.
+    # display(args, db) -> rows for the approval card. Most tools have none.
     display: Callable[[Any, Any], Awaitable[list]] | None = None
 
 

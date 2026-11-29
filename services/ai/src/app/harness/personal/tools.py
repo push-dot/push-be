@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import json
 from dataclasses import replace
 from typing import Literal
@@ -17,9 +16,11 @@ from app.domain.errors import DomainError
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
-from app.harness.approval import approval_id_for, site_granted, site_host, user_supplied
+from app.harness.approval import (
+    approval_conversation_id, approval_id_for, site_granted, site_host, user_supplied)
 from app.harness.approvals import insert_chat_approval
-from app.harness.core_client import idempotency_key
+from app.harness.binding import bound_services, current_ai_gate
+from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.harness.kstyle.ledger import add_evidence, empty_notes
@@ -32,18 +33,6 @@ from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
 from app.jsonutil import to_jsonable
-
-bound_services: contextvars.ContextVar = contextvars.ContextVar(
-    "harness_services", default=None)
-
-
-def current_ai_gate():
-    svc = bound_services.get()
-    gate = getattr(svc, "ai", None) if svc is not None else None
-    if gate is None or not hasattr(gate, "_reserve"):
-        return None
-    return gate
-
 
 class EmptyArgs(BaseModel):
     pass
@@ -94,13 +83,13 @@ class EventId(BaseModel):
 
 class PostBody(BaseModel):
     category: Literal["work", "dev", "daily", "career", "talk", "coffeechat", "marketing"]
-    title: str
-    body: str
+    title: str = Field(min_length=1, max_length=100)
+    body: str = Field(min_length=1, max_length=5000)
 
 
 class CommentBody(BaseModel):
     post_id: UUID
-    body: str = ""
+    body: str = Field(min_length=1, max_length=1000)
 
 
 class FollowUser(BaseModel):
@@ -164,6 +153,12 @@ class PrepareArgs(BaseModel):
     expected_revision: int = 0
 
 
+class RememberArgs(BaseModel):
+    text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
+        "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
+        "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
+
+
 class PageArgs(BaseModel):
     url: str
 
@@ -174,20 +169,65 @@ class PageArgs(BaseModel):
         return value
 
 
-def _core(name, tier, model, summary, method, path_of, *, write=False, drop=()):
-    async def run(ctx: ToolContext, args):
+# Core PATCH and DELETE ignore Idempotency-Key. Each run sends the current revision: a replayed update
+# writes the same values again, and a replayed delete finds the event gone.
+_EVENT_REVISION = "SELECT revision FROM calendar_events WHERE id = $1 AND user_id = $2"
+
+
+async def _event_revision(ctx: ToolContext, event_id: UUID) -> int:
+    if ctx.db is None:
+        raise CoreError(503, "UNAVAILABLE", "no database")
+    row = await ctx.db.q().fetchrow(_EVENT_REVISION, event_id, ctx.user_id)
+    if row is None:
+        raise CoreError(404, "NOT_FOUND", "resource not found")
+    return int(row["revision"])
+
+
+def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None, revision=False):
+    async def send(ctx: ToolContext, args):
         body = args.model_dump(mode="json", exclude_none=True, by_alias=True, exclude=set(drop))
+        if revision:
+            body["expectedRevision"] = await _event_revision(ctx, args.event_id)
         return await ctx.core.call(
             method,
             path_of(args),
             user_id=ctx.user_id,
             company_id=ctx.company_id,
-            json=body or None,
+            # core's write routes need a JSON body even when it is empty (readObject).
+            json=body if write else (body or None),
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id) if write else None,
             approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id) if name in ALWAYS_ASK_TOOLS else None,
         )
 
-    return ToolSpec(name, tier, model, run, lambda _args: summary)
+    async def run(ctx: ToolContext, args):
+        try:
+            return await send(ctx, args)
+        except CoreError as err:
+            if revision and method == "DELETE" and err.code == "NOT_FOUND":
+                return {}
+            raise
+
+    return ToolSpec(name, tier, model, run, lambda _args: summary, display=display)
+
+
+_PROFILE_NOW = (
+    "SELECT u.display_name, p.headline FROM conversations c JOIN users u ON u.id = c.user_id "
+    "LEFT JOIN profiles p ON p.user_id = u.id WHERE c.id = $1"
+)
+_PROFILE_FIELDS = (("display_name", "이름"), ("headline", "헤드라인"))
+
+
+async def _profile_rows(args, db) -> list[dict]:
+    """What a profile edit card shows: each changed field, now and after."""
+    conversation_id = approval_conversation_id.get()
+    if not conversation_id or db is None:
+        return []
+    patch = args if isinstance(args, dict) else args.model_dump()
+    now = await db.q().fetchrow(_PROFILE_NOW, UUID(str(conversation_id)))
+    return [
+        {"name": label, "from": str(_cell(now, key) or "") or "비어 있음", "to": str(patch[key])}
+        for key, label in _PROFILE_FIELDS if patch.get(key) is not None
+    ]
 
 
 def _svc():
@@ -456,7 +496,7 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
         await ctx.db.q().execute(
             "UPDATE approvals SET tool_args = $2::jsonb WHERE id = $1",
             UUID(choice["id"]),
-            json.dumps({"gate": choice["gate"]}, ensure_ascii=False),
+            {"gate": choice["gate"]},
         )
         waiting(choice["id"], "answer")
         emit(choice)
@@ -491,6 +531,11 @@ async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return await ctx.core.call(
         "GET", "/api/v1/me/bookmarks", user_id=ctx.user_id, company_id=ctx.company_id,
     )
+
+
+async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
+    from app.harness.personal.memories import remember
+    return await remember(ctx.db, ctx.user_id, args.text)
 
 
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
@@ -682,6 +727,7 @@ CARD_LABEL = {
     "edit_document": "이력서 수정",
     "start_document": "서류 작성",
     "prepare_interview": "면접 준비",
+    "remember": "기억하기",
     "apply_to_posting": "지원하기",
     "accept_offer": "제안 수락",
     "decline_offer": "제안 거절",
@@ -732,11 +778,12 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/calendar/events", write=True),
     _core("update_calendar_event", Tier.SAFE_WRITE, CalendarUpdate, "일정을 수정해요", "PATCH",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
-          write=True, drop=("event_id",)),
+          write=True, drop=("event_id",), revision=True),
     _spec("edit_document", Tier.SAFE_WRITE, EditDocumentArgs, _edit_document,
           "서류에서 이 부분을 고쳐요", "DOCUMENT_EDIT"),
     _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
+    _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, PostingId, "이 공고에 지원해요", "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",)),
@@ -761,8 +808,8 @@ PERSONAL_TOOLS = [
           lambda args: f"/api/v1/users/{args.user_id}/follow",
           write=True, drop=("user_id",)),
     _core("update_my_profile", Tier.RISKY_WRITE, ProfilePatch, "내 프로필을 수정해요", "PATCH",
-          lambda _args: "/api/v1/me/profile", write=True),
+          lambda _args: "/api/v1/me/profile", write=True, display=_profile_rows),
     _core("delete_calendar_event", Tier.RISKY_WRITE, EventId, "일정을 삭제해요", "DELETE",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
-          write=True, drop=("event_id",)),
+          write=True, drop=("event_id",), revision=True),
 ]

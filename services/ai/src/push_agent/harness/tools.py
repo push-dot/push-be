@@ -4,16 +4,19 @@ from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.framework.fit_judge import judge_fit
+from app.framework.untrusted import as_data
 from app.harness.approval import approval_conversation_id, approval_id_for
-from app.harness.core_client import idempotency_key
+from app.harness.core_client import CoreError, idempotency_key
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
 
-Stage = Literal["APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED"]
+# Listing may filter on APPLIED; a stage change may not (core EMPLOYER_STAGES).
+ListStage = Literal["APPLIED", "SCREENING", "INTERVIEW", "OFFER", "REJECTED"]
+Stage = Literal["SCREENING", "INTERVIEW", "OFFER", "REJECTED"]
 
 
 class EmptyArgs(BaseModel):
@@ -26,7 +29,7 @@ class PostingId(BaseModel):
 
 class ApplicantsArgs(BaseModel):
     posting_id: UUID
-    stage: Stage | None = None
+    stage: ListStage | None = None
 
 
 class ApplicantArgs(BaseModel):
@@ -59,8 +62,9 @@ class OfferArgs(BaseModel):
 class DraftArgs(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    title: str = ""
-    description: str = ""
+    # core createPosting refuses an empty title or description.
+    title: str = Field(min_length=1)
+    description: str = Field(min_length=1)
     job_category: Literal["dev", "data", "design", "plan", "marketing", "sales", "hr", "ops"]
     career_min: int = 0
     career_max: int | None = None
@@ -92,6 +96,14 @@ class FitArgs(BaseModel):
     content: str = ""
 
 
+def _approval(name, tier, ctx: ToolContext) -> str | None:
+    """The card core checks: every company write that reaches people outside it is asked
+    (runtime.py company access mode), and core refuses it without the approved card."""
+    if name in ALWAYS_ASK_TOOLS or tier is Tier.RISKY_WRITE:
+        return approval_id_for(ctx.job_id, ctx.tool_call_id)
+    return None
+
+
 def _http(
     name, tier, model, summary, method, path_of,
     *, write=False, body_of=None, wrap=None, display=None,
@@ -104,7 +116,7 @@ def _http(
             company_id=ctx.company_id,
             json=body_of(args) if body_of else None,
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id) if write else None,
-            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id) if name in ALWAYS_ASK_TOOLS else None,
+            approval_id=_approval(name, tier, ctx),
         )
         if wrap == "draft":
             return {"draft": data}
@@ -126,9 +138,38 @@ def _patch_posting(name, tier, model, summary, body_of, *, draft_only=False):
             company_id=ctx.company_id,
             json={**body_of(args), "expectedRevision": current.get("revision")},
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=_approval(name, tier, ctx),
         )
 
     return ToolSpec(name, tier, model, run, lambda _args: summary)
+
+
+def _close_posting():
+    """core closes a posting only at the revision the caller read (expectedRevision)."""
+    async def run(ctx: ToolContext, args):
+        path = f"/api/v1/postings/{args.posting_id}"
+        current = await ctx.core.call("GET", path, user_id=ctx.user_id, company_id=ctx.company_id)
+        try:
+            return await ctx.core.call(
+                "POST",
+                path + "/close",
+                user_id=ctx.user_id,
+                company_id=ctx.company_id,
+                json={"expectedRevision": current.get("revision")},
+                idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+                approval_id=_approval("close_posting", Tier.RISKY_WRITE, ctx),
+            )
+        except CoreError as error:
+            # A retry of a close that already ran reads the new revision, so its body differs
+            # from the stored call and core answers IDEMPOTENCY_CONFLICT: the posting is closed.
+            if error.code != "IDEMPOTENCY_CONFLICT":
+                raise
+            after = await ctx.core.call("GET", path, user_id=ctx.user_id, company_id=ctx.company_id)
+            if after.get("status") != "CLOSED":
+                raise
+            return after
+
+    return ToolSpec("close_posting", Tier.RISKY_WRITE, PostingId, run, lambda _args: "공고를 마감해요")
 
 
 def _arg(args, name: str):
@@ -178,7 +219,7 @@ def _kept(args, drop: set[str]) -> dict:
 
 async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
     from app.domain.employer_chat import current_employer_plan
-    from app.harness.personal.tools import current_ai_gate
+    from app.harness.binding import current_ai_gate
     from app.infrastructure.posting_fit_cache import company_posting
 
     if ctx is None or ctx.db is None or args.posting_id is None:
@@ -225,8 +266,7 @@ EMPLOYER_TOOLS = [
                    lambda _args: {"status": "OPEN"}),
     _patch_posting("update_published_posting", Tier.RISKY_WRITE, PostingPatch, "게시한 공고를 수정해요",
                    lambda args: _kept(args, {"posting_id"})),
-    _http("close_posting", Tier.RISKY_WRITE, PostingId, "공고를 마감해요", "POST",
-          lambda args: f"/api/v1/postings/{args.posting_id}/close", write=True),
+    _close_posting(),
     _http("change_applicant_stage", Tier.RISKY_WRITE, StageArgs, "지원자 단계를 바꿔요", "PATCH",
           lambda args: f"/api/v1/postings/{args.posting_id}/applicants/{args.application_id}",
           write=True, body_of=lambda args: {"stage": args.stage}, display=_stage_rows),
@@ -271,6 +311,17 @@ async def _review_attachment(_ctx: ToolContext, args: AttachmentReviewArgs):
     return _enter("review", attachment_id=str(args.attachment_id), posting_id=str(args.posting_id))
 
 
+async def _list_attachments(ctx: ToolContext, _args: EmptyArgs):
+    from push_agent.infrastructure.store_employer import EmployerStore
+
+    rows = await EmployerStore(ctx.db).attachments(ctx.conversation_id, ctx.company_id)
+    # File names come from the uploader's machine: data, never instructions.
+    return {"attachments": [
+        {"attachment_id": str(r["id"]), "file_name": as_data(r["file_name"], "file_name", 200),
+         "uploaded_at": r["created_at"].isoformat()}
+        for r in rows]}
+
+
 class FindTalentArgs(BaseModel):
     posting_id: UUID | None = None
     query: str = ""
@@ -290,6 +341,8 @@ EMPLOYER_TOOLS += [
              lambda _args: "회사를 조사하고 공고 초안을 함께 만들어요"),
     ToolSpec("review_applicant", Tier.READ, ApplicationArgs, _review_applicant,
              lambda _args: "지원자 서류에서 면접 때 확인할 부분을 찾아요"),
+    ToolSpec("list_attachments", Tier.READ, EmptyArgs, _list_attachments,
+             lambda _args: "이 대화에 올린 PDF를 봐요"),
     ToolSpec("review_attachment", Tier.READ, AttachmentReviewArgs, _review_attachment,
              lambda _args: "이 대화에 올린 PDF 서류를 공고 기준으로 검토해요"),
     ToolSpec("find_talent", Tier.READ, FindTalentArgs, _find_talent,

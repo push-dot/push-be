@@ -5,11 +5,15 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import START, StateGraph
 from langgraph.types import Command
 
-from app.harness.employer.flows import Person, Shortlist, build_flows
-from app.harness.employer.schemas import OfferDraft
+from push_agent.harness.flows import Person, Shortlist, build_flows
+from push_agent.harness.schemas import OfferDraft
 
 
-def _graph(calls, messages, drafted: list | None = None):
+async def _claimed(state, card, option, shown):
+    return True
+
+
+def _graph(calls, messages, drafted: list | None = None, claim_gate=_claimed):
     async def generate(schema, system, user):
         if schema is Shortlist:
             return Shortlist(
@@ -25,8 +29,10 @@ def _graph(calls, messages, drafted: list | None = None):
             return OfferDraft(message=messages.pop(0) if len(messages) > 1 else messages[0], reasons=["a", "b"])
         raise AssertionError(schema)
 
-    async def call_tool(state, name, args):
+    async def call_tool(state, name, args, *, gate=None):
         calls.append((name, args))
+        if name == "send_offer":
+            assert gate is not None and gate[1] == "send", "a send carries the gate as its card"
         if name == "search_profiles":
             return {
                 "data": {
@@ -44,6 +50,7 @@ def _graph(calls, messages, drafted: list | None = None):
         research_text=None,
         plan_of=lambda _s: "PRO",
         call_tool=call_tool,
+        claim_gate=claim_gate,
     )
     parent = StateGraph(state_type)
     parent.add_node("sourcing", flows["sourcing"])
@@ -160,11 +167,12 @@ async def test_offers_are_drafted_concurrently():
         running -= 1
         return OfferDraft(message="경험을 보고 연락드려요.")
 
-    async def call_tool(state, name, args):
+    async def call_tool(state, name, args, **_kw):
         return {"data": {"items": [{"userId": "p1"}, {"userId": "p2"}]}}
 
     state_type, flows = build_flows(db=None, generate_for=lambda _s: generate, research_text=None,
-                                    plan_of=lambda _s: "PRO", call_tool=call_tool)
+                                    plan_of=lambda _s: "PRO", call_tool=call_tool,
+                                    claim_gate=_claimed)
     parent = StateGraph(state_type)
     parent.add_node("sourcing", flows["sourcing"])
     parent.add_edge(START, "sourcing")
@@ -187,11 +195,12 @@ async def test_one_failing_offer_draft_leaves_the_other_and_names_the_skipped_pe
             raise RuntimeError("provider error")
         return OfferDraft(message="경험을 보고 연락드려요.")
 
-    async def call_tool(state, name, args):
+    async def call_tool(state, name, args, **_kw):
         return {"data": {"items": [{"userId": "p1"}, {"userId": "p2"}]}}
 
     state_type, flows = build_flows(db=None, generate_for=lambda _s: generate, research_text=None,
-                                    plan_of=lambda _s: "PRO", call_tool=call_tool)
+                                    plan_of=lambda _s: "PRO", call_tool=call_tool,
+                                    claim_gate=_claimed)
     parent = StateGraph(state_type)
     parent.add_node("sourcing", flows["sourcing"])
     parent.add_edge(START, "sourcing")
@@ -217,7 +226,7 @@ async def test_one_failing_offer_draft_leaves_the_other_and_names_the_skipped_pe
     ("결제 API 4년", {"headline": "결제 API 3년"}, False),
 ])
 def test_a_shortlist_reason_must_come_from_the_profile_values(reason, profile, grounded):
-    from app.harness.employer.flows import _grounded
+    from push_agent.harness.flows import _grounded
 
     assert _grounded(reason, profile) is grounded
 
@@ -228,3 +237,33 @@ async def test_the_shortlist_card_lets_the_employer_pick_several_people():
     stream = graph.astream(dict(STATE), config, stream_mode="custom", subgraphs=True)
     cards = [event async for _ns, event in stream if event.get("type") == "choice"]
     assert [(card["gate"], card.get("multiple")) for card in cards] == [("sc_shortlist", True)]
+
+
+async def test_without_a_claim_function_the_send_gate_sends_nothing():
+    calls: list = []
+    graph = _graph(calls, ["결제 승인 API 경험을 보고 연락드려요."], claim_gate=None)
+    config = {"configurable": {"thread_id": "s-noclaim"}}
+    await graph.ainvoke(dict(STATE), config)
+    await graph.ainvoke(Command(resume={"option_ids": ["p1"]}), config)
+    out = await graph.ainvoke(Command(resume={"option_id": "send"}), config)
+    assert not any(name == "send_offer" for name, _ in calls)
+    assert out["flow"]["status"] == "cancelled"
+
+
+async def test_a_send_gate_whose_answer_cannot_be_claimed_sends_nothing():
+    calls: list = []
+    claims: list = []
+
+    async def claim_gate(state, card, option, shown):
+        claims.append((option, shown))
+        return False
+
+    graph = _graph(calls, ["결제 승인 API 경험을 보고 연락드려요."], claim_gate=claim_gate)
+    config = {"configurable": {"thread_id": "s-claim"}}
+    await graph.ainvoke(dict(STATE), config)
+    await graph.ainvoke(Command(resume={"option_ids": ["p1"]}), config)
+    out = await graph.ainvoke(Command(resume={"option_id": "send"}), config)
+    assert claims == [("send", {"offers": [
+        {"profile_id": "p1", "message": "결제 승인 API 경험을 보고 연락드려요."}]})]
+    assert not any(name == "send_offer" for name, _ in calls)
+    assert out["flow"]["status"] == "cancelled"
