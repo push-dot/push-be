@@ -1,5 +1,6 @@
 import { isUndefinedColumn, isUnique, one, query } from '../db.ts';
 import type { Query } from '../db.ts';
+import { FREE_MAIL } from "../free-mail.ts";
 import { queryForms, searchFields } from "../hangul.ts";
 import {
   HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, parseUuid, requireUuid,
@@ -46,11 +47,6 @@ const TENURE = new Map<string, [number, number]>([
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
 const CAREER_STATUS = new Set(["satisfied", "seeking", "feedback"]);
-
-const FREE_MAIL = new Set([
-  "gmail.com", "googlemail.com", "naver.com", "daum.net", "hanmail.net", "kakao.com",
-  "outlook.com", "hotmail.com", "icloud.com", "yahoo.com",
-]);
 
 const PROFILE_COLS = `p.user_id, u.display_name, p.avatar_key, p.headline, p.job_category, p.tenure_years, p.career_status,
   p.open_to_offers, p.intro, p.careers, p.skills, p.resume_source_id, p.updated_at`;
