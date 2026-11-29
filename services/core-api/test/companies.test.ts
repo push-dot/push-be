@@ -610,6 +610,23 @@ test("a non-admin cannot invite", async () => {
   assert.equal(seen.some((call) => call.sql.startsWith("INSERT INTO company_invites")), false);
 });
 
+test("inviting a free-mail address is 422 FREE_MAIL_DOMAIN and sends nothing", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const sent: Array<Mail> = [];
+  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+  const query = gate(seen, employer(), async (sql) => {
+    if (sql.includes("AS member_count")) {return { rows: [seat("PRO", "ADMIN", 0, 0)], rowCount: 1 };}
+    return empty;
+  });
+  const res = await handle(post("/api/v1/companies/me/invites", { email: "M@Gmail.com" }, "11111111-1111-4111-8111-111111111120"), env(), deps(query, undefined, mailer));
+  assert.equal(res.status, 422);
+  const body = await readJson<Err>(res);
+  assert.equal(body.error.code, "FREE_MAIL_DOMAIN");
+  assert.equal(seen.some((call) => call.sql.includes("lower($2)") || call.sql.startsWith("INSERT INTO company_invites")), false);
+  assert.equal(sent.length, 0);
+});
+
 test("a failed invite mail deletes the invite", async () => {
   resetLimits();
   const seen: Array<Call> = [];
