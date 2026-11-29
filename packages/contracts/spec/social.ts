@@ -38,6 +38,7 @@ const profileProps = {
   postCount: int,
   resumeSourceId: nullable(uuid),
   contact: nullable(str),
+  verifiedCompany: { ...nullable(obj({ name: str })), description: "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain." },
   updatedAt: dateTime,
 };
 

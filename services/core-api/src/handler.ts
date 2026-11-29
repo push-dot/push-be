@@ -6,6 +6,7 @@ import { deleteAccount, exchange, logout, me, oauthCallback, oauthStart, refresh
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
+import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
 import { appleWebhook, billingStatus, checkout, googleWebhook, ledger, portal, topup, verifyIap, webhook } from "./routes/billing.ts";
@@ -214,6 +215,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (appled) {return appled;}
   const contact = await dispatchContact(ctx, path);
   if (contact) {return contact;}
+  const company = await dispatchCompanyVerification(ctx, path);
+  if (company) {return company;}
 
   if (method === "POST" && path === "/api/v1/conversations") {return createConversation(ctx);}
   const conv = path.match(/^\/api\/v1\/conversations\/([^/]+)$/);

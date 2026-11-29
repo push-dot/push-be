@@ -2791,6 +2791,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/company-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read my company verification
+         * @description Personal accounts only (403 FORBIDDEN otherwise). null until a company mail is verified. An expired verification stays with expired=true until it is renewed or removed; it no longer counts for the badge or 회사 숨기기. companyName is the business-verified company whose employer members log in with emailDomain, computed on each read; null when there is none or more than one.
+         */
+        get: operations["getMeCompanyVerification"];
+        put?: never;
+        /**
+         * Verify my company mail
+         * @description Personal accounts only. The email must be the one the newest company code was sent to. Replaces the caller's earlier verification (one current company) and is valid for 12 months. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 422 FREE_MAIL_DOMAIN, 409 EMAIL_IN_USE when another account holds a live verification with this email.
+         */
+        post: operations["postMeCompanyVerification"];
+        /**
+         * Remove my company verification
+         * @description Personal accounts only. Idempotent.
+         */
+        delete: operations["deleteMeCompanyVerification"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/company-verification/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a company mail code
+         * @description Personal accounts only. Mails a 6-digit code (10 minutes, 5 tries). Resend cooldown 60 seconds (429 RATE_LIMITED, details.retryAfterSec), separate from the contact email code. 422 FREE_MAIL_DOMAIN for a free mail domain (gmail.com, naver.com and others). 409 EMAIL_IN_USE when another account holds a live verification with this email.
+         */
+        post: operations["postMeCompanyVerificationEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/consents": {
         parameters: {
             query?: never;
@@ -5578,6 +5626,21 @@ export interface components {
             /** Format: uuid */
             userId: string;
         };
+        CompanyVerification: {
+            /** @description The linked business-verified company, or null */
+            companyName: string | null;
+            /** @description The verified company email, shown only to its owner */
+            email: string;
+            emailDomain: string;
+            expired: boolean;
+            /**
+             * Format: date-time
+             * @description 12 months after verifiedAt
+             */
+            expiresAt: string;
+            /** Format: date-time */
+            verifiedAt: string;
+        };
         Consents: {
             referenceData: boolean;
             terms: {
@@ -6484,6 +6547,10 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            verifiedCompany: {
+                name: string;
+            } | null;
         };
         ProfileChange: {
             /** Format: date-time */
@@ -6515,6 +6582,10 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            verifiedCompany: {
+                name: string;
+            } | null;
         };
         ProfileLink: {
             aiRead: boolean;
@@ -6556,6 +6627,10 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            verifiedCompany: {
+                name: string;
+            } | null;
         };
         Project: {
             /** Format: uuid */
@@ -12625,6 +12700,119 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Post"][];
                         page: components["schemas"]["Page"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeCompanyVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CompanyVerification"] | null;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeCompanyVerification: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CompanyVerification"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeCompanyVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeCompanyVerificationEmail: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: email */
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            cooldownSeconds: number;
+                            /** Format: date-time */
+                            expiresAt: string;
+                        };
                     };
                 };
             };
