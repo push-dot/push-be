@@ -646,6 +646,7 @@ jobs:
           SENS_SERVICE_ID: ${{ vars.SENS_SERVICE_ID }}
           SMS_FROM: ${{ vars.SMS_FROM }}
           NTS_SERVICE_KEY: ${{ secrets.NTS_SERVICE_KEY }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
         run: |
           set -euo pipefail
           umask 077
@@ -657,7 +658,7 @@ jobs:
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID, STRIPE_PRICE_PRO, STRIPE_PRICE_ULTRA,
                     STRIPE_PRICE_EMPLOYER_BASIC, STRIPE_PRICE_EMPLOYER_PRO, STRIPE_PRICE_EMPLOYER_ULTRA,
                     STRIPE_PRICE_TOPUP, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY, SENS_SERVICE_ID, SMS_FROM,
-                    NTS_SERVICE_KEY}
+                    NTS_SERVICE_KEY, MAIL_FROM}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npx wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"
