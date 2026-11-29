@@ -5,6 +5,7 @@ import type { DbValue, Row as DbRow } from "../src/db.ts";
 import type { Json } from "../src/json.ts";
 import { pkceChallenge } from "../src/crypto.ts";
 import { handle } from '../src/handler.ts';
+import { sha256Hex } from "../src/http.ts";
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { createMailer } from "../src/mail/mailer.ts";
 import { hashPassword, verifyPassword } from "../src/mail/password.ts";
@@ -947,7 +948,7 @@ test("RESEND_API_KEY posts the signup mail through the injected fetch", async ()
     assert.match(text, /^http:\/\/localhost:5174\/auth\/verify\?token=/);
     assert.equal(at(body, "html"), `<p><a href="${text}">${text}</a></p>`);
     assert.ok(token);
-    assert.equal(request.headers.get("idempotency-key"), token);
+    assert.equal(request.headers.get("idempotency-key"), await sha256Hex(token));
   } finally {
     restore();
   }
@@ -1062,6 +1063,19 @@ test("mail without an idempotency key sends a uuid key", async () => {
   const mailer = createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, fetchImpl);
   await mailer.send({ to: EMAIL, subject: "s", text: "t", html: "h" });
   assert.match(header, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+});
+
+test("a refused mail logs only Resend's error name", async () => {
+  const log = mock.method(console, "info", () => {});
+  const fetchImpl = (async () => new Response(JSON.stringify({ name: "validation_error", message: `bad to ${EMAIL}` }), { status: 400 })) as typeof fetch;
+  try {
+    await assert.rejects(createMailer({ RESEND_API_KEY: KEY, MAIL_FROM: FROM }, fetchImpl).send({ to: EMAIL, subject: "s", text: "t", html: "h" }));
+    const lines = log.mock.calls.map((call) => String(call.arguments[0]));
+    assert.ok(lines.includes("[mail] resend status 400 validation_error"));
+    assert.ok(lines.every((line) => !line.includes(EMAIL)));
+  } finally {
+    log.mock.restore();
+  }
 });
 
 const counted = (db: ReturnType<typeof createDb>): Deps["query"] => {
