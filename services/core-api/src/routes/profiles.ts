@@ -7,7 +7,7 @@ import {
 } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { linkedCompanyName } from "./company-verification.ts";
+import { VERIFIED_COMPANY_NAME, liveVerificationJoin } from "./company-verification.ts";
 import {
   JOB_CATEGORIES,
   unprocessable,
@@ -136,7 +136,7 @@ function profileSelect(extra: string): string {
     COALESCE(s.profile_public, true) AS profile_public,
     COALESCE(s.hide_from_current_company, false) AS hide_from_current_company,
     ${OWNER_DOMAIN} AS email_domain,
-    ${linkedCompanyName("pcv.email_domain")} AS verified_company_name,
+    ${VERIFIED_COMPANY_NAME} AS verified_company_name,
     ${SAME_COMPANY_AS_VIEWER} AS same_company_as_viewer,
     EXISTS (SELECT 1 FROM follows f WHERE f.follower_id = $1 AND f.followee_id = p.user_id) AS following,
     (SELECT count(*)::int FROM follows f WHERE f.followee_id = p.user_id) AS follower_count,
@@ -149,7 +149,7 @@ function profileSelect(extra: string): string {
     FROM profiles p
     JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}
     LEFT JOIN user_settings s ON s.user_id = p.user_id
-    LEFT JOIN personal_company_verifications pcv ON pcv.user_id = p.user_id AND pcv.expires_at > now()`;
+    ${liveVerificationJoin("p.user_id")}`;
 }
 
 type ViewerCompany = { domain: string; freeMail: boolean };
@@ -491,12 +491,17 @@ async function undoProfileChange(ctx: Ctx, idRaw: string): Promise<Response> {
   return myProfileResponse(ctx);
 }
 
+const LIVE_VERIFICATION = "SELECT 1 AS verified FROM personal_company_verifications WHERE user_id = $1 AND expires_at > $2";
+
 async function offerProfile(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "userId");
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "id", "status"]);
   if (id === ctx.user.id) {throw new HttpError(400, "VALIDATION_ERROR", "cannot offer yourself", { field: "userId" });}
   const message = textOf(body.message, "message", 1, 500);
+  if (ctx.user.accountType === "PERSONAL" && !ctx.user.companyId && !(await one(ctx.deps.query, LIVE_VERIFICATION, [ctx.user.id, ctx.now.toISOString()]))) {
+    throw new HttpError(403, "COMPANY_NOT_VERIFIED", "verify your company mail before sending offers");
+  }
   let postingId: string | null = null;
   if (body.postingId !== null && body.postingId !== undefined && body.postingId !== "") {
     postingId = requireUuid(String(body.postingId), "postingId");
