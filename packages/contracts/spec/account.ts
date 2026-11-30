@@ -74,8 +74,8 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Apple native identity token",
     auth: "public",
-    description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. pendingToken is no longer returned; the oneOf stays for older apps. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
-    body: body(obj({ identityToken: str, nonce: str })),
+    description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. pendingToken is no longer returned; the oneOf stays for older apps. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
+    body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []) }, ["identityToken", "nonce"])),
     responses: {
       200: ok({
         oneOf: [
