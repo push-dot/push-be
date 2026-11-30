@@ -3,6 +3,7 @@ import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { completePersonalSocial } from "./auth.ts";
+import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 const CALLBACK_PATH = "/api/v1/auth/apple/callback";
@@ -168,9 +169,7 @@ const nameFrom = (raw: string | null): string => {
   try {
     const { name } = parseObject(raw);
     const person: JsonObject = typeof name === "object" && name !== null && !Array.isArray(name) ? name : {};
-    const first = person.firstName;
-    const last = person.lastName;
-    return [first, last].filter((part) => typeof part === "string" && part.trim()).join(" ").trim();
+    return personName(person.firstName, person.lastName);
   } catch {
     return "";
   }
@@ -246,6 +245,7 @@ export const appleNative = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const identityToken = requireText(body, "identityToken");
   const nonce = requireText(body, "nonce");
+  const fullName = typeof body.fullName === "object" && body.fullName !== null && !Array.isArray(body.fullName) ? body.fullName : {};
   const identity = await verifyIdentity(ctx, identityToken, bundleId, nonce);
   // The client picks the nonce, so a captured request replays until the token expires; one token signs in once.
   const fresh = await one(ctx.deps.query,
@@ -257,7 +257,7 @@ export const appleNative = async (ctx: Ctx): Promise<Response> => {
     provider_subject: identity.sub,
     email: identity.email,
     email_verified: identity.emailVerified,
-    display_name: "user",
+    display_name: personName(fullName.givenName, fullName.familyName) || PLACEHOLDER_NAME,
     account_type: "PERSONAL",
   });
 };

@@ -59,6 +59,20 @@ const base64 = (bytes: Uint8Array): string => {
   return btoa(bin);
 };
 
+const INSERT_IMAGE = "INSERT INTO upload_images (key, user_id, mime_type, content, created_at) VALUES ($1, $2, $3, decode($4, 'base64'), $5)";
+
+const insertImage = async (q: Ctx["deps"]["query"], userId: string, mime: string, bytes: Uint8Array, at: string): Promise<string> => {
+  const key = crypto.randomUUID().replaceAll("-", "") + EXT.get(mime);
+  await query(q, INSERT_IMAGE, [key, userId, mime, base64(bytes), at]);
+  return key;
+};
+
+export const storeImage = async (q: Ctx["deps"]["query"], userId: string, bytes: Uint8Array, at: string): Promise<string | null> => {
+  const mime = sniff(bytes);
+  if (mime === null || bytes.length > MAX_IMAGE_BYTES) {return null;}
+  return insertImage(q, userId, mime, bytes, at);
+};
+
 export const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (declaredTooLarge(ctx.request, MAX_IMAGE_BYTES)) {throw tooLarge();}
   const form = await ctx.request.formData();
@@ -72,10 +86,7 @@ export const uploadImage = async (ctx: Ctx): Promise<Response> => {
   const ext = EXT.get(declared);
   if (sniffed === null || ext === undefined || declared !== sniffed) {throw fieldError("file", "unsupported image type");}
   await assertUploadQuota(ctx, IMAGE_USAGE, IMAGE_QUOTA, bytes.length);
-  const key = crypto.randomUUID().replaceAll("-", "") + ext;
-  await query(ctx.deps.query,
-    "INSERT INTO upload_images (key, user_id, mime_type, content, created_at) VALUES ($1, $2, $3, decode($4, 'base64'), $5)",
-    [key, ctx.user.id, sniffed, base64(bytes), ctx.now.toISOString()]);
+  const key = await insertImage(ctx.deps.query, ctx.user.id, sniffed, bytes, ctx.now.toISOString());
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };
 
