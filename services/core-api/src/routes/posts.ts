@@ -4,6 +4,7 @@ import { asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, re
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Row } from "../db.ts";
 import type { Ctx } from "../types.ts";
+import { VERIFIED_COMPANY_NAME, liveVerificationJoin } from "./company-verification.ts";
 import {
   unprocessable,
   notFound,
@@ -42,15 +43,30 @@ function appendTextSearch(sql: string, params: Array<unknown>, q: string, column
   return sql;
 }
 
+const COMPANY_COLS = `co.name AS company_name, CASE WHEN u.is_employer THEN co.logo_key END AS logo_key, ${VERIFIED_COMPANY_NAME} AS verified_company_name`;
+const COMPANY_JOINS = " LEFT JOIN company_members cm ON cm.user_id = u.id LEFT JOIN companies co ON co.id = cm.company_id";
+const AUTHOR_COLS = `u.display_name, u.is_employer, (SELECT pr.avatar_key FROM profiles pr LEFT JOIN user_settings ps ON ps.user_id = pr.user_id WHERE pr.user_id = u.id AND COALESCE(ps.profile_public, true)) AS avatar_key, ${COMPANY_COLS}`;
+const AUTHOR_JOINS = `${COMPANY_JOINS} ${liveVerificationJoin("u.id")}`;
+
+const textOrNull = (value: unknown): string | null => (value === null || value === undefined || value === "" ? null : String(value));
+
+const authorDto = (row: Row) => {
+  const verified = textOrNull(row.verified_company_name);
+  return {
+    id: String(row.user_id ?? ""),
+    displayName: String(row.display_name ?? ""),
+    employer: asBool(row.is_employer),
+    companyName: textOrNull(row.company_name),
+    verifiedCompany: verified === null ? null : { name: verified },
+    avatarUrl: imageUrl(row.avatar_key),
+    logoUrl: imageUrl(row.logo_key),
+  };
+};
+
 function postDto(row: Row) {
   return {
     id: String(row.id),
-    author: {
-      id: String(row.user_id ?? ""),
-      displayName: String(row.display_name ?? ""),
-      employer: asBool(row.is_employer),
-      companyName: (row.company_name === null || row.company_name === undefined) || row.company_name === "" ? null : String(row.company_name),
-    },
+    author: authorDto(row),
     category: String(row.category ?? ""),
     title: String(row.title ?? ""),
     body: String(row.body ?? ""),
@@ -63,17 +79,16 @@ function postDto(row: Row) {
 }
 
 // viewer is the SQL placeholder of the reading user; a guest id matches no post_saves row, so saved is false.
-const postSql = (viewer: string): string => `p.id, p.user_id, u.display_name, u.is_employer, co.name AS company_name, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at,
+const postSql = (viewer: string): string => `p.id, p.user_id, ${AUTHOR_COLS}, p.category, p.title, p.body, p.image_keys, p.view_count, p.created_at,
   (SELECT count(*)::int FROM post_comments c WHERE c.post_id = p.id) AS comment_count,
   EXISTS (SELECT 1 FROM post_saves ps WHERE ps.post_id = p.id AND ps.user_id = ${viewer}) AS saved
-  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}
-  LEFT JOIN company_members cm ON cm.user_id = u.id
-  LEFT JOIN companies co ON co.id = cm.company_id`;
+  FROM posts p JOIN users u ON u.id = p.user_id AND ${NOT_DELETING}${AUTHOR_JOINS}`;
+
+const AUTHOR_SQL = `SELECT u.id AS user_id, ${AUTHOR_COLS} FROM users u${AUTHOR_JOINS} WHERE u.id = $1`;
 
 const withoutCompanyJoin = (sql: string): string => sql
-  .replaceAll("co.name AS company_name", "NULL::text AS company_name")
-  .replaceAll(" LEFT JOIN company_members cm ON cm.user_id = u.id", "")
-  .replaceAll(" LEFT JOIN companies co ON co.id = cm.company_id", "");
+  .replaceAll(COMPANY_COLS, "NULL::text AS company_name, NULL::text AS logo_key, NULL::text AS verified_company_name")
+  .replaceAll(COMPANY_JOINS, "");
 
 const queryPosts = async (ctx: Ctx, sql: string, params: Array<unknown>) => {
   try {
@@ -153,6 +168,11 @@ export async function searchPosts(ctx: Ctx, q: string): Promise<Response> {
   return pageBody(paged.items.map((row) => row.item), stampSearchCursor(paged.nextCursor, sort), paged.hasMore, ctx.rid, total);
 }
 
+const authorRowOf = async (ctx: Ctx): Promise<Row> => {
+  const row = await onePost(ctx, AUTHOR_SQL, [ctx.user.id]);
+  return { is_employer: ctx.user.accountType === "EMPLOYER", ...row, user_id: ctx.user.id, display_name: ctx.user.displayName };
+};
+
 async function createPost(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "id", "viewCount", "author"]);
@@ -171,16 +191,10 @@ async function createPost(ctx: Ctx): Promise<Response> {
     `INSERT INTO posts (id, user_id, category, title, body, image_keys, view_count, search_text, search_choseong, search_jamo, created_at)
      VALUES ($1,$2,$3,$4,$5,$6::jsonb,0,$7,$8,$9,$10)`,
     [id, ctx.user.id, body.category, title, text, JSON.stringify(keys), fields.text, fields.choseong, fields.jamo, now]);
-  const author = await onePost(ctx,
-    `SELECT u.is_employer, co.name AS company_name FROM users u
-     LEFT JOIN company_members cm ON cm.user_id = u.id
-     LEFT JOIN companies co ON co.id = cm.company_id WHERE u.id = $1`,
-    [ctx.user.id]);
+  const author = await authorRowOf(ctx);
   return data(201, postDto({
-    id, user_id: ctx.user.id, display_name: ctx.user.displayName, category: body.category, title, body: text,
+    ...author, id, category: body.category, title, body: text,
     image_keys: keys, view_count: 0, comment_count: 0, saved: false, created_at: now,
-    is_employer: author ? author.is_employer : ctx.user.accountType === "EMPLOYER",
-    company_name: author?.company_name ?? null,
   }), ctx.rid);
 }
 
@@ -201,19 +215,19 @@ async function listComments(ctx: Ctx, idRaw: string): Promise<Response> {
   if (!post) {throw notFound();}
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [id];
-  let sql = `SELECT c.id, c.user_id, u.display_name, c.body, c.created_at, to_jsonb(c) ->> 'parent_id' AS parent_id
-    FROM post_comments c JOIN users u ON u.id = c.user_id WHERE c.post_id = $1`;
+  let sql = `SELECT c.id, c.user_id, ${AUTHOR_COLS}, c.body, c.created_at, to_jsonb(c) ->> 'parent_id' AS parent_id
+    FROM post_comments c JOIN users u ON u.id = c.user_id${AUTHOR_JOINS} WHERE c.post_id = $1`;
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (c.created_at, c.id) < ($${params.length - 1}, $${params.length})`;
   }
   params.push(page.limit + 1);
   sql += ` ORDER BY c.created_at DESC, c.id DESC LIMIT $${params.length}`;
-  const rows = await query(ctx.deps.query, sql, params);
+  const rows = await queryPosts(ctx, sql, params);
   const mapped = rows.rows.map((row) => ({
     item: {
       id: String(row.id),
-      author: { id: String(row.user_id), displayName: String(row.display_name ?? "") },
+      author: authorDto(row),
       body: String(row.body ?? ""),
       parentId: (row.parent_id === null || row.parent_id === undefined) || row.parent_id === "" ? null : String(row.parent_id),
       createdAt: ts(row.created_at),
@@ -257,7 +271,7 @@ async function createComment(ctx: Ctx, idRaw: string): Promise<Response> {
   if (parentAuthor) {await notify(ctx, parentAuthor, "COMMENT", "답글을 남겼어요", text, { kind: "post", id });}
   return data(201, {
     id: commentId,
-    author: { id: ctx.user.id, displayName: ctx.user.displayName },
+    author: authorDto(await authorRowOf(ctx)),
     body: text,
     parentId,
     createdAt: ts(now),

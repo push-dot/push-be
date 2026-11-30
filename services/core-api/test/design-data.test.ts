@@ -496,7 +496,7 @@ test("latest people order by updated_at", async () => {
   const ordered = seen.find((call) => call.sql.includes("ORDER BY") && call.sql.includes("FROM profiles"));
   assert.ok(ordered);
   assert.match(ordered.sql, /ORDER BY p\.updated_at DESC, p\.user_id DESC/);
-  assert.doesNotMatch(ordered.sql, /CASE/);
+  assert.doesNotMatch(ordered.sql.slice(ordered.sql.indexOf("ORDER BY")), /CASE/);
 });
 
 test("sort=deadline is 422 field sort", async () => {

@@ -244,7 +244,8 @@ const offerRow = (extra: Row = {}) => ({
   created_at: "2026-10-22T00:00:00Z", sender_headline: null, sender_avatar: "me.png", sender_company: "", ...extra,
 });
 
-const offerWorld = (opts: { posting?: boolean; profile?: Row | null; insert?: Error; pref?: boolean } = {}) => world((sql) => {
+const offerWorld = (opts: { posting?: boolean; profile?: Row | null; insert?: Error; pref?: boolean; verified?: boolean } = {}) => world((sql) => {
+  if (sql.includes("FROM personal_company_verifications")) {return opts.verified === false ? [] : [{ verified: 1 }];}
   if (sql.startsWith("SELECT p.id FROM job_postings p JOIN company_members")) {return opts.posting === false ? [] : [{ id: POSTING }];}
   if (sql.includes("FROM profiles p LEFT JOIN user_settings")) {return opts.profile === null ? [] : [opts.profile ?? { user_id: OTHER, open_to_offers: true, profile_public: true }];}
   if (sql.startsWith("INSERT INTO offers")) {return opts.insert;}
@@ -294,6 +295,7 @@ test("offers: sending is refused for self, closed postings, hidden or closed pro
     [offerWorld(), ME, { message: "hi" }, 400, "VALIDATION_ERROR"],
     [offerWorld(), OTHER, { message: "" }, 400, "VALIDATION_ERROR"],
     [offerWorld(), OTHER, { message: "hi", status: "ACCEPTED" }, 400, "VALIDATION_ERROR"],
+    [offerWorld({ verified: false }), OTHER, { message: "hi" }, 403, "COMPANY_NOT_VERIFIED"],
     [offerWorld({ posting: false }), OTHER, { message: "hi", postingId: POSTING }, 404, "NOT_FOUND"],
     [offerWorld({ profile: null }), OTHER, { message: "hi" }, 404, "NOT_FOUND"],
     [offerWorld({ profile: { user_id: OTHER, open_to_offers: true, profile_public: false } }), OTHER, { message: "hi" }, 404, "NOT_FOUND"],
@@ -364,6 +366,7 @@ test("registering a device token unbinds it from any other account in the same s
 test("an offer may only attach a posting of the sender's own company", async () => {
   const { handle } = await import("../src/handler.ts");
   const { calls, query } = recorder((sql) => {
+    if (sql.includes("FROM personal_company_verifications")) {return [{ verified: 1 }];}
     if (sql.includes("FROM job_postings")) {return sql.includes("company_members") ? [] : [{ id: POSTING }];}
     return null;
   });
