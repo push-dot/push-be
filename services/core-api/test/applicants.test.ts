@@ -578,6 +578,9 @@ test("a post author includes employer and company name", async () => {
             display_name: "Ada",
             is_employer: true,
             company_name: "Acme",
+            logo_key: "logo.png",
+            avatar_key: null,
+            verified_company_name: null,
             category: "work",
             title: "Hi",
             body: "There",
@@ -593,13 +596,40 @@ test("a post author includes employer and company name", async () => {
     })),
   );
   assert.equal(res.status, 200);
-  const body = await readJson<{ data: { author: { displayName: string; employer: boolean; companyName: string | null } } }>(res);
-  assert.equal(body.data.author.displayName, "Ada");
-  assert.equal(body.data.author.employer, true);
-  assert.equal(body.data.author.companyName, "Acme");
+  const body = await readJson<{ data: { author: unknown } }>(res);
+  assert.deepEqual(body.data.author, {
+    id: USER, displayName: "Ada", employer: true, companyName: "Acme",
+    verifiedCompany: null, avatarUrl: null, logoUrl: "/api/v1/uploads/images/logo.png",
+  });
   const select = seen.find((call) => call.sql.includes("FROM posts") && call.sql.includes("is_employer"));
   assert.ok(select);
   assert.match(select.sql, /companies/);
+  assert.match(select.sql, /CASE WHEN pcv\.show_badge THEN/);
+  assert.match(select.sql, /pcv\.expires_at > now\(\)/);
+});
+
+test("comment authors carry the same shape as post authors in the list and the create response", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const authorRow = { display_name: "Ada", is_employer: false, company_name: null, logo_key: null, avatar_key: "me.png", verified_company_name: "푸시컴퍼니" };
+  const author = { id: USER, displayName: "Ada", employer: false, companyName: null, verifiedCompany: { name: "푸시컴퍼니" }, avatarUrl: "/api/v1/uploads/images/me.png", logoUrl: null };
+  const base = authed(seen, false, async (sql) => {
+    if (sql.startsWith("SELECT id FROM posts") || sql.startsWith("SELECT id, user_id, title FROM posts")) {return { rows: [{ id: POSTING, user_id: OTHER, title: "글" }], rowCount: 1 };}
+    if (sql.includes("FROM post_comments c")) {return { rows: [{ ...authorRow, id: APP, user_id: USER, body: "hi", created_at: NOW, parent_id: null }], rowCount: 1 };}
+    return empty;
+  });
+  const query: Deps["query"] = async (sql, params = []) =>
+    (sql.startsWith("SELECT u.id AS user_id") ? { rows: [{ ...authorRow, user_id: USER }], rowCount: 1 } : base(sql, params));
+  const list = await handle(new Request(`https://core.example/api/v1/posts/${POSTING}/comments`, { headers: { authorization: "Bearer secret-token" } }), env(), deps(query));
+  assert.equal(list.status, 200);
+  assert.deepEqual((await readJson<{ data: Array<{ author: unknown }> }>(list)).data[0].author, author);
+  const listSql = seen.find((call) => call.sql.includes("FROM post_comments c"));
+  assert.match(listSql?.sql ?? "", /FROM profiles pr LEFT JOIN user_settings ps ON ps.user_id = pr.user_id WHERE pr\.user_id = u\.id AND COALESCE\(ps\.profile_public, true\)/);
+
+  resetLimits();
+  const created = await handle(post(`/api/v1/posts/${POSTING}/comments`, { body: "hi" }, "77777777-7777-4777-8777-777777777777"), env(), deps(query));
+  assert.equal(created.status, 201);
+  assert.deepEqual((await readJson<{ data: { author: unknown } }>(created)).data.author, author);
 });
 
 test("a company member can read a closed posting and another user cannot", async () => {

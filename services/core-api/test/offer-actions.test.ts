@@ -212,6 +212,7 @@ test("sending an offer to a user who blocked the sender is 403 BLOCKED and inser
   const w = world((sql, params) => {
     if (sql.includes("FROM profiles p LEFT JOIN user_settings")) {return [{ user_id: OTHER, open_to_offers: true, profile_public: true }];}
     if (sql.includes("FROM user_blocks")) {return params[0] === OTHER && params[1] === ME ? [{ blocked: 1 }] : [];}
+    if (sql.includes("FROM personal_company_verifications")) {return [{ verified: 1 }];}
     return undefined;
   });
   const res = await w.call("POST", `/api/v1/profiles/${OTHER}/offer`, { message: "hi" });

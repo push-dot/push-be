@@ -309,6 +309,13 @@ export const routes: Array<Route> = [
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(ref("CompanyVerification")) },
   }),
+  patch("core", "/api/v1/me/company-verification", {
+    tag: "auth",
+    summary: "Show or hide my company badge",
+    description: "Personal accounts only (403 FORBIDDEN otherwise). Keeps the verification and only toggles the badge; 회사 숨기기 still uses the verified domain. 400 VALIDATION_ERROR (details.field showBadge) unless showBadge is a boolean. 404 NOT_FOUND when the caller has no verification.",
+    body: body(obj({ showBadge: bool }, ["showBadge"])),
+    responses: { 200: ok(ref("CompanyVerification")) },
+  }),
   del("core", "/api/v1/me/company-verification", {
     tag: "auth",
     summary: "Remove my company verification",
@@ -623,6 +630,7 @@ export const schemas = {
     verifiedAt: dateTime,
     expiresAt: { ...dateTime, description: "12 months after verifiedAt" },
     expired: bool,
+    showBadge: { type: "boolean", description: "Whether the 재직 인증 badge (verifiedCompany) shows on the owner's profile, posts and comments. Defaults to true. 회사 숨기기 ignores it." },
   }),
   AuthTokens: obj({
     accessToken: str,

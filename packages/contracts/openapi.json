@@ -4030,16 +4030,75 @@
         "properties": {
           "author": {
             "properties": {
+              "avatarUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The author's profile avatar"
+              },
+              "companyName": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "displayName": {
                 "type": "string"
               },
+              "employer": {
+                "type": "boolean"
+              },
               "id": {
                 "type": "string"
+              },
+              "logoUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The company logo of an employer author; null for personal authors"
+              },
+              "verifiedCompany": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The author's 재직 인증 badge, as on profiles: null when there is no live verification, the author hid the badge, or no business-verified company links."
               }
             },
             "required": [
               "id",
-              "displayName"
+              "displayName",
+              "employer",
+              "companyName",
+              "verifiedCompany",
+              "avatarUrl",
+              "logoUrl"
             ],
             "type": "object"
           },
@@ -4306,6 +4365,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "showBadge": {
+            "description": "Whether the 재직 인증 badge (verifiedCompany) shows on the owner's profile, posts and comments. Defaults to true. 회사 숨기기 ignores it.",
+            "type": "boolean"
+          },
           "verifiedAt": {
             "format": "date-time",
             "type": "string"
@@ -4317,7 +4380,8 @@
           "companyName",
           "verifiedAt",
           "expiresAt",
-          "expired"
+          "expired",
+          "showBadge"
         ],
         "type": "object"
       },
@@ -7560,6 +7624,17 @@
         "properties": {
           "author": {
             "properties": {
+              "avatarUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The author's profile avatar"
+              },
               "companyName": {
                 "anyOf": [
                   {
@@ -7578,13 +7653,46 @@
               },
               "id": {
                 "type": "string"
+              },
+              "logoUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The company logo of an employer author; null for personal authors"
+              },
+              "verifiedCompany": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The author's 재직 인증 badge, as on profiles: null when there is no live verification, the author hid the badge, or no business-verified company links."
               }
             },
             "required": [
               "id",
               "displayName",
               "employer",
-              "companyName"
+              "companyName",
+              "verifiedCompany",
+              "avatarUrl",
+              "logoUrl"
             ],
             "type": "object"
           },
@@ -8147,7 +8255,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -8342,7 +8450,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -8564,7 +8672,7 @@
                 "type": "null"
               }
             ],
-            "description": "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain."
+            "description": "Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain."
           }
         },
         "required": [
@@ -25570,6 +25678,56 @@
         ],
         "x-owner": "core"
       },
+      "patch": {
+        "description": "Personal accounts only (403 FORBIDDEN otherwise). Keeps the verification and only toggles the badge; 회사 숨기기 still uses the verified domain. 400 VALIDATION_ERROR (details.field showBadge) unless showBadge is a boolean. 404 NOT_FOUND when the caller has no verification.",
+        "operationId": "patchMeCompanyVerification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "showBadge": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "showBadge"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CompanyVerification"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Show or hide my company badge",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      },
       "post": {
         "description": "Personal accounts only. The email must be the one the newest company code was sent to. Replaces the caller's earlier verification (one current company) and is valid for 12 months. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS, 422 FREE_MAIL_DOMAIN, 409 EMAIL_IN_USE when another account holds a live verification with this email.",
         "operationId": "postMeCompanyVerification",
@@ -30852,7 +31010,7 @@
     },
     "/api/v1/profiles/{id}/offer": {
       "post": {
-        "description": "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender.",
+        "description": "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.",
         "operationId": "postProfilesByIdOffer",
         "parameters": [
           {

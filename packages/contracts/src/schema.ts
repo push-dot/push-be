@@ -2876,7 +2876,11 @@ export interface paths {
         delete: operations["deleteMeCompanyVerification"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Show or hide my company badge
+         * @description Personal accounts only (403 FORBIDDEN otherwise). Keeps the verification and only toggles the badge; 회사 숨기기 still uses the verified domain. 400 VALIDATION_ERROR (details.field showBadge) unless showBadge is a boolean. 404 NOT_FOUND when the caller has no verification.
+         */
+        patch: operations["patchMeCompanyVerification"];
         trace?: never;
     };
     "/api/v1/me/company-verification/email": {
@@ -4096,7 +4100,7 @@ export interface paths {
         put?: never;
         /**
          * Send an offer to a profile
-         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender.
+         * @description 403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.
          */
         post: operations["postProfilesByIdOffer"];
         delete?: never;
@@ -5632,8 +5636,18 @@ export interface components {
         };
         Comment: {
             author: {
+                /** @description The author's profile avatar */
+                avatarUrl: string | null;
+                companyName: string | null;
                 displayName: string;
+                employer: boolean;
                 id: string;
+                /** @description The company logo of an employer author; null for personal authors */
+                logoUrl: string | null;
+                /** @description The author's 재직 인증 badge, as on profiles: null when there is no live verification, the author hid the badge, or no business-verified company links. */
+                verifiedCompany: {
+                    name: string;
+                } | null;
             };
             body: string;
             /** Format: date-time */
@@ -5698,6 +5712,8 @@ export interface components {
              * @description 12 months after verifiedAt
              */
             expiresAt: string;
+            /** @description Whether the 재직 인증 badge (verifiedCompany) shows on the owner's profile, posts and comments. Defaults to true. 회사 숨기기 ignores it. */
+            showBadge: boolean;
             /** Format: date-time */
             verifiedAt: string;
         };
@@ -6496,10 +6512,18 @@ export interface components {
         };
         Post: {
             author: {
+                /** @description The author's profile avatar */
+                avatarUrl: string | null;
                 companyName: string | null;
                 displayName: string;
                 employer: boolean;
                 id: string;
+                /** @description The company logo of an employer author; null for personal authors */
+                logoUrl: string | null;
+                /** @description The author's 재직 인증 badge, as on profiles: null when there is no live verification, the author hid the badge, or no business-verified company links. */
+                verifiedCompany: {
+                    name: string;
+                } | null;
             };
             body: string;
             /** @enum {string} */
@@ -6607,7 +6631,7 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
-            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain. */
             verifiedCompany: {
                 name: string;
             } | null;
@@ -6642,7 +6666,7 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
-            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain. */
             verifiedCompany: {
                 name: string;
             } | null;
@@ -6687,7 +6711,7 @@ export interface components {
             updatedAt: string;
             /** Format: uuid */
             userId: string;
-            /** @description Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain. */
+            /** @description Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain. */
             verifiedCompany: {
                 name: string;
             } | null;
@@ -12955,6 +12979,35 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchMeCompanyVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    showBadge: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CompanyVerification"];
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
