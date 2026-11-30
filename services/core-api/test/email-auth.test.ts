@@ -306,6 +306,7 @@ const createDb = () => {
         code: params[0], user_id: params[1], code_challenge: params[2], expires_at: params[3],
         used_at: null, created_at: params[4], provider: params[5], provider_subject: params[6],
         email: params[7], email_verified: params[8], display_name: params[9], account_type: params[10],
+        picture_url: params[11] ?? null,
       });
       return { rows: [], rowCount: 1 };
     }
@@ -794,7 +795,7 @@ test("production refuses a localhost redirectUri", async () => {
 const googleFetch = (verified: boolean) => async (input: RequestInfo | URL) => {
   const url = String(input);
   if (url.includes("token")) {return Response.json({ access_token: "ya29" });}
-  return Response.json({ sub: "gsub", email: "ada@push.app", email_verified: verified, name: "Ada" });
+  return Response.json({ sub: "gsub", email: "ada@push.app", email_verified: verified, name: "Ada", picture: "https://lh3.googleusercontent.com/a/abc=s96-c" });
 };
 
 const exchangeCode = async (db: ReturnType<typeof createDb>, verified: boolean, verifier: string): Promise<string> => {
@@ -817,6 +818,7 @@ const exchangeCode = async (db: ReturnType<typeof createDb>, verified: boolean, 
   assert.equal(inserted.params[7], "ada@push.app");
   assert.equal(inserted.params[8], verified);
   assert.equal(inserted.params[10], "PERSONAL");
+  assert.equal(inserted.params[11], "https://lh3.googleusercontent.com/a/abc=s96-c");
   return code;
 };
 
