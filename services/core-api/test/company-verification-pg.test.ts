@@ -45,6 +45,12 @@ const verify = async (user: Person, email: string) => {
   return db!.call(user, "POST", "/me/company-verification", { email, code: codeIn(mails[0]) });
 };
 
+const badgeOf = (author: unknown): string | null => {
+  if (typeof author !== "object" || author === null || !("verifiedCompany" in author)) {return null;}
+  const badge = author.verifiedCompany;
+  return typeof badge === "object" && badge !== null && "name" in badge ? String(badge.name) : null;
+};
+
 const statusSeenBy = async (viewer: Person, owner: Person) => (await db!.call(viewer, "GET", `/profiles/${owner.id}`)).data.careerStatus;
 
 test("a company mail verifies, links to the verified company and shows the badge", { skip: URL_ ? false : SKIP }, async () => {
@@ -137,8 +143,65 @@ test("회사 숨기기 compares verified domains, and an expired verification do
   assert.equal(await statusSeenBy(colleague, owner), "seeking");
 });
 
+test("a hidden badge keeps the verification and 회사 숨기기 but drops verifiedCompany everywhere", { skip: URL_ ? false : SKIP }, async () => {
+  const d = domain();
+  const user = await seeker();
+  const viewer = await seeker();
+  const colleague = await seeker();
+  assert.equal((await db!.call(user, "PATCH", "/me/company-verification", { showBadge: false })).status, 404);
+  await verify(user, `badge@${d}`);
+  await verify(colleague, `colleague@${d}`);
+  await db!.employer("배지회사", `hr@${d}`);
+  assert.equal((await db!.call(user, "GET", "/me/company-verification")).data.showBadge, true);
+
+  const bad = await db!.call(user, "PATCH", "/me/company-verification", { showBadge: "no" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.error?.code, "VALIDATION_ERROR");
+
+  const hidden = await db!.call(user, "PATCH", "/me/company-verification", { showBadge: false });
+  assert.equal(hidden.status, 200);
+  assert.equal(hidden.data.showBadge, false);
+  assert.equal(hidden.data.companyName, "배지회사");
+  assert.equal((await db!.call(viewer, "GET", `/profiles/${user.id}`)).data.verifiedCompany, null);
+  assert.equal((await db!.call(user, "GET", "/me/profile")).data.verifiedCompany, null);
+  const listed = rowsOf((await db!.call(viewer, "GET", "/profiles?limit=50")).body.data).find((item) => item.userId === user.id);
+  assert.equal(listed?.verifiedCompany ?? null, null);
+  assert.equal(await statusSeenBy(colleague, user), null);
+
+  const post = await db!.call(user, "POST", "/posts", { category: "daily", title: "배지", body: "숨김" });
+  assert.equal(post.status, 201);
+  assert.equal(badgeOf(post.data.author), null);
+
+  assert.equal((await db!.call(user, "PATCH", "/me/company-verification", { showBadge: true })).data.showBadge, true);
+  assert.deepEqual((await db!.call(viewer, "GET", `/profiles/${user.id}`)).data.verifiedCompany, { name: "배지회사" });
+  assert.equal(badgeOf((await db!.call(viewer, "GET", `/posts/${post.data.id}`)).data.author), "배지회사");
+  const comment = await db!.call(user, "POST", `/posts/${post.data.id}/comments`, { body: "댓글" });
+  assert.equal(badgeOf(comment.data.author), "배지회사");
+  const comments = rowsOf((await db!.call(viewer, "GET", `/posts/${post.data.id}/comments`)).body.data);
+  assert.deepEqual(comments[0]?.author, comment.data.author);
+  await db!.pg.query("DELETE FROM posts WHERE user_id = $1", [user.id]);
+});
+
+test("a personal sender needs a live company verification to send an offer", { skip: URL_ ? false : SKIP }, async () => {
+  const sender = await seeker();
+  const target = await seeker();
+  await db!.pg.query("UPDATE profiles SET open_to_offers = true WHERE user_id = $1", [target.id]);
+  const refused = await db!.call(sender, "POST", `/profiles/${target.id}/offer`, { message: "커피챗 해요" });
+  assert.equal(refused.status, 403);
+  assert.equal(refused.error?.code, "COMPANY_NOT_VERIFIED");
+  await verify(sender, `sender@${domain()}`);
+  assert.equal((await db!.call(sender, "POST", `/profiles/${target.id}/offer`, { message: "커피챗 해요" })).status, 201);
+  await db!.pg.query("DELETE FROM offers WHERE sender_id = $1", [sender.id]);
+});
+
 test("employers cannot use company verification", { skip: URL_ ? false : SKIP }, async () => {
   const boss = await db!.employer("회사", `boss@${domain()}`);
   assert.equal((await db!.call(boss, "GET", "/me/company-verification")).status, 403);
   assert.equal((await db!.call(boss, "POST", "/me/company-verification/email", { email: `x@${domain()}` })).status, 403);
+  assert.equal((await db!.call(boss, "PATCH", "/me/company-verification", { showBadge: false })).status, 403);
+  const target = await seeker();
+  await db!.pg.query("UPDATE profiles SET open_to_offers = true WHERE user_id = $1", [target.id]);
+  const offer = await db!.call(boss, "POST", `/profiles/${target.id}/offer`, { message: "커피챗 해요" });
+  assert.notEqual(offer.error?.code, "COMPANY_NOT_VERIFIED");
+  await db!.pg.query("DELETE FROM offers WHERE sender_id = $1", [boss.id]);
 });

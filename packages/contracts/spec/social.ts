@@ -12,6 +12,15 @@ const IMAGE_KEY: Schema = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]
 const text = (minLength: number, maxLength: number): Schema => ({ type: "string", minLength, maxLength });
 const csv = (description: string): Schema => ({ type: "string", description });
 const person = obj({ id: str, displayName: str });
+const author = obj({
+  id: str,
+  displayName: str,
+  employer: bool,
+  companyName: nullable(str),
+  verifiedCompany: { ...nullable(obj({ name: str })), description: "The author's 재직 인증 badge, as on profiles: null when there is no live verification, the author hid the badge, or no business-verified company links." },
+  avatarUrl: { ...nullable(str), description: "The author's profile avatar" },
+  logoUrl: { ...nullable(str), description: "The company logo of an employer author; null for personal authors" },
+});
 const offerParty = obj({
   id: str,
   displayName: str,
@@ -38,7 +47,7 @@ const profileProps = {
   postCount: int,
   resumeSourceId: nullable(uuid),
   contact: nullable(str),
-  verifiedCompany: { ...nullable(obj({ name: str })), description: "Set when the owner has a live company mail verification linked to a business-verified company (badge: {name} 재직 인증). Never carries the email or domain." },
+  verifiedCompany: { ...nullable(obj({ name: str })), description: "Set when the owner has a live company mail verification linked to a business-verified company and showBadge true (badge: {name} 재직 인증). Never carries the email or domain." },
   updatedAt: dateTime,
 };
 
@@ -69,7 +78,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/profiles/{id}/offer", {
     tag,
     summary: "Send an offer to a profile",
-    description: "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender.",
+    description: "403 when the profile is not open to offers, 409 when an offer was already sent. postingId must belong to the sender's company and have closed_at null. A DRAFT with no closed_at is accepted. A private profile is 404. 403 BLOCKED when the profile owner blocked the sender. 403 COMPANY_NOT_VERIFIED when a personal sender outside a company has no live company mail verification; this check runs before the profile, block and open-to-offers checks.",
     params: [id],
     body: body(obj({ message: text(1, 500), postingId: nullable(uuid) }, ["message"])),
     responses: { 201: ok(ref("Offer"), "Created") },
@@ -582,7 +591,7 @@ export const schemas = {
   }),
   Post: obj({
     id: uuid,
-    author: obj({ id: str, displayName: str, employer: bool, companyName: nullable(str) }),
+    author,
     category: POST_CATEGORY,
     title: str,
     body: str,
@@ -592,5 +601,5 @@ export const schemas = {
     saved: bool,
     createdAt: dateTime,
   }),
-  Comment: obj({ id: uuid, author: person, body: str, parentId: nullable(uuid), createdAt: dateTime }),
+  Comment: obj({ id: uuid, author, body: str, parentId: nullable(uuid), createdAt: dateTime }),
 } satisfies Record<string, Schema>;
