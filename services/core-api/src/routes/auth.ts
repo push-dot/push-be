@@ -8,6 +8,7 @@ import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
+import { fillProviderProfile } from "./provider-profile.ts";
 import { cancelSubscriptions } from "./billing.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -26,6 +27,10 @@ const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2
 const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
 // Logout deletes the device's push token ($3); without one it deletes all of the user's, since the device is unknown.
 const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL OR token = $3::text)) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
+
+const INSERT_EXCHANGE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)";
+const INSERT_EXCHANGE_WITH_PICTURE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type, picture_url) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12)";
+const EXCHANGE_COLS = "code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type";
 
 const userBy = async (ctx: Omit<Ctx, "user">, sql: string, fallback: string, params: Array<unknown>): Promise<Row | null> => {
   try {
@@ -308,6 +313,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   let email: string | null = null;
   let emailVerified = false;
   let hostedDomain = "";
+  let picture: string | null;
   try {
     // GitHub's API rejects requests without a User-Agent (403); Workers' fetch sends none by default.
     const ident = await fetchImpl(cfg.user, { headers: identityHeaders });
@@ -316,6 +322,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     subject = textOf(body.sub) || ((body.id !== null && body.id !== undefined) ? String(body.id) : "");
     if (!subject) {throw new Error("subject");}
     name = textOf(body.name) || textOf(body.login) || textOf(body.email) || "user";
+    picture = textOf(body.picture) || textOf(body.avatar_url) || null;
     if (provider === "google") {
       const raw = textOf(body.email).trim().toLowerCase();
       email = raw || null;
@@ -340,9 +347,12 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   }
   const codeValue = randomToken();
   const expires = new Date(ctx.now.getTime() + EXCHANGE_MS).toISOString();
-  await query(ctx.deps.query,
-    "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)",
-    [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), provider, subject, email, emailVerified, name, accountType]);
+  const exchangeRow = [codeValue, null, String(rec.code_challenge), expires, ctx.now.toISOString(), provider, subject, email, emailVerified, name, accountType];
+  await query(ctx.deps.query, INSERT_EXCHANGE_WITH_PICTURE, [...exchangeRow, picture])
+    .catch((error: unknown) => {
+      if (!isUndefinedColumn(error)) {throw error;}
+      return query(ctx.deps.query, INSERT_EXCHANGE, exchangeRow);
+    });
   return new Response(null, {
     status: 302,
     headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue), "x-request-id": ctx.rid },
@@ -408,24 +418,30 @@ export const completePersonalSocial = async (ctx: Ctx, rec: Row): Promise<Respon
   const wanted = rec.account_type === "EMPLOYER" ? "EMPLOYER" : "PERSONAL";
   const found = await one(ctx.deps.query, IDENTITY_USER, [provider, subject])
     ?? await one(ctx.deps.query, BY_PROVIDER, [provider, subject]);
+  const profile = { name: String(rec.display_name ?? ""), picture: rec.picture_url ? String(rec.picture_url) : null };
   if (found) {
     if (accountLabel(found) !== wanted) {throw emailTaken(found);}
     const userId = String(found.id);
     await clearDeletion(ctx, userId);
+    await fillProviderProfile(ctx, userId, profile);
     return data(200, await issue(ctx, userId), ctx.rid);
   }
   const rawEmail = (rec.email === null || rec.email === undefined) || String(rec.email).trim() === "" ? null : String(rec.email).trim().toLowerCase();
   const verified = asBool(rec.email_verified) && (rawEmail !== null && rawEmail !== undefined);
   if (provider !== "apple" && !verified) {throw new HttpError(400, "EMAIL_NOT_VERIFIED", "email is not verified");}
-  return createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null });
+  const res = await createSocialAccount(ctx, { provider, subject, email: verified ? rawEmail : null });
+  const created = await one(ctx.deps.query, IDENTITY_USER, [provider, subject]);
+  if (created) {await fillProviderProfile(ctx, String(created.id), profile);}
+  return res;
 };
 
 export async function exchange(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   const code = requireString(body, "code");
   const verifier = requireString(body, "codeVerifier");
-  const rec = await one(ctx.deps.query,
-    "SELECT code, user_id, code_challenge, expires_at, used_at, provider, provider_subject, email, email_verified, display_name, account_type FROM exchange_codes WHERE code = $1",
+  const rec = await userBy(ctx,
+    `SELECT ${EXCHANGE_COLS}, picture_url FROM exchange_codes WHERE code = $1`,
+    `SELECT ${EXCHANGE_COLS} FROM exchange_codes WHERE code = $1`,
     [code]);
   if (!rec) {throw new HttpError(401, "UNAUTHENTICATED", "invalid code");}
   if ((rec.used_at !== null && rec.used_at !== undefined) || ctx.now.getTime() > Date.parse(String(rec.expires_at))) {
