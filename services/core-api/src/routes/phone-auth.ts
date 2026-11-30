@@ -107,9 +107,8 @@ const pendingOf = async (ctx: Ctx, body: Body): Promise<PendingSignup | null> =>
   return readPendingSignup(ctx.env, body.pendingToken, ctx.now);
 };
 
-const sendPhone = async (ctx: Ctx): Promise<Response> => {
-  const phone = phoneOf(await readObject(ctx.request));
-  await callerOf(ctx);
+/** Texts a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown, 503 NOT_CONFIGURED without SMS. */
+export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   const cooldown = envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600);
   const ttl = envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600);
   const latest = await one(ctx.deps.query, LATEST_SENT, [phone]);
@@ -133,7 +132,13 @@ const sendPhone = async (ctx: Ctx): Promise<Response> => {
     if (error instanceof HttpError) {throw error;}
     throw new HttpError(503, "NOT_CONFIGURED", "sms provider is not configured");
   }
-  return data(202, { cooldownSeconds: cooldown, expiresAt: ts(expires) }, ctx.rid);
+  return { cooldownSeconds: cooldown, expiresAt: ts(expires) };
+};
+
+const sendPhone = async (ctx: Ctx): Promise<Response> => {
+  const phone = phoneOf(await readObject(ctx.request));
+  await callerOf(ctx);
+  return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
 const finishOwned = async (ctx: Ctx, userId: string, phone: string, created: boolean): Promise<Response> => {

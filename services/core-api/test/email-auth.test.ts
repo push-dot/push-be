@@ -79,7 +79,16 @@ const createDb = () => {
   const access: Array<Row> = [];
   const states: Array<Row> = [];
   const codes: Array<Row> = [];
+  const mailCodes: Array<Row> = [];
+  const phoneCodes: Array<Row> = [];
+  const companies: Array<Row> = [];
+  const members: Array<Row> = [];
   const sqls: Array<Call> = [];
+  const signupById = (id: DbValue): Row | undefined => signups.find((row) => row.id === id);
+
+  const signupCodes = (email: DbValue, purpose: DbValue) =>
+    mailCodes.filter((row) => row.user_id === null && row.email === email && row.purpose === purpose);
+  const newest = (rows: Array<Row>) => [...rows].sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at)))[0];
 
   const byEmail = (email: unknown): Row | undefined =>
     users.find((row) => String(row.email).toLowerCase() === String(email).toLowerCase());
@@ -89,6 +98,101 @@ const createDb = () => {
     const params = rawParams.map(toDbValue);
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     if (sql.includes("deletion_requested_at")) {return { rows: [], rowCount: 1 };}
+    if (sql.startsWith("UPDATE email_signups SET email_verified_at")) {
+      const row = signupById(params[0]);
+      if (row) {row.email_verified_at = params[1];}
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE email_signups SET b_no")) {
+      const row = signupById(params[0]);
+      if (row) {Object.assign(row, { b_no: params[1], company_name: params[2], legal_name: params[3], representative_name: params[4], business_verified_at: params[5] });}
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE email_signups SET phone = $2")) {
+      const row = signupById(params[0]);
+      if (row) {Object.assign(row, { phone: params[1], phone_verified_at: null });}
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE email_signups SET phone_verified_at")) {
+      const row = signupById(params[0]);
+      if (row && row.phone === params[2]) {row.phone_verified_at = params[1];}
+      return { rows: [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("SELECT id FROM companies WHERE b_no")) {
+      const row = companies.find((item) => item.b_no === params[0]);
+      return { rows: row ? [{ id: row.id }] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("SELECT sent_at FROM phone_codes")) {
+      const row = newest(phoneCodes.filter((item) => item.phone === params[0]));
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE phone_codes SET consumed_at = $2 WHERE phone")) {
+      for (const row of phoneCodes) {if (row.phone === params[0]) {row.consumed_at ??= params[1];}}
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO phone_codes")) {
+      phoneCodes.push({ id: params[0], phone: params[1], code_hash: params[2], expires_at: params[3], attempts: 0, sent_at: params[4], consumed_at: null });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT id, code_hash, expires_at, attempts FROM phone_codes")) {
+      const row = newest(phoneCodes.filter((item) => item.phone === params[0] && item.consumed_at === null));
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE phone_codes SET attempts")) {
+      const row = phoneCodes.find((item) => item.id === params[0] && item.consumed_at === null);
+      if (!row) {return { rows: [], rowCount: 0 };}
+      row.attempts = Number(row.attempts) + 1;
+      return { rows: [{ attempts: row.attempts }], rowCount: 1 };
+    }
+    if (sql.startsWith("UPDATE phone_codes SET consumed_at = $2 WHERE id")) {
+      const row = phoneCodes.find((item) => item.id === params[0] && item.consumed_at === null);
+      if (!row) {return { rows: [], rowCount: 0 };}
+      row.consumed_at = params[1];
+      return { rows: [{ id: row.id }], rowCount: 1 };
+    }
+    if (sql.startsWith("WITH u AS (")) {
+      const [userId, email, displayName, now, passwordHash, phone, companyId, bNo, name, legalName, representative, reference, terms, agreedAt] = params;
+      if (byEmail(email)) {throw Object.assign(new Error("duplicate key"), { code: "23505" });}
+      if (companies.some((item) => item.b_no === bNo)) {throw Object.assign(new Error("duplicate key"), { code: "23505" });}
+      users.push(userRow({ id: userId, email, provider_subject: email, display_name: displayName, created_at: now, email_verified_at: now, is_employer: true, password_hash: passwordHash, phone, company_id: companyId, company_role: "ADMIN" }));
+      companies.push({ id: companyId, b_no: bNo, name, verified_at: now, legal_name: legalName, representative_name: representative });
+      members.push({ company_id: companyId, user_id: userId, role: "ADMIN", created_at: now });
+      consents.push({ user_id: userId, reference_data: reference, updated_at: now, terms_version: terms, age14_at: agreedAt, service_terms_at: agreedAt, privacy_at: agreedAt });
+      return { rows: [{ user_id: userId }], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO contact_email_codes")) {
+      const [id, userId, email, codeHash, expiresAt, sentAt, purpose] = params;
+      mailCodes.push({ id, user_id: userId, email, code_hash: codeHash, expires_at: expiresAt, attempts: 0, sent_at: sentAt, consumed_at: null, purpose });
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT sent_at FROM contact_email_codes WHERE user_id IS NULL AND email = $1")) {
+      const row = newest(signupCodes(params[0], params[1]));
+      return { rows: row ? [{ sent_at: row.sent_at }] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE contact_email_codes SET consumed_at = $2 WHERE user_id IS NULL AND email = $1")) {
+      for (const row of signupCodes(params[0], params[2])) {row.consumed_at ??= params[1];}
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT id, email, code_hash, expires_at, attempts FROM contact_email_codes WHERE user_id IS NULL AND email = $1")) {
+      const row = newest(signupCodes(params[0], params[1]).filter((item) => item.consumed_at === null));
+      return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
+    }
+    if (sql.startsWith("UPDATE contact_email_codes SET attempts")) {
+      const row = mailCodes.find((item) => item.id === params[0] && Number(item.attempts) < Number(params[1]) && item.consumed_at === null);
+      if (!row) {return { rows: [], rowCount: 0 };}
+      row.attempts = Number(row.attempts) + 1;
+      return { rows: [{ attempts: row.attempts }], rowCount: 1 };
+    }
+    if (sql.startsWith("UPDATE contact_email_codes SET consumed_at = $2 WHERE id = $1")) {
+      const row = mailCodes.find((item) => item.id === params[0] && item.consumed_at === null);
+      if (!row) {return { rows: [], rowCount: 0 };}
+      row.consumed_at = params[1];
+      return { rows: [{ id: row.id }], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT id FROM email_signups WHERE id = $1")) {
+      const row = signups.find((item) => item.id === params[0]);
+      return { rows: row ? [{ id: row.id }] : [], rowCount: row ? 1 : 0 };
+    }
     if (sql.startsWith("INSERT INTO email_signups")) {
       const [id, email, isEmployer, displayName, consent, createdAt] = params;
       signups.push({
@@ -135,16 +239,11 @@ const createDb = () => {
       if (!signup) {return { rows: [], rowCount: 0 };}
       return {
         rows: [{
+          ...signup,
           id: token.id,
           used_at: token.used_at,
           expires_at: token.expires_at,
           signup_id: token.signup_id,
-          email: signup.email,
-          password_hash: signup.password_hash,
-          is_employer: signup.is_employer,
-          display_name: signup.display_name,
-          consent_reference: signup.consent_reference,
-          created_at: signup.created_at,
         }],
         rowCount: 1,
       };
@@ -265,7 +364,7 @@ const createDb = () => {
     return { rows: [], rowCount: 0 };
   };
 
-  return { query, sqls, users, signups, tokens, consents, refresh, states, codes };
+  return { query, sqls, users, signups, tokens, consents, refresh, states, codes, mailCodes, phoneCodes, companies, members };
 };
 
 const deps = (db: ReturnType<typeof createDb>, mailer?: { send(mail: Mail): Promise<void> }, fetchImpl?: typeof fetch): Deps => ({
@@ -274,6 +373,31 @@ const deps = (db: ReturnType<typeof createDb>, mailer?: { send(mail: Mail): Prom
   mailer,
   fetch: fetchImpl,
 });
+
+const codeFrom = (mail: Mail): string => {
+  const code = mail.text.match(/\b\d{6}\b/)?.[0];
+  assert.ok(code);
+  return code;
+};
+
+const ticket = async (db: ReturnType<typeof createDb>, mail: Mail, query: Deps["query"] = db.query): Promise<string> => {
+  const res = await handle(post("/api/v1/auth/email/signup/code", { email: mail.to, code: codeFrom(mail) }), env(), { query, now: () => NOW });
+  assert.equal(res.status, 200, await res.clone().text());
+  const token = at(await readJson(res), "data", "token");
+  assert.equal(typeof token, "string");
+  return String(token);
+};
+
+const ready = async (db: ReturnType<typeof createDb>, mail: Mail): Promise<string> => {
+  const token = await ticket(db, mail);
+  const signup = db.signups.find((row) => row.id === db.tokens.at(-1)?.signup_id);
+  assert.ok(signup);
+  Object.assign(signup, {
+    b_no: "1234567890", company_name: "푸시", legal_name: null, representative_name: "김대표", business_verified_at: NOW.toISOString(),
+    phone: "+821012345678", phone_verified_at: NOW.toISOString(),
+  });
+  return token;
+};
 
 const tokenFrom = (mail: Mail): string => {
   const url = mail.text.match(/https?:\/\/\S+/)?.[0] ?? "";
@@ -296,23 +420,26 @@ test("signup accepts an employer account and rejects a personal account", async 
     deps(db, mailer),
   );
   assert.equal(res.status, 202);
-  assert.deepEqual(await res.json(), { data: { accepted: true } });
+  assert.deepEqual(await res.json(), { data: { cooldownSeconds: 60, expiresAt: "2026-10-21T00:10:00Z" } });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, EMAIL);
-  assert.match(sent[0].text, /^http:\/\/web\.example\/auth\/verify\?token=/);
-  assert.match(sent[0].html, /\/auth\/verify\?token=/);
+  assert.equal(sent[0].subject, "[Push] 이메일 인증 코드");
+  const code = codeFrom(sent[0]);
+  assert.equal(sent[0].text, `인증 코드: ${code}\n10분 안에 입력해 주세요.`);
+  assert.doesNotMatch(sent[0].text + sent[0].html, /token=|https?:/);
   assert.equal(db.users.length, 0);
   assert.equal(db.signups.length, 1);
   const insert = db.sqls.find((call) => call.sql.startsWith("INSERT INTO email_signups"));
   assert.ok(insert);
   assert.doesNotMatch(insert.sql, /password/);
   assert.equal(db.signups[0].password_hash, null);
-  const tokenInsert = db.sqls.find((call) => call.sql.includes("INSERT INTO email_tokens"));
-  assert.ok(tokenInsert);
-  assert.equal(tokenInsert.params[1], null);
-  assert.equal(tokenInsert.params[2], db.signups[0].id);
-  assert.equal(tokenInsert.params[3], "VERIFY");
-  assert.equal(tokenInsert.params[5], "2026-10-22T00:00:00.000Z");
+  assert.equal(db.tokens.length, 0);
+  assert.equal(db.mailCodes.length, 1);
+  assert.equal(db.mailCodes[0].id, db.signups[0].id);
+  assert.equal(db.mailCodes[0].user_id, null);
+  assert.equal(db.mailCodes[0].purpose, "SIGNUP");
+  assert.equal(db.mailCodes[0].code_hash, await sha256Hex(`${String(db.signups[0].id)}:${code}`));
+  assert.equal(db.mailCodes[0].expires_at, "2026-10-21T00:10:00.000Z");
   assert.equal(insert.params[2], true);
   assert.equal(insert.params[4], false);
 
@@ -355,18 +482,18 @@ test("employer signup with a free-mail address is 422 FREE_MAIL_DOMAIN before an
     const body = await readJson(res);
     assert.equal(at(body, "error", "code"), "FREE_MAIL_DOMAIN");
     assert.equal(at(body, "error", "details", "field"), "email");
-    assert.equal(db.sqls.some((call) => call.sql.includes("email_signups") || call.sql.includes("email_tokens")), false);
+    assert.equal(db.sqls.some((call) => ["email_signups", "email_tokens", "contact_email_codes"].some((table) => call.sql.includes(table))), false);
     assert.equal(sent.length, 0);
   }
 });
 
-test("verify takes the password from the person who opens the link and keeps the link when it is too short or long", async () => {
+test("verify takes the password after the code and keeps the token when it is too short or long", async () => {
   resetLimits();
   const sent: Array<Mail> = [];
   const db = createDb();
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
-  const token = tokenFrom(sent[0]);
+  const token = await ready(db, sent[0]);
 
   for (const password of [undefined, "short", "x".repeat(129)]) {
     resetLimits();
@@ -384,28 +511,29 @@ test("verify takes the password from the person who opens the link and keeps the
   assert.equal(await verifyPassword("chosen-by-owner-1", String(db.users[0].password_hash)), true);
 });
 
-test("whoever opens a link sets the password, so a second signup for the address cannot pick it", async () => {
+test("only the newest code opens a signup, and it opens that signup, not an older one for the address", async () => {
   resetLimits();
   const sent: Array<Mail> = [];
   const db = createDb();
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
-  const first = await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  const first = await handle(post("/api/v1/auth/email/signup", signupBody({ displayName: "Intruder" })), env(), deps(db, mailer));
+  db.mailCodes[0].sent_at = new Date(NOW.getTime() - 61_000).toISOString();
   resetLimits();
-  const second = await handle(
-    post("/api/v1/auth/email/signup", signupBody({ displayName: "Ada 2", password: "attacker-chosen-1" })),
-    env(),
-    deps(db, mailer),
-  );
+  const second = await handle(post("/api/v1/auth/email/signup", signupBody({ displayName: "Owner" })), env(), deps(db, mailer));
   assert.equal(first.status, 202);
   assert.equal(second.status, 202);
   assert.equal(db.signups.length, 2);
   assert.equal(sent.length, 2);
-  const token = new URL(sent[1].text).searchParams.get("token") ?? "";
+  assert.equal(db.mailCodes[0].consumed_at, NOW.toISOString());
+  const stale = await handle(post("/api/v1/auth/email/signup/code", { email: EMAIL, code: codeFrom(sent[0]) }), env(), deps(db, mailer));
+  assert.equal(stale.status, 400);
+  assert.equal(at(await readJson(stale), "error", "code"), "EMAIL_CODE_INVALID");
+  const token = await ready(db, sent[1]);
+  assert.equal(db.tokens[0].signup_id, db.signups[1].id);
   resetLimits();
-  const verified = await handle(post("/api/v1/auth/email/verify", { token, password: "owner-chosen-pw-1" }), env(), deps(db, mailer));
+  const verified = await handle(post("/api/v1/auth/email/verify", { token, password: PASSWORD }), env(), deps(db, mailer));
   assert.equal(verified.status, 200);
-  assert.equal(await verifyPassword("owner-chosen-pw-1", String(db.users[0].password_hash)), true);
-  assert.equal(await verifyPassword("attacker-chosen-1", String(db.users[0].password_hash)), false);
+  assert.equal(db.users[0].display_name, "Owner");
   assert.equal(db.signups.length, 0);
 });
 
@@ -417,7 +545,7 @@ test("a signup row made before the password moved still verifies without one", a
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
   db.signups[0].password_hash = await hashPassword(PASSWORD);
 
-  const res = await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]) }), env(), deps(db, mailer));
+  const res = await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]) }), env(), deps(db, mailer));
 
   assert.equal(res.status, 200);
   assert.equal(await verifyPassword(PASSWORD, String(db.users[0].password_hash)), true);
@@ -463,23 +591,28 @@ test("verify creates the email user and a second use is rejected", async () => {
     deps(db, mailer),
   );
   resetLimits();
-  const res = await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  const token = await ready(db, sent[0]);
+  const res = await handle(post("/api/v1/auth/email/verify", { token, password: PASSWORD }), env(), deps(db, mailer));
   assert.equal(res.status, 200);
   const body = await readJson(res);
   assert.equal(at(body, "data", "expiresIn"), 900);
   assert.ok(at(body, "data", "accessToken"));
   assert.ok(at(body, "data", "refreshToken"));
   assert.equal(at(body, "data", "user", "accountType"), "EMPLOYER");
-  assert.equal(at(body, "data", "user", "companyId"), null);
-  assert.equal(at(body, "data", "user", "companyRole"), null);
+  assert.equal(at(body, "data", "user", "companyId"), db.companies[0].id);
+  assert.equal(at(body, "data", "user", "companyRole"), "ADMIN");
   assert.equal(db.users.length, 1);
-  const inserted = db.sqls.find((call) => call.sql.startsWith("INSERT INTO users"));
-  assert.ok(inserted);
-  assert.equal(inserted.params[1], "email");
-  assert.equal(inserted.params[6], EMAIL);
-  assert.equal(inserted.params[7], NOW.toISOString());
-  assert.equal(inserted.params[8], true);
-  assert.equal(await verifyPassword(PASSWORD, String(inserted.params[9])), true);
+  const created = db.sqls.filter((call) => call.sql.startsWith("WITH u AS ("));
+  assert.equal(created.length, 1);
+  assert.match(created[0].sql, /INSERT INTO users[\s\S]*INSERT INTO companies[\s\S]*INSERT INTO company_members[\s\S]*'ADMIN'/);
+  assert.equal(calls(db, "INSERT INTO users").length, 1);
+  assert.equal(db.users[0].is_employer, true);
+  assert.equal(db.users[0].email, EMAIL);
+  assert.equal(db.users[0].email_verified_at, NOW.toISOString());
+  assert.equal(db.users[0].phone, "+821012345678");
+  assert.equal(await verifyPassword(PASSWORD, String(db.users[0].password_hash)), true);
+  assert.deepEqual(db.companies, [{ id: db.companies[0].id, b_no: "1234567890", name: "푸시", verified_at: NOW.toISOString(), legal_name: null, representative_name: "김대표" }]);
+  assert.deepEqual(db.members, [{ company_id: db.companies[0].id, user_id: db.users[0].id, role: "ADMIN", created_at: NOW.toISOString() }]);
   assert.equal(db.signups.length, 0);
   assert.deepEqual(db.consents, [{
     user_id: db.users[0].id, reference_data: false, updated_at: NOW.toISOString(),
@@ -489,7 +622,7 @@ test("verify creates the email user and a second use is rejected", async () => {
   assert.equal(at(body, "data", "user", "id"), db.users[0].id);
 
   resetLimits();
-  const again = await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  const again = await handle(post("/api/v1/auth/email/verify", { token, password: PASSWORD }), env(), deps(db, mailer));
   assert.equal(again.status, 401);
   assert.equal(db.users.length, 1);
 });
@@ -500,9 +633,10 @@ test("verify with an expired unused token is 410 TOKEN_EXPIRED with the signup e
   const db = createDb();
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody({ email: "Mina@Push.app" })), env(), deps(db, mailer));
+  const token = await ready(db, sent[0]);
   db.tokens[0].expires_at = new Date(NOW.getTime() - 1000).toISOString();
   resetLimits();
-  const res = await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  const res = await handle(post("/api/v1/auth/email/verify", { token, password: PASSWORD }), env(), deps(db, mailer));
   assert.equal(res.status, 410);
   const body = await readJson(res);
   assert.equal(at(body, "error", "code"), "TOKEN_EXPIRED");
@@ -525,7 +659,7 @@ test("login waits for verification and checks the password", async () => {
   assert.equal(at(await readJson(early), "error", "code"), "INVALID_CREDENTIALS");
 
   resetLimits();
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
   const wrong = await handle(post("/api/v1/auth/email/login", { email: EMAIL, password: "nope1234" }), env(), deps(db, mailer));
   assert.equal(wrong.status, 401);
@@ -550,7 +684,7 @@ test("password reset does not reveal unknown emails", async () => {
 
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
   resetLimits();
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
   const known = await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
   assert.equal(known.status, 202);
@@ -570,7 +704,7 @@ test("password reset confirm changes the password and revokes refresh tokens", a
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
   resetLimits();
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
   await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
   const previous = db.users[0].password_hash;
@@ -848,7 +982,7 @@ test("auth me for an email user includes the company fields", async () => {
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
   resetLimits();
-  const verified = await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  const verified = await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   const session = await readJson(verified);
   assert.equal(db.consents[0].terms_version, TERMS_VERSION);
   resetLimits();
@@ -858,11 +992,11 @@ test("auth me for an email user includes the company fields", async () => {
   assert.equal(me.status, 200);
   const body = await readJson(me);
   assert.equal(at(body, "data", "accountType"), "EMPLOYER");
-  assert.equal(at(body, "data", "companyId"), null);
+  assert.equal(at(body, "data", "companyId"), db.companies[0].id);
   assert.equal(at(body, "data", "email"), EMAIL);
   assert.equal(at(body, "data", "provider"), "email");
   assert.equal(at(body, "data", "plan"), "FREE");
-  assert.equal(at(body, "data", "companyRole"), null);
+  assert.equal(at(body, "data", "companyRole"), "ADMIN");
   assert.ok(db.sqls.some((call) => call.sql.includes("FROM access_tokens") && call.sql.includes("company_members")));
 });
 
@@ -876,7 +1010,7 @@ test("a missing mail binding still accepts signup", async () => {
     assert.equal(res.status, 202);
     assert.equal(logs.length, 1);
     assert.match(logs[0], /noreply@push.local/);
-    assert.match(logs[0], /http:\/\/localhost:5174\/auth\/verify\?token=/);
+    assert.match(logs[0], /\[Push\] 이메일 인증 코드 인증 코드: \d{6}/);
   } finally {
     log.mock.restore();
   }
@@ -898,7 +1032,7 @@ test("the EMAIL binding sends mail from MAIL_FROM", async () => {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].from, "noreply@push.app");
   assert.equal(sent[0].to, EMAIL);
-  assert.match(sent[0].html, /\/auth\/verify\?token=/);
+  assert.match(sent[0].html, /<strong>\d{6}<\/strong>/);
 });
 
 const KEY = "re_test_secret";
@@ -937,18 +1071,18 @@ test("RESEND_API_KEY posts the signup mail through the injected fetch", async ()
     const request = asRequest(calls[0].input, calls[0].init);
     const body = await readJson(request);
     const text = String(at(body, "text"));
-    const token = new URL(text).searchParams.get("token");
     assert.equal(request.url, "https://api.resend.com/emails");
     assert.equal(request.method, "POST");
     assert.equal(request.headers.get("authorization"), `Bearer ${KEY}`);
     assert.equal(typeof at(body, "to"), "string");
     assert.equal(at(body, "from"), FROM);
     assert.equal(at(body, "to"), EMAIL);
-    assert.equal(at(body, "subject"), "이메일 인증");
-    assert.match(text, /^http:\/\/localhost:5174\/auth\/verify\?token=/);
-    assert.equal(at(body, "html"), `<p><a href="${text}">${text}</a></p>`);
-    assert.ok(token);
-    assert.equal(request.headers.get("idempotency-key"), await sha256Hex(token));
+    assert.equal(at(body, "subject"), "[Push] 이메일 인증 코드");
+    const code = text.match(/\d{6}/)?.[0] ?? "";
+    assert.equal(text, `인증 코드: ${code}\n10분 안에 입력해 주세요.`);
+    assert.equal(at(body, "html"), `<p>인증 코드: <strong>${code}</strong></p><p>10분 안에 입력해 주세요.</p>`);
+    assert.equal(request.headers.get("idempotency-key"), db.signups[0].id);
+    assert.equal(request.headers.get("idempotency-key")?.includes(code), false);
   } finally {
     restore();
   }
@@ -1147,7 +1281,7 @@ test("a password is guessed at most 30 times an hour", async () => {
   const db = createDb();
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
   let now = NOW.getTime();
   const query = counted(db);
@@ -1172,11 +1306,28 @@ test("signup and reset mails are limited per email", async () => {
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   const statuses: Array<number> = [];
   for (let i = 0; i < 4; i++) {
+    db.mailCodes.forEach((row) => { row.sent_at = new Date(NOW.getTime() - 61_000).toISOString(); });
     const res = await handle(post("/api/v1/auth/email/signup", signupBody(), { "cf-connecting-ip": `10.0.1.${i}` }), env(), { query, now: () => NOW, mailer });
     statuses.push(res.status);
   }
   assert.deepEqual(statuses, [202, 202, 202, 429]);
   assert.equal(sent.length, 3);
+  const reset = await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), { query, now: () => NOW, mailer });
+  assert.equal(reset.status, 429);
+});
+
+test("signup is limited per IP across emails", async () => {
+  resetLimits();
+  const db = createDb();
+  const query = counted(db);
+  const mailer = { send: async () => {} };
+  const statuses: Array<number> = [];
+  for (let i = 0; i < 11; i++) {
+    const res = await handle(post("/api/v1/auth/email/signup", signupBody({ email: `a${i}@push.app` }), { "cf-connecting-ip": "10.0.2.1" }), env(), { query, now: () => NOW, mailer });
+    statuses.push(res.status);
+  }
+  assert.deepEqual(statuses, [...Array(10).fill(202), 429]);
+  assert.equal(db.signups.length, 10);
 });
 
 test("a new reset link revokes the previous unused one", async () => {
@@ -1185,7 +1336,7 @@ test("a new reset link revokes the previous unused one", async () => {
   const db = createDb();
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
   await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
   const stale = await handle(post("/api/v1/auth/email/password-reset/confirm", { token: tokenFrom(sent[1]), password: "newpass123" }), env(), deps(db, mailer));
@@ -1216,7 +1367,7 @@ const resetSetup = async () => {
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
   await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
   resetLimits();
-  await handle(post("/api/v1/auth/email/verify", { token: tokenFrom(sent[0]), password: PASSWORD }), env(), deps(db, mailer));
+  await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
   resetLimits();
   await handle(post("/api/v1/auth/email/password-reset", { email: EMAIL }), env(), deps(db, mailer));
   const token = tokenFrom(sent[1]);
@@ -1295,58 +1446,235 @@ test("without a mail provider only development prints the link", async () => {
   }
 });
 
-test("verification resend is 204 without saying whether the email exists", async () => {
+test("a resend inside 60 s is 429 with the seconds left and stores and mails nothing", async () => {
   resetLimits();
   const sent: Array<Mail> = [];
   const db = createDb();
-  const query = counted(db);
   const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
-  let now = new Date("2026-10-21T00:00:00Z");
-  const call = (email: string, ip: string) => handle(
-    post("/api/v1/auth/email/verify/resend", { email }, { "cf-connecting-ip": ip }),
-    env(),
-    { query, now: () => now, mailer },
-  );
+  assert.equal((await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer))).status, 202);
+  db.mailCodes[0].sent_at = new Date(NOW.getTime() - 20_000).toISOString();
+  resetLimits();
+  const again = await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  assert.equal(again.status, 429);
+  const body = await readJson(again);
+  assert.equal(at(body, "error", "code"), "RATE_LIMITED");
+  assert.equal(at(body, "error", "details", "retryAfterSec"), 40);
+  assert.equal(sent.length, 1);
+  assert.equal(db.signups.length, 1);
+  assert.equal(db.mailCodes.length, 1);
+  assert.equal(db.mailCodes[0].consumed_at, null);
+});
 
-  const unknown = await call("missing@push.app", "10.9.0.1");
-  assert.equal(unknown.status, 204);
-  assert.equal(await unknown.text(), "");
-  assert.equal(sent.length, 0);
+test("a wrong code says how many tries are left, and the sixth try is refused even with the right code", async () => {
+  resetLimits();
+  const sent: Array<Mail> = [];
+  const db = createDb();
+  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+  await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  const right = codeFrom(sent[0]);
+  const wrong = right === "000000" ? "111111" : "000000";
+  const check = (code: string) => handle(post("/api/v1/auth/email/signup/code", { email: EMAIL, code }), env(), deps(db, mailer));
+  for (let left = 4; left >= 0; left--) {
+    const res = await check(wrong);
+    assert.equal(res.status, 400);
+    const body = await readJson(res);
+    assert.equal(at(body, "error", "code"), "EMAIL_CODE_INVALID");
+    assert.equal(at(body, "error", "details", "attemptsLeft"), left);
+  }
+  const locked = await check(right);
+  assert.equal(locked.status, 429);
+  const body = await readJson(locked);
+  assert.equal(at(body, "error", "details", "reason"), "TOO_MANY_ATTEMPTS");
+  assert.equal(at(body, "error", "details", "maxAttempts"), 5);
   assert.equal(db.tokens.length, 0);
+});
 
-  const signed = await handle(post("/api/v1/auth/email/signup", signupBody(), { "cf-connecting-ip": "10.9.0.2" }), env(), { query, now: () => now, mailer });
-  assert.equal(signed.status, 202);
-  const first = tokenFrom(sent[0]);
-  assert.equal(db.tokens.filter((row) => row.kind === "VERIFY").length, 1);
+test("an expired code is EMAIL_CODE_EXPIRED, a spent one is invalid, and a malformed one is 400 on code", async () => {
+  resetLimits();
+  const sent: Array<Mail> = [];
+  const db = createDb();
+  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+  await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  const check = (body: Record<string, string>) => handle(post("/api/v1/auth/email/signup/code", body), env(), deps(db, mailer));
+  const malformed = await check({ email: EMAIL, code: "12345" });
+  assert.equal(malformed.status, 400);
+  assert.equal(at(await readJson(malformed), "error", "details", "field"), "code");
+  const otherEmail = await check({ email: "b@push.app", code: codeFrom(sent[0]) });
+  assert.equal(at(await readJson(otherEmail), "error", "code"), "EMAIL_CODE_INVALID");
+  db.mailCodes[0].expires_at = NOW.toISOString();
+  const expired = await check({ email: EMAIL, code: codeFrom(sent[0]) });
+  assert.equal(expired.status, 400);
+  assert.equal(at(await readJson(expired), "error", "code"), "EMAIL_CODE_EXPIRED");
+  const spent = await check({ email: EMAIL, code: codeFrom(sent[0]) });
+  assert.equal(at(await readJson(spent), "error", "code"), "EMAIL_CODE_INVALID");
+  assert.equal(db.tokens.length, 0);
+});
 
-  now = new Date(now.getTime() + 61_000);
-  const resent = await call(EMAIL, "10.9.0.3");
-  assert.equal(resent.status, 204);
-  assert.equal(sent.length, 2);
-  assert.match(sent[1].text, /\/auth\/verify\?token=/);
-  const second = tokenFrom(sent[1]);
-  assert.notEqual(second, first);
-  assert.equal(db.tokens.some((row) => row.token_hash && row.kind === "VERIFY" && (row.used_at === null || row.used_at === undefined)), true);
-  const dead = await handle(post("/api/v1/auth/email/verify", { token: first, password: PASSWORD }, { "cf-connecting-ip": "10.9.0.4" }), env(), { query, now: () => now, mailer });
-  assert.equal(dead.status, 401);
-  assert.equal(db.users.length, 0);
+test("a right code is spent once and an account made meanwhile is EMAIL_TAKEN", async () => {
+  resetLimits();
+  const sent: Array<Mail> = [];
+  const db = createDb();
+  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
+  await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  const code = codeFrom(sent[0]);
+  await ticket(db, sent[0]);
+  assert.equal(db.mailCodes[0].consumed_at, NOW.toISOString());
+  const again = await handle(post("/api/v1/auth/email/signup/code", { email: EMAIL, code }), env(), deps(db, mailer));
+  assert.equal(at(await readJson(again), "error", "code"), "EMAIL_CODE_INVALID");
 
-  const cooling = await call(EMAIL, "10.9.0.5");
-  assert.equal(cooling.status, 204);
-  assert.equal(sent.length, 2);
-  const stillCooling = await call(EMAIL, "10.9.0.6");
-  assert.equal(stillCooling.status, 204);
-  assert.equal(sent.length, 2);
+  db.mailCodes[0].sent_at = new Date(NOW.getTime() - 61_000).toISOString();
+  resetLimits();
+  await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
+  db.users.push(userRow({ is_employer: true }));
+  const taken = await handle(post("/api/v1/auth/email/signup/code", { email: EMAIL, code: codeFrom(sent[1]) }), env(), deps(db, mailer));
+  assert.equal(taken.status, 409);
+  assert.equal(at(await readJson(taken), "error", "code"), "EMAIL_TAKEN");
+});
 
-  const limited = await call(EMAIL, "10.9.0.7");
-  assert.equal(limited.status, 429);
-  const limitedBody = await readJson(limited);
-  assert.equal(at(limitedBody, "error", "code"), "RATE_LIMITED");
-  assert.equal(at(limitedBody, "error", "details", "retryAfterSec"), 60);
-  assert.equal(sent.length, 2);
+test("code checks are limited per IP", async () => {
+  resetLimits();
+  const db = createDb();
+  const query = counted(db);
+  const statuses: Array<number> = [];
+  for (let i = 0; i < 21; i++) {
+    const res = await handle(post("/api/v1/auth/email/signup/code", { email: `a${i}@push.app`, code: "123456" }, { "cf-connecting-ip": "10.0.3.1" }), env(), { query, now: () => NOW });
+    statuses.push(res.status);
+  }
+  assert.deepEqual(statuses, [...Array(20).fill(400), 429]);
+});
 
-  const fresh = await handle(post("/api/v1/auth/email/verify", { token: second, password: PASSWORD }, { "cf-connecting-ip": "10.9.0.8" }), env(), { query, now: () => now, mailer });
-  assert.equal(fresh.status, 200);
+test("a link mailed before codes still verifies, and the resend route needs a session now", async () => {
+  resetLimits();
+  const db = createDb();
+  const link = "legacy-link-token";
+  db.signups.push({ id: "22222222-2222-4222-8222-222222222222", email: EMAIL, password_hash: null, is_employer: true, display_name: "Ada", consent_reference: false, created_at: NOW.toISOString() });
+  db.tokens.push({ id: "33333333-3333-4333-8333-333333333333", user_id: null, signup_id: "22222222-2222-4222-8222-222222222222", kind: "VERIFY", token_hash: await sha256Hex(link), expires_at: new Date(NOW.getTime() + 3_600_000).toISOString(), used_at: null });
+  const res = await handle(post("/api/v1/auth/email/verify", { token: link, password: PASSWORD }), env(), deps(db));
+  assert.equal(res.status, 200);
+  assert.equal(db.users.length, 1);
+  const resend = await handle(post("/api/v1/auth/email/verify/resend", { email: EMAIL }), env(), deps(db));
+  assert.equal(resend.status, 401);
+});
+
+const BUSINESS = { bNo: "1234567890", startDt: "20200101", pNm: "김대표", bNm: "푸시" };
+const PHONE = "+821012345678";
+
+const nts = (valid = "01", status = "01"): typeof fetch => (async (input: RequestInfo | URL) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const row = url.includes("/validate") ? { valid } : { b_stt_cd: status };
+  return new Response(JSON.stringify({ data: [row] }), { status: 200 });
+});
+
+const wizard = () => {
+  const sent: Array<Mail> = [];
+  const texts: Array<{ phone: string; code: string }> = [];
+  const db = createDb();
+  const run = (path: string, body: unknown, extra: Partial<Deps> = {}, envExtra: Partial<CoreEnv> = {}) => handle(
+    post(`/api/v1/auth/email/${path}`, body),
+    env({ NTS_SERVICE_KEY: "nts-key", ...envExtra }),
+    {
+      ...deps(db, { send: async (mail: Mail) => { sent.push(mail); } }, nts()),
+      sms: { send: async (phone: string, code: string) => { texts.push({ phone, code }); } },
+      ...extra,
+    },
+  );
+  return { db, sent, texts, run };
+};
+
+test("the employer wizard runs mail code, business, phone, phone code, password, and lands as ADMIN of its company", async () => {
+  resetLimits();
+  const { db, sent, texts, run } = wizard();
+  assert.equal((await run("signup", signupBody())).status, 202);
+  const token = await ticket(db, sent[0]);
+  assert.equal(db.signups[0].email_verified_at, NOW.toISOString());
+
+  const early = await run("signup/phone/send", { token, phone: PHONE });
+  assert.equal(early.status, 409);
+  assert.deepEqual(at(await readJson(early), "error", "details"), { step: "BUSINESS" });
+  const tooEarly = await run("verify", { token, password: PASSWORD });
+  assert.equal(tooEarly.status, 409);
+  assert.equal(at(await readJson(tooEarly), "error", "code"), "SIGNUP_STEP_REQUIRED");
+  assert.equal(db.tokens[0].used_at, null);
+
+  const business = await run("signup/business", { token, ...BUSINESS });
+  assert.equal(business.status, 200);
+  assert.deepEqual(at(await readJson(business), "data"), { bNo: "1234567890", name: "푸시", legalName: null });
+  const noPhone = await run("verify", { token, password: PASSWORD });
+  assert.deepEqual(at(await readJson(noPhone), "error", "details"), { step: "PHONE" });
+
+  const phoneSent = await run("signup/phone/send", { token, phone: PHONE });
+  assert.equal(phoneSent.status, 202);
+  assert.equal(texts.length, 1);
+  const otherPhone = await run("signup/phone", { token, phone: "+821099998888", code: texts[0].code });
+  assert.equal(at(await readJson(otherPhone), "error", "code"), "PHONE_CODE_INVALID");
+  const phone = await run("signup/phone", { token, phone: PHONE, code: texts[0].code });
+  assert.equal(phone.status, 200);
+  assert.equal(db.signups[0].phone_verified_at, NOW.toISOString());
+
+  const done = await run("verify", { token, password: PASSWORD });
+  assert.equal(done.status, 200);
+  const session = await readJson(done);
+  assert.equal(at(session, "data", "user", "accountType"), "EMPLOYER");
+  assert.equal(at(session, "data", "user", "companyRole"), "ADMIN");
+  assert.equal(db.users[0].is_employer, true);
+  assert.equal(db.members[0].role, "ADMIN");
+  assert.equal(db.members[0].user_id, db.users[0].id);
+  assert.equal(db.companies[0].b_no, "1234567890");
+  assert.ok(db.companies[0].verified_at);
+  assert.equal(db.signups.length, 0);
+
+  resetLimits();
+  const login = await run("login", { email: EMAIL, password: PASSWORD });
+  assert.equal(login.status, 200);
+  const loggedIn = await readJson(login);
+  assert.equal(at(loggedIn, "data", "user", "accountType"), "EMPLOYER");
+  assert.equal(at(loggedIn, "data", "user", "companyRole"), "ADMIN");
+  assert.equal(at(loggedIn, "data", "user", "companyId"), db.companies[0].id);
+});
+
+test("the business step keeps the NTS errors and the one-company-per-number rule", async () => {
+  resetLimits();
+  const { db, sent, run } = wizard();
+  await run("signup", signupBody());
+  const token = await ticket(db, sent[0]);
+  const mismatch = await run("signup/business", { token, ...BUSINESS }, { fetch: nts("02") });
+  assert.equal(mismatch.status, 422);
+  assert.deepEqual(at(await readJson(mismatch), "error", "details"), { reason: "MISMATCH" });
+  const closed = await run("signup/business", { token, ...BUSINESS }, { fetch: nts("01", "03") });
+  assert.deepEqual(at(await readJson(closed), "error", "details"), { reason: "CLOSED" });
+  const badNumber = await run("signup/business", { token, ...BUSINESS, bNo: "12-34" });
+  assert.deepEqual(at(await readJson(badNumber), "error", "details"), { field: "bNo" });
+  const unset = await run("signup/business", { token, ...BUSINESS }, {}, { NTS_SERVICE_KEY: "" });
+  assert.equal(unset.status, 503);
+  db.companies.push({ id: "44444444-4444-4444-8444-444444444444", b_no: "1234567890" });
+  const taken = await run("signup/business", { token, ...BUSINESS });
+  assert.equal(taken.status, 409);
+  assert.equal(at(await readJson(taken), "error", "code"), "COMPANY_EXISTS");
+  assert.equal(db.signups[0].business_verified_at ?? null, null);
+  const stranger = await run("signup/business", { token: "nope", ...BUSINESS });
+  assert.equal(stranger.status, 401);
+});
+
+test("without SMS the phone step is 503 NOT_CONFIGURED and nothing is kept", async () => {
+  resetLimits();
+  const { db, sent, run } = wizard();
+  await run("signup", signupBody());
+  const token = await ticket(db, sent[0]);
+  await run("signup/business", { token, ...BUSINESS });
+  const res = await run("signup/phone/send", { token, phone: PHONE }, { sms: undefined });
+  assert.equal(res.status, 503);
+  assert.equal(at(await readJson(res), "error", "code"), "NOT_CONFIGURED");
+  assert.equal(db.signups[0].phone ?? null, null);
+});
+
+test("a link-era token cannot run the wizard steps", async () => {
+  resetLimits();
+  const { db, run } = wizard();
+  const link = "legacy-step-token";
+  db.signups.push({ id: "55555555-5555-4555-8555-555555555555", email: EMAIL, password_hash: null, is_employer: true, display_name: "Ada", consent_reference: false, created_at: NOW.toISOString() });
+  db.tokens.push({ id: "66666666-6666-4666-8666-666666666666", user_id: null, signup_id: "55555555-5555-4555-8555-555555555555", kind: "VERIFY", token_hash: await sha256Hex(link), expires_at: new Date(NOW.getTime() + 3_600_000).toISOString(), used_at: null });
+  const res = await run("signup/business", { token: link, ...BUSINESS });
+  assert.equal(res.status, 401);
 });
 
 // One typed boundary for response bodies in this test file.

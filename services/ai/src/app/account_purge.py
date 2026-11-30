@@ -86,6 +86,12 @@ EMAIL_TOKENS_SQL = (
     "DELETE FROM email_tokens WHERE ctid IN (SELECT ctid FROM email_tokens "
     "WHERE expires_at < now() - $1::text::interval LIMIT $2)"
 )
+# Employer signup mail codes have no account (user_id NULL, migration 0084), so no
+# cascade removes them.
+SIGNUP_CODES_SQL = (
+    "DELETE FROM contact_email_codes WHERE ctid IN (SELECT ctid FROM contact_email_codes "
+    "WHERE user_id IS NULL AND expires_at < now() - $1::text::interval LIMIT $2)"
+)
 # The policy deletes invites that expired unaccepted; an accepted one goes with its company.
 INVITES_SQL = (
     "DELETE FROM company_invites WHERE ctid IN (SELECT ctid FROM company_invites "
@@ -192,6 +198,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, EXCHANGE_CODES_SQL, "expired_token")
     await _sweep(pool, INTEGRATION_CODES_SQL, "expired_token")
     await _sweep(pool, EMAIL_TOKENS_SQL, "expired_token")
+    await _sweep(pool, SIGNUP_CODES_SQL, "expired_token")
     await _sweep(pool, INVITES_SQL, "expired_token")
     await _sweep(pool, REFRESH_TOKENS_SQL, "expired_token")
     await _sweep(pool, ACCESS_TOKENS_SQL, "expired_token")
