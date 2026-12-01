@@ -59,3 +59,90 @@ test("google sync fetches gmail in parallel batches and writes every row in one 
   assert.deepEqual(JSON.parse(String(writes[0].params[3])), ["e2"]);
   assert.deepEqual(parseJson<Array<{ external_id: string }>>(String(writes[0].params[4])).map((e) => e.external_id), ["e1"]);
 });
+
+const syncWith = async (opts: { pages: Record<string, { count: number; next?: string }>; scopes: Array<string>; body?: string; key: string }) => {
+  const { handle } = await import("../src/handler.ts");
+  const { bytesToBase64, encryptAes, masterKey } = await import("../src/crypto.ts");
+  const master = "parity-master-key";
+  const sealed = await encryptAes(await masterKey(master), "access-token", USER, "google");
+  const urls: Array<string> = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/messages?")) {
+      const token = new URL(url).searchParams.get("pageToken") ?? "";
+      const size = Number(new URL(url).searchParams.get("maxResults"));
+      const page = opts.pages[token];
+      const ids = Array.from({ length: Math.min(page.count, size) }, (_, i) => ({ id: (token || "first") + "-" + i }));
+      return Response.json({ messages: ids, ...(page.next ? { nextPageToken: page.next } : {}) });
+    }
+    if (url.includes("/messages/")) {return Response.json({ id: "m", threadId: "t", snippet: "s", internalDate: "1761100000000", payload: { headers: [] } });}
+    if (url.includes("/calendar/")) {return Response.json({ nextSyncToken: "s2", items: [] });}
+    return new Response("{}", { status: 404 });
+  };
+  const { calls, query } = recorder((sql) => {
+    if (sql.includes("FROM google_integrations")) {
+      return [{
+        user_id: USER, access_ciphertext: bytesToBase64(sealed.ciphertext), access_nonce: bytesToBase64(sealed.nonce),
+        refresh_ciphertext: null, refresh_nonce: null, token_expires_at: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+        calendar_sync_token: "s1", scopes: opts.scopes,
+      }];
+    }
+    return null;
+  });
+  const env = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "test-client-secret", TOKEN_ENCRYPTION_KEY: master, GOOGLE_GMAIL_BETA_ENABLED: "true" };
+  const res = await handle(new Request("https://core.example/api/v1/integrations/google/sync", {
+    method: "POST", headers: { authorization: "Bearer t", "idempotency-key": opts.key }, ...(opts.body === undefined ? {} : { body: opts.body }),
+  }), env, { query, now: () => NOW, fetch: fetchImpl });
+  const body = parseJson<{ data: { result: { value: { messages: number; hasMore?: boolean; gmailPageToken?: string } } } }>(await res.text());
+  return { status: res.status, urls, calls, value: body.data.result.value };
+};
+
+const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
+const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+
+test("google sync reads gmail pages until the subrequest budget, then hands back the next page token", async () => {
+  const out = await syncWith({
+    pages: { "": { count: 25, next: "p2" }, p2: { count: 25, next: "p3" }, p3: { count: 25, next: "p4" } },
+    scopes: [GMAIL, CALENDAR], key: "00000000-0000-4000-8000-000000000012",
+  });
+  assert.equal(out.status, 202);
+  assert.ok(out.urls.length <= 40, `subrequests ${out.urls.length}`);
+  assert.equal(out.urls.filter((u) => u.includes("/calendar/")).length, 1);
+  assert.equal(out.urls.filter((u) => u.includes("/messages?")).length, 2);
+  assert.equal(out.value.messages, out.urls.filter((u) => u.includes("/messages/")).length);
+  assert.equal(out.value.hasMore, true);
+  assert.equal(out.value.gmailPageToken, "p3");
+});
+
+test("google sync continuation takes the page token from the body and skips the calendar", async () => {
+  const out = await syncWith({
+    pages: { p3: { count: 25, next: "p4" }, p4: { count: 3 } },
+    scopes: [GMAIL, CALENDAR], body: JSON.stringify({ gmailPageToken: "p3" }), key: "00000000-0000-4000-8000-000000000013",
+  });
+  assert.equal(out.status, 202);
+  assert.equal(out.urls.filter((u) => u.includes("/calendar/")).length, 0);
+  assert.match(out.urls[0], /maxResults=25&pageToken=p3$/);
+  assert.equal(out.value.messages, 28);
+  assert.equal(out.value.hasMore, undefined);
+  assert.equal(out.value.gmailPageToken, undefined);
+  const saved = out.calls.find((c) => c.sql.includes("INSERT INTO google_integrations") || c.sql.includes("UPDATE google_integrations"));
+  assert.ok(saved, "integration row written");
+  assert.ok(saved.params.includes("s1") && !saved.params.includes("s2"), "calendar sync token left as it was");
+});
+
+test("google sync on the last gmail page reports no more pages", async () => {
+  const out = await syncWith({ pages: { "": { count: 4 } }, scopes: [GMAIL], key: "00000000-0000-4000-8000-000000000014" });
+  assert.equal(out.status, 202);
+  assert.equal(out.value.messages, 4);
+  assert.equal(out.value.hasMore, undefined);
+});
+
+test("google sync rejects an unknown body field", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { query } = recorder(() => null);
+  const res = await handle(new Request("https://core.example/api/v1/integrations/google/sync", {
+    method: "POST", headers: { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-000000000015" }, body: JSON.stringify({ pageToken: "x" }),
+  }), { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: "k" }, { query, now: () => NOW, fetch: async () => new Response("{}") });
+  assert.equal(res.status, 400);
+});

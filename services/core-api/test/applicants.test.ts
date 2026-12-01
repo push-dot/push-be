@@ -34,7 +34,7 @@ const JOB = "abababab-abab-4bab-8bab-abababababab";
 const NOW = "2026-10-21T00:00:00.000Z";
 
 type Call = { sql: string; params: Array<unknown> };
-type Err = { error: { code: string; details: { currentRevision?: unknown } } };
+type Err = { error: { code: string; details: { currentRevision?: unknown; reason?: unknown } } };
 
 const env = (): CoreEnv => ({ APP_ENV: "production", MANAGED_AI: "1" });
 
@@ -1685,4 +1685,136 @@ test("applicant detail carries the company's latest AI review and interview kit"
   const scoped = seen.filter((call) => call.sql.includes("FROM employer_"));
   assert.equal(scoped.length, 2);
   for (const call of scoped) {assert.match(call.sql, /company_id = \(SELECT company_id FROM job_postings WHERE id = \$2\)/);}
+});
+
+test("a stale applicant revision is a conflict and changes nothing", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "OFFER", expectedRevision: 1 }), env(), deps(authed(seen, true, async (sql) => {
+    const member = await memberPosting(sql);
+    if (member) {return member;}
+    if (sql.includes("UPDATE") && sql.includes("applications")) {return { rows: [applicationRow("OFFER")], rowCount: 1 };}
+    if (sql.includes("applications")) {return { rows: [{ ...applicationRow("SCREENING"), revision: 3 }], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 409);
+  const body = await readJson<Err>(res);
+  assert.equal(body.error.code, "REVISION_CONFLICT");
+  assert.equal(body.error.details.currentRevision, 3);
+  assert.equal(seen.some((call) => call.sql.includes("UPDATE") && call.sql.includes("applications")), false);
+});
+
+test("a concurrent applicant update that wins the race turns the guarded update into a conflict", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  let reads = 0;
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "OFFER", expectedRevision: 1 }), env(), deps(authed(seen, true, async (sql) => {
+    const member = await memberPosting(sql);
+    if (member) {return member;}
+    if (sql.includes("UPDATE") && sql.includes("applications")) {return empty;}
+    if (sql.includes("applications")) {
+      reads += 1;
+      return { rows: [{ ...applicationRow("SCREENING"), revision: reads === 1 ? 1 : 2 }], rowCount: 1 };
+    }
+    return empty;
+  })));
+  assert.equal(res.status, 409);
+  assert.equal(await codeOf(res), "REVISION_CONFLICT");
+  const update = seen.find((call) => call.sql.includes("UPDATE") && call.sql.includes("applications"));
+  assert.match(update?.sql ?? "", /revision = \$5/);
+  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
+});
+
+test("a closed posting can reject applicants but not advance them", async () => {
+  const run = async (stage: string) => {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage }), env(), deps(authed(seen, true, async (sql) => {
+      if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
+        return { rows: [{ id: POSTING, closed_at: NOW }], rowCount: 1 };
+      }
+      if (sql.includes("UPDATE") && sql.includes("applications")) {return { rows: [applicationRow(stage)], rowCount: 1 };}
+      if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
+      return empty;
+    })));
+    return res;
+  };
+  const advance = await run("INTERVIEW");
+  assert.equal(advance.status, 409);
+  const advanceError = (await readJson<Err>(advance)).error;
+  assert.equal(advanceError.code, "INVALID_TRANSITION");
+  assert.equal(advanceError.details.reason, "POSTING_CLOSED");
+  assert.equal((await run("REJECTED")).status, 200);
+});
+
+test("a matching applicant revision advances the stage under the closed-posting guard", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "OFFER", expectedRevision: 1 }), env(), deps(authed(seen, true, async (sql) => {
+    const member = await memberPosting(sql);
+    if (member) {return member;}
+    if (sql.includes("UPDATE") && sql.includes("applications")) {return { rows: [{ ...applicationRow("OFFER"), revision: 2 }], rowCount: 1 };}
+    if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: { stage: string; revision: number } }>(res);
+  assert.equal(body.data.stage, "OFFER");
+  assert.equal(body.data.revision, 2);
+  const update = seen.find((call) => call.sql.includes("UPDATE") && call.sql.includes("applications"));
+  assert.match(update?.sql ?? "", /closed_at IS NOT NULL/);
+  assert.equal(update?.params[5], POSTING);
+});
+
+test("a posting closed between the check and the write turns an advance into INVALID_TRANSITION", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  let memberReads = 0;
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "INTERVIEW", expectedRevision: 1 }), env(), deps(authed(seen, true, async (sql) => {
+    if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
+      memberReads += 1;
+      return { rows: [{ id: POSTING, closed_at: memberReads === 1 ? null : NOW }], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE") && sql.includes("applications")) {return empty;}
+    if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 409);
+  const error = (await readJson<Err>(res)).error;
+  assert.equal(error.code, "INVALID_TRANSITION");
+  assert.equal(error.details.reason, "POSTING_CLOSED");
+  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
+});
+
+test("a same-stage patch on a closed posting answers the row unchanged", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "SCREENING" }), env(), deps(authed(seen, true, async (sql) => {
+    if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
+      return { rows: [{ id: POSTING, closed_at: NOW }], rowCount: 1 };
+    }
+    if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 200);
+  assert.equal((await readJson<{ data: { stage: string } }>(res)).data.stage, "SCREENING");
+  assert.equal(seen.some((call) => call.sql.includes("UPDATE") && call.sql.includes("applications")), false);
+});
+
+test("applicant list rows carry the application revision", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(new Request(`https://core.example/api/v1/postings/${POSTING}/applicants`, {
+    headers: { authorization: "Bearer secret-token" },
+  }), env(), deps(authed(seen, true, async (sql) => {
+    const member = await memberPosting(sql);
+    if (member) {return member;}
+    if (sql.includes("FROM applications a")) {
+      return { rows: [{ id: APP, revision: 7, stage: "SCREENING", applied_at: NOW, is_new: false, display_name: "Bo", documents: [] }], rowCount: 1 };
+    }
+    return empty;
+  })));
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: Array<{ applicationId: string; revision: number }> }>(res);
+  assert.deepEqual(body.data.map((row) => [row.applicationId, row.revision]), [[APP, 7]]);
 });

@@ -399,11 +399,11 @@ export const createProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Re
   const testResults = { testCommand: String(values.testCommand), testOutput: String(values.testOutput), exitCode: Number(values.exitCode) };
   const row = {
     id: crypto.randomUUID(), revision: 1, project_id: projectId, run_id: runId, commit_url: commitUrl, commit_sha: run.commit_sha ?? null,
-    test_results: testResults, metrics, summary: String(values.summary), status: "PENDING", verification_method: null,
+    test_results: testResults, metrics, summary: String(values.summary), status: "PENDING", verification_method: "SELF_REPORTED",
     verified_at: null, career_evidence_id: null, created_at: now, updated_at: now,
   };
   await query(ctx.deps.query,
-    `INSERT INTO project_evidence (${PEV_COLS}) VALUES ($1,$2,1,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,'PENDING',NULL,NULL,NULL,$10,$10)`,
+    `INSERT INTO project_evidence (${PEV_COLS}) VALUES ($1,$2,1,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,'PENDING','SELF_REPORTED',NULL,NULL,$10,$10)`,
     [row.id, ctx.user.id, projectId, runId, commitUrl, row.commit_sha, JSON.stringify(testResults), JSON.stringify(metrics), row.summary, now]);
   return data(201, evidenceDto(row), ctx.rid);
 };
