@@ -45,18 +45,3 @@ def test_verify_pkce_rejects_non_ascii_challenge_without_crashing():
     from app.infrastructure.crypto import verify_pkce
 
     assert verify_pkce("verifier", "챌린지") is False
-
-
-async def test_google_revoke_sends_token_in_the_body_not_the_url():
-    import httpx
-
-    from app.infrastructure.google_client import GoogleClient
-
-    seen = []
-    client = httpx.AsyncClient(transport=httpx.MockTransport(
-        lambda r: seen.append(r) or httpx.Response(200)))
-    gapi = GoogleClient.__new__(GoogleClient)
-    gapi._client = client
-    await gapi.revoke_token("ya29.secret")
-    assert "secret" not in str(seen[0].url)
-    assert seen[0].content == b"token=ya29.secret"

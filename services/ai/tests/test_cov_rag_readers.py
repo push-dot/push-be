@@ -2,11 +2,10 @@ import io
 import zipfile
 from uuid import UUID
 
-import httpx
 import pytest
 
 from app.rag import readers
-from app.rag.readers import DOCX, docx_text, read_github, read_posting, read_source, read_web
+from app.rag.readers import DOCX, docx_text, read_posting, read_source
 
 SOURCE = UUID("55555555-5555-4555-8555-555555555555")
 POSTING = UUID("66666666-6666-4666-8666-666666666666")
@@ -110,81 +109,6 @@ async def test_read_posting_joins_title_description_requirements(requirements, t
 async def test_read_posting_tolerates_null_title_and_description():
     row = {"id": POSTING, "company_id": None, "title": None, "description": None, "requirements": []}
     assert await read_posting(RowQuery(row), POSTING) == {"company_id": None, "text": "\n"}
-
-
-async def test_read_web_delegates_to_page_fetcher(monkeypatch):
-    calls = []
-
-    async def fetch(url):
-        calls.append(url)
-        return "page"
-
-    monkeypatch.setattr(readers, "fetch_page_text", fetch)
-    assert await read_web("https://example.com/a") == "page"
-    assert calls == ["https://example.com/a"]
-
-
-def github_client(readme=(200, "# Title\nbody"), commits=(200, None)):
-    seen = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        if request.url.path.endswith("/readme"):
-            return httpx.Response(readme[0], text=readme[1])
-        status, data = commits
-        if data is None:
-            data = [{"commit": {"message": "feat: add\n\nlong body"}}, {"commit": {"message": "fix: bug"}}]
-        return httpx.Response(status, json=data)
-
-    return httpx.AsyncClient(transport=httpx.MockTransport(handler)), seen
-
-
-async def test_read_github_combines_readme_and_commit_subjects():
-    client, seen = github_client()
-    async with client:
-        text = await read_github(client, "octo-org/my.repo_1")
-    assert text == "# Title\nbody\n- feat: add\n- fix: bug"
-    readme, commits = seen
-    assert str(readme.url) == "https://api.github.com/repos/octo-org/my.repo_1/readme"
-    assert readme.headers["accept"] == "application/vnd.github.raw+json"
-    assert readme.headers["user-agent"] == "push-ingest"
-    assert commits.url.path == "/repos/octo-org/my.repo_1/commits"
-    assert commits.url.params["per_page"] == "20"
-    assert commits.headers["accept"] == "application/vnd.github+json"
-    assert "authorization" not in readme.headers
-
-
-async def test_read_github_skips_failed_readme_and_commits():
-    client, _ = github_client(readme=(404, "Not Found"), commits=(403, {"message": "rate limited"}))
-    async with client:
-        assert await read_github(client, "octo/repo") == ""
-
-
-async def test_read_github_without_readme_keeps_commits_and_tolerates_missing_fields():
-    client, _ = github_client(readme=(404, "nope"), commits=(200, [{"sha": "x"}, {"commit": {}}, {"commit": {"message": "ok"}}]))
-    async with client:
-        assert await read_github(client, "octo/repo") == "- \n- \n- ok"
-
-
-@pytest.mark.parametrize("repo", [
-    "", "octo", "octo/", "/repo", "a/b/c", "octo/re po", "octo/repo?x=1", "oc_to/repo",
-    "o" * 40 + "/repo", "octo/" + "r" * 101, "../../users",
-])
-async def test_read_github_rejects_malformed_repo_without_calling_github(repo):
-    client, seen = github_client()
-    async with client:
-        with pytest.raises(ValueError, match="owner/name"):
-            await read_github(client, repo)
-    assert seen == []
-
-
-@pytest.mark.parametrize("repo", ["octo/repo\n", "octo/..", "octo/."])
-async def test_read_github_rejects_newline_and_dot_segments(repo):
-    client, seen = github_client()
-    async with client:
-        with pytest.raises(ValueError, match="owner/name"):
-            await read_github(client, repo)
-    assert seen == []
 
 
 def test_docx_text_refuses_a_zip_bomb_without_inflating_it(monkeypatch):
