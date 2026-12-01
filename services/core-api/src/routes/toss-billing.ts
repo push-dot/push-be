@@ -18,7 +18,7 @@ const MAX_FAILURES = 3;
 const RENEW_BATCH = 50;
 const PLAN_LOOKUP_AFTER_MS = 10 * 60_000;
 const TOPUP_LOOKUP_AFTER_MS = 60 * 60_000;
-const STUCK_AFTER_MS = 24 * 3600_000;
+const STUCK_AFTER_MS = 24 * 3_600_000;
 // Past our 10s request timeout plus slack, Toss not knowing an order means it never received the charge.
 const ABSENT_AFTER_MS = 2 * 60_000;
 const CLOSED_PAYMENT = new Set(["ABORTED", "EXPIRED", "CANCELED"]);

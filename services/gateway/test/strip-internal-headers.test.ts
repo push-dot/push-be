@@ -11,14 +11,17 @@ const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
 const USER = "12345678-1234-5678-1234-567812345678";
 
-const signed = async (method: string, path: string, h: Record<string, string>, secret = "secret", ts = String(Math.floor(Date.now() / 1000)), query = "", body = "") => ({
-  ...h,
-  ...(body ? { "content-length": String(new TextEncoder().encode(body).byteLength) } : {}),
-  "x-push-internal-ts": ts,
-  "x-push-body-sha256": await sha256Hex(body),
-  "x-push-internal-sig": await signInternal(secret, ts, method, path, query,
-    h["x-push-act-as"] || "", h["x-push-company"] || "", h["x-push-approval"] || "", h["idempotency-key"] || "", await sha256Hex(body)),
-});
+const signed = async (method: string, path: string, h: Record<string, string>, secret = "secret", ts = String(Math.floor(Date.now() / 1000)), query = "", body = "") => {
+  const headers = new Headers({
+    ...h,
+    "x-push-internal-ts": ts,
+    "x-push-body-sha256": await sha256Hex(body),
+    "x-push-internal-sig": await signInternal(secret, ts, method, path, query,
+      h["x-push-act-as"] || "", h["x-push-company"] || "", h["x-push-approval"] || "", h["idempotency-key"] || "", await sha256Hex(body)),
+  });
+  if (body) {headers.set("content-length", String(new TextEncoder().encode(body).byteLength));}
+  return Object.fromEntries(headers);
+};
 
 const headers = {
   authorization: "Bearer secret-token",

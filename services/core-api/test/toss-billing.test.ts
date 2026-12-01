@@ -785,7 +785,7 @@ const seedTopup = (createdAt: Date, paymentKey: string | null = null): string =>
 
 test("sixty stale open orders do not block a newer paid order and each raises one alert", async () => {
   world.lookup = "IN_PROGRESS";
-  const stale = Array.from({ length: 60 }, (_, index) => seedTopup(new Date(NOW.getTime() - 48 * 3600_000 + index * 1000)));
+  const stale = Array.from({ length: 60 }, (_, index) => seedTopup(new Date(NOW.getTime() - 48 * 3_600_000 + index * 1000)));
   const paid = seedTopup(minutesAfter(NOW, -5), "pk_paid");
   await renew(NOW);
   await renew(NOW);
@@ -800,7 +800,7 @@ test("sixty stale open orders do not block a newer paid order and each raises on
 
 test("open orders younger than a day rotate through the batch instead of starving a newer paid order", async () => {
   world.lookup = "IN_PROGRESS";
-  for (let index = 0; index < 60; index += 1) {seedTopup(new Date(NOW.getTime() - 2 * 3600_000 + index * 1000));}
+  for (let index = 0; index < 60; index += 1) {seedTopup(new Date(NOW.getTime() - 2 * 3_600_000 + index * 1000));}
   const paid = seedTopup(minutesAfter(NOW, -5), "pk_paid");
   await renew(NOW);
   await renew(minutesAfter(NOW, 1));

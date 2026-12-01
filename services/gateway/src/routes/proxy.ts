@@ -28,7 +28,7 @@ const MAX_SIGNED_BODY_BYTES = 1 << 20;
 
 // Reads a copy, so the proxy still streams the original. null when the body is over the cap.
 const bodySha256 = async (request: Request): Promise<string | null> => {
-  const chunks: Uint8Array[] = [];
+  const chunks: Array<Uint8Array> = [];
   let size = 0;
   const reader = request.clone().body?.getReader();
   for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
@@ -37,7 +37,10 @@ const bodySha256 = async (request: Request): Promise<string | null> => {
     if (size > MAX_SIGNED_BODY_BYTES) {void reader?.cancel(); return null;}
     chunks.push(next.value);
   }
-  return hex(await crypto.subtle.digest("SHA-256", await new Blob(chunks as BlobPart[]).arrayBuffer()));
+  const body = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {body.set(chunk, offset); offset += chunk.byteLength;}
+  return hex(await crypto.subtle.digest("SHA-256", body));
 };
 
 const ipAllowed = (request: Request, env: FrontEnv): boolean => {

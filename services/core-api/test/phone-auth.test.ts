@@ -585,7 +585,7 @@ const fakeTransaction = (db: ReturnType<typeof createDb>): NonNullable<Deps["tra
   };
 };
 
-const contactPhone = (db: ReturnType<typeof createDb>, sent: Array<Sent>, copies: Array<string>, body: Record<string, unknown>, extra: { env?: Partial<CoreEnv>; deps?: Partial<Deps> } = {}) => {
+const contactPhone = (db: ReturnType<typeof createDb>, sent: Array<Sent>, copies: Array<string>, body: { phone: string; code?: string; moveDocuments?: boolean }, extra: { env?: Partial<CoreEnv>; deps?: Partial<Deps> } = {}) => {
   resetLimits();
   const query = contactDb(db, copies);
   return handle(
@@ -644,16 +644,16 @@ test("a double submit of the move moves once and the loser does not clear the wi
   const query = contactDb(db, copies);
   const serial = fakeTransaction({ ...db, query });
   let arrived = 0;
-  let release = (): void => undefined;
+  let release: (() => void) | undefined;
   const both = new Promise<void>((resolve) => { release = resolve; });
   const transaction: NonNullable<Deps["transaction"]> = async (work) => {
     arrived += 1;
-    if (arrived === 2) {release();}
+    if (arrived === 2) {release?.();}
     await both;
     return serial(work);
   };
   const answers = await Promise.all([1, 2].map(() => contactPhone(db, sent, copies, body, { deps: { query, transaction } })));
-  assert.deepEqual(answers.map((res) => res.status).sort(), [200, 400]);
+  assert.deepEqual(answers.map((res) => res.status).sort((a, b) => a - b), [200, 400]);
   assert.deepEqual(copies, [OWNER]);
   assert.equal(db.users.find((row) => row.id === OWNER)?.deletion_requested_at, NOW.toISOString());
   assert.equal(db.users.find((row) => row.id === OAUTH)?.phone, PHONE);

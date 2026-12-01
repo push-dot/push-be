@@ -74,7 +74,7 @@ const syncWith = async (opts: { pages: Record<string, { count: number; next?: st
       const size = Number(new URL(url).searchParams.get("maxResults"));
       const page = opts.pages[token];
       const ids = Array.from({ length: Math.min(page.count, size) }, (_, i) => ({ id: (token || "first") + "-" + i }));
-      return Response.json({ messages: ids, ...(page.next ? { nextPageToken: page.next } : {}) });
+      return Response.json(page.next ? { messages: ids, nextPageToken: page.next } : { messages: ids });
     }
     if (url.includes("/messages/")) {return Response.json({ id: "m", threadId: "t", snippet: "s", internalDate: "1761100000000", payload: { headers: [] } });}
     if (url.includes("/calendar/")) {return Response.json({ nextSyncToken: "s2", items: [] });}
@@ -91,9 +91,9 @@ const syncWith = async (opts: { pages: Record<string, { count: number; next?: st
     return null;
   });
   const env = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "test-client-secret", TOKEN_ENCRYPTION_KEY: master, GOOGLE_GMAIL_BETA_ENABLED: "true" };
-  const res = await handle(new Request("https://core.example/api/v1/integrations/google/sync", {
-    method: "POST", headers: { authorization: "Bearer t", "idempotency-key": opts.key }, ...(opts.body === undefined ? {} : { body: opts.body }),
-  }), env, { query, now: () => NOW, fetch: fetchImpl });
+  const init: RequestInit = { method: "POST", headers: { authorization: "Bearer t", "idempotency-key": opts.key } };
+  if (opts.body !== undefined) {init.body = opts.body;}
+  const res = await handle(new Request("https://core.example/api/v1/integrations/google/sync", init), env, { query, now: () => NOW, fetch: fetchImpl });
   const body = parseJson<{ data: { result: { value: { messages: number; hasMore?: boolean; gmailPageToken?: string } } } }>(await res.text());
   return { status: res.status, urls, calls, value: body.data.result.value };
 };

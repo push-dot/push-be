@@ -190,16 +190,16 @@ test("two quick move submits move once and keep the other account marked for del
   const body = { phone, code: codes[0], moveDocuments: true };
   // Both requests pass the code check before either transaction starts.
   let arrived = 0;
-  let release = (): void => undefined;
+  let release: (() => void) | undefined;
   const both = new Promise<void>((resolve) => { release = resolve; });
   const transaction: NonNullable<Deps["transaction"]> = async (work) => {
     arrived += 1;
-    if (arrived === 2) {release();}
+    if (arrived === 2) {release?.();}
     await both;
     return db!.pg.transaction!(work);
   };
   const answers = await Promise.all([1, 2].map(() => db!.call(user, "POST", "/me/contact/phone", body, { transaction })));
-  assert.deepEqual(answers.map((res) => res.status).sort(), [200, 400]);
+  assert.deepEqual(answers.map((res) => res.status).sort((a, b) => a - b), [200, 400]);
   const row = (await db!.pg.query("SELECT deletion_requested_at FROM users WHERE id = $1", [owner.id])).rows[0];
   assert.notEqual(row.deletion_requested_at, null);
   assert.equal((await db!.pg.query("SELECT phone FROM users WHERE id = $1", [user.id])).rows[0].phone, phone);

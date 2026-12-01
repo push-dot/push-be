@@ -103,6 +103,8 @@ export const kickDispatcher = async (queue: QueueName): Promise<void> => {
   const secret = bound?.secret || process.env.DISPATCH_SECRET || "";
   const fetchImpl = bound?.fetchImpl || fetch;
   const kick = async (): Promise<boolean> => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), KICK_TIMEOUT_MS);
     try {
       const res = await fetchImpl(origin + "/internal/kick", {
         method: "POST",
@@ -111,11 +113,13 @@ export const kickDispatcher = async (queue: QueueName): Promise<void> => {
           "x-push-dispatch-secret": secret,
         },
         body: JSON.stringify({ queue }),
-        signal: AbortSignal.timeout(KICK_TIMEOUT_MS),
+        signal: abort.signal,
       });
       return res.ok;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   };
   // One retry; a kick lost after that waits for the dispatcher's idle outbox poll.

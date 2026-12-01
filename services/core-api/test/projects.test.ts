@@ -53,7 +53,7 @@ test("submitted evidence is marked self-reported, never verified", async () => {
     body: JSON.stringify({ runId: RUN, commitUrl: "https://example.test/c", testCommand: "npm test", testOutput: "ok", exitCode: 0, summary: "s" }),
   }), ENV, { query, now: () => NOW });
   assert.equal(res.status, 201);
-  const body = await res.json() as { data: { status: string; verificationMethod: string | null } };
+  const body: { data: { status: string; verificationMethod: string | null } } = await res.json();
   assert.equal(body.data.status, "PENDING");
   assert.equal(body.data.verificationMethod, "SELF_REPORTED");
   assert.ok(calls.some((c) => c.sql.includes("INSERT INTO project_evidence") && c.sql.includes("'SELF_REPORTED'")));

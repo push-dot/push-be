@@ -1725,26 +1725,27 @@ test("a concurrent applicant update that wins the race turns the guarded update 
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
 });
 
+const patchOnClosed = async (stage: string) => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage }), env(), deps(authed(seen, true, async (sql) => {
+    if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
+      return { rows: [{ id: POSTING, closed_at: NOW }], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE") && sql.includes("applications")) {return { rows: [applicationRow(stage)], rowCount: 1 };}
+    if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
+    return empty;
+  })));
+  return res;
+};
+
 test("a closed posting can reject applicants but not advance them", async () => {
-  const run = async (stage: string) => {
-    resetLimits();
-    const seen: Array<Call> = [];
-    const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage }), env(), deps(authed(seen, true, async (sql) => {
-      if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
-        return { rows: [{ id: POSTING, closed_at: NOW }], rowCount: 1 };
-      }
-      if (sql.includes("UPDATE") && sql.includes("applications")) {return { rows: [applicationRow(stage)], rowCount: 1 };}
-      if (sql.includes("applications")) {return { rows: [applicationRow("SCREENING")], rowCount: 1 };}
-      return empty;
-    })));
-    return res;
-  };
-  const advance = await run("INTERVIEW");
+  const advance = await patchOnClosed("INTERVIEW");
   assert.equal(advance.status, 409);
   const advanceError = (await readJson<Err>(advance)).error;
   assert.equal(advanceError.code, "INVALID_TRANSITION");
   assert.equal(advanceError.details.reason, "POSTING_CLOSED");
-  assert.equal((await run("REJECTED")).status, 200);
+  assert.equal((await patchOnClosed("REJECTED")).status, 200);
 });
 
 test("a matching applicant revision advances the stage under the closed-posting guard", async () => {
