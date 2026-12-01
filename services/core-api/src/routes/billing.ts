@@ -144,12 +144,12 @@ const takeBack = async (ctx: Ctx, owner: { userId: string } | { companyId: strin
 };
 const REFUND_DESCRIPTION = "요금제 변경 환급";
 
-type Alert = { companyId: string; kind: "CANCEL_FAILED" | "NOT_ADOPTED" | "NOT_GRANTED" | "REFUND_SKIPPED"; referenceId: string; detail: string };
+type Alert = { companyId: string | null; kind: "CANCEL_FAILED" | "NOT_ADOPTED" | "NOT_GRANTED" | "REFUND_SKIPPED"; referenceId: string; detail: string };
 // A webhook's transaction ctx carries `alerts`: what it raised is raised again outside the transaction if that rolls back.
 type AlertCtx = Ctx & { alerts?: Array<Alert> };
 
 // Operator-only: the dispatcher alerts (Discord, else email) while a billing_alerts row is open.
-const raiseAlert = async (ctx: AlertCtx, companyId: string, kind: Alert["kind"], referenceId: string, detail: string): Promise<void> => {
+export const raiseAlert = async (ctx: AlertCtx, companyId: string | null, kind: Alert["kind"], referenceId: string, detail: string): Promise<void> => {
   console.error(JSON.stringify({ billingAlert: kind, companyId, referenceId, detail }));
   ctx.alerts?.push({ companyId, kind, referenceId, detail });
   await query(ctx.deps.query,
