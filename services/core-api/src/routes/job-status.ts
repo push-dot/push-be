@@ -40,6 +40,7 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
   }
   const key = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
+    now: ctx.now,
     type,
     userId: ctx.user.id,
     plan,
