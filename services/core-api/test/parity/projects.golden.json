@@ -1373,7 +1373,7 @@
     ],
     "summary": "faster",
     "status": "PENDING",
-    "verificationMethod": null,
+    "verificationMethod": "SELF_REPORTED",
     "verifiedAt": null,
     "careerEvidenceId": null,
     "createdAt": "2026-10-22T12:00:00Z",

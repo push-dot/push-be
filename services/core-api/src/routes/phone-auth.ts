@@ -1,14 +1,14 @@
-import { readPendingSignup } from '../auth/pending-signup.ts';
-import type { PendingSignup } from '../auth/pending-signup.ts';
 import { isUnique, one, query } from "../db.ts";
-import { HttpError, data, fieldError, sha256Hex } from "../http.ts";
+import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
+import { allow } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 type Body = Awaited<ReturnType<typeof readObject>>;
+type Social = { provider: string; subject: string; email: string | null };
 
 const SEND_PATH = "/api/v1/auth/phone/send";
 const VERIFY_PATH = "/api/v1/auth/phone/verify";
@@ -17,6 +17,12 @@ const CODE_RE = /^\d{6}$/;
 const DEFAULT_COOLDOWN = 168;
 const DEFAULT_TTL = 180;
 const DEFAULT_ATTEMPTS = 5;
+const DEFAULT_IP_DAILY = 20;
+// One IPv4 address often fronts a whole Korean carrier NAT, so it gets a wider cap than an IPv6 /64.
+const DEFAULT_IPV4_DAILY = 200;
+const DEFAULT_GLOBAL_HOURLY = 500;
+const DAY_MINUTES = 1440;
+const HOUR_MINUTES = 60;
 
 const LATEST_SENT = "SELECT sent_at FROM phone_codes WHERE phone = $1 ORDER BY sent_at DESC LIMIT 1";
 const CONSUME_OPEN = "UPDATE phone_codes SET consumed_at = $2 WHERE phone = $1 AND consumed_at IS NULL";
@@ -28,11 +34,11 @@ const CONSUME_ONE = "UPDATE phone_codes SET consumed_at = $2 WHERE id = $1 AND c
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
 const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2)";
 const INSERT_SOCIAL = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,$2,$3,'user','ko',$4,$5,$6,false,NULL,$7)";
-const SET_SOCIAL = "UPDATE users SET provider = $2, provider_subject = $3 WHERE id = $1 AND provider = 'phone'";
 const ME = "SELECT id, provider, provider_subject, is_employer FROM users WHERE id = $1";
 const LIST_PROVIDERS = "SELECT provider FROM user_identities WHERE user_id = $1";
 const IDENTITY = "SELECT user_id FROM user_identities WHERE provider = $1 AND provider_subject = $2";
-const INSERT_IDENTITY = "INSERT INTO user_identities (user_id, provider, provider_subject, created_at) VALUES ($1,$2,$3,$4)";
+// ON CONFLICT instead of catching 23505: a caught violation aborts an enclosing transaction, so no query could follow it.
+const INSERT_IDENTITY = "INSERT INTO user_identities (user_id, provider, provider_subject, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING user_id";
 
 const envInt = (value: string | undefined, fallback: number, max: number): number => {
   if ((value === null || value === undefined) || value.trim() === "") {return fallback;}
@@ -68,7 +74,7 @@ const callerOf = async (ctx: Ctx): Promise<UserRow | null> => {
   return user;
 };
 
-// conflict names what is already linked elsewhere: the phone itself, or the pending social identity.
+// conflict names what is already linked elsewhere: the phone itself, or a social identity.
 export const taken = (provider: string): HttpError =>
   new HttpError(409, "PHONE_TAKEN", "this login is already linked to another account", { conflict: provider === "phone" ? "PHONE" : "IDENTITY", provider });
 
@@ -79,35 +85,60 @@ export const bindIdentity = async (ctx: Ctx, userId: string, provider: string, s
     if (String(existing.user_id) === userId) {return;}
     throw taken(provider);
   }
-  try {
-    await query(ctx.deps.query, INSERT_IDENTITY, [userId, provider, subject, ctx.now.toISOString()]);
-  } catch (error) {
-    if (!isUnique(error)) {throw error;}
-    const again = await one(ctx.deps.query, IDENTITY, [provider, subject]);
-    if (again && String(again.user_id) === userId) {return;}
-    throw taken(provider);
-  }
+  if (await one(ctx.deps.query, INSERT_IDENTITY, [userId, provider, subject, ctx.now.toISOString()])) {return;}
+  const again = await one(ctx.deps.query, IDENTITY, [provider, subject]);
+  if (again && String(again.user_id) === userId) {return;}
+  throw taken(provider);
 };
 
-const session = async (ctx: Ctx, userId: string, created: boolean, link?: { provider: string }): Promise<Response> => {
+const session = async (ctx: Ctx, userId: string, created: boolean): Promise<Response> => {
   await clearDeletion(ctx, userId);
   const body = await issue(ctx, userId);
-  return data(200, link ? { ...body, created, linked: true, provider: link.provider } : { ...body, created }, ctx.rid);
+  return data(200, { ...body, created }, ctx.rid);
 };
 
-const hasSocial = async (ctx: Ctx, userId: string): Promise<boolean> => {
+/** True when the account can log in some way other than its phone. */
+export const hasSocial = async (ctx: Ctx, userId: string): Promise<boolean> => {
   const me = await one(ctx.deps.query, ME, [userId]);
   const listed = await query(ctx.deps.query, LIST_PROVIDERS, [userId]);
   return [me?.provider, ...listed.rows.map((row) => row.provider)].some((provider) => provider && provider !== "phone");
 };
 
-const pendingOf = async (ctx: Ctx, body: Body): Promise<PendingSignup | null> => {
-  if ((body.pendingToken === null || body.pendingToken === undefined) || body.pendingToken === "") {return null;}
-  if (typeof body.pendingToken !== "string") {throw fieldError("pendingToken", "must be a string");}
-  return readPendingSignup(ctx.env, body.pendingToken, ctx.now);
+/** IPv6 clients get a whole /64, so the per-IP cap keys on that prefix; IPv4 keys on the full address. */
+export const ipKey = (ip: string): string => {
+  if (!ip.includes(":") || ip.includes(".")) {return ip;}
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array.from({ length: 8 - left.length - right.length }, () => "0"), ...right] : left;
+  return groups.slice(0, 4).map((group) => group.toLowerCase().replace(/^0+(?=.)/, "")).join(":") + "::/64";
 };
 
-/** Texts a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown, 503 NOT_CONFIGURED without SMS. */
+// Seconds until the UTC-aligned window allow() counts in rolls over.
+const windowLeft = (nowMs: number, minutes: number): number => minutes * 60 - (Math.floor(nowMs / 1000) % (minutes * 60));
+
+let alarmedWindow = -1;
+
+const capSends = async (ctx: Ctx): Promise<void> => {
+  const nowMs = ctx.now.getTime();
+  const key = ipKey(clientIp(ctx.request));
+  const ipDaily = key.endsWith("::/64")
+    ? envInt(ctx.env.PHONE_SEND_IP_DAILY, DEFAULT_IP_DAILY, 100_000)
+    : envInt(ctx.env.PHONE_SEND_IPV4_DAILY, DEFAULT_IPV4_DAILY, 100_000);
+  if (!(await allow(ctx.deps.query, "phone-send-ip", key, ipDaily, nowMs, 1, DAY_MINUTES))) {
+    throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: windowLeft(nowMs, DAY_MINUTES) });
+  }
+  // A hard global deny would let one sender lock everyone out, so past the cap this only raises a cost alarm.
+  const globalHourly = envInt(ctx.env.PHONE_SEND_GLOBAL_HOURLY, DEFAULT_GLOBAL_HOURLY, 1_000_000);
+  const hour = Math.floor(nowMs / 3_600_000);
+  if (!(await allow(ctx.deps.query, "phone-send-all", "all", globalHourly, nowMs, 1, HOUR_MINUTES)) && alarmedWindow !== hour) {
+    // shortcut: once per isolate per hour, not once globally; move to a shared flag if the alarm gets noisy.
+    alarmedWindow = hour;
+    console.error(`phone-auth: SMS sends passed ${globalHourly} this hour`);
+  }
+};
+
+/** Texts a new code and closes the older open one. 429 RATE_LIMITED inside the cooldown or past the per-IP daily cap, 503 NOT_CONFIGURED without SMS. */
 export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   const cooldown = envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600);
   const ttl = envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600);
@@ -119,6 +150,7 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   if (!ctx.deps.sms && !smsConfigured(ctx.env)) {
     throw new HttpError(503, "NOT_CONFIGURED", "sms provider is not configured");
   }
+  await capSends(ctx);
   const id = crypto.randomUUID();
   const code = six();
   const now = ctx.now.toISOString();
@@ -146,48 +178,9 @@ const finishOwned = async (ctx: Ctx, userId: string, phone: string, created: boo
   return session(ctx, userId, created);
 };
 
-const linkOrBlock = async (ctx: Ctx, userId: string, pending: PendingSignup, phone: string): Promise<Response> => {
-  if (await hasSocial(ctx, userId)) {return finishOwned(ctx, userId, phone, false);}
-  const holder = await one(ctx.deps.query, IDENTITY, [pending.provider, pending.subject]);
-  if (holder && String(holder.user_id) !== userId) {
-    throw taken(pending.provider);
-  }
-  try {
-    await query(ctx.deps.query, SET_SOCIAL, [userId, pending.provider, pending.subject]);
-  } catch (error) {
-    if (!isUnique(error)) {throw error;}
-    throw taken(pending.provider);
-  }
-  await bindIdentity(ctx, userId, pending.provider, pending.subject);
-  await bindIdentity(ctx, userId, "phone", phone);
-  return session(ctx, userId, false, { provider: pending.provider });
-};
-
-const insertSocial = async (ctx: Ctx, userId: string, pending: Pick<PendingSignup, "provider" | "subject">, phone: string | null, email: string | null): Promise<void> => {
+const insertSocial = async (ctx: Ctx, userId: string, social: Pick<Social, "provider" | "subject">, phone: string | null, email: string | null): Promise<void> => {
   const now = ctx.now.toISOString();
-  await query(ctx.deps.query, INSERT_SOCIAL, [userId, pending.provider, pending.subject, now, email, email ? now : null, phone]);
-};
-
-const createFromPending = async (ctx: Ctx, pending: PendingSignup, phone: string): Promise<Response> => {
-  const userId = crypto.randomUUID();
-  try {
-    await insertSocial(ctx, userId, pending, phone, pending.email);
-  } catch (error) {
-    if (!isUnique(error)) {throw error;}
-    const raced = await one(ctx.deps.query, BY_PHONE, [phone]);
-    if (raced) {return linkOrBlock(ctx, String(raced.id), pending, phone);}
-    if (!pending.email) {throw taken(pending.provider);}
-    try {
-      await insertSocial(ctx, userId, pending, phone, null);
-    } catch (error) {
-      if (!isUnique(error)) {throw error;}
-      const again = await one(ctx.deps.query, BY_PHONE, [phone]);
-      if (again) {return linkOrBlock(ctx, String(again.id), pending, phone);}
-      throw taken(pending.provider);
-    }
-  }
-  await bindIdentity(ctx, userId, pending.provider, pending.subject);
-  return finishOwned(ctx, userId, phone, true);
+  await query(ctx.deps.query, INSERT_SOCIAL, [userId, social.provider, social.subject, now, email, email ? now : null, phone]);
 };
 
 /** Checks the newest open code for this phone and takes one attempt. Returns the code row id, still unconsumed. */
@@ -216,7 +209,7 @@ export const consumePhoneCode = async (ctx: Ctx, id: string): Promise<void> => {
 };
 
 /** A new personal social login gets its account at once; the phone is asked for later, when the user applies. */
-export const createSocialAccount = async (ctx: Ctx, social: Pick<PendingSignup, "provider" | "subject" | "email">): Promise<Response> => {
+export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Response> => {
   const userId = crypto.randomUUID();
   try {
     await insertSocial(ctx, userId, social, null, social.email);
@@ -237,14 +230,7 @@ export const createSocialAccount = async (ctx: Ctx, social: Pick<PendingSignup, 
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
-  const codeId = await checkPhoneCode(ctx, phone, codeOf(body));
-  const pending = await pendingOf(ctx, body);
-  await consumePhoneCode(ctx, codeId);
-  if (pending) {
-    const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
-    if (owner) {return linkOrBlock(ctx, String(owner.id), pending, phone);}
-    return createFromPending(ctx, pending, phone);
-  }
+  await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, codeOf(body)));
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   if (owner) {return finishOwned(ctx, String(owner.id), phone, false);}
   const userId = crypto.randomUUID();
@@ -253,7 +239,8 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     if (!isUnique(error)) {throw error;}
     const raced = await one(ctx.deps.query, BY_PHONE, [phone]);
-    if (!raced) {throw error;}
+    // No personal account holds the phone, so the clash is a leftover ('phone', number) login on another account.
+    if (!raced) {throw taken("phone");}
     return finishOwned(ctx, String(raced.id), phone, false);
   }
   return finishOwned(ctx, userId, phone, true);

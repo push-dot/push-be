@@ -1678,9 +1678,41 @@ test("google oidc keys are cached until a new kid or the max-age", async () => {
   assert.equal(calls, 2);
   assert.equal((await postNote(tokenA, NOW)).status, 200);
   assert.equal(calls, 2);
-  const later = new Date(NOW.getTime() + 61_000);
+  const minute = new Date(NOW.getTime() + 61_000);
+  assert.equal((await postNote(await firstKey.sign(claims(minute)), minute)).status, 200);
+  assert.equal(calls, 2);
+  const later = new Date(NOW.getTime() + 3_601_000);
   assert.equal((await postNote(await firstKey.sign(claims(later)), later)).status, 200);
   assert.equal(calls, 3);
+});
+
+test("google oidc keys without cache-control live an hour and outlive a failed refetch by at most a day", async () => {
+  resetLimits();
+  const oidcKey = await rsaOidc("oidc-stale");
+  const audience = "push-google-webhook";
+  let calls = 0;
+  let down = false;
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    calls += 1;
+    if (down || String(input) !== GOOGLE_CERTS) {return new Response("no", { status: 503 });}
+    return new Response(JSON.stringify({ keys: [oidcKey.jwk] }), { status: 200 });
+  }) as typeof fetch;
+  const env = envOf({ GOOGLE_OIDC_AUDIENCE: audience });
+  const postNote = async (stamp: Date) => handle(
+    storeHook("/api/v1/billing/webhook/google-play", JSON.stringify({ message: { data: btoa("{}") } }),
+      "Bearer " + await oidcKey.sign({ iss: "https://accounts.google.com", aud: audience, exp: stamp.getTime() / 1000 + 600 })),
+    env,
+    { query: rejectQuery(), now: () => stamp, fetch: fetchImpl },
+  );
+  const start = new Date(NOW.getTime() + 86_400_000);
+  assert.equal((await postNote(start)).status, 200);
+  assert.equal((await postNote(new Date(start.getTime() + 60_000))).status, 200);
+  assert.equal(calls, 1);
+  down = true;
+  assert.equal((await postNote(new Date(start.getTime() + 3_601_000))).status, 200);
+  assert.equal(calls, 2);
+  assert.equal((await postNote(new Date(start.getTime() + 3_600_000 + 86_400_000))).status, 200);
+  assert.equal((await postNote(new Date(start.getTime() + 3_601_000 + 86_400_000))).status, 502);
 });
 
 test("an expired google oidc bearer is rejected", async () => {

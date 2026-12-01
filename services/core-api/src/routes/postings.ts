@@ -660,6 +660,9 @@ const expectedRevisionOf = (body: JsonObject): number => {
 const revisionConflict = (currentRevision: number): HttpError =>
   new HttpError(409, "REVISION_CONFLICT", "resource was modified", { currentRevision });
 
+const postingClosed = (): HttpError =>
+  new HttpError(409, "INVALID_TRANSITION", "posting is closed", { reason: "POSTING_CLOSED" });
+
 const POSTING_RETURNING = `id, company, title, job_category, image_key, skills, career_min, career_max, location, employment_type, deadline, source_url, created_at, revision, preferred, closed_at, description, requirements, work_conditions, status`;
 
 const DRAFT_SOURCE_RETURNING = "to_jsonb(job_postings) ->> 'draft_source' AS draft_source";
@@ -799,11 +802,12 @@ const listCompanyPostings = async (ctx: Ctx): Promise<Response> => {
   return pageBody(paged.items.map((row) => row.item), paged.nextCursor, paged.hasMore, ctx.rid, loaded.total);
 };
 
-const requirePostingMember = async (ctx: Ctx, postingId: string): Promise<void> => {
+const requirePostingMember = async (ctx: Ctx, postingId: string): Promise<Row> => {
   const row = await one(ctx.deps.query,
-    "SELECT p.id FROM job_postings p JOIN company_members m ON m.company_id = p.company_id AND m.user_id = $2 WHERE p.id = $1",
+    "SELECT p.id, p.closed_at FROM job_postings p JOIN company_members m ON m.company_id = p.company_id AND m.user_id = $2 WHERE p.id = $1",
     [postingId, ctx.user.id]);
   if (!row) {throw notFound();}
+  return row;
 };
 
 const postingApplicantCounts = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -871,7 +875,7 @@ const listApplicants = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const stage = ctx.url.searchParams.get("stage");
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [postingId];
-  let sql = `SELECT a.id, a.stage, a.applied_at, (to_jsonb(a) ->> 'company_seen_at') IS NULL AS is_new, u.display_name, pr.headline, pr.job_category, pr.tenure_years, pr.avatar_key,
+  let sql = `SELECT a.id, a.revision, a.stage, a.applied_at, (to_jsonb(a) ->> 'company_seen_at') IS NULL AS is_new, u.display_name, pr.headline, pr.job_category, pr.tenure_years, pr.avatar_key,
     ${documentsSql(true)} AS documents
     FROM applications a
     JOIN jobs j ON j.id = a.job_id
@@ -898,6 +902,7 @@ const listApplicants = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const mapped = rows.rows.map((row) => ({
     item: {
       applicationId: String(row.id),
+      revision: Number(row.revision),
       applicant: {
         displayName: String(row.display_name ?? ""),
         headline: row.headline === null || row.headline === undefined ? null : String(row.headline),
@@ -1139,30 +1144,45 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
   if (typeof body.stage !== "string" || !EMPLOYER_STAGES.has(body.stage)) {
     throw unprocessable("stage", "unsupported stage");
   }
-  await requirePostingMember(ctx, postingId);
+  const expected = body.expectedRevision === undefined ? null : expectedRevisionOf(body);
+  const posting = await requirePostingMember(ctx, postingId);
   const current = await loadApplicant(ctx, postingId, applicationId);
+  if (expected !== null && Number(current.revision) !== expected) {throw revisionConflict(Number(current.revision));}
   if (String(current.stage) === body.stage) {return data(200, companyApplicationDto(current), ctx.rid);}
   if (TERMINAL_STAGES.has(String(current.stage))) {
     throw new HttpError(409, "INVALID_TRANSITION", "terminal stage");
   }
+  const isClosed = posting.closed_at !== null && posting.closed_at !== undefined;
+  if (isClosed && !TERMINAL_STAGES.has(body.stage)) {
+    throw postingClosed();
+  }
   const now = ctx.now.toISOString();
-  const applicantParams = [applicationId, String(current.user_id), body.stage, now];
+  // The posting may close between the check above and this write; only a terminal stage may land on a closed posting.
+  const closedGuard = TERMINAL_STAGES.has(body.stage) ? null : postingId;
+  const applicantParams = [applicationId, String(current.user_id), body.stage, now, expected, closedGuard];
   let updated: Row | null;
   try {
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4,
        stage_entered_at = COALESCE(stage_entered_at, '{}'::jsonb) || CASE WHEN COALESCE(stage_entered_at, '{}'::jsonb) ? $3 THEN '{}'::jsonb ELSE jsonb_build_object($3, $4::timestamptz) END
-       WHERE id = $1 AND user_id = $2
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+         AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
   } catch (error) {
     if (!isUndefinedColumn(error)) {throw error;}
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4
-       WHERE id = $1 AND user_id = $2
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+         AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
   }
+  if (!updated && closedGuard !== null) {
+    const again = await requirePostingMember(ctx, postingId);
+    if (again.closed_at !== null && again.closed_at !== undefined) {throw postingClosed();}
+  }
+  if (!updated && expected !== null) {throw revisionConflict(Number((await loadApplicant(ctx, postingId, applicationId)).revision));}
   if (!updated) {throw notFound();}
   await notify(ctx, String(current.user_id), "APPLICATION_STAGE", "지원 상태가 바뀌었어요", "", { kind: "activity", id: applicationId });
   return data(200, companyApplicationDto(updated), ctx.rid);

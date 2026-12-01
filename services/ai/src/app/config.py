@@ -9,9 +9,6 @@ from uuid import UUID
 DEFAULT_DEV_USER_ID: Final = UUID("00000000-0000-4000-8000-000000000001")
 
 
-_TRUE: Final = frozenset({"1", "true"})
-
-
 def env(key: str, default: str = "") -> str:
     # A value of only spaces (an empty compose substitution, a stray quote) means unset.
     return (os.environ.get(key) or "").strip() or default
@@ -29,12 +26,6 @@ def env_json(key: str) -> list[Any]:
 
 
 @dataclass(slots=True)
-class OAuthProviderConfig:
-    client_id: str = ""
-    client_secret: str = ""
-
-
-@dataclass(slots=True)
 class Config:
     port: str = "8080"
     # Fail closed: DEV_AUTH_TOKEN works only where APP_ENV=development is set.
@@ -42,21 +33,8 @@ class Config:
     database_url: str = ""
     dev_auth_token: str = ""
     dev_user_id: UUID = DEFAULT_DEV_USER_ID
-    google: OAuthProviderConfig = field(default_factory=OAuthProviderConfig)
-    github: OAuthProviderConfig = field(default_factory=OAuthProviderConfig)
     managed_ai_key: str = ""
     ai_base_url: str = "https://openrouter.ai/api/v1"
-    token_encryption_key: str = ""
-    stripe_secret: str = ""
-    # Flags let a container report "configured" without holding the secret.
-    stripe_configured: bool = False
-    google_configured: bool = False
-    stripe_webhook_secret: str = ""
-    stripe_price_pro: str = ""
-    stripe_price_ultra: str = ""
-    stripe_success_url: str = "push://billing/success"
-    stripe_cancel_url: str = "push://billing/cancel"
-    stripe_portal_url: str = "push://billing/portal"
     storage_dir: str = "./data/sources"
     gmail_beta: bool = False
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
@@ -67,11 +45,6 @@ class Config:
     model_employer_ultra: str = "anthropic/claude-fable-5-1"
     core_origin: str = ""
     internal_api_secret: str = ""
-
-    def __post_init__(self) -> None:
-        self.stripe_configured = self.stripe_configured or bool(self.stripe_secret)
-        self.google_configured = self.google_configured or bool(
-            self.google.client_id and self.google.client_secret)
 
 
 def load_config() -> Config:
@@ -91,20 +64,8 @@ def load_config() -> Config:
         database_url=db_url,
         dev_auth_token=os.environ.get("DEV_AUTH_TOKEN", ""),
         dev_user_id=dev_user,
-        google=OAuthProviderConfig(env("GOOGLE_CLIENT_ID"), env("GOOGLE_CLIENT_SECRET")),
-        github=OAuthProviderConfig(env("GITHUB_CLIENT_ID"), env("GITHUB_CLIENT_SECRET")),
         managed_ai_key=os.environ.get("OPENROUTER_API_KEY", ""),
         ai_base_url=env("AI_BASE_URL", "https://openrouter.ai/api/v1"),
-        token_encryption_key=os.environ.get("TOKEN_ENCRYPTION_KEY", ""),
-        stripe_secret=os.environ.get("STRIPE_SECRET_KEY", ""),
-        stripe_configured=env("STRIPE_CONFIGURED") in _TRUE,
-        google_configured=env("GOOGLE_OAUTH_CONFIGURED") in _TRUE,
-        stripe_webhook_secret=os.environ.get("STRIPE_WEBHOOK_SECRET", ""),
-        stripe_price_pro=os.environ.get("STRIPE_PRICE_PRO", ""),
-        stripe_price_ultra=os.environ.get("STRIPE_PRICE_ULTRA", ""),
-        stripe_success_url=env("STRIPE_SUCCESS_URL", "push://billing/success"),
-        stripe_cancel_url=env("STRIPE_CANCEL_URL", "push://billing/cancel"),
-        stripe_portal_url=env("STRIPE_PORTAL_RETURN_URL", "push://billing/portal"),
         storage_dir=env("STORAGE_DIR", "./data/sources"),
         gmail_beta=os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true",
         job_site_adapters={},
@@ -116,3 +77,14 @@ def load_config() -> Config:
         core_origin=env("CORE_ORIGIN"),
         internal_api_secret=env("INTERNAL_API_SECRET"),
     )
+
+
+def require_core_notify(cfg: Config) -> None:
+    """Production workers must reach core's ai-done; missing values would skip every notice silently."""
+    if cfg.app_env != "production":
+        return
+    values = {"CORE_ORIGIN": cfg.core_origin, "INTERNAL_JOB_TOKEN": env("INTERNAL_JOB_TOKEN"),
+              "INTERNAL_API_SECRET": cfg.internal_api_secret}
+    missing = [k for k, v in values.items() if not v.strip()]
+    if missing:
+        raise RuntimeError("missing required env: " + ", ".join(missing))

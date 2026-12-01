@@ -40,12 +40,20 @@ export default {
   },
   async scheduled(_event: unknown, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
+    if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}
     for (const path of ["notifications/run", "billing/toss-renew", "bots/schedules/run"]) {
       const request = new Request(`https://core.internal/api/v1/internal/${path}`, {
         method: "POST",
         headers: { authorization: `Bearer ${env.INTERNAL_JOB_TOKEN ?? ""}` },
       });
-      ctx.waitUntil(handle(request, env, deps).then(() => undefined, () => undefined));
+      ctx.waitUntil(handle(request, env, deps).then(
+        (res) => {
+          if (!res.ok) {console.error(`scheduled job ${path} failed with status ${res.status}`);}
+        },
+        (error: unknown) => {
+          console.error(`scheduled job ${path} threw: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      ));
     }
   },
 };
@@ -60,14 +68,15 @@ function neonQuery(databaseUrl: string) {
 }
 
 // Neon's HTTP queries are one statement each; an interactive transaction needs a WebSocket client, opened and closed per transaction.
-function neonTransaction(databaseUrl: string): Transaction {
+export function neonTransaction(databaseUrl: string): Transaction {
   return async (work) => {
     const client = new Client(databaseUrl);
     await client.connect();
     try {
       return await inTransaction(client, work);
     } finally {
-      await client.end();
+      // A failed close after COMMIT must not turn a committed run into an error or drop its kick.
+      await client.end().catch(() => undefined);
     }
   };
 }

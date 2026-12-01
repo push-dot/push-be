@@ -9,7 +9,7 @@ from app.db import NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.project import (
-    ProjectService, PEV_VERIFIED, RUN_VERIFIED, RUN_VERIFYING,
+    ProjectService, PEV_SELF_REPORTED, RUN_VERIFIED, RUN_VERIFYING,
 )
 from app.infrastructure.store_projects import ProjectStore
 from tests.stubs import FakeDB, StubAiUsageStore, StubOperationStore, StubUserStore
@@ -78,7 +78,8 @@ async def test_verify_evidence_completes_state_transitions():
 
     op = await svc.verify_evidence(user_id, project_id, evidence_id, 1)
 
-    assert e.status == PEV_VERIFIED and e.verified_at is not None
+    assert e.status == PEV_SELF_REPORTED and e.verified_at is None
+    assert e.verification_method == PEV_SELF_REPORTED
     assert run.state == RUN_VERIFIED
     assert b.state == ent.BLUEPRINT_VERIFIED
     assert op.type == ent.OP_PROJECT_VERIFY

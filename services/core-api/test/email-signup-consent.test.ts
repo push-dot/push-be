@@ -11,7 +11,7 @@ import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
 
 const URL_ = process.env.BILLING_PG_URL;
-const env: CoreEnv = { APP_ENV: "production", MANAGED_AI: "1", PENDING_SIGNUP_SECRET: "pending-test-secret" };
+const env: CoreEnv = { APP_ENV: "production", MANAGED_AI: "1" };
 
 let pg: LivePg | undefined;
 before(async () => { if (URL_) {pg = await livePg(URL_);} });

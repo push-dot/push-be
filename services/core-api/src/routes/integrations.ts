@@ -1,7 +1,8 @@
-import { parseTimeField, strictBody } from "../body.ts";
+import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verifyPkce } from "../crypto.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
+import type { JsonObject } from "../json.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
@@ -16,6 +17,9 @@ const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\
 const STATE_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 60 * 1000;
 const GMAIL_FETCH_CONCURRENCY = 10;
+const GMAIL_PAGE_SIZE = 25;
+// Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
+const SYNC_SUBREQUEST_BUDGET = 40;
 const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
 const EVENT_COLS = "id, user_id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, created_at, updated_at";
@@ -132,8 +136,6 @@ const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   return gi;
 };
 
-// Google HTTP calls, the same requests app/infrastructure/google_client.py sends.
-
 const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tokens> => {
   const res = await http(ctx)("https://oauth2.googleapis.com/token", {
     method: "POST",
@@ -155,8 +157,8 @@ const getJson = async (ctx: Ctx, token: string, url: string): Promise<{ status: 
   return { status: res.status, body: objectOf(await res.json().catch(() => ({}))) };
 };
 
-const listMessageIds = async (ctx: Ctx, token: string, pageToken: string): Promise<MessageList> => {
-  let url = "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=50";
+const listMessageIds = async (ctx: Ctx, token: string, pageToken: string, size: number): Promise<MessageList> => {
+  let url = "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=" + size;
   if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
   const { status, body } = await getJson(ctx, token, url);
   if (status !== 200) {throw new Error(`gmail list failed: status ${status}`);}
@@ -383,8 +385,17 @@ const operationDto = (op: Row) => ({
   result: op.result ?? null, error: op.error ?? null, inputRequest: null, createdAt: op.created_at, updatedAt: op.updated_at,
 });
 
+const syncPageToken = async (ctx: Ctx): Promise<string> => {
+  const raw = await ctx.request.text();
+  if (!raw) {return "";}
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
+  return String(strictObject(parsed, { gmailPageToken: { kind: "str" } }).values.gmailPageToken ?? "");
+};
+
 export const googleSync = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
+  const continuation = await syncPageToken(ctx);
   const gi = await requireConnection(ctx);
   const now = ts(ctx.now);
   const op = { id: crypto.randomUUID(), status: "RUNNING", created_at: now, updated_at: now };
@@ -400,6 +411,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
   };
   let key: CryptoKey;
   let token = "";
+  let spent = 0;
   try {
     key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
     token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
@@ -410,6 +422,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
         client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
         refresh_token: refresh, grant_type: "refresh_token",
       });
+      spent += 1;
       const sealed = await seal(key, fresh.accessToken, ctx.user.id);
       gi.access_ciphertext = sealed.ct;
       gi.access_nonce = sealed.nonce;
@@ -424,31 +437,39 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
   let events: Array<GoogleEvent> = [];
   let historyId = (gi.gmail_history_id === null || gi.gmail_history_id === undefined) ? null : String(gi.gmail_history_id);
   let syncToken = (gi.calendar_sync_token === null || gi.calendar_sync_token === undefined) ? null : String(gi.calendar_sync_token);
-  if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
-    let pageToken = "";
-    for (let i = 0; i < 5; i += 1) {
-      let listed: MessageList = { ids: [], next: "", history: "" };
-      try { listed = await listMessageIds(ctx, token, pageToken); } catch { await fail("PROVIDER_ERROR", "gmail message list failed"); }
-      try { messages.push(...await inBatches(listed.ids, GMAIL_FETCH_CONCURRENCY, (id) => getMessage(ctx, token, id))); } catch {
-        await fail("PROVIDER_ERROR", "gmail message fetch failed");
-      }
-      if (listed.history && listed.history !== "0") {historyId = listed.history;}
-      if (!listed.next) {break;}
-      pageToken = listed.next;
-    }
-  }
-  if (gi.scopes.includes(SCOPE_CALENDAR)) {
+  let gmailPageToken = "";
+  // A continuation call only pages Gmail; the first call of the session already synced the calendar.
+  if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
     let listed: EventList = { events: [], next: "" };
     try {
+      spent += 1;
       listed = await listEvents(ctx, token, syncToken ?? "");
     } catch (error) {
       if (!(error instanceof SyncTokenInvalid)) {await fail("PROVIDER_ERROR", "calendar event list failed");}
+      spent += 1;
       try { listed = await listEvents(ctx, token, ""); } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
     }
     events = listed.events;
     if (listed.next) {syncToken = listed.next;}
   }
-  const result = { kind: "GOOGLE_SYNC", value: { messages: messages.length, events: events.length, lastSyncedAt: now } };
+  if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
+    gmailPageToken = continuation;
+    do {
+      let listed: MessageList = { ids: [], next: "", history: "" };
+      try {
+        listed = await listMessageIds(ctx, token, gmailPageToken, Math.min(GMAIL_PAGE_SIZE, SYNC_SUBREQUEST_BUDGET - spent - 1));
+      } catch { await fail("PROVIDER_ERROR", "gmail message list failed"); }
+      spent += 1 + listed.ids.length;
+      try { messages.push(...await inBatches(listed.ids, GMAIL_FETCH_CONCURRENCY, (id) => getMessage(ctx, token, id))); } catch {
+        await fail("PROVIDER_ERROR", "gmail message fetch failed");
+      }
+      if (listed.history && listed.history !== "0") {historyId = listed.history;}
+      gmailPageToken = listed.next;
+    } while (gmailPageToken && SYNC_SUBREQUEST_BUDGET - spent >= 2);
+  }
+  const value: JsonObject = { messages: messages.length, events: events.length, lastSyncedAt: now };
+  if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
+  const result = { kind: "GOOGLE_SYNC", value };
   try {
     await persistSync(ctx, messages, events, now);
     await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });

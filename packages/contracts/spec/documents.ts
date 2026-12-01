@@ -560,6 +560,7 @@ export const schemas = {
     pageCount: int,
     validation: obj({ koreanText: bool, links: bool, atsText: bool }),
     errorCode: str,
+    reportedBy: { ...enumOf("CLIENT"), description: "CLIENT when the client rendered the file and reported these values" },
   }, ["sha256", "byteLength", "validation"]),
   DocumentExport: obj({
     id: uuid,

@@ -25,7 +25,14 @@ type JsonObject = { [key: string]: Json };
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const call = async (ctx: Ctx, path: string, body: JsonObject, idempotencyKey?: string): Promise<JsonObject> => {
+// These codes say Toss already holds a request for the order, so its fate is unknown until a lookup.
+const UNSETTLED_CODES = new Set(["IDEMPOTENT_REQUEST_PROCESSING", "ALREADY_PROCESSED_PAYMENT", "DUPLICATED_ORDER_ID"]);
+
+// A network failure or a Toss 5xx leaves the payment's fate unknown, so callers must not treat it as a decline.
+export const isUnsettled = (err: unknown): boolean =>
+  err instanceof TossError && (err.status === 0 || err.status >= 500 || UNSETTLED_CODES.has(err.code));
+
+const call = async (ctx: Ctx, path: string, body: JsonObject | null, idempotencyKey?: string): Promise<JsonObject> => {
   const fetchImpl = ctx.deps.fetch ?? fetch;
   const secret = ctx.env.TOSS_SECRET_KEY || "";
   const base = { authorization: "Basic " + btoa(secret + ":"), "content-type": "application/json" };
@@ -33,9 +40,9 @@ const call = async (ctx: Ctx, path: string, body: JsonObject, idempotencyKey?: s
   let res: Response;
   try {
     res = await fetchImpl(TOSS_ORIGIN + path, {
-      method: "POST",
+      method: body ? "POST" : "GET",
       headers,
-      body: JSON.stringify(body),
+      body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(TOSS_TIMEOUT_MS),
     });
   } catch {
@@ -75,3 +82,12 @@ export const chargeBillingKey = async (
 
 export const confirmPayment = async (ctx: Ctx, input: { paymentKey: string; orderId: string; amount: number }): Promise<TossPayment> =>
   paymentOf(await call(ctx, "/v1/payments/confirm", input, "confirm-" + input.orderId));
+
+export const paymentByOrder = async (ctx: Ctx, orderId: string): Promise<TossPayment | null> => {
+  try {
+    return paymentOf(await call(ctx, "/v1/payments/orders/" + encodeURIComponent(orderId), null));
+  } catch (error) {
+    if (error instanceof TossError && error.status === 404) {return null;}
+    throw error;
+  }
+};

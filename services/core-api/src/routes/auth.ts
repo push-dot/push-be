@@ -519,8 +519,13 @@ const requireRecentLogin = async (ctx: Ctx): Promise<void> => {
   if (!(ctx.now.getTime() - loginAt <= REAUTH_MS)) {throw new HttpError(403, "REAUTH_REQUIRED", "sign in again to delete the account");}
 };
 
-export async function deleteAccount(ctx: Ctx): Promise<Response> {
-  await requireRecentLogin(ctx);
+export const userById = async (ctx: Ctx, id: string): Promise<UserRow | null> => {
+  const row = await userBy(ctx, USER_BY_ID, USER_BY_ID_BASE, [id]);
+  return row ? userFrom(row) : null;
+};
+
+/** Marks ctx.user for deletion, cancels its subscriptions, and ends its sessions; the cron purges it after 30 days. */
+export async function markForDeletion(ctx: Ctx): Promise<void> {
   const membership = await companyMembership(ctx);
   const soleAdmin = (membership !== null && membership !== undefined) && String(membership.role) === "ADMIN" && Number(membership.others ?? 0) === 0;
   if ((membership !== null && membership !== undefined) && String(membership.role) === "ADMIN" && Number(membership.others ?? 0) > 0) {
@@ -540,6 +545,11 @@ export async function deleteAccount(ctx: Ctx): Promise<Response> {
     await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [String(membership?.company_id), ctx.now.toISOString()]);
   }
   await revokeAll(ctx, ctx.user.id);
+}
+
+export async function deleteAccount(ctx: Ctx): Promise<Response> {
+  await requireRecentLogin(ctx);
+  await markForDeletion(ctx);
   const appleCode = await appleCodeFrom(ctx.request);
   // Best effort: the account is already marked for deletion, so a failed Apple call must not undo it.
   if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, error instanceof Error ? error.message : error));}
@@ -554,18 +564,3 @@ const appleCodeFrom = async (request: Request): Promise<string> => {
     return "";
   }
 };
-
-export async function me(ctx: Ctx): Promise<Response> {
-  return data(200, {
-    id: ctx.user.id,
-    displayName: ctx.user.displayName,
-    locale: ctx.user.locale,
-    createdAt: ts(ctx.user.createdAt),
-    accountType: ctx.user.accountType,
-    companyId: ctx.user.companyId,
-    companyRole: ctx.user.companyRole,
-    email: ctx.user.email,
-    provider: ctx.user.provider,
-    plan: ctx.user.plan,
-  }, ctx.rid);
-}

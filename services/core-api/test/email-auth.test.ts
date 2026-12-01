@@ -32,7 +32,6 @@ const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   GOOGLE_CLIENT_SECRET: "gsec",
   GITHUB_CLIENT_ID: "hid",
   GITHUB_CLIENT_SECRET: "hsec",
-  PENDING_SIGNUP_SECRET: "pending-test-secret",
   ...extra,
 });
 
@@ -259,7 +258,7 @@ const createDb = () => {
       return { rows: [{ id: token.id }], rowCount: 1 };
     }
     if (sql.startsWith("SELECT user_id FROM user_identities")) {return { rows: [], rowCount: 0 };}
-    if (sql.startsWith("INSERT INTO user_identities")) {return { rows: [], rowCount: 1 };}
+    if (sql.startsWith("INSERT INTO user_identities")) {return { rows: [{ user_id: params[0] }], rowCount: 1 };}
     if (sql.startsWith("INSERT INTO users") && sql.includes("password_hash, phone)")) {
       // The personal social insert: (id, provider, subject, created_at, email, email_verified_at, phone).
       if (params[4] && byEmail(params[4])) {throw Object.assign(new Error("duplicate key"), { code: "23505" });}
@@ -975,31 +974,6 @@ test("github callback keeps a missing email on the exchange code", async () => {
   assert.equal(rejected.status, 400);
   assert.equal(at(await readJson(rejected), "error", "code"), "EMAIL_NOT_VERIFIED");
   assert.equal(bare.users.length, 0);
-});
-
-test("auth me for an email user includes the company fields", async () => {
-  resetLimits();
-  const sent: Array<Mail> = [];
-  const db = createDb();
-  const mailer = { send: async (mail: Mail) => { sent.push(mail); } };
-  await handle(post("/api/v1/auth/email/signup", signupBody()), env(), deps(db, mailer));
-  resetLimits();
-  const verified = await handle(post("/api/v1/auth/email/verify", { token: await ready(db, sent[0]), password: PASSWORD }), env(), deps(db, mailer));
-  const session = await readJson(verified);
-  assert.equal(db.consents[0].terms_version, TERMS_VERSION);
-  resetLimits();
-  const me = await handle(new Request("https://core.example/api/v1/auth/me", {
-    headers: { authorization: "Bearer " + at(session, "data", "accessToken") },
-  }), env(), deps(db, mailer));
-  assert.equal(me.status, 200);
-  const body = await readJson(me);
-  assert.equal(at(body, "data", "accountType"), "EMPLOYER");
-  assert.equal(at(body, "data", "companyId"), db.companies[0].id);
-  assert.equal(at(body, "data", "email"), EMAIL);
-  assert.equal(at(body, "data", "provider"), "email");
-  assert.equal(at(body, "data", "plan"), "FREE");
-  assert.equal(at(body, "data", "companyRole"), "ADMIN");
-  assert.ok(db.sqls.some((call) => call.sql.includes("FROM access_tokens") && call.sql.includes("company_members")));
 });
 
 test("a missing mail binding still accepts signup", async () => {

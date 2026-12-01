@@ -109,8 +109,11 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   }
   const owner = ownerOf(request.method, path);
   if (owner === "deny") {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
+  const internal = owner === "core" && await isInternalCall(request, env, rid);
+  if (internal instanceof Response) {return internal;}
+  if (path.startsWith("/api/v1/internal/") && !internal) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
   const proxied = owner === "core"
-    ? await proxy(request, env.CORE, rid, await isInternalCall(request, env))
+    ? await proxy(request, env.CORE, rid, internal ? (env.INTERNAL_API_SECRET || "").trim() : "")
     : await proxyPython(request, env, deps, rid, await aiOriginFor(env, deps, conversationId));
   if (proxied.status >= 200 && proxied.status < 300) {
     const method = request.method;

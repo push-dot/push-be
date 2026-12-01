@@ -6,6 +6,7 @@ from uuid import UUID
 
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
+from app.domain.services.evidence import request_ingest
 from app.domain.errors import internal, invalid_transition, not_found
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_operations import OperationStore
@@ -30,9 +31,10 @@ class OperationService:
     async def submit_input(self, user_id: UUID, id_: UUID, fields: dict,
                            source_id: Optional[UUID]) -> ent.Operation:
         out = None
+        created = None
 
         async def work():
-            nonlocal out
+            nonlocal out, created
             # Parallel submits (or a cancel) would otherwise both see NEEDS_INPUT and race.
             await self.locks.lock_user(user_id)
             try:
@@ -44,7 +46,7 @@ class OperationService:
             if op.status != ent.OP_NEEDS_INPUT or op.input_request is None:
                 raise invalid_transition("operation does not await input")
             if op.type == ent.OP_EVIDENCE_IMPORT:
-                await self.evidence.complete_import_input(op, fields)
+                created = await self.evidence.complete_import_input(op, fields)
             else:
                 raise invalid_transition("operation does not accept input")
             if op.status != ent.OP_NEEDS_INPUT:
@@ -56,6 +58,8 @@ class OperationService:
             out = op
 
         await self.db.run(work)
+        if created is not None:
+            await request_ingest(self.evidence.core, user_id, {"evidenceId": str(created)})
         return out
 
     async def cancel(self, user_id: UUID, id_: UUID) -> ent.Operation:

@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.config import Config, load_config
+from app.config import Config, load_config, require_core_notify
 from app.db import DB, NotFoundError, create_pool, migrations_dir, run_migrations
 from app.jobs import runs_local_chat_worker
 from app.domain.errors import DomainError
@@ -48,10 +48,8 @@ from app.api.routers.evidence import MAX_SOURCE_BYTES
 
 @dataclass(slots=True, frozen=True)
 class ConfigView:
-    google_configured: bool = False
     gmail_beta: bool = False
     managed_ai: bool = False
-    stripe_configured: bool = False
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
 
 
@@ -89,7 +87,9 @@ async def ensure_ready(app: FastAPI, cfg: Config | None = None) -> None:
     async with lock:
         if getattr(app.state, "deps", None) is not None:
             return
-        await _bootstrap(app, cfg or load_config())
+        cfg = cfg or load_config()
+        require_core_notify(cfg)
+        await _bootstrap(app, cfg)
 
 
 async def _bootstrap(app: FastAPI, cfg: Config) -> None:
@@ -136,9 +136,7 @@ async def _bootstrap(app: FastAPI, cfg: Config) -> None:
         resume_workflow = ResumeWorkflowService(
             db, applications, jobs_svc, documents, evidence_svc, approvals)
         view = ConfigView(
-            google_configured=cfg.google_configured,
             gmail_beta=cfg.gmail_beta, managed_ai=bool(cfg.managed_ai_key),
-            stripe_configured=cfg.stripe_configured,
             job_site_adapters=cfg.job_site_adapters)
         app.state.deps = Deps(
             auth=auths, evidence=evidence_svc, jobs=jobs_svc,

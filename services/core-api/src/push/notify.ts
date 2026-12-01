@@ -26,7 +26,7 @@ interface NotifyPayload {
   conversationId?: string;
 }
 
-const queued = (ctx: Ctx): boolean => (ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis";
+export const queued = (ctx: Ctx): boolean => (ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis";
 
 export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string> => {
   const id = crypto.randomUUID();

@@ -1,11 +1,13 @@
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 
-from app.queue.config import QUEUE_GROUPS
+from app.queue.config import ALERT_PREFIX, QUEUE_GROUPS
 
 DEBOUNCE = timedelta(minutes=30)
+# A condition that is renamed or removed is never evaluated again, so its key must expire on its own.
+ALERT_TTL = timedelta(hours=24)
 WAIT_LIMIT_S = 120
 DEAD_WINDOW = timedelta(minutes=10)
 DB_LIMIT_BYTES = 1 << 30
@@ -47,15 +49,37 @@ class Alerts:
         self.email_to = email_to
         self.active: dict = {}
 
-    async def evaluate(self, conditions: dict, now) -> None:
+    async def evaluate(self, conditions: dict, now, *, redis=None) -> None:
+        """With `redis`, the firing state lives in `alert:<name>` keys, so a restart keeps the
+        debounce and still sends the recovery; without it, in memory."""
         for name, (firing, detail) in conditions.items():
-            last = self.active.get(name)
+            last = await self._last(redis, name)
             if firing and (last is None or now - last >= DEBOUNCE):
                 await self.send(name, detail, now, recovered=False)
-                self.active[name] = now
+                await self._remember(redis, name, now)
+            elif firing and redis is not None:
+                await redis.expire(ALERT_PREFIX + name, ALERT_TTL)
             elif not firing and last is not None:
                 await self.send(name, detail, now, recovered=True)
-                del self.active[name]
+                await self._forget(redis, name)
+
+    async def _last(self, redis, name):
+        if redis is None:
+            return self.active.get(name)
+        raw = await redis.get(ALERT_PREFIX + name)
+        if raw is None:
+            return None
+        return datetime.fromisoformat(raw.decode() if isinstance(raw, bytes) else raw)
+
+    async def _remember(self, redis, name, now) -> None:
+        self.active[name] = now
+        if redis is not None:
+            await redis.set(ALERT_PREFIX + name, now.isoformat(), ex=ALERT_TTL)
+
+    async def _forget(self, redis, name) -> None:
+        self.active.pop(name, None)
+        if redis is not None:
+            await redis.delete(ALERT_PREFIX + name)
 
     async def send(self, name: str, detail: str, now, *, recovered: bool) -> None:
         title = ("[복구] " if recovered else "[경보] ") + name
