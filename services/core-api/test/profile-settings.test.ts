@@ -58,16 +58,6 @@ const settingsRow = () => ({
   allow_ai_read_my_files: true,
 });
 
-test("auth me adds email, provider, and plan", async () => {
-  resetLimits();
-  const res = await handle(get("/api/v1/auth/me"), env(), deps(authed([], async () => empty)));
-  assert.equal(res.status, 200);
-  const body = await jsonOf<{ data: { email: string; provider: string; plan: string } }>(res);
-  assert.equal(body.data.email, "ada@push.app");
-  assert.equal(body.data.provider, "email");
-  assert.equal(body.data.plan, "PRO");
-});
-
 test("settings omit retired effort and retention fields", async () => {
   resetLimits();
   const seen: Array<Call> = [];

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import type { Deps } from "../src/handler.ts";
 import type { Mail } from "../src/mail/mailer.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
@@ -82,10 +83,10 @@ test("another email is saved only with the mailed code", { skip: URL_ ? false : 
   assert.equal(reused.status, 400);
 });
 
-test("a phone held by another account is found after the code, and moving copies its documents", { skip: URL_ ? false : SKIP }, async () => {
+test("a phone held by a phone-only account is found after the code, and moving copies its documents", { skip: URL_ ? false : SKIP }, async () => {
   const owner = await bare();
   const phone = freshPhone();
-  await db!.pg.query("UPDATE users SET phone = $2 WHERE id = $1", [owner.id, phone]);
+  await db!.pg.query("UPDATE users SET phone = $2, provider = 'phone', provider_subject = $2 WHERE id = $1", [owner.id, phone]);
   await db!.pg.query("INSERT INTO user_identities (user_id, provider, provider_subject) VALUES ($1, 'phone', $2)", [owner.id, phone]);
   const docId = crypto.randomUUID();
   const versionId = crypto.randomUUID();
@@ -122,4 +123,84 @@ test("a phone held by another account is found after the code, and moving copies
     await db!.pg.query("DELETE FROM documents WHERE user_id = $1", [id]);
     await db!.pg.query("DELETE FROM sources WHERE user_id = $1", [id]);
   }
+});
+
+test("a phone held by an account with another login moves without its documents", { skip: URL_ ? false : SKIP }, async () => {
+  const owner = await bare();
+  const phone = freshPhone();
+  await db!.pg.query("UPDATE users SET phone = $2 WHERE id = $1", [owner.id, phone]);
+  await db!.pg.query("INSERT INTO user_identities (user_id, provider, provider_subject) VALUES ($1, 'phone', $2)", [owner.id, phone]);
+  await db!.pg.query("INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path) VALUES (gen_random_uuid(), $1, 'a.pdf', 'application/pdf', 3, 'x', 'k/a.pdf')", [owner.id]);
+
+  const user = await bare();
+  const codes: Array<string> = [];
+  await db!.call(user, "POST", "/auth/phone/send", { phone }, smsTo(codes));
+  const conflict = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0] });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.error?.details.canMoveDocuments, false);
+
+  const moved = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0], moveDocuments: true });
+  assert.equal(moved.status, 200);
+  assert.deepEqual(moved.data, { phone, moved: { documents: 0, files: 0 } });
+  assert.equal((await db!.pg.query("SELECT 1 FROM sources WHERE user_id = $1", [user.id])).rows.length, 0);
+  assert.equal((await db!.pg.query("SELECT phone FROM users WHERE id = $1", [owner.id])).rows[0].phone, null);
+  await db!.pg.query("DELETE FROM sources WHERE user_id = $1", [owner.id]);
+});
+
+/** A phone-only account holding a fresh number and its phone login, ready to be moved. */
+const phoneOnly = async (): Promise<{ owner: Person; phone: string }> => {
+  const owner = await bare();
+  const phone = freshPhone();
+  await db!.pg.query("UPDATE users SET phone = $2, provider = 'phone', provider_subject = $2 WHERE id = $1", [owner.id, phone]);
+  await db!.pg.query("INSERT INTO user_identities (user_id, provider, provider_subject) VALUES ($1, 'phone', $2)", [owner.id, phone]);
+  return { owner, phone };
+};
+
+test("a phone login taken by another account mid-move answers PHONE_TAKEN inside the transaction", { skip: URL_ ? false : SKIP }, async () => {
+  // The holder has the number but no phone login, so this move deletes no login row a rival insert would wait on.
+  const owner = await bare();
+  const phone = freshPhone();
+  await db!.pg.query("UPDATE users SET phone = $2 WHERE id = $1", [owner.id, phone]);
+  const rival = await bare();
+  const user = await bare();
+  const codes: Array<string> = [];
+  await db!.call(user, "POST", "/auth/phone/send", { phone }, smsTo(codes));
+  // Another connection commits the same phone login right before this transaction inserts it.
+  const transaction: NonNullable<Deps["transaction"]> = (work) => db!.pg.transaction!((q) => work(async (sql, params = []) => {
+    if (sql.startsWith("INSERT INTO user_identities")) {
+      await db!.pg.query("INSERT INTO user_identities (user_id, provider, provider_subject) VALUES ($1, 'phone', $2)", [rival.id, phone]);
+    }
+    return q(sql, params);
+  }));
+  const moved = await db!.call(user, "POST", "/me/contact/phone", { phone, code: codes[0], moveDocuments: true }, { transaction });
+  assert.equal(moved.status, 409);
+  assert.equal(moved.error?.code, "PHONE_TAKEN");
+  const phones = await db!.pg.query("SELECT id, phone, deletion_requested_at FROM users WHERE id = ANY($1::uuid[])", [[owner.id, user.id]]);
+  const byId = Object.fromEntries(phones.rows.map((row) => [String(row.id), row]));
+  assert.equal(byId[owner.id].phone, phone);
+  assert.equal(byId[owner.id].deletion_requested_at, null);
+  assert.equal(byId[user.id].phone, null);
+});
+
+test("two quick move submits move once and keep the other account marked for deletion", { skip: URL_ ? false : SKIP }, async () => {
+  const { owner, phone } = await phoneOnly();
+  const user = await bare();
+  const codes: Array<string> = [];
+  await db!.call(user, "POST", "/auth/phone/send", { phone }, smsTo(codes));
+  const body = { phone, code: codes[0], moveDocuments: true };
+  // Both requests pass the code check before either transaction starts.
+  let arrived = 0;
+  let release = (): void => undefined;
+  const both = new Promise<void>((resolve) => { release = resolve; });
+  const transaction: NonNullable<Deps["transaction"]> = async (work) => {
+    arrived += 1;
+    if (arrived === 2) {release();}
+    await both;
+    return db!.pg.transaction!(work);
+  };
+  const answers = await Promise.all([1, 2].map(() => db!.call(user, "POST", "/me/contact/phone", body, { transaction })));
+  assert.deepEqual(answers.map((res) => res.status).sort(), [200, 400]);
+  const row = (await db!.pg.query("SELECT deletion_requested_at FROM users WHERE id = $1", [owner.id])).rows[0];
+  assert.notEqual(row.deletion_requested_at, null);
+  assert.equal((await db!.pg.query("SELECT phone FROM users WHERE id = $1", [user.id])).rows[0].phone, phone);
 });

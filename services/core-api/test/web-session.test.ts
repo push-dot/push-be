@@ -48,10 +48,10 @@ test("only a header equal to 1 asks for the cookie", async () => {
   }
 });
 
-test("a response that carries no session (a pending social login, an error) is left alone", async () => {
-  const pending = new Response(JSON.stringify({ data: { pendingToken: "p" } }), { status: 200 });
+test("a response that carries no session (a 200 without a refresh token, an error) is left alone", async () => {
+  const noSession = new Response(JSON.stringify({ data: {} }), { status: 200 });
   const refused = new Response("{}", { status: 400 });
-  for (const response of [pending, refused]) {
+  for (const response of [noSession, refused]) {
     const res = await giveRefreshCookie(post("/api/v1/auth/exchange", {}, { "x-csrf": "1" }), response);
     assert.equal(res.headers.get("set-cookie"), null);
   }
