@@ -105,6 +105,51 @@ test("the hourly cron only creates deadline notify jobs", async () => {
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
 });
 
+const cronDeps = (log: Array<string>, failSend: boolean): Deps => {
+  const base = recording([], (sql, params) => {
+    if (sql.includes("FROM bots b") || sql.includes("FROM calendar_events")) {return [];}
+    if (sql.includes("FROM bookmarks")) {return [{ user_id: USER, id: POSTING, title: "Backend" }, { user_id: USER, id: JOB, title: "Infra" }];}
+    if (sql.includes("notification_dedupes")) {return [{ dedupe_key: String(params[0]) }];}
+    return [];
+  });
+  const query: Deps["query"] = async (sql, params) => {
+    if (sql.includes("INSERT INTO ai_jobs")) {
+      log.push("enqueue");
+      if (failSend) {throw new Error("worker died");}
+    }
+    return base(sql, params);
+  };
+  return {
+    query,
+    transaction: async (work) => {
+      const out = await work(query);
+      log.push("commit");
+      return out;
+    },
+    now: () => NOW,
+    fetch: async (input) => {
+      log.push("kick " + String(input));
+      return new Response("{}", { status: 200 });
+    },
+  };
+};
+
+test("the cron kicks the dispatcher once, after its claims commit", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const res = await handle(internal("/api/v1/internal/notifications/run"), env(), cronDeps(log, false));
+  assert.equal(res.status, 200);
+  assert.deepEqual(log, ["enqueue", "enqueue", "commit", "kick http://dispatch.internal/internal/kick", "commit", "commit"]);
+});
+
+test("a rolled-back cron claim never kicks the dispatcher", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const res = await handle(internal("/api/v1/internal/notifications/run"), env(), cronDeps(log, true));
+  assert.equal(res.status, 500);
+  assert.deepEqual(log, ["enqueue"]);
+});
+
 test("postgres backend keeps the inline insert and push for rollback", async () => {
   resetLimits();
   const seen: Array<Call> = [];
@@ -140,3 +185,63 @@ function member(value: Json, key: string): Json {
   if (typeof value === "object" && value !== null && !Array.isArray(value) && key in value) {return value[key] ?? null;}
   throw new Error(`missing ${key}`);
 }
+
+const aiDoneDeps = (log: Array<string>, failEnqueue: boolean): Deps => {
+  const base = recording([]);
+  const query: Deps["query"] = async (sql, params) => {
+    if (sql.includes("INSERT INTO notification_dedupes")) {log.push("claim");}
+    if (sql.includes("INSERT INTO ai_jobs")) {
+      log.push("enqueue");
+      if (failEnqueue) {throw new Error("queue down");}
+    }
+    return base(sql, params);
+  };
+  return {
+    query,
+    transaction: async (work) => {
+      try {
+        const out = await work(query);
+        log.push("commit");
+        return out;
+      } catch (error) {
+        log.push("rollback");
+        throw error;
+      }
+    },
+    now: () => NOW,
+    fetch: async (input) => {
+      log.push("kick " + String(input));
+      return new Response("{}", { status: 200 });
+    },
+  };
+};
+
+test("ai-done claims and enqueues in one transaction and kicks after commit", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const res = await handle(internal("/api/v1/internal/notifications/ai-done", { userId: USER, conversationId: CONV, jobId: JOB }), env(), aiDoneDeps(log, false));
+  assert.equal(res.status, 201);
+  assert.deepEqual(log, ["claim", "enqueue", "commit", "kick http://dispatch.internal/internal/kick"]);
+});
+
+test("a failed ai-done enqueue rolls its claim back so the retry still notifies", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const res = await handle(internal("/api/v1/internal/notifications/ai-done", { userId: USER, conversationId: CONV, jobId: JOB }), env(), aiDoneDeps(log, true));
+  assert.equal(res.status, 500);
+  assert.deepEqual(log, ["claim", "enqueue", "rollback"]);
+});
+
+test("without the redis queue ai-done never opens a transaction around the push", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const deps = aiDoneDeps(log, false);
+  const res = await handle(internal("/api/v1/internal/notifications/ai-done", { userId: USER, conversationId: CONV, jobId: JOB }), env({ QUEUE_BACKEND: "postgres" }), {
+    ...deps,
+    transaction: async () => {
+      throw new Error("no transaction expected");
+    },
+  });
+  assert.equal(res.status, 201);
+  assert.deepEqual(log, ["claim", "kick https://exp.host/--/api/v2/push/send"]);
+});

@@ -427,6 +427,26 @@ test("an export result can be recorded only once even when two reports race", as
   assert.equal(res.status, 409);
 });
 
+test("an export result is stored and returned as client-reported", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const DOC = "d0000000-0000-4000-8000-000000000001";
+  const EXP = "d0000000-0000-4000-8000-000000000002";
+  const { calls, query } = recorder((sql) => {
+    if (sql.startsWith("SELECT") && sql.includes("FROM document_exports")) {
+      return [{ id: EXP, document_id: DOC, version_id: E1, format: "PDF", template: "SIMPLE", content: {}, blocks: [], content_hash: "h", status: "READY_TO_RENDER", renderer_version: "1", created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" }];
+    }
+    if (sql.startsWith("UPDATE document_exports")) {return [{ id: EXP }];}
+    return null;
+  });
+  const res = await handle(postJson(`/api/v1/documents/${DOC}/exports/${EXP}/result`, {
+    sha256: "x", byteLength: 1, status: "SUCCEEDED",
+  }, "00000000-0000-4000-8000-000000000016"), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).data.result.reportedBy, "CLIENT");
+  const update = calls.find((c) => c.sql.startsWith("UPDATE document_exports"));
+  assert.equal(JSON.parse(String(update?.params[2])).reportedBy, "CLIENT");
+});
+
 test("a new document version verifies all cited evidence in one query", async () => {
   const { handle } = await import("../src/handler.ts");
   const DOC = "d0000000-0000-4000-8000-000000000003";

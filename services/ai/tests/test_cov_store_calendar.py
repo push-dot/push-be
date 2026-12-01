@@ -1,5 +1,4 @@
-"""InterviewStore. CalendarEventStore is only used by the unmounted calendar
-router and the unreachable Google sync, so it is not tested here."""
+"""InterviewStore."""
 from uuid import uuid4
 
 import pytest

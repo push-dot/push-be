@@ -78,25 +78,52 @@ export const withDispatcher = async <T>(
   fetchImpl,
 }, run);
 
+const KICK_TIMEOUT_MS = 5000;
+
+const deferredKicks = new AsyncLocalStorage<Map<QueueName, KickEnv | undefined>>();
+
+export const kickAfterCommit = async <T>(run: () => Promise<T>): Promise<T> => {
+  const pending = new Map<QueueName, KickEnv | undefined>();
+  const result = await deferredKicks.run(pending, run);
+  for (const [queue, bound] of pending) {
+    await (bound ? kickStore.run(bound, () => kickDispatcher(queue)) : kickDispatcher(queue));
+  }
+  return result;
+};
+
 export const kickDispatcher = async (queue: QueueName): Promise<void> => {
   const bound = kickStore.getStore();
+  const deferred = deferredKicks.getStore();
+  if (deferred) {
+    deferred.set(queue, bound);
+    return;
+  }
   const origin = bound?.origin || trimOrigin(process.env.DISPATCH_ORIGIN);
   if (!origin) {return;}
   const secret = bound?.secret || process.env.DISPATCH_SECRET || "";
   const fetchImpl = bound?.fetchImpl || fetch;
-  try {
-    const res = await fetchImpl(origin + "/internal/kick", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-push-dispatch-secret": secret,
-      },
-      body: JSON.stringify({ queue }),
-    });
-    if (!res.ok) {console.error("dispatcher kick failed");}
-  } catch {
-    console.error("dispatcher kick failed");
-  }
+  const kick = async (): Promise<boolean> => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), KICK_TIMEOUT_MS);
+    try {
+      const res = await fetchImpl(origin + "/internal/kick", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-push-dispatch-secret": secret,
+        },
+        body: JSON.stringify({ queue }),
+        signal: abort.signal,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  // One retry; a kick lost after that waits for the dispatcher's idle outbox poll.
+  if (!(await kick()) && !(await kick())) {console.error("dispatcher kick failed");}
 };
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;

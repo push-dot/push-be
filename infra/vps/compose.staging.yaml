@@ -73,7 +73,6 @@ x-ai-env: &ai-env
   MODEL_EMPLOYER_ULTRA: anthropic/claude-sonnet-5-5
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
-  TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:-}
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
   RERANK_PROVIDER: similarity
@@ -124,10 +123,6 @@ services:
       <<: *ai-env
       SERVE_API: "1"
       QUEUE_GROUP: ai
-      # Flags only: the Stripe key and OAuth client secrets never enter this container
-      # (Chromium runs untrusted pages here). Compose turns "set" into 1 from the host env file.
-      STRIPE_CONFIGURED: ${STRIPE_SECRET_KEY:+1}
-      GOOGLE_OAUTH_CONFIGURED: ${GOOGLE_CLIENT_ID:+${GOOGLE_CLIENT_SECRET:+1}}
       QUEUE_CONCURRENCY: "2"
     volumes:
       - staging-ai-data:/data

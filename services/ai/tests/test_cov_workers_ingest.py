@@ -1,12 +1,10 @@
 import json
 from types import SimpleNamespace
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
-import httpx
 import pytest
 
 from app.queue.worker import JobFailed
-from app.rag import readers
 from app.rag.tenant import Tenant
 from app.workers.handlers.ingest import make_ingest, reindex_all
 
@@ -83,9 +81,9 @@ def ctx(payload, user_id=USER, company_id=None):
     return SimpleNamespace(job=job, heartbeat=heartbeat, beats=beats)
 
 
-def handler(query=None, ingestor=None, store=None, client=None):
+def handler(query=None, ingestor=None, store=None):
     ingestor = ingestor or Ingestor()
-    return make_ingest(lambda: query or Query(), store, ingestor, client), ingestor
+    return make_ingest(lambda: query or Query(), store, ingestor), ingestor
 
 
 class _ProfileQuery(Query):
@@ -159,48 +157,17 @@ async def test_missing_posting_is_not_found():
     assert ingestor.calls == []
 
 
-async def test_url_payload_fetches_page_and_uses_stable_link_id(monkeypatch):
-    fetched = []
-
-    async def fetch(url):
-        fetched.append(url)
-        return "page text"
-
-    monkeypatch.setattr(readers, "fetch_page_text", fetch)
+@pytest.mark.parametrize("payload", [
+    {"sourceId": ""},
+    {"url": "https://blog.example.com/post"},
+    {"githubRepo": "octo/repo"},
+])
+async def test_unknown_payload_fails_validation(payload):
     ingest, ingestor = handler()
-    url = "https://blog.example.com/post"
-    assert await ingest(ctx({"url": url}, company_id=COMPANY)) == {"nodes": 3}
-    assert fetched == [url]
-    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "link", uuid5(NAMESPACE_URL, url), "page text")]
-
-
-async def test_github_payload_reads_repo_and_uses_stable_github_id():
-    def respond(request):
-        if request.url.path.endswith("/readme"):
-            return httpx.Response(200, text="# Repo")
-        return httpx.Response(200, json=[{"commit": {"message": "init"}}])
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        ingest, ingestor = handler(client=client)
-        assert await ingest(ctx({"githubRepo": "octo/repo"})) == {"nodes": 3}
-    assert ingestor.calls == [
-        (Tenant(user_id=USER), "github", uuid5(NAMESPACE_URL, "https://github.com/octo/repo"), "# Repo\n- init")]
-
-
-async def test_github_payload_with_bad_repo_fails_validation_without_retry():
-    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: pytest.fail("no request"))) as client:
-        ingest, ingestor = handler(client=client)
-        with pytest.raises(JobFailed) as err:
-            await ingest(ctx({"githubRepo": "not a repo"}))
-    assert err.value.error == {"code": "VALIDATION_ERROR", "message": "repo must be owner/name"}
-    assert ingestor.calls == []
-
-
-async def test_unknown_payload_fails_validation():
-    ingest, _ = handler()
     with pytest.raises(JobFailed) as err:
-        await ingest(ctx({"sourceId": "", "url": ""}))
+        await ingest(ctx(payload))
     assert err.value.error == {"code": "VALIDATION_ERROR", "message": "unknown ingest payload"}
+    assert ingestor.calls == []
 
 
 async def test_reindex_payload_walks_every_page_and_heartbeats_per_source():
@@ -225,15 +192,3 @@ async def test_reindex_all_with_nothing_missing_returns_zero():
     store = Store([])
     assert await reindex_all(lambda: Query(), store, Ingestor(), never) == 0
     assert store.calls == [("BAAI/bge-m3", None)]
-
-
-async def test_url_payload_blocked_or_broken_page_fails_without_retry(monkeypatch):
-    async def fetch(url):
-        raise ValueError("host resolves to a private address")
-
-    monkeypatch.setattr(readers, "fetch_page_text", fetch)
-    ingest, ingestor = handler()
-    with pytest.raises(JobFailed) as err:
-        await ingest(ctx({"url": "https://intranet.example/"}))
-    assert err.value.error["code"] == "VALIDATION_ERROR"
-    assert ingestor.calls == []

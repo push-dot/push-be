@@ -398,3 +398,37 @@ test("a failing posting watch still sends the deadline and reminder pushes", asy
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { deadlines: 1, reminders: 1, watched: 0 });
   assert.deepEqual(sent, ["Backend", "커피챗"]);
 });
+
+test("without the redis queue a run commits its claims before any push, so a crash cannot resend a delivered push", async () => {
+  resetLimits();
+  const log: Array<string> = [];
+  const rows = [{ user_id: OTHER, id: "p-1", title: "T1" }, { user_id: OTHER, id: "p-2", title: "T2" }];
+  const base: Deps["query"] = async (sql) => {
+    if (sql.includes("FROM bookmarks")) {
+      log.push("claim");
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.startsWith("INSERT INTO notifications ")) {
+      log.push("send");
+      if (log.filter((step) => step === "send").length === 2) {throw new Error("worker died");}
+    }
+    return empty;
+  };
+  const transaction: Deps["transaction"] = async (work) => {
+    log.push("begin");
+    try {
+      const out = await work(base);
+      log.push("commit");
+      return out;
+    } catch (error) {
+      log.push("rollback");
+      throw error;
+    }
+  };
+  const res = await handle(new Request("https://core.example/api/v1/internal/notifications/run", {
+    method: "POST",
+    headers: { authorization: "Bearer job-secret" },
+  }), env({ INTERNAL_JOB_TOKEN: "job-secret" }), { ...deps(base), transaction });
+  assert.equal(res.status, 500);
+  assert.deepEqual(log, ["claim", "send", "send"]);
+});

@@ -236,3 +236,17 @@ async def test_complete_import_input_rejects_non_string_text():
     await _raises("VALIDATION_ERROR",
                   s.complete_import_input(op, {"text": {"nested": "x"}}))
     assert s.evidence.rows == {}
+
+
+async def test_a_slow_ingest_request_gives_up_quickly_and_only_logs(monkeypatch, caplog):
+    import asyncio
+
+    from app.domain.services import evidence as ev
+
+    class SlowCore:
+        async def call(self, *args, **kwargs):
+            await asyncio.sleep(60)
+
+    monkeypatch.setattr(ev, "INGEST_REQUEST_TIMEOUT_S", 0.01)
+    await asyncio.wait_for(ev.request_ingest(SlowCore(), A, {"evidenceId": "x"}), 1)
+    assert "ingest request failed" in caplog.text

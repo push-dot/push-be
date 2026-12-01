@@ -11,7 +11,7 @@ from app.db import ConflictError, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.project import (
-    PEV_PENDING, PEV_VERIFIED, RUN_FAILED, RUN_VERIFIED, RUN_VERIFYING,
+    PEV_PENDING, PEV_SELF_REPORTED, PEV_VERIFIED, RUN_FAILED, RUN_VERIFIED, RUN_VERIFYING,
     ProjectService, blueprint_cap, build_blueprints,
 )
 from tests.stubs import FakeDB, StubOperationStore, StubUserStore
@@ -274,13 +274,14 @@ async def test_verify_evidence_happy_path_advances_run_and_blueprint():
     svc, store, user_id, project_id, e = _verify_fixture(ev_rev=4)
     op = await svc.verify_evidence(user_id, project_id, e.id, 4)
     assert store.ev_updates == [4]
-    assert e.status == PEV_VERIFIED and e.revision == 5
-    assert e.verified_at is not None
+    assert e.status == PEV_SELF_REPORTED and e.revision == 5
+    assert e.verification_method == PEV_SELF_REPORTED
+    assert e.verified_at is None
     assert store.run_updates == [(RUN_VERIFIED, 3)]
     assert store.bp_updates == [(ent.BLUEPRINT_VERIFIED, 7)]
     assert op.application_id == store.blueprint.application_id
     assert op.type == ent.OP_PROJECT_VERIFY and op.status == ent.OP_SUCCEEDED
-    assert op.result.value["status"] == PEV_VERIFIED
+    assert op.result.value["status"] == PEV_SELF_REPORTED
     assert op.result.value["revision"] == 5
     assert svc.ops.created == [op]
 
@@ -315,8 +316,9 @@ async def test_verify_evidence_stale_revision_conflicts():
     assert e.status == PEV_PENDING
 
 
-async def test_verify_evidence_twice_is_invalid_transition():
-    svc, store, user_id, project_id, e = _verify_fixture(ev_status=PEV_VERIFIED)
+@pytest.mark.parametrize("status", [PEV_VERIFIED, PEV_SELF_REPORTED])
+async def test_verify_evidence_twice_is_invalid_transition(status):
+    svc, store, user_id, project_id, e = _verify_fixture(ev_status=status)
     with pytest.raises(DomainError) as err:
         await svc.verify_evidence(user_id, project_id, e.id, 1)
     assert _code(err) == "INVALID_TRANSITION"

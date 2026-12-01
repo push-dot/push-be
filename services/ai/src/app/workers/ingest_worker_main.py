@@ -35,7 +35,7 @@ async def main() -> None:
         os.environ.get("QUEUE_GROUP", "ingest"),
         os.environ.get("QUEUE_CONSUMER", "ingest-worker"),
         INGEST_QUEUES,
-        {"ingest": make_ingest(db.q, store, ingestor, client)},
+        {"ingest": make_ingest(db.q, store, ingestor)},
         int(os.environ.get("QUEUE_CONCURRENCY", "2")),
         min_idle_ms=600_000,
     )

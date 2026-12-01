@@ -89,6 +89,7 @@ const exportResultOf = (value: unknown): JsonObject | null => {
   if (!nil(pageCount)) {result.pageCount = Number(pageCount);}
   result.validation = { koreanText: Boolean(v.koreanText ?? v.korean_text), links: Boolean(v.links), atsText: Boolean(v.atsText ?? v.ats_text) };
   if (!nil(errorCode)) {result.errorCode = String(errorCode);}
+  if (!nil(r.reportedBy)) {result.reportedBy = String(r.reportedBy);}
   return result;
 };
 
@@ -589,6 +590,7 @@ export const recordExportResult = async (ctx: Ctx, idRaw: string, exportRaw: str
     sha256: values.sha256, byteLength: values.byteLength, pageCount: values.pageCount ?? null,
     validation: { koreanText: validation.koreanText === true, links: validation.links === true, atsText: validation.atsText === true },
     errorCode: values.errorCode ?? null,
+    reportedBy: "CLIENT",
   });
   const now = ts(ctx.now);
   const recorded = await one(ctx.deps.query,
