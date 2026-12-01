@@ -7,7 +7,7 @@ from fakeredis.aioredis import FakeRedis
 from fastapi.testclient import TestClient
 
 from app.queue.backoff import backoff_seconds
-from app.queue.config import PROMOTE_S, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import IDLE_OUTBOX_S, PROMOTE_S, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.streams import StreamQueue
 
@@ -470,11 +470,10 @@ async def test_a_job_that_beat_after_it_was_read_is_not_requeued():
     assert jobs[0]["attempts"] == 0
 
 
-NEON_SUSPEND_S = 5 * 60
-
-
-def test_the_idle_safety_net_lets_neon_suspend_between_passes():
-    assert SWEEP_S > NEON_SUSPEND_S
+def test_an_idle_dispatcher_lets_neon_suspend_and_still_beats_the_hourly_sweep():
+    neon_autosuspend_s = 300
+    assert neon_autosuspend_s < IDLE_OUTBOX_S < SWEEP_S
+    assert neon_autosuspend_s / IDLE_OUTBOX_S <= 0.2
 
 
 async def idle_dispatcher(redis, outbox):
@@ -534,6 +533,29 @@ async def test_the_sweep_dispatches_an_outbox_row_whose_kick_was_lost():
     await box.run_once(NOW, maintain=True)
     assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
     assert outbox[0]["dispatched_at"] == NOW
+
+
+@pytest.mark.asyncio
+async def test_an_idle_tick_dispatches_an_outbox_row_whose_kick_was_lost():
+    redis = FakeRedis(decode_responses=True)
+    outbox = []
+    box, holder = await idle_dispatcher(redis, outbox)
+    outbox.append({"id": 9, "job_id": CHAT, "queue": "q:chat", "dispatched_at": None})
+    later = NOW + timedelta(seconds=IDLE_OUTBOX_S)
+    await box.tick(later)
+    assert await stream_job_ids(redis, "q:chat") == [str(CHAT)]
+    assert outbox[0]["dispatched_at"] == later
+    assert holder["opened"] == 1 and holder["live"] == 0
+
+
+@pytest.mark.asyncio
+async def test_an_idle_dispatcher_reads_the_outbox_at_most_every_idle_interval():
+    redis = FakeRedis(decode_responses=True)
+    box, holder = await idle_dispatcher(redis, [])
+    steps = 3 * IDLE_OUTBOX_S // PROMOTE_S
+    for step in range(1, steps + 1):
+        await box.tick(NOW + timedelta(seconds=PROMOTE_S * step))
+    assert holder["opened"] == 3
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@ import type { Query, Row } from "../src/db.ts";
 import { HttpError, errorOf } from "../src/http.ts";
 import { checkBackpressure } from "../src/jobs/backpressure.ts";
 import { estimateMicro, queueDepthLimit, queueFor } from "../src/jobs/config.ts";
-import { availableMicro, enqueueJob } from "../src/jobs/enqueue.ts";
+import { availableMicro, enqueueJob, kickDispatcher, withDispatcher } from "../src/jobs/enqueue.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
@@ -216,4 +216,38 @@ test("a live-owner enqueue refuses to run without a transaction, where its lock 
     enqueueJob(funded(calls, estimateMicro("chat", "FREE")), { type: "chat", userId: USER, plan: "FREE", payload: {}, liveOwner: true }),
     (error: unknown) => error instanceof HttpError && error.status === 500);
   assert.equal(calls.some((sql) => sql.includes("INSERT INTO ai_jobs")), false);
+});
+
+test("a failed dispatcher kick is retried once", async () => {
+  const hits: Array<string> = [];
+  const flaky = async (input: RequestInfo | URL): Promise<Response> => {
+    hits.push(String(input));
+    if (hits.length === 1) {throw new Error("connection reset");}
+    return new Response("{}", { status: 200 });
+  };
+  await withDispatcher({ DISPATCH_ORIGIN: "http://dispatch.test", DISPATCH_SECRET: "s" }, flaky, () => kickDispatcher("q:notify"));
+  assert.deepEqual(hits, ["http://dispatch.test/internal/kick", "http://dispatch.test/internal/kick"]);
+});
+
+test("a kick that fails twice stops after the retry", async () => {
+  let hits = 0;
+  const down = async (): Promise<Response> => {
+    hits += 1;
+    return new Response("{}", { status: 503 });
+  };
+  await withDispatcher({ DISPATCH_ORIGIN: "http://dispatch.test", DISPATCH_SECRET: "s" }, down, () => kickDispatcher("q:notify"));
+  assert.equal(hits, 2);
+});
+
+test("a hung dispatcher kick times out and the retry still goes out", async () => {
+  const hits: Array<string> = [];
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    hits.push(hits.length === 0 ? "hung" : "ok");
+    if (hits.length > 1) {return new Response("{}", { status: 200 });}
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+  };
+  await withDispatcher({ DISPATCH_ORIGIN: "http://dispatch.test" }, fetchImpl, () => kickDispatcher("q:notify"));
+  assert.deepEqual(hits, ["hung", "ok"]);
 });

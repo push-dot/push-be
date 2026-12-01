@@ -54,7 +54,7 @@ async def test_bootstrap_dev_seeds_user_migrates_and_starts_local_worker(boot, m
     monkeypatch.setenv("CHECKPOINTER", "memory")
     cfg = Config(database_url="postgres://db", app_env="development",
                  dev_auth_token="dev", managed_ai_key="k",
-                 stripe_secret="s", experiments=[{"key": "exp", "variants": ["a", "b"]}])
+                 experiments=[{"key": "exp", "variants": ["a", "b"]}])
     fa = FastAPI()
     await main._bootstrap(fa, cfg)
     pool = boot["pool"]
@@ -65,8 +65,7 @@ async def test_bootstrap_dev_seeds_user_migrates_and_starts_local_worker(boot, m
     assert any("VALUES ($1,'dev','dev','Dev User'" in s for s in sqls)
     assert any(s.startswith("INSERT INTO experiments") for s in sqls)
     deps = fa.state.deps
-    assert deps.cfg.managed_ai and deps.cfg.stripe_configured
-    assert not deps.cfg.google_configured
+    assert deps.cfg.managed_ai
     assert fa.state.db.pool is pool
     assert deps.conversations._checkpointer is not None
     assert boot["workers"] == ["start"]
@@ -168,7 +167,7 @@ async def test_ensure_ready_bootstraps_once(monkeypatch):
         await asyncio.sleep(0)
         a.state.deps = object()
 
-    loaded = Config(database_url="loaded")
+    loaded = Config(database_url="loaded", app_env="test")
     monkeypatch.setattr(main, "_bootstrap", bootstrap)
     monkeypatch.setattr(main, "load_config", lambda: loaded)
     fa = FastAPI()
@@ -176,6 +175,20 @@ async def test_ensure_ready_bootstraps_once(monkeypatch):
     assert calls == [loaded]
     await main.ensure_ready(fa)
     assert len(calls) == 1
+
+
+async def test_production_refuses_to_start_without_core_notify_env(monkeypatch):
+    calls = []
+
+    async def bootstrap(a, cfg):
+        calls.append(cfg)
+
+    for key in ("CORE_ORIGIN", "INTERNAL_JOB_TOKEN", "INTERNAL_API_SECRET"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(main, "_bootstrap", bootstrap)
+    with pytest.raises(RuntimeError, match="CORE_ORIGIN"):
+        await main.ensure_ready(FastAPI(), Config(database_url="d", app_env="production"))
+    assert calls == []
 
 
 @pytest.mark.parametrize("worker,shut", [("", 1), ("1", 1)])
