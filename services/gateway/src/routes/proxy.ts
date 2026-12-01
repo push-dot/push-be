@@ -4,12 +4,70 @@ import { clearLease, isolate } from "../middleware/ratelimit.ts";
 
 // Largest body a worker accepts (core sources, python evidence uploads).
 const MAX_BODY_BYTES = 20 << 20;
-// Headers the AI worker sends to core with the internal secret. x-push-approval names the card core checks.
-const ACT_AS = new Set(["x-push-internal-secret", "x-push-act-as", "x-push-company", "x-push-approval"]);
+// Act-as headers the AI worker signs. The gateway, not the caller, adds x-push-internal-secret for core.
+const ACT_AS = new Set(["x-push-act-as", "x-push-company", "x-push-approval"]);
+const SIG_WINDOW_S = 60;
 
-/** True when the request carries the AI worker's act-as secret. Only core routes may keep the act-as headers. */
-export async function isInternalCall(request: Request, env: FrontEnv): Promise<boolean> {
-  return secretEquals(request.headers.get("x-push-internal-secret") || "", (env.INTERNAL_API_SECRET || "").trim());
+const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+const hmacHex = async (secret: string, message: string): Promise<string> => {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return hex(mac);
+};
+
+/** Must match services/ai/src/app/harness/core_client.py sign_core_request. query has no leading "?". */
+export const signInternal = (
+  secret: string, ts: string, method: string, path: string, query: string,
+  actAs: string, company: string, approval: string, idempotencyKey: string, bodySha256: string,
+): Promise<string> =>
+  hmacHex(secret, [ts, method.toUpperCase(), path, query, actAs, company, approval, idempotencyKey, bodySha256].join("\n"));
+
+// The AI worker sends small JSON only, so a signed body is read (to check its hash) up to this size.
+const MAX_SIGNED_BODY_BYTES = 1 << 20;
+
+// Reads a copy, so the proxy still streams the original. null when the body is over the cap.
+const bodySha256 = async (request: Request): Promise<string | null> => {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.clone().body?.getReader();
+  for (let next = await reader?.read(); next && !next.done; next = await reader?.read()) {
+    size += next.value.byteLength;
+    // Not awaited: a tee branch's cancel settles only once the original is cancelled too.
+    if (size > MAX_SIGNED_BODY_BYTES) {void reader?.cancel(); return null;}
+    chunks.push(next.value);
+  }
+  return hex(await crypto.subtle.digest("SHA-256", await new Blob(chunks as BlobPart[]).arrayBuffer()));
+};
+
+const ipAllowed = (request: Request, env: FrontEnv): boolean => {
+  const allowed = (env.INTERNAL_ALLOWED_IPS || "").split(",").map((ip) => ip.trim()).filter(Boolean);
+  return !allowed.length || allowed.includes((request.headers.get("cf-connecting-ip") || "").trim());
+};
+
+/** True when the AI worker signed this request within the window (and, if set, it came from an allowed IP). A 413 when a signed body is too big to hash. */
+export async function isInternalCall(request: Request, env: FrontEnv, rid: string, nowMs = Date.now()): Promise<boolean | Response> {
+  const secret = (env.INTERNAL_API_SECRET || "").trim();
+  const ts = request.headers.get("x-push-internal-ts") || "";
+  if (!secret || !/^\d{1,12}$/.test(ts) || Math.abs(nowMs / 1000 - Number(ts)) > SIG_WINDOW_S) {return false;}
+  if (!ipAllowed(request, env)) {return false;}
+  const h = request.headers;
+  const got = (h.get("x-push-internal-sig") || "").toLowerCase();
+  const claimed = (h.get("x-push-body-sha256") || "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(got) || !/^[0-9a-f]{64}$/.test(claimed)) {return false;}
+  const url = new URL(request.url);
+  const want = await signInternal(secret, ts, request.method, url.pathname, url.search.slice(1),
+    h.get("x-push-act-as") || "", h.get("x-push-company") || "", h.get("x-push-approval") || "", h.get("idempotency-key") || "", claimed);
+  // The HMAC covers headers only, so an unsigned caller never makes the isolate read or buffer the body.
+  if (!(await secretEquals(got, want))) {return false;}
+  if (request.body) {
+    const length = h.get("content-length");
+    if (length === null || !/^\d+$/.test(length)) {return false;}
+    if (Number(length) > MAX_SIGNED_BODY_BYTES) {return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);}
+  }
+  const body = await bodySha256(request);
+  if (body === null) {return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);}
+  return secretEquals(claimed, body);
 }
 
 // Inits whose streamed body went over the cap; relay answers those with 413 instead of 500.
@@ -29,14 +87,15 @@ function capped(body: ReadableStream<Uint8Array>, init: RequestInit): ReadableSt
 }
 
 // Every x-push-* header is the gateway's or a worker's to set. A client copy is dropped.
-function forwardInit(request: Request, rid: string, keepActAs: boolean): (RequestInit & { headers: Headers }) | Response {
+function forwardInit(request: Request, rid: string, internalSecret: string): (RequestInit & { headers: Headers }) | Response {
   if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
     return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);
   }
   const headers = new Headers(request.headers);
   for (const name of Array.from(headers.keys())) {
-    if (name.startsWith("x-push-") && !(keepActAs && ACT_AS.has(name))) {headers.delete(name);}
+    if (name.startsWith("x-push-") && !(internalSecret && ACT_AS.has(name))) {headers.delete(name);}
   }
+  if (internalSecret) {headers.set("x-push-internal-secret", internalSecret);}
   headers.delete("host");
   headers.set("x-request-id", rid);
   const init: RequestInit & { headers: Headers; duplex?: "half" } = { method: request.method, headers, redirect: "manual" };
@@ -64,9 +123,10 @@ async function relay(send: () => Promise<Response>, rid: string, init: RequestIn
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
 }
 
-export async function proxy(request: Request, binding: FrontEnv["CORE"] | undefined, rid: string, keepActAs = false): Promise<Response> {
+// internalSecret: set only after isInternalCall passed; core reads it as the worker's act-as credential.
+export async function proxy(request: Request, binding: FrontEnv["CORE"] | undefined, rid: string, internalSecret = ""): Promise<Response> {
   if (!binding) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-  const init = forwardInit(request, rid, keepActAs);
+  const init = forwardInit(request, rid, internalSecret);
   if (init instanceof Response) {return init;}
   return relay(() => binding.fetch(new Request(request.url, init)), rid, init);
 }
@@ -77,7 +137,7 @@ export async function proxyPython(request: Request, env: FrontEnv, deps: Deps, r
   const secret = (env.AI_SHARED_SECRET || "").trim();
   if (!origin) {return errorResponse(500, "NOT_CONFIGURED", "ai origin is not configured", rid);}
   if (!secret || !origin.startsWith("https://")) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-  const init = forwardInit(request, rid, false);
+  const init = forwardInit(request, rid, "");
   if (init instanceof Response) {return init;}
   const outHeaders = init.headers;
   outHeaders.set("x-push-ai-secret", secret);

@@ -36,8 +36,10 @@ export interface FrontEnv {
   AGENT_ORIGIN?: string;
   /** Shared secret sent as x-push-ai-secret to AI_ORIGIN and AGENT_ORIGIN. */
   AI_SHARED_SECRET?: string;
-  /** AI worker act-as secret (same value as core). Requests that carry it keep their act-as headers to core. */
+  /** AI worker act-as HMAC key (same value as core). Signed requests keep their act-as headers to core. */
   INTERNAL_API_SECRET?: string;
+  /** Comma list. When set, a signed internal call must also come from one of these CF-Connecting-IP values. */
+  INTERNAL_ALLOWED_IPS?: string;
 }
 
 export interface Deps {

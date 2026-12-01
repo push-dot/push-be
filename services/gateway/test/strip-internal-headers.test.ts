@@ -4,10 +4,21 @@ import { test } from "node:test";
 import { handle, resetLimits } from '../src/handler.ts';
 import type { Deps, FrontEnv } from '../src/handler.ts';
 import { ownerOf } from "../src/routes/owner.ts";
+import { sha256Hex } from "../src/http.ts";
+import { signInternal } from "../src/routes/proxy.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
 const USER = "12345678-1234-5678-1234-567812345678";
+
+const signed = async (method: string, path: string, h: Record<string, string>, secret = "secret", ts = String(Math.floor(Date.now() / 1000)), query = "", body = "") => ({
+  ...h,
+  ...(body ? { "content-length": String(new TextEncoder().encode(body).byteLength) } : {}),
+  "x-push-internal-ts": ts,
+  "x-push-body-sha256": await sha256Hex(body),
+  "x-push-internal-sig": await signInternal(secret, ts, method, path, query,
+    h["x-push-act-as"] || "", h["x-push-company"] || "", h["x-push-approval"] || "", h["idempotency-key"] || "", await sha256Hex(body)),
+});
 
 const headers = {
   authorization: "Bearer secret-token",
@@ -72,52 +83,185 @@ test("the gateway strips act-as headers and denies /internal", async () => {
   assert.equal(seen.length, 2);
 });
 
-test("the gateway forwards act-as headers to core only with the internal secret", async () => {
+test("the gateway forwards act-as headers to core only with a fresh internal signature", async () => {
   resetLimits();
-  const seen: Array<Request> = [];
-  const binding = {
-    fetch: async (request: Request) => {
-      seen.push(request);
-      return new Response('{"data":[]}', { status: 200, headers: { "content-type": "application/json" } });
-    },
-  };
-  const env = {
-    DATABASE_URL: "postgres://example",
-    CORE: binding,
-    APP_ENV: "production",
-    INTERNAL_API_SECRET: "secret",
-    AI_ORIGIN: "https://ai.example.test",
-    AI_SHARED_SECRET: "real",
-  } as FrontEnv;
-  const deps = {
-    query: async () => [],
-    now: () => new Date("2026-10-21T00:00:00.000Z"),
-    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-      seen.push(new Request(String(input), init));
-      return new Response('{"data":[]}', { status: 200, headers: { "content-type": "application/json" } });
-    },
-  } as Deps;
-  const internal = { "x-push-internal-secret": "secret", "x-push-act-as": USER, "x-push-company": headers["x-push-company"] };
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/me/bookmarks";
+  const actAs = { "x-push-act-as": USER, "x-push-company": headers["x-push-company"] };
+  const get = (h: Record<string, string>) => handle(new Request("https://push-be.example" + path, { headers: h }), env, deps);
 
-  const ok = await handle(new Request("https://push-be.example/api/v1/me/bookmarks", { headers: internal }), env, deps);
-  assert.equal(ok.status, 200);
+  assert.equal((await get(await signed("GET", path, actAs))).status, 200);
   assert.equal(seen[0].headers.get("x-push-internal-secret"), "secret");
   assert.equal(seen[0].headers.get("x-push-act-as"), USER);
   assert.equal(seen[0].headers.get("x-push-company"), headers["x-push-company"]);
+  assert.equal(seen[0].headers.get("x-push-internal-sig"), null);
 
-  await handle(new Request("https://push-be.example/api/v1/me/bookmarks", {
-    headers: { ...internal, "x-push-internal-secret": "wrong" },
+  const refused = [
+    { ...actAs, "x-push-internal-secret": "secret" },
+    await signed("GET", path, actAs, "wrong"),
+    await signed("GET", path, actAs, "secret", String(Math.floor(Date.now() / 1000) - 120)),
+    { ...(await signed("GET", path, actAs)), "x-push-act-as": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+    await signed("GET", "/api/v1/me/offers", actAs),
+  ];
+  for (const h of refused) {await get(h);}
+  for (const request of seen.slice(1)) {
+    assert.equal(request.headers.get("x-push-internal-secret"), null);
+    assert.equal(request.headers.get("x-push-act-as"), null);
+  }
+});
+
+test("the signature matches the AI worker's signer", async () => {
+  // Same vector as services/ai/tests/test_core_client.py.
+  assert.equal(await signInternal("secret", "1700000000", "post", "/api/v1/postings/p1/apply", "a=1", "u1", "c1", "a1", "k1", await sha256Hex("{}")),
+    "caff7a1c238ec15cf3ef9242a857b2e381cd47b4f92eb08480a15aea0f0b58c4");
+});
+
+test("a signed call loses act-as when a header is added or changed after signing", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/documents/d1/edits";
+  const h = await signed("POST", path, { "x-push-act-as": USER, "idempotency-key": "k1" }, "secret", undefined, "", "{}");
+  const post = (extra: Record<string, string>) => handle(new Request("https://push-be.example" + path, { method: "POST", headers: { ...h, ...extra }, body: "{}" }), env, deps);
+  await post({});
+  await post({ "x-push-approval": headers["x-push-approval"] });
+  await post({ "x-push-company": headers["x-push-company"] });
+  await post({ "idempotency-key": "k2" });
+  await post({ "idempotency-key": "" });
+  assert.equal(seen[0].headers.get("x-push-act-as"), USER);
+  assert.equal(seen.length, 5);
+  for (const request of seen.slice(1)) {
+    assert.equal(request.headers.get("x-push-act-as"), null);
+    assert.equal(request.headers.get("x-push-approval"), null);
+    assert.equal(request.headers.get("x-push-company"), null);
+    assert.equal(request.headers.get("x-push-internal-secret"), null);
+  }
+});
+
+test("an unsigned or badly signed call never reads the body, however large", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/documents/d1/edits";
+  const h = await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", "{}");
+  let pulls = 0;
+  // Endless, so a gateway that buffered it to hash would pull until its cap.
+  const endless = () => new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1;
+      controller.enqueue(new Uint8Array(64 << 10));
+    },
+  }, { highWaterMark: 0 });
+  const post = (extra: Record<string, string>) => handle(new Request("https://push-be.example" + path, {
+    method: "POST", headers: { ...h, ...extra }, body: endless(), duplex: "half",
+  } as RequestInit), env, deps);
+  const cases: Array<Record<string, string>> = [
+    { "x-push-internal-sig": "abc" },
+    { "x-push-internal-sig": "0".repeat(64) },
+    { "x-push-body-sha256": "0".repeat(64) },
+    { "content-length": String((20 << 20) + 1), "x-push-internal-sig": "0".repeat(64) },
+  ];
+  for (const extra of cases) {
+    pulls = 0;
+    await post(extra);
+    assert.ok(pulls <= 2, `pulled ${pulls} chunks`);
+  }
+  assert.equal(seen.length, 3);
+  for (const request of seen) {assert.equal(request.headers.get("x-push-act-as"), null);}
+});
+
+test("a validly signed body over 1 MiB is refused with 413 and never reaches core", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/documents/d1/edits";
+  const big = "x".repeat((1 << 20) + 1);
+  const declared = await handle(new Request("https://push-be.example" + path, {
+    method: "POST", headers: await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", big), body: big,
   }), env, deps);
-  assert.equal(seen[1].headers.get("x-push-internal-secret"), null);
-  assert.equal(seen[1].headers.get("x-push-act-as"), null);
-
-  await handle(new Request("https://push-be.example/api/v1/ai/generate", {
+  assert.equal(declared.status, 413);
+  assert.equal((await jsonOf<{ error: { code: string } }>(declared)).error.code, "PAYLOAD_TOO_LARGE");
+  // content-length understates the stream: the read still stops at the cap.
+  const understated = await handle(new Request("https://push-be.example" + path, {
+    method: "POST", headers: { ...(await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", big)), "content-length": "2" }, body: big,
+  }), env, deps);
+  assert.equal(understated.status, 413);
+  // No content-length (chunked): signed, but treated as an ordinary call.
+  const chunked = await handle(new Request("https://push-be.example" + path, {
     method: "POST",
-    headers: { ...internal, "content-type": "application/json" },
-    body: "{}",
-  }), env, deps);
-  assert.equal(seen[2].headers.get("x-push-internal-secret"), null);
+    headers: { ...(await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", "{}")), "content-length": "" },
+    body: new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("{}")); c.close(); } }),
+    duplex: "half",
+  } as RequestInit), env, deps);
+  assert.equal(chunked.status, 200);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].headers.get("x-push-act-as"), null);
+});
+
+test("a signed call replayed with a different body or query loses act-as, and core still gets the body", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/documents/d1/edits";
+  const h = await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "v=1", '{"a":1}');
+  const post = (query: string, body: string) => handle(new Request(`https://push-be.example${path}${query}`, { method: "POST", headers: h, body }), env, deps);
+  await post("?v=1", '{"a":1}');
+  await post("?v=1", '{"a":2}');
+  await post("?v=2", '{"a":1}');
+  assert.equal(seen[0].headers.get("x-push-act-as"), USER);
+  assert.equal(await seen[0].text(), '{"a":1}');
+  assert.equal(seen[1].headers.get("x-push-act-as"), null);
   assert.equal(seen[2].headers.get("x-push-act-as"), null);
+});
+
+test("INTERNAL_ALLOWED_IPS limits signed calls to the listed CF-Connecting-IP", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret", INTERNAL_ALLOWED_IPS: "203.0.113.7, 198.51.100.1" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/me/bookmarks";
+  const h = await signed("GET", path, { "x-push-act-as": USER });
+  await handle(new Request("https://push-be.example" + path, { headers: { ...h, "cf-connecting-ip": "203.0.113.7" } }), env, deps);
+  await handle(new Request("https://push-be.example" + path, { headers: { ...h, "cf-connecting-ip": "192.0.2.9" } }), env, deps);
+  assert.equal(seen[0].headers.get("x-push-act-as"), USER);
+  assert.equal(seen[1].headers.get("x-push-act-as"), null);
+});
+
+test("ai-done needs the internal signature and notifications/run is never public", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/internal/notifications/ai-done";
+  const post = (p: string, h: Record<string, string>) => handle(new Request("https://push-be.example" + p, { method: "POST", headers: { ...h, authorization: "Bearer job" }, body: "{}" }), env, deps);
+  assert.equal((await post(path, {})).status, 401);
+  assert.equal((await post(path, await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", "{}"))).status, 200);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].headers.get("authorization"), "Bearer job");
+  assert.equal((await post("/api/v1/internal/notifications/run", await signed("POST", "/api/v1/internal/notifications/run", {}, "secret", undefined, "", "{}"))).status, 404);
+  assert.equal(seen.length, 1);
+});
+
+test("internal ingest reaches core only with the AI worker's signature", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const path = "/api/v1/internal/ingest";
+  const post = (h: Record<string, string>) => handle(new Request("https://push-be.example" + path, { method: "POST", headers: h, body: "{}" }), env, deps);
+  assert.equal((await post({ "x-push-act-as": USER })).status, 401);
+  assert.equal((await post(await signed("POST", path, { "x-push-act-as": USER }, "wrong", undefined, "", "{}"))).status, 401);
+  assert.equal(seen.length, 0);
+  assert.equal((await post(await signed("POST", path, { "x-push-act-as": USER }, "secret", undefined, "", "{}"))).status, 200);
+  assert.equal(seen[0].headers.get("x-push-act-as"), USER);
+  assert.equal(seen[0].headers.get("x-push-internal-secret"), "secret");
+  assert.equal(ownerOf("GET", path), "deny");
 });
 
 test("an approved AI apply reaches core with its approval card id", async () => {
@@ -126,15 +270,16 @@ test("an approved AI apply reaches core with its approval card id", async () => 
   const env = { CORE: binding, APP_ENV: "production", INTERNAL_API_SECRET: "secret" } as FrontEnv;
   const deps = { query: async () => [] } as Deps;
   const approval = headers["x-push-approval"];
-  const apply = (secret: string) => new Request("https://push-be.example/api/v1/postings/p1/apply", {
+  const path = "/api/v1/postings/p1/apply";
+  const apply = async (secret: string) => new Request("https://push-be.example" + path, {
     method: "POST",
-    headers: { "x-push-internal-secret": secret, "x-push-act-as": USER, "x-push-approval": approval, "content-type": "application/json" },
+    headers: { ...(await signed("POST", path, { "x-push-act-as": USER, "x-push-approval": approval }, secret, undefined, "", "{}")), "content-type": "application/json" },
     body: "{}",
   });
-  assert.equal(ownerOf("POST", "/api/v1/postings/p1/apply"), "core");
-  assert.equal((await handle(apply("secret"), env, deps)).status, 200);
+  assert.equal(ownerOf("POST", path), "core");
+  assert.equal((await handle(await apply("secret"), env, deps)).status, 200);
   assert.equal(seen[0].headers.get("x-push-approval"), approval);
-  await handle(apply("wrong"), env, deps);
+  await handle(await apply("wrong"), env, deps);
   assert.equal(seen[1].headers.get("x-push-approval"), null);
 });
 
@@ -181,7 +326,7 @@ test("client copies of any x-push header are dropped on every route", async () =
   } as Deps;
   await handle(new Request("https://push-be.example/api/v1/me/bookmarks", { headers: spoofed }), env, deps);
   await handle(new Request("https://push-be.example/api/v1/me/bookmarks", {
-    headers: { ...spoofed, "x-push-internal-secret": "secret", "x-push-act-as": USER },
+    headers: { ...spoofed, ...(await signed("GET", "/api/v1/me/bookmarks", { "x-push-act-as": USER })) },
   }), env, deps);
   await handle(new Request("https://push-be.example/api/v1/ai/generate", {
     method: "POST", headers: { ...spoofed, "content-type": "application/json" }, body: "{}",
