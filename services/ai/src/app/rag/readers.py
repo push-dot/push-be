@@ -1,20 +1,15 @@
 import asyncio
 import io
 import json
-import re
 import zipfile
 from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
-import httpx
-
 from app.ingest.pdf_text import read_pdf_text
-from app.ingest.web_page import fetch_page_text
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-_REPO = re.compile(r"[A-Za-z0-9-]{1,39}/(?!\.+$)[A-Za-z0-9._-]{1,100}")
 # Uncompressed cap: a 20 MB upload can otherwise inflate to gigabytes (zip bomb).
 MAX_DOCX_XML: Final = 10 << 20
 
@@ -112,21 +107,3 @@ async def read_job(query, job_id: UUID) -> dict | None:
     ]).strip()
     return {"user_id": row["user_id"], "text": text}
 
-
-async def read_web(url: str) -> str:
-    return await fetch_page_text(url)
-
-
-async def read_github(client: httpx.AsyncClient, repo: str) -> str:
-    if not _REPO.fullmatch(repo):
-        raise ValueError("repo must be owner/name")
-    headers = {"accept": "application/vnd.github.raw+json", "user-agent": "push-ingest"}
-    readme, commits = await asyncio.gather(
-        client.get(f"https://api.github.com/repos/{repo}/readme", headers=headers),
-        client.get(
-            f"https://api.github.com/repos/{repo}/commits", params={"per_page": 20},
-            headers={**headers, "accept": "application/vnd.github+json"}))
-    lines = [readme.text if readme.status_code == 200 else ""]
-    if commits.status_code == 200:
-        lines.extend("- " + (c.get("commit") or {}).get("message", "").split("\n")[0] for c in commits.json())
-    return "\n".join(lines).strip()

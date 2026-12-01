@@ -102,7 +102,7 @@ async def cover(kind, payload, query, pending, needle, *, user_id=USER, company_
     store = Store()
     store.pending[kind] = [pending]
     ingestor = Ingestor(store, Embedder())
-    handle = make_ingest(lambda: query, store, ingestor, None)
+    handle = make_ingest(lambda: query, store, ingestor)
     out = await handle(ctx(payload))
     key = (kind, pending["id"], MODEL)
     rows = store.rows[key]
@@ -134,7 +134,7 @@ async def test_evidence_payload_rejects_another_user():
     query = Query(evidence={EVIDENCE: {
         "user_id": OTHER, "title": "비밀", "source_text": "남의 글",
     }})
-    handle = make_ingest(lambda: query, store, Ingestor(store, Embedder()), None)
+    handle = make_ingest(lambda: query, store, Ingestor(store, Embedder()))
     with pytest.raises(JobFailed) as err:
         await handle(ctx({"evidenceId": str(EVIDENCE)}))
     assert err.value.error["code"] == "NOT_FOUND"

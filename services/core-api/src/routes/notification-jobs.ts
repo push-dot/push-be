@@ -1,7 +1,8 @@
 import { one, query } from "../db.ts";
-import type { Row } from "../db.ts";
+import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex } from "../http.ts";
-import { sendNotification } from "../push/notify.ts";
+import { kickAfterCommit } from "../jobs/enqueue.ts";
+import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
@@ -174,8 +175,6 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const company = row.company_id !== null && row.company_id !== undefined;
   if (!botId && !company && outcome !== "done") {return data(201, { id: null }, ctx.rid);}
   const key = outcome === "done" ? `ai-done:${jobId}` : `ai-${outcome}:${jobId}`;
-  const claim = await one(ctx.deps.query, CLAIM, [key, ctx.now.toISOString()]);
-  if (!claim) {return data(201, { id: null }, ctx.rid);}
   const title = botId ? OUTCOMES[outcome].title
     : outcome !== "done" ? AGENT_TITLES[outcome]
     : ((body.title === null || body.title === undefined) || body.title === "" ? "AI 작업이 끝났어요" : String(body.title));
@@ -189,38 +188,49 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
     conversationId,
   };
   if (botId) {notice.pushBody = pushSentence(row.display_name, OUTCOMES[outcome].tail);}
-  const id = await sendNotification(ctx, notice);
+  const id = await claimedSend(ctx, async (scoped) => {
+    const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
+    return claim ? sendNotification(scoped, notice) : null;
+  });
   return data(201, { id }, ctx.rid);
 };
+
+
+// With the redis queue a send only writes a notify job, so claim and send share one transaction and a crash rolls
+// both back for the next run. Otherwise a send is an Expo push a rollback cannot take back, so each claim commits first.
+const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
+  const transaction = ctx.deps.transaction;
+  if (!queued(ctx) || !transaction) {return work(ctx);}
+  return kickAfterCommit(() => transaction((q) => work({ ...ctx, deps: { ...ctx.deps, query: q } })));
+};
+
+const claimAndSend = async (ctx: Ctx, claim: (q: Query) => Promise<Array<Notice>>): Promise<number> => claimedSend(ctx, async (scoped) => {
+  const notices = await claim(scoped.deps.query);
+  for (const notice of notices) {await sendNotification(scoped, notice);}
+  return notices.length;
+});
 
 export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const nowIso = ctx.now.toISOString();
   const deadlineDay = utcDay(ctx.now, 3);
   const lookback = new Date(ctx.now.getTime() - 2 * DAY_MS).toISOString();
-  const [due, reminders] = await Promise.all([
-    query(ctx.deps.query, DUE_DEADLINES, [deadlineDay, nowIso]),
-    query(ctx.deps.query, DUE_REMINDERS, [nowIso, nowIso, lookback]),
-  ]);
-  for (const row of due.rows) {
+  const deadlines = await claimAndSend(ctx, async (q) => (await query(q, DUE_DEADLINES, [deadlineDay, nowIso])).rows.map((row) => {
     const title = String(row.title ?? "");
-    await sendNotification(ctx, { userId: String(row.user_id), type: "DEADLINE", title, body: title, target: { kind: "posting", id: String(row.id) } });
-  }
-  for (const row of reminders.rows) {
-    await sendNotification(ctx, { userId: String(row.user_id), type: "DEADLINE", title: String(row.title ?? ""), body: "", target: { kind: "calendar", id: String(row.id) } });
-  }
+    return { userId: String(row.user_id), type: "DEADLINE", title, body: title, target: { kind: "posting", id: String(row.id) } };
+  }));
+  const reminders = await claimAndSend(ctx, async (q) => (await query(q, DUE_REMINDERS, [nowIso, nowIso, lookback])).rows.map((row) => (
+    { userId: String(row.user_id), type: "DEADLINE", title: String(row.title ?? ""), body: "", target: { kind: "calendar", id: String(row.id) } }
+  )));
   // Deadlines and reminders are claimed and sent before the watch runs, so a failing watch cannot drop them.
-  let notices: Array<Notice> = [];
+  let watched = 0;
   try {
-    const watched = await query(ctx.deps.query, DUE_WATCH, [nowIso, lookback, new Date(ctx.now.getTime() - 30 * DAY_MS).toISOString()]);
-    notices = watchNotices(watched.rows);
+    watched = await claimAndSend(ctx, async (q) => watchNotices(
+      (await query(q, DUE_WATCH, [nowIso, lookback, new Date(ctx.now.getTime() - 30 * DAY_MS).toISOString()])).rows));
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
-  for (const notice of notices) {
-    await sendNotification(ctx, notice);
-  }
-  return data(200, { deadlines: due.rows.length, reminders: reminders.rows.length, watched: notices.length }, ctx.rid);
+  return data(200, { deadlines, reminders, watched }, ctx.rid);
 };
 
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {

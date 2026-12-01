@@ -135,9 +135,9 @@ export const routes: Array<Route> = [
   patch("core", "/api/v1/postings/{id}/applicants/{applicationId}", {
     tag: "postings",
     summary: "Change an applicant's stage",
-    description: "Company members of the posting only. Same stage returns the application unchanged. The applicant's own notes, nextActionAt and fitScore are never included. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant.",
+    description: "Company members of the posting only. Same stage returns the application unchanged. The applicant's own notes, nextActionAt and fitScore are never included. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant. Optional expectedRevision gives optimistic concurrency (409 REVISION_CONFLICT with details.currentRevision). On a closed posting, including one closed while the request runs, only REJECTED is allowed (409 INVALID_TRANSITION with details.reason POSTING_CLOSED otherwise).",
     params: [pathParam("id"), pathParam("applicationId")],
-    body: body(obj({ stage: enumOf("SCREENING", "INTERVIEW", "OFFER", "REJECTED") })),
+    body: body(obj({ stage: enumOf("SCREENING", "INTERVIEW", "OFFER", "REJECTED"), expectedRevision: int }, ["stage"])),
     responses: { 200: ok(ref("PostingsApplicantApplication")) },
   }),
   get("core", "/api/v1/postings/{id}/applicants/{applicationId}/files/{fileId}", {
@@ -264,6 +264,7 @@ export const schemas = {
   },
   Applicant: obj({
     applicationId: uuid,
+    revision: { ...int, description: "Send as expectedRevision on PATCH /postings/{id}/applicants/{applicationId}" },
     applicant: obj({
       displayName: str,
       headline: nullable(str),

@@ -116,7 +116,7 @@ async def ingest_document(db, user, doc):
     async def beat():
         return None
 
-    handle = make_ingest(db.q, store, Ingestor(store, Embedder()), None)
+    handle = make_ingest(db.q, store, Ingestor(store, Embedder()))
     job = {"id": uuid4(), "user_id": user, "company_id": None, "payload": {"documentId": str(doc)}}
     return await handle(SimpleNamespace(job=job, heartbeat=beat))
 
@@ -254,7 +254,7 @@ async def test_a_document_archived_while_it_is_embedded_keeps_no_nodes(db):
     async def beat():
         return None
 
-    handle = make_ingest(db.q, store, Ingestor(store, ArchivingEmbedder()), None)
+    handle = make_ingest(db.q, store, Ingestor(store, ArchivingEmbedder()))
     job = {"id": uuid4(), "user_id": user, "company_id": None, "payload": {"documentId": str(doc)}}
     await handle(SimpleNamespace(job=job, heartbeat=beat))
     assert await nodes(db, "document", doc) == 0

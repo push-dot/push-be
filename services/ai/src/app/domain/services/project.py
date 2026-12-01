@@ -24,6 +24,7 @@ RUN_VERIFIED = "VERIFIED"
 RUN_FAILED = "FAILED"
 PEV_PENDING = "PENDING"
 PEV_VERIFIED = "VERIFIED"
+PEV_SELF_REPORTED = "SELF_REPORTED"
 
 
 
@@ -130,13 +131,13 @@ class ProjectService:
                 raise not_found()
             if e.revision != expected:
                 raise revision_conflict(e.revision)
-            if e.status == PEV_VERIFIED:
+            if e.status in (PEV_VERIFIED, PEV_SELF_REPORTED):
                 raise invalid_transition("evidence already verified")
             if e.test_results.exit_code != 0:
                 raise invalid_transition("recorded tests failed")
             now = utcnow()
-            e.status = PEV_VERIFIED
-            e.verified_at = now
+            e.status = PEV_SELF_REPORTED
+            e.verification_method = PEV_SELF_REPORTED
             e.updated_at = now
             try:
                 await self.projects.update_evidence(e, expected)

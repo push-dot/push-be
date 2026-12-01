@@ -1,7 +1,9 @@
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, data } from "../http.ts";
-import type { Ctx } from "../types.ts";
-import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, phoneOf, taken } from "./phone-auth.ts";
+import type { Ctx, UserRow } from "../types.ts";
+import { revokeAll, userById } from "./auth.ts";
+import { cancelSubscriptions, raiseAlert } from "./billing.ts";
+import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -33,6 +35,8 @@ const COPY_DOCUMENTS = `WITH d AS (
   SELECT (SELECT count(*) FROM docs) AS documents, (SELECT count(*) FROM files) AS files`;
 const RELEASE_PHONE = "UPDATE users SET phone = NULL WHERE id = $1 AND phone = $2";
 const DROP_PHONE_LOGIN = "DELETE FROM user_identities WHERE user_id = $1 AND provider = 'phone' AND provider_subject = $2";
+const MARK_DELETED = "UPDATE users SET deletion_requested_at = $2 WHERE id = $1";
+const DROP_OLD_PHONE_LOGINS = "DELETE FROM user_identities WHERE user_id = $1 AND provider = 'phone' AND provider_subject <> $2";
 
 const text = (value: unknown): string | null => (value === null || value === undefined || value === "" ? null : String(value));
 
@@ -68,13 +72,15 @@ const setPhone = async (ctx: Ctx, phone: string): Promise<void> => {
     if (!isUnique(error)) {throw error;}
     throw taken("phone");
   }
+  await query(ctx.deps.query, DROP_OLD_PHONE_LOGINS, [ctx.user.id, phone]);
   await bindIdentity(ctx, ctx.user.id, "phone", phone);
 };
 
 /**
  * Taken numbers are found only after the code checks out, so the response never says whether a number is
- * registered. Then 409 PHONE_TAKEN leaves the code open; the same code again with moveDocuments copies the
- * other account's documents and files here and moves the number (and its phone login) to this account.
+ * registered. Then 409 PHONE_TAKEN leaves the code open; the same code again with moveDocuments moves the number
+ * (and its phone login) to this account. Documents and files are copied too only when the other account logs in
+ * by phone alone (details.canMoveDocuments); that account then has no login left, so it is deleted as DELETE /me does.
  */
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
@@ -83,19 +89,45 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const codeId = await checkPhoneCode(ctx, phone, codeOf(body));
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   const other = owner && String(owner.id) !== ctx.user.id ? String(owner.id) : null;
+  const canMoveDocuments = other ? !(await hasSocial(ctx, other)) : false;
   if (other && body.moveDocuments !== true) {
-    throw new HttpError(409, "PHONE_TAKEN", "this phone belongs to another account", { conflict: "PHONE", provider: "phone", canMoveDocuments: true });
+    throw new HttpError(409, "PHONE_TAKEN", "this phone belongs to another account", { conflict: "PHONE", provider: "phone", canMoveDocuments });
   }
-  await consumePhoneCode(ctx, codeId);
   if (!other) {
+    await consumePhoneCode(ctx, codeId);
     await setPhone(ctx, phone);
     return data(200, { phone }, ctx.rid);
   }
-  const copied = await one(ctx.deps.query, COPY_DOCUMENTS, [other, ctx.user.id, ctx.now.toISOString()]);
-  await query(ctx.deps.query, RELEASE_PHONE, [other, phone]);
-  await query(ctx.deps.query, DROP_PHONE_LOGIN, [other, phone]);
-  await setPhone(ctx, phone);
+  // Not a security boundary (phone login already opens that account): copy only when the SMS proves the same login, so documents never land in a different person's account.
+  const merged = canMoveDocuments ? await userById(ctx, other) : null;
+  const copied = await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    const tx = { ...ctx, deps: { ...ctx.deps, query: q } };
+    // Consuming the code first makes a concurrent second submit fail here and roll back before it writes anything.
+    await consumePhoneCode(tx, codeId);
+    const rows = merged ? await one(q, COPY_DOCUMENTS, [other, ctx.user.id, ctx.now.toISOString()]) : null;
+    if (merged) {
+      await query(q, MARK_DELETED, [other, ctx.now.toISOString()]);
+      await revokeAll(tx, other);
+    }
+    await query(q, RELEASE_PHONE, [other, phone]);
+    await query(q, DROP_PHONE_LOGIN, [other, phone]);
+    await setPhone(tx, phone);
+    return rows;
+  });
+  if (merged) {await cancelMerged(ctx, merged);}
   return data(200, { phone, moved: { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) } }, ctx.rid);
+};
+
+// Stripe cannot join the transaction, so after the move commits a failed cancel goes to an operator instead of undoing it.
+const cancelMerged = async (ctx: Ctx, merged: UserRow): Promise<void> => {
+  try {
+    await cancelSubscriptions({ ...ctx, user: merged });
+  } catch {
+    await raiseAlert(ctx, null, "CANCEL_FAILED", `merge:${merged.id}`,
+      `phone merge marked ${merged.id} for deletion; cancel Stripe customer ${merged.stripeCustomerId ?? ""} subscriptions by hand`)
+      // raiseAlert logs before it writes, so a failed write still leaves the alert in the logs.
+      .catch(() => undefined);
+  }
 };
 
 const sendEmail = async (ctx: Ctx): Promise<Response> => {

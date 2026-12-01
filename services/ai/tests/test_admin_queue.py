@@ -226,6 +226,40 @@ async def test_alert_debounces_30_minutes_and_sends_recovery():
 
 
 @pytest.mark.asyncio
+async def test_alert_state_in_redis_survives_a_restart():
+    from fakeredis.aioredis import FakeRedis
+    redis = FakeRedis(decode_responses=True)
+    sent = Sent()
+    firing = {"queue_wait": (True, "q:chat 180s")}
+    async with httpx.AsyncClient(transport=sent.transport()) as http:
+        await alerts(sent, http).evaluate(firing, NOW, redis=redis)
+        assert await redis.get("alert:queue_wait") == NOW.isoformat()
+        restarted = alerts(sent, http)
+        await restarted.evaluate(firing, NOW + timedelta(minutes=10), redis=redis)
+        assert len(sent.discord) == 1
+        await restarted.evaluate({"queue_wait": (False, "q:chat 0s")}, NOW + timedelta(minutes=11), redis=redis)
+    assert len(sent.discord) == 2
+    assert sent.discord[1]["embeds"][0]["title"].startswith("[복구]")
+    assert await redis.get("alert:queue_wait") is None
+
+
+@pytest.mark.asyncio
+async def test_alert_keys_expire_and_a_firing_alert_keeps_its_key():
+    from fakeredis.aioredis import FakeRedis
+    redis = FakeRedis(decode_responses=True)
+    sent = Sent()
+    firing = {"queue_wait": (True, "q:chat 180s")}
+    async with httpx.AsyncClient(transport=sent.transport()) as http:
+        box = alerts(sent, http)
+        await box.evaluate(firing, NOW, redis=redis)
+        assert 0 < await redis.ttl("alert:queue_wait") <= 24 * 3600
+        await redis.expire("alert:queue_wait", 5)
+        await box.evaluate(firing, NOW + timedelta(minutes=1), redis=redis)
+    assert await redis.ttl("alert:queue_wait") > 3600
+    assert len(sent.discord) == 1
+
+
+@pytest.mark.asyncio
 async def test_alert_falls_back_to_email_when_discord_fails():
     sent = Sent(discord_ok=False)
     async with httpx.AsyncClient(transport=sent.transport()) as http:

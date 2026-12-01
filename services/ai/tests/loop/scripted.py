@@ -122,7 +122,7 @@ def service(case: dict):
 
 # Every module that fetches a page or judges fit (its own provider call, outside the turn model) by a name
 # bound at import; a scripted run reads the case's pages and gets a fixed fit score instead.
-_PATCHED = (("app.harness.runtime", "fetch_page_text"), ("app.rag.readers", "fetch_page_text"),
+_PATCHED = (("app.harness.runtime", "fetch_page_text"),
             ("app.harness.personal.tools", "fetch_page"), ("app.harness.personal.resume.tools", "fetch_page"),
             ("app.harness.personal.resume.source_agents", "fetch_page"), ("app.framework.fit_judge", "judge_fit"),
             ("app.harness.personal.resume.tools", "judge_fit"), ("app.harness.personal.tools", "judge_fit"),

@@ -57,20 +57,21 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `DATABASE_URL` | VPS, `push-be-core`, `push-be` |
 | `REDIS_PASSWORD` | VPS |
 | `AI_SHARED_SECRET` | VPS, `push-be-core`, `push-be` |
-| `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be` |
+| `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be`. AI 서비스가 act-as 요청에 HMAC 서명을 붙이는 키다. AI는 값을 보내지 않고 게이트웨이가 서명을 확인한 뒤 서비스 바인딩으로 core에 넘긴다 |
+| `INTERNAL_JOB_TOKEN` | VPS, `push-be-core`. AI 서비스가 core `/api/v1/internal/notifications/*`를 부를 때 쓰는 Bearer 토큰 |
 | `DISPATCH_SECRET` | VPS, `push-be-core` |
 | `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` |
-| `TOKEN_ENCRYPTION_KEY` | VPS, `push-be-core`. Google 연동 OAuth 토큰 암호화 키 |
+| `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰과 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
 | `OPENROUTER_API_KEY` | VPS |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | VPS, `push-be-core` |
-| `GOOGLE_CLIENT_SECRET` | VPS, `push-be-core` |
-| `GH_OAUTH_CLIENT_SECRET` | VPS, `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | `push-be-core` |
+| `GOOGLE_CLIENT_SECRET` | `push-be-core` |
+| `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 
 선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`.
 
-필수 변수: `AI_HOST`, `DISPATCH_HOST`, `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `STRIPE_PRICE_PRO`, `STRIPE_PRICE_ULTRA`, `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
+필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `STRIPE_PRICE_PRO`, `STRIPE_PRICE_ULTRA`, `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `CORE_ORIGIN`, `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`.
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`.
 
 CI가 하는 일:
 
@@ -78,6 +79,12 @@ CI가 하는 일:
 2. Worker: `wrangler secret bulk`로 `push-be`와 `push-be-core`에만 시크릿을 쓴다. 다른 기존 시크릿은 그대로 둔다. OAuth 클라이언트 ID와 Stripe 가격 ID는 비밀이 아니지만 `wrangler deploy`가 지우지 않도록 시크릿으로 넣는다. `push-be-python`은 배포하지 않고 시크릿도 넣지 않는다. `AI_SHARED_SECRET`은 VPS·코어·게이트웨이가 같이 쓴다. 게이트웨이가 Python으로 넘길 때 `x-push-ai-secret`에 넣는다.
 3. `https://<AI_HOST>/healthz`(push-bot)와 `https://<DISPATCH_HOST>/healthz`가 200을 줄 때까지 6분 동안 기다린다. `AGENT_HOST`가 있으면 `https://<AGENT_HOST>/healthz`(push-agent)도 기다린다. 그다음 `push-deploy ps`가 `push-agent` 컨테이너를 `(healthy)`로 보여 줄 때까지 6분 동안 기다린다(`bin/service-healthy`). push-agent는 `AGENT_HOST`가 없으면 공개 주소가 없는데 core는 기업 턴을 항상 `q:agent*`에 넣으므로, 컨테이너가 뜨지 않으면 배포가 실패한다.
 4. Worker 배포에 `--var AI_ORIGIN:https://<AI_HOST>`를 넘긴다. `AGENT_HOST`가 있으면 `--var AGENT_ORIGIN:https://<AGENT_HOST>`도 넘긴다.
+
+### 배포 순서
+
+1. 새 마이그레이션이 있으면 머지 전에 Migrate 워크플로를 운영과 staging 모두에 돌린다(`gh workflow run migrate.yml -f transport=tcp -f environment=staging`, 그다음 `-f environment=production`). 코드가 새 컬럼을 먼저 읽으면 배포 직후 500이 난다.
+2. 게이트웨이, core, VPS는 같은 CI 실행으로 함께 나간다. act-as 서명 형식이 바뀌면 한쪽만 새 버전일 때 AI의 core 호출이 모두 401이 된다. 배포 잡 하나가 셋을 차례로 올리므로 잡을 나누거나 일부만 다시 돌리지 않는다.
+3. `INTERNAL_ALLOWED_IPS`(게이트웨이)는 선택이다. 비우면 IP는 보지 않고 서명만 확인한다. 넣을 때는 VPS 출구 IP를 쉼표로 나열한다.
 
 ## Neon 연결과 DB 풀
 
@@ -106,7 +113,7 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 | 로그인 | OAuth, 전화 | 위에 더해 `DEV_AUTH_TOKEN`, 전화 인증번호는 문자 대신 core 로그(`wrangler tail --env staging`) |
 
 - 테스트 AI는 운영 Traefik과 운영 `embed`를 함께 쓴다. 그래서 운영을 먼저 배포해야 한다. 운영 프로젝트가 만드는 전용 네트워크 `push-ai_staging-edge`(프록시만 연결)와 `push-ai_embed-shared`(`embed`만 연결)로만 이어지고, 운영 `edge`·`push-internal`에는 붙지 않는다. Redis와 워커는 테스트 프로젝트 자체 `internal` 네트워크에 있다.
-- GitHub 환경 `staging`이 `DATABASE_URL`, `REDIS_PASSWORD`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `TOKEN_ENCRYPTION_KEY`, `DEV_AUTH_TOKEN`과 변수 `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`을 덮어쓴다. 나머지는 저장소 값을 쓴다.
+- GitHub 환경 `staging`이 `DATABASE_URL`, `REDIS_PASSWORD`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `TOKEN_ENCRYPTION_KEY`(core만), `DEV_AUTH_TOKEN`과 변수 `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`을 덮어쓴다. 나머지는 저장소 값을 쓴다.
 - 운영 프록시가 테스트 호스트를 받으려면 저장소 변수 `STAGING_AI_HOST`, `STAGING_DISPATCH_HOST`가 있어야 한다. 테스트 push-agent에 공개 호스트를 주려면 `STAGING_AGENT_HOST`(저장소 변수)와 `staging` 환경의 `AGENT_HOST`를 같은 값으로 넣는다.
 - 마이그레이션은 `gh workflow run migrate.yml --ref develop -f transport=tcp -f environment=staging`으로 돌린다.
 - 처음 한 번은 root가 `push-deploy`를 다시 설치하고 `/opt/push-be-staging`을 만들어야 한다. `harden.sh`를 다시 돌리거나 아래 세 줄을 실행한다.
@@ -150,9 +157,9 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 | 대상 | 방법 |
 | --- | --- |
-| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth·Stripe 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
+| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth·Stripe 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
 | `DATABASE_URL` | Neon에서 역할 비밀번호를 재설정한다. 이전 값은 그 즉시 막힌다. 바로 위 방법으로 배포한다 |
-| `TOKEN_ENCRYPTION_KEY` | 값을 바꾸면 저장된 Google 연동 토큰을 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
+| `TOKEN_ENCRYPTION_KEY` | core만 쓴다. 값을 바꾸면 저장된 Google 연동 토큰과 토스 빌링키를 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
 | CI 배포 키 | `ssh-keygen -t ed25519 -C push-deploy-<날짜>`로 새 키를 만든다 → `keys/push-deploy.pub`를 바꾼다 → 콘솔에서 `harden.sh --deploy-key <새 .pub> --admin-key …`를 다시 실행한다(이전 키는 지워진다) → `VPS_SSH_KEY` 시크릿을 새 개인 키로 바꾼다 |
 | 관리자 키 | `harden.sh`를 새 `--admin-key`로 다시 실행한다. 빼면 그 키는 지워진다 |
 | VPS 재설치 | 새 VPS 준비를 처음부터 한다. 호스트 키가 바뀌므로 `VPS_SSH_HOST_KEY`도 바꾼다 |

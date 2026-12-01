@@ -270,7 +270,7 @@ export const routes: Array<Route> = [
   post("ai", "/api/v1/projects/{id}/evidence/{evidenceId}/verify", {
     tag: "projects",
     summary: "Verify project evidence",
-    description: "Marks PENDING evidence VERIFIED when its recorded tests passed. 409 INVALID_TRANSITION when already verified or exitCode is not 0. Advances a VERIFYING run to VERIFIED, and an IN_PROGRESS blueprint to VERIFIED. Operation type PROJECT_VERIFY; result.value is the evidence.",
+    description: "Marks PENDING evidence SELF_REPORTED (verificationMethod SELF_REPORTED) when its recorded exitCode is 0. The server does not rerun the tests, so the evidence carries no independent trust. 409 INVALID_TRANSITION when already SELF_REPORTED or VERIFIED, or when exitCode is not 0. As workflow progress only, a VERIFYING run moves to VERIFIED and an IN_PROGRESS blueprint to VERIFIED. Operation type PROJECT_VERIFY; result.value is the evidence.",
     params: [pathParam("id"), pathParam("evidenceId")],
     body: body(expectedRevision),
     responses: op,
@@ -362,7 +362,8 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/sync", {
     tag: "integrations",
     summary: "Sync Gmail and Google Calendar",
-    description: "Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}. messages and events are integer counts. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.",
+    description: "Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.",
+    body: body(closed({ gmailPageToken: { type: "string", description: "result.value.gmailPageToken from the previous call" } }, []), false),
     responses: op,
   }),
   get("core", "/api/v1/integrations/google/messages", {
@@ -582,7 +583,7 @@ export const schemas = {
     testResults: obj({ testCommand: str, testOutput: str, exitCode: int }),
     metrics: arr(obj({ name: str, value: num, unit: str })),
     summary: str,
-    status: enumOf("PENDING", "VERIFIED"),
+    status: { ...enumOf("PENDING", "SELF_REPORTED", "VERIFIED"), description: "SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence." },
     verificationMethod: nullable(str),
     verifiedAt: nullable(dateTime),
     careerEvidenceId: nullable(uuid),

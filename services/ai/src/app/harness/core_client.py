@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json as jsonlib
+import time
 from urllib.parse import unquote, urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
@@ -22,6 +26,16 @@ def _assert_plain_path(path: str) -> None:
     if any(unquote(seg) in (".", "..") or "\\" in unquote(seg) or "/" in unquote(seg)
            for seg in parts.path.split("/")):
         raise CoreError(400, "INVALID_ARGS", "invalid core path")
+
+
+def sign_core_request(
+    secret: str, ts: str, method: str, path: str, query: str,
+    act_as: str, company: str, approval: str, idempotency: str, body: bytes,
+) -> str:
+    """Must match services/gateway/src/routes/proxy.ts signInternal. The raw secret never leaves this host."""
+    body_sha256 = hashlib.sha256(body).hexdigest()
+    message = "\n".join((ts, method.upper(), path, query, act_as, company, approval, idempotency, body_sha256))
+    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
 def idempotency_key(job_id: str, tool_call_id: str) -> str:
@@ -47,10 +61,12 @@ class CoreClient:
         approval_id: str | None = None,
     ) -> dict:
         _assert_plain_path(path)
-        headers = {
-            "x-push-internal-secret": self.secret,
-            "x-push-act-as": user_id,
-        }
+        ts = str(int(time.time()))
+        body = b"" if json is None else jsonlib.dumps(json, separators=(",", ":")).encode()
+        # The gateway checks the HMAC over headers before it reads any body, so the body hash travels as a header.
+        headers = {"x-push-act-as": user_id, "x-push-internal-ts": ts, "x-push-body-sha256": hashlib.sha256(body).hexdigest()}
+        if json is not None:
+            headers["content-type"] = "application/json"
         if company_id:
             headers["x-push-company"] = company_id
         if idempotency_key:
@@ -60,17 +76,26 @@ class CoreClient:
         if self.job_token:
             headers["authorization"] = "Bearer " + self.job_token
         async with httpx.AsyncClient(transport=self._transport, timeout=15.0) as client:
-            response = await client.request(method, self.origin + path, headers=headers, json=json)
+            # The gateway re-parses with WHATWG URL, which escapes ^ in paths and ' in queries; httpx does not.
+            base, sep, raw_query = path.partition("?")
+            url = self.origin + base.replace("^", "%5E") + sep + raw_query.replace("'", "%27")
+            request = client.build_request(method, url, headers=headers, content=body)
+            # Sign the path and query exactly as they go on the wire.
+            wire_path, _, query = request.url.raw_path.decode("ascii").partition("?")
+            request.headers["x-push-internal-sig"] = sign_core_request(
+                self.secret, ts, method, wire_path, query, user_id, company_id or "", approval_id or "",
+                request.headers.get("idempotency-key", ""), body)
+            response = await client.send(request)
         if response.status_code == 204:
             return {}
-        body: object = {}
+        payload: object = {}
         if response.content:
             try:
-                body = response.json()
+                payload = response.json()
             except ValueError:
-                body = {}
+                payload = {}
         if 400 <= response.status_code < 500:
-            err = body.get("error") if isinstance(body, dict) else None
+            err = payload.get("error") if isinstance(payload, dict) else None
             err = err if isinstance(err, dict) else {}
             raise CoreError(
                 response.status_code,
@@ -78,7 +103,7 @@ class CoreClient:
                 str(err.get("message") or ""),
             )
         response.raise_for_status()
-        if isinstance(body, dict) and "data" in body:
-            data = body["data"]
+        if isinstance(payload, dict) and "data" in payload:
+            data = payload["data"]
             return data if isinstance(data, dict) else {"data": data}
-        return body if isinstance(body, dict) else {}
+        return payload if isinstance(payload, dict) else {}

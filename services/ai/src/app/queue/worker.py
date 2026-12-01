@@ -23,14 +23,23 @@ LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
 _TURN = frozenset({"chat", "employer_ai"})
 
 
+_warned_core_missing = False
+
+
 def core_from_env():
+    global _warned_core_missing
     origin = os.environ.get("CORE_ORIGIN", "").strip()
     token = os.environ.get("INTERNAL_JOB_TOKEN", "").strip()
-    if not origin or not token:
+    secret = os.environ.get("INTERNAL_API_SECRET", "").strip()
+    if not origin or not token or not secret:
+        if not _warned_core_missing:
+            _warned_core_missing = True
+            logger.warning("CORE_ORIGIN, INTERNAL_JOB_TOKEN or INTERNAL_API_SECRET is not set; "
+                           "ai-done notifications are skipped")
         return None
     from app.harness.core_client import CoreClient
 
-    return CoreClient(origin, os.environ.get("INTERNAL_API_SECRET", "").strip(), job_token=token)
+    return CoreClient(origin, secret, job_token=token)
 
 
 def _outcome(result) -> str | None:

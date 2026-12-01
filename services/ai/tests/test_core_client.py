@@ -1,9 +1,26 @@
+import hashlib
 import uuid
 
 import httpx
 import pytest
 
-from app.harness.core_client import CoreClient, CoreError, idempotency_key
+from app.harness.core_client import CoreClient, CoreError, idempotency_key, sign_core_request
+
+# Same vector as services/gateway/test/strip-internal-headers.test.ts, so both sides agree.
+VECTOR = "caff7a1c238ec15cf3ef9242a857b2e381cd47b4f92eb08480a15aea0f0b58c4"
+
+
+def test_signature_matches_gateway_vector():
+    assert sign_core_request(
+        "secret", "1700000000", "post", "/api/v1/postings/p1/apply", "a=1", "u1", "c1", "a1", "k1", b"{}") == VECTOR
+
+
+def test_signature_binds_query_body_and_idempotency_key():
+    base = ("secret", "1700000000", "POST", "/api/v1/x", "", "u1", "", "", "")
+    plain = sign_core_request(*base, b"")
+    assert sign_core_request(*base[:4], "page=2", *base[5:], b"") != plain
+    assert sign_core_request(*base, b'{"a":1}') != plain
+    assert sign_core_request(*base[:8], "k2", b"") != plain
 
 
 def test_key_is_stable_uuid():
@@ -20,6 +37,7 @@ async def test_headers_sent():
         seen["method"] = request.method
         seen["url"] = str(request.url)
         seen["headers"] = request.headers
+        seen["body"] = request.content
         return httpx.Response(200, json={"data": {"ok": True}})
 
     client = CoreClient("https://core.example", "sek", transport=httpx.MockTransport(handler))
@@ -35,10 +53,50 @@ async def test_headers_sent():
     assert seen["method"] == "POST"
     assert seen["url"] == "https://core.example/api/v1/postings/x/bookmark"
     headers = seen["headers"]
-    assert headers["x-push-internal-secret"] == "sek"
+    assert "x-push-internal-secret" not in headers
+    assert seen["body"] == b'{"a":1}'
+    assert headers["content-type"] == "application/json"
+    assert headers["x-push-internal-sig"] == sign_core_request(
+        "sek", headers["x-push-internal-ts"], "POST", "/api/v1/postings/x/bookmark", "",
+        "user-1", "company-1", "", "idem-1", seen["body"])
+    assert headers["x-push-body-sha256"] == hashlib.sha256(b'{"a":1}').hexdigest()
+    assert headers["content-length"] == "7"
     assert headers["x-push-act-as"] == "user-1"
     assert headers["x-push-company"] == "company-1"
     assert headers["idempotency-key"] == "idem-1"
+
+
+async def test_get_signs_query_and_empty_body():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["headers"] = request.headers
+        seen["body"] = request.content
+        return httpx.Response(200, json={"data": {}})
+
+    client = CoreClient("https://core.example", "sek", transport=httpx.MockTransport(handler))
+    await client.call("GET", "/api/v1/me/bookmarks?page=2", user_id="user-1")
+    assert seen["body"] == b""
+    assert seen["headers"]["x-push-body-sha256"] == hashlib.sha256(b"").hexdigest()
+    assert seen["headers"]["x-push-internal-sig"] == sign_core_request(
+        "sek", seen["headers"]["x-push-internal-ts"], "GET", "/api/v1/me/bookmarks", "page=2", "user-1", "", "", "", b"")
+
+
+async def test_signs_the_query_bytes_httpx_sends():
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["raw_path"] = request.url.raw_path.decode("ascii")
+        seen["headers"] = request.headers
+        return httpx.Response(200, json={"data": {}})
+
+    client = CoreClient("https://core.example", "sek", transport=httpx.MockTransport(handler))
+    await client.call("GET", "/api/v1/postings?q=O'Neil 백엔드", user_id="user-1")
+    path, _, query = seen["raw_path"].partition("?")
+    # What `new URL(...).search` yields in the gateway for the same request.
+    assert query == "q=O%27Neil%20%EB%B0%B1%EC%97%94%EB%93%9C"
+    assert seen["headers"]["x-push-internal-sig"] == sign_core_request(
+        "sek", seen["headers"]["x-push-internal-ts"], "GET", path, query, "user-1", "", "", "", b"")
 
 
 async def test_4xx_raises_core_error():

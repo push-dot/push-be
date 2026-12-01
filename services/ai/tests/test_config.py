@@ -1,4 +1,6 @@
-from app.config import Config, load_config
+import pytest
+
+from app.config import Config, load_config, require_core_notify
 
 
 def test_app_env_defaults_to_production(monkeypatch):
@@ -31,12 +33,36 @@ def test_bad_dev_user_id_and_experiments_fall_back(monkeypatch):
     assert cfg.experiments == []
 
 
-def test_configured_flags_work_without_secrets(monkeypatch):
-    for k in ("STRIPE_SECRET_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
-        monkeypatch.delenv(k, raising=False)
-    cfg = load_config()
-    assert not cfg.stripe_configured and not cfg.google_configured
-    monkeypatch.setenv("STRIPE_CONFIGURED", "1")
-    monkeypatch.setenv("GOOGLE_OAUTH_CONFIGURED", "true")
-    cfg = load_config()
-    assert cfg.stripe_configured and cfg.google_configured and not cfg.stripe_secret
+def test_production_requires_core_notify_env(monkeypatch):
+    monkeypatch.delenv("CORE_ORIGIN", raising=False)
+    monkeypatch.delenv("INTERNAL_API_SECRET", raising=False)
+    monkeypatch.delenv("INTERNAL_JOB_TOKEN", raising=False)
+    ready = Config(app_env="production", core_origin="http://core", internal_api_secret="s")
+    with pytest.raises(RuntimeError, match="INTERNAL_JOB_TOKEN"):
+        require_core_notify(ready)
+    require_core_notify(Config(app_env="development"))
+    monkeypatch.setenv("INTERNAL_JOB_TOKEN", "x")
+    require_core_notify(ready)
+    with pytest.raises(RuntimeError, match="CORE_ORIGIN, INTERNAL_API_SECRET"):
+        require_core_notify(Config(app_env="production"))
+
+
+def test_missing_core_env_warns_once(monkeypatch, caplog):
+    from app.queue import worker
+
+    monkeypatch.delenv("CORE_ORIGIN", raising=False)
+    monkeypatch.setattr(worker, "_warned_core_missing", False)
+    assert worker.core_from_env() is None
+    assert worker.core_from_env() is None
+    assert sum("ai-done notifications are skipped" in r.message for r in caplog.records) == 1
+
+
+def test_missing_internal_api_secret_skips_core(monkeypatch, caplog):
+    from app.queue import worker
+
+    monkeypatch.setenv("CORE_ORIGIN", "http://core")
+    monkeypatch.setenv("INTERNAL_JOB_TOKEN", "x")
+    monkeypatch.delenv("INTERNAL_API_SECRET", raising=False)
+    monkeypatch.setattr(worker, "_warned_core_missing", False)
+    assert worker.core_from_env() is None
+    assert any("INTERNAL_API_SECRET" in r.message for r in caplog.records)

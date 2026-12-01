@@ -1229,7 +1229,7 @@ test("billing top-up, iap, and store webhooks are owned by core", () => {
   assert.equal(ownerOf("POST", "/api/v1/billing/webhook/app-store"), "core");
   assert.equal(ownerOf("POST", "/api/v1/billing/webhook/google-play"), "core");
   assert.equal(ownerOf("POST", "/api/v1/internal/notifications/ai-done"), "core");
-  assert.equal(ownerOf("POST", "/api/v1/internal/notifications/run"), "core");
+  assert.equal(ownerOf("POST", "/api/v1/internal/notifications/run"), "deny");
   assert.equal(ownerOf("GET", "/api/v1/internal/notifications/run"), "deny");
   assert.equal(ownerOf("GET", "/api/v1/search/counts"), "core");
   assert.equal(ownerOf("GET", "/api/v1/search/trending"), "core");

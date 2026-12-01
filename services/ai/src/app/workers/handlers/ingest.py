@@ -1,10 +1,10 @@
 import json
-from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from uuid import UUID, uuid4
 
 from app.infrastructure.resume_workspace import md_to_doc
 from app.queue.worker import JobFailed
 from app.rag.readers import (
-    read_document, read_evidence, read_github, read_job, read_posting, read_source, read_web,
+    read_document, read_evidence, read_job, read_posting, read_source,
 )
 from app.rag.tenant import Tenant
 
@@ -111,7 +111,7 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
     return {"documentId": str(document_id)}
 
 
-def make_ingest(query, store, ingestor, github_client):
+def make_ingest(query, store, ingestor):
     async def ingest(ctx) -> dict:
         job = ctx.job
         payload = job["payload"]
@@ -163,21 +163,5 @@ def make_ingest(query, store, ingestor, github_client):
                 Tenant(company_id=_uuid(posting["company_id"]), user_id=None if posting["company_id"] else user_id),
                 "posting", posting_id, posting["text"])
             return {"nodes": nodes}
-        tenant = Tenant(user_id=user_id, company_id=company_id)
-        if payload.get("url"):
-            url = payload["url"]
-            try:
-                text = await read_web(url)
-            except ValueError as err:  # blocked host, 4xx, wrong type: retrying cannot help
-                raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err)})
-            return {"nodes": await ingestor.ingest_text(tenant, "link", uuid5(NAMESPACE_URL, url), text)}
-        if payload.get("githubRepo"):
-            repo = payload["githubRepo"]
-            try:
-                text = await read_github(github_client, repo)
-            except ValueError as err:
-                raise JobFailed({"code": "VALIDATION_ERROR", "message": str(err)})
-            source_id = uuid5(NAMESPACE_URL, "https://github.com/" + repo)
-            return {"nodes": await ingestor.ingest_text(tenant, "github", source_id, text)}
         raise JobFailed({"code": "VALIDATION_ERROR", "message": "unknown ingest payload"})
     return ingest

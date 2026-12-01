@@ -74,7 +74,6 @@ const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   APPLE_CLIENT_ID: CLIENT_ID,
   APPLE_BUNDLE_ID: BUNDLE_ID,
   APPLE_PRIVATE_KEY: PEM,
-  PENDING_SIGNUP_SECRET: "pending-test-secret",
   ...extra,
 });
 
@@ -145,7 +144,7 @@ const createDb = () => {
       return { rows: [{ code: row.code }], rowCount: 1 };
     }
     if (sql.startsWith("SELECT user_id FROM user_identities")) {return { rows: [], rowCount: 0 };}
-    if (sql.startsWith("INSERT INTO user_identities")) {return { rows: [], rowCount: 1 };}
+    if (sql.startsWith("INSERT INTO user_identities")) {return { rows: [{ user_id: String(params[0]) }], rowCount: 1 };}
     if (sql.startsWith("INSERT INTO users") && sql.includes("password_hash, phone)")) {
       // The personal social insert: (id, provider, subject, created_at, email, email_verified_at, phone).
       const email = params[4];

@@ -16,7 +16,7 @@ from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
 from app.ratelimit import sweep
 from app.queue.alerts import db_conditions, redis_conditions
-from app.queue.config import ALERT_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.config import ALERT_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.streams import StreamQueue
 
 logger = logging.getLogger(__name__)
@@ -105,21 +105,34 @@ class Dispatcher:
         self._requeued = 0
         # The kick endpoint and the periodic sweep must not dispatch concurrently.
         self._pass = asyncio.Lock()
-        # The fast tick reads Postgres only while jobs are in flight, so idle Neon can suspend.
+        # The fast tick runs the full Postgres pass only while jobs are in flight; idle, it reads just the outbox.
         # True at start: kicks sent while the dispatcher was down are found on the first tick.
         self._busy = True
+        self._outbox_read_at = None
 
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
 
     async def tick(self, now) -> None:
-        """The fast pass: Redis every time, Postgres only while the last pass saw work in flight."""
+        """The fast pass: Redis every time, the full Postgres pass while work is in flight,
+        and otherwise the pending outbox every IDLE_OUTBOX_S, which catches a lost kick."""
         async with self._pass:
             if self._busy:
                 await self._run_once(now, False)
             elif await self.queue.promote_due(now):
                 self._busy = True
+            elif self._outbox_read_at is None or (now - self._outbox_read_at).total_seconds() >= IDLE_OUTBOX_S:
+                await self._poll_outbox(now)
+
+    async def _poll_outbox(self, now) -> None:
+        self._outbox_read_at = now
+        db = await self.open_db()
+        try:
+            if await self._dispatch_outbox(db, now):
+                self._busy = True
+        finally:
+            await db.close()
 
     async def _run_once(self, now, maintain: bool) -> DispatchStats:
         db = await self.open_db()
@@ -129,6 +142,7 @@ class Dispatcher:
             self._requeued += requeued
             promoted = await self.queue.promote_due(now)
             dispatched = await self._dispatch_outbox(db, now)
+            self._outbox_read_at = now
             pending = await db.pending_jobs(now)
             rehydrated = await self._rehydrate(pending, now)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
@@ -155,7 +169,8 @@ class Dispatcher:
     async def check_alerts(self, now) -> None:
         if self.alerts is None:
             return
-        await self.alerts.evaluate({**await redis_conditions(self.queue, now), **self.db_conditions}, now)
+        await self.alerts.evaluate(
+            {**await redis_conditions(self.queue, now), **self.db_conditions}, now, redis=self.queue.redis)
 
     async def run_forever(self) -> None:
         import uvicorn

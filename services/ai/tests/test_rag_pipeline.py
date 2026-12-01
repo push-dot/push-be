@@ -122,7 +122,7 @@ def test_ingest_requires_tenant():
 @pytest.mark.asyncio
 async def test_ingest_handler_rejects_someone_elses_source():
     store = MemoryStore()
-    handle = make_ingest(lambda: SourceQuery("hi", owner=OTHER), store, Ingestor(store, Embedder()), None)
+    handle = make_ingest(lambda: SourceQuery("hi", owner=OTHER), store, Ingestor(store, Embedder()))
     with pytest.raises(JobFailed):
         await handle(ctx_for({"sourceId": str(SOURCE)}))
     assert store.rows == {}
@@ -131,7 +131,7 @@ async def test_ingest_handler_rejects_someone_elses_source():
 @pytest.mark.asyncio
 async def test_ingest_handler_indexes_an_uploaded_source():
     store = MemoryStore()
-    handle = make_ingest(lambda: SourceQuery(long_text()), store, Ingestor(store, Embedder()), None)
+    handle = make_ingest(lambda: SourceQuery(long_text()), store, Ingestor(store, Embedder()))
     out = await handle(ctx_for({"sourceId": str(SOURCE)}))
     assert out["nodes"] == len(store.rows[("source", SOURCE, "BAAI/bge-m3")]) > 0
 

@@ -1,9 +1,11 @@
 import { boundTransaction, grantPeriod, lockOwner } from "../billing/credits.ts";
-import { TOSS_PACK_CREDITS, TOSS_PRICES, TossError, chargeBillingKey, confirmPayment, issueBillingKey } from '../billing/toss.ts';
+import {
+  TOSS_PACK_CREDITS, TOSS_PRICES, TossError, chargeBillingKey, confirmPayment, isUnsettled, issueBillingKey, paymentByOrder,
+} from '../billing/toss.ts';
 import type { TossPayment, TossPlan } from '../billing/toss.ts';
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey } from "../crypto.ts";
 import { one, query } from "../db.ts";
-import type { QueryResult } from "../db.ts";
+import type { QueryResult, Row } from "../db.ts";
 import { HttpError, data, noContent, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import {
@@ -14,6 +16,12 @@ import { readObject } from "./recruiting-shared.ts";
 
 const MAX_FAILURES = 3;
 const RENEW_BATCH = 50;
+const PLAN_LOOKUP_AFTER_MS = 10 * 60_000;
+const TOPUP_LOOKUP_AFTER_MS = 60 * 60_000;
+const STUCK_AFTER_MS = 24 * 3_600_000;
+// Past our 10s request timeout plus slack, Toss not knowing an order means it never received the charge.
+const ABSENT_AFTER_MS = 2 * 60_000;
+const CLOSED_PAYMENT = new Set(["ABORTED", "EXPIRED", "CANCELED"]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const subscriptionIdOf = (companyId: string): string => "toss-" + companyId;
@@ -47,6 +55,7 @@ const requireText = (value: unknown, field: string): string => {
 
 const providerError = (err: unknown): HttpError => {
   if (err instanceof HttpError) {return err;}
+  if (isUnsettled(err)) {return new HttpError(502, "PROVIDER_ERROR", "toss request failed");}
   if (err instanceof TossError && err.status >= 400 && err.status < 500) {return new HttpError(402, "PAYMENT_FAILED", "payment was declined", { code: err.code });}
   return new HttpError(502, "PROVIDER_ERROR", "toss request failed");
 };
@@ -81,29 +90,45 @@ const settle = (ctx: Ctx, companyId: string, work: (tx: Ctx) => Promise<void>): 
   await work({ ...ctx, deps: { ...ctx.deps, query: q } });
 });
 
-const addOrder = (ctx: Ctx, order: { orderId: string; companyId: string; kind: "PLAN" | "TOPUP"; plan: TossPlan | null; packs: number | null; amount: number }): Promise<QueryResult> => query(ctx.deps.query,
-  "INSERT INTO toss_orders (order_id, company_id, kind, plan, packs, amount, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7) ON CONFLICT (order_id) DO NOTHING",
-  [order.orderId, order.companyId, order.kind, order.plan, order.packs, order.amount, ctx.now.toISOString()]);
+type NewOrder = {
+  orderId: string; companyId: string; kind: "PLAN" | "TOPUP"; plan: TossPlan | null; packs: number | null; amount: number; periodStart: Date | null; sealedKey: string | null;
+};
 
-const failOrder = (ctx: Ctx, orderId: string): Promise<QueryResult> => query(ctx.deps.query,
-  "UPDATE toss_orders SET status = 'FAILED' WHERE order_id = $1 AND status = 'PENDING'", [orderId]);
+const addOrder = (ctx: Ctx, order: NewOrder): Promise<QueryResult> => query(ctx.deps.query,
+  "INSERT INTO toss_orders (order_id, company_id, kind, plan, packs, amount, status, created_at, period_start, billing_key_enc) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9) ON CONFLICT (order_id) DO NOTHING",
+  [order.orderId, order.companyId, order.kind, order.plan, order.packs, order.amount, ctx.now.toISOString(), order.periodStart?.toISOString() ?? null, order.sealedKey]);
 
-const doneOrder = (ctx: Ctx, orderId: string, payment: TossPayment): Promise<QueryResult> => query(ctx.deps.query,
-  "UPDATE toss_orders SET status = 'DONE', payment_key = $2, receipt_url = $3 WHERE order_id = $1",
+const failOrder = async (ctx: Ctx, orderId: string): Promise<boolean> => (await query(ctx.deps.query,
+  "UPDATE toss_orders SET status = 'FAILED', billing_key_enc = NULL WHERE order_id = $1 AND status = 'PENDING'", [orderId])).rowCount > 0;
+
+const paidOrder = (ctx: Ctx, orderId: string, payment: TossPayment): Promise<QueryResult> => query(ctx.deps.query,
+  "UPDATE toss_orders SET payment_key = $2, receipt_url = $3 WHERE order_id = $1 AND status = 'PENDING'",
   [orderId, payment.paymentKey, payment.receiptUrl]);
 
+const doneOrder = async (ctx: Ctx, orderId: string, payment: TossPayment): Promise<boolean> => (await query(ctx.deps.query,
+  "UPDATE toss_orders SET status = 'DONE', payment_key = $2, receipt_url = $3, billing_key_enc = NULL WHERE order_id = $1 AND status = 'PENDING'",
+  [orderId, payment.paymentKey, payment.receiptUrl])).rowCount > 0;
+
 const activate = async (tx: Ctx, input: { companyId: string; plan: TossPlan; orderId: string; payment: TossPayment; start: Date; sealedKey: string | null }): Promise<void> => {
+  if (!await doneOrder(tx, input.orderId, input.payment)) {return;}
   const end = addMonth(input.start);
   const amount = TOSS_PRICES[input.plan];
+  // Only a first charge (it carries a new billing key) starts a subscription; a late renewal keeps a cancel made meanwhile.
   await query(tx.deps.query,
-    "UPDATE toss_billing SET billing_key_enc = COALESCE($2, billing_key_enc), plan = $3, period_start = $4, period_end = $5, next_charge_at = $5, canceled_at = NULL, failures = 0, updated_at = $4 WHERE company_id = $1",
+    "UPDATE toss_billing SET billing_key_enc = COALESCE($2, billing_key_enc), plan = $3, period_start = $4, period_end = $5, next_charge_at = $5, canceled_at = CASE WHEN $2::text IS NULL THEN canceled_at END, failures = 0, updated_at = $4 WHERE company_id = $1",
     [input.companyId, input.sealedKey, input.plan, input.start.toISOString(), end.toISOString()]);
   await query(tx.deps.query, "UPDATE companies SET plan = $2, credit_period_start = $3 WHERE id = $1", [input.companyId, input.plan, input.start.toISOString()]);
-  await doneOrder(tx, input.orderId, input.payment);
   await companyLedger(tx, input.companyId, 0, input.orderId, {
     description: planDescription(input.plan), amountUsdCents: null, receiptUrl: input.payment.receiptUrl, amountKrw: amount,
   });
   await grantPeriod(tx.deps.query, { companyId: input.companyId, subscriptionId: subscriptionIdOf(input.companyId), periodStart: input.start, plan: input.plan, carry: 0, now: tx.now });
+};
+
+const creditTopup = async (tx: Ctx, input: { companyId: string; orderId: string; payment: TossPayment; packs: number; amount: number }): Promise<void> => {
+  if (!await doneOrder(tx, input.orderId, input.payment)) {return;}
+  await companyLedger(tx, input.companyId, input.packs * PACK_MICRO, input.orderId, {
+    description: TOPUP_DESCRIPTION, amountUsdCents: null, receiptUrl: input.payment.receiptUrl, amountKrw: input.amount,
+  });
 };
 
 const drop = (ctx: Ctx, companyId: string): Promise<void> => settle(ctx, companyId, async (tx) => {
@@ -121,6 +146,15 @@ export const billingAuth = async (ctx: Ctx): Promise<Response> => {
   return data(200, { customerKey, planId: plan, amount: TOSS_PRICES[plan], orderName: planDescription(plan) }, ctx.rid);
 };
 
+const firstChargesInDoubt = (ctx: Ctx, companyId: string): Promise<QueryResult> => query(ctx.deps.query,
+  "SELECT order_id, company_id, kind, plan, amount, period_start, billing_key_enc, created_at FROM toss_orders WHERE company_id = $1 AND kind = 'PLAN' AND status = 'PENDING' AND payment_key IS NULL AND billing_key_enc IS NOT NULL ORDER BY created_at DESC",
+  [companyId]);
+
+const planResult = (ctx: Ctx, activated: boolean, plan: unknown, amount: unknown, payment: TossPayment): Response => {
+  if (!activated) {throw new HttpError(409, "INVALID_TRANSITION", "a newer plan replaced this payment");}
+  return data(200, { plan, amount: Number(amount), receiptUrl: payment.receiptUrl }, ctx.rid);
+};
+
 export const billingConfirm = async (ctx: Ctx): Promise<Response> => {
   const companyId = requireAdmin(ctx);
   const body = await readObject(ctx.request);
@@ -131,24 +165,67 @@ export const billingConfirm = async (ctx: Ctx): Promise<Response> => {
   if (!row) {throw new HttpError(409, "INVALID_TRANSITION", "billing auth required");}
   if (String(row.customer_key) !== customerKey) {throw new HttpError(403, "FORBIDDEN", "customer key mismatch");}
   const amount = TOSS_PRICES[plan];
-  const orderId = crypto.randomUUID();
-  let payment: TossPayment;
+  // A retry of the same auth reuses the order, so Toss answers it from the first attempt instead of charging again.
+  const orderId = await uuid5Url(`toss-first:${companyId}:${plan}:${authKey}`);
+  // An earlier attempt whose outcome never reached us is resolved at Toss before anything new is charged.
+  let resumed: Row | null = null;
+  for (const earlier of (await firstChargesInDoubt(ctx, companyId)).rows) {
+    const id = String(earlier.order_id);
+    let found: TossPayment | null;
+    try {
+      found = await paymentByOrder(ctx, id);
+    } catch (error) {
+      throw providerError(error);
+    }
+    if (found?.status === "DONE" && found.paymentKey) {
+      await paidOrder(ctx, id, found);
+      return planResult(ctx, await settlePaid(ctx, { ...earlier, payment_key: found.paymentKey, receipt_url: found.receiptUrl }), earlier.plan, earlier.amount, found);
+    }
+    // The authKey of this very order is spent, so its stored billing key is the only way to charge it.
+    if (!found && id === orderId) {
+      resumed = earlier;
+      continue;
+    }
+    const absent = found ? CLOSED_PAYMENT.has(found.status) : new Date(String(earlier.created_at)).getTime() < ctx.now.getTime() - ABSENT_AFTER_MS;
+    if (!absent) {throw new HttpError(409, "PAYMENT_IN_PROGRESS", "an earlier payment is still being processed");}
+    await failOrder(ctx, id);
+    if (id === orderId) {throw new HttpError(402, "PAYMENT_FAILED", "payment was declined", { code: found?.status ?? "" });}
+  }
+  let billingKey: string;
   let sealedKey: string;
-  try {
-    const billingKey = await issueBillingKey(ctx, authKey, customerKey);
+  if (resumed) {
+    sealedKey = String(resumed.billing_key_enc);
+    billingKey = await unseal(ctx, companyId, sealedKey);
+  } else {
+    try {
+      billingKey = await issueBillingKey(ctx, authKey, customerKey);
+    } catch (error) {
+      throw providerError(error);
+    }
     sealedKey = await seal(ctx, companyId, billingKey);
-    await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount });
+    await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount, periodStart: ctx.now, sealedKey });
+  }
+  let payment: TossPayment;
+  try {
     payment = await chargeBillingKey(ctx, { billingKey, customerKey, amount, orderId, orderName: planDescription(plan), idempotencyKey: "toss-first-" + orderId });
   } catch (error) {
-    await failOrder(ctx, orderId);
-    throw providerError(error);
+    if (!isUnsettled(error)) {
+      await failOrder(ctx, orderId);
+      throw providerError(error);
+    }
+    // The order stays pending for the next attempt or the renewal job unless Toss already has it paid.
+    const found = await paymentByOrder(ctx, orderId).catch(() => null);
+    if (found?.status !== "DONE" || !found.paymentKey) {throw providerError(error);}
+    payment = found;
   }
   if (payment.status !== "DONE") {
+    if (!CLOSED_PAYMENT.has(payment.status)) {throw new HttpError(409, "PAYMENT_IN_PROGRESS", "the payment is still being processed");}
     await failOrder(ctx, orderId);
     throw new HttpError(402, "PAYMENT_FAILED", "payment was declined", { code: payment.status });
   }
-  await settle(ctx, companyId, (tx) => activate(tx, { companyId, plan, orderId, payment, start: ctx.now, sealedKey }));
-  return data(200, { plan, amount, receiptUrl: payment.receiptUrl }, ctx.rid);
+  await paidOrder(ctx, orderId, payment);
+  const start = resumed ? new Date(String(resumed.period_start)) : ctx.now;
+  return planResult(ctx, await settlePlan(ctx, { companyId, plan, orderId, payment, start, sealedKey }), plan, amount, payment);
 };
 
 export const tossTopup = async (ctx: Ctx): Promise<Response> => {
@@ -161,7 +238,7 @@ export const tossTopup = async (ctx: Ctx): Promise<Response> => {
   const orderId = crypto.randomUUID();
   const amount = packs * TOSS_PRICES.pack;
   const customerKey = await customerKeyOf(ctx, companyId);
-  await addOrder(ctx, { orderId, companyId, kind: "TOPUP", plan: null, packs, amount });
+  await addOrder(ctx, { orderId, companyId, kind: "TOPUP", plan: null, packs, amount, periodStart: null, sealedKey: null });
   return data(200, { orderId, amount, orderName: `크레딧 ${packs}팩`, customerKey }, ctx.rid);
 };
 
@@ -186,12 +263,9 @@ export const tossTopupConfirm = async (ctx: Ctx): Promise<Response> => {
     throw providerError(error);
   }
   if (payment.status !== "DONE") {throw new HttpError(402, "PAYMENT_FAILED", "payment was declined", { code: payment.status });}
-  await settle(ctx, companyId, async (tx) => {
-    await doneOrder(tx, orderId, { ...payment, paymentKey });
-    await companyLedger(tx, companyId, Number(order.packs) * PACK_MICRO, orderId, {
-      description: TOPUP_DESCRIPTION, amountUsdCents: null, receiptUrl: payment.receiptUrl, amountKrw: Number(order.amount),
-    });
-  });
+  const paid = { ...payment, paymentKey };
+  await paidOrder(ctx, orderId, paid);
+  await settle(ctx, companyId, (tx) => creditTopup(tx, { companyId, orderId, payment: paid, packs: Number(order.packs), amount: Number(order.amount) }));
   return data(200, { creditsAdded, receiptUrl: payment.receiptUrl }, ctx.rid);
 };
 
@@ -216,32 +290,129 @@ const renewOne = async (ctx: Ctx, due: Due): Promise<"renewed" | "failed" | "dro
   const idempotencyKey = `toss-renew:${companyId}:${epoch}:${due.failures}`;
   const orderId = await uuid5Url(idempotencyKey);
   const amount = TOSS_PRICES[plan];
-  await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount });
-  let payment: TossPayment | null;
+  const start = addMonth(due.periodEnd) > ctx.now ? due.periodEnd : ctx.now;
+  await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount, periodStart: start, sealedKey: null });
+  let payment: TossPayment | null = null;
   try {
     const billingKey = await unseal(ctx, companyId, due.sealedKey);
     payment = await chargeBillingKey(ctx, { billingKey, customerKey: due.customerKey, amount, orderId, orderName: planDescription(plan), idempotencyKey });
-  } catch {
-    payment = null;
+  } catch (error) {
+    // The order stays pending: the next run retries it under the same key, or the lookup settles it.
+    if (isUnsettled(error)) {return "failed";}
   }
   if (payment?.status === "DONE") {
-    const start = addMonth(due.periodEnd) > ctx.now ? due.periodEnd : ctx.now;
-    const done = payment;
-    await settle(ctx, companyId, (tx) => activate(tx, { companyId, plan, orderId, payment: done, start, sealedKey: null }));
+    await paidOrder(ctx, orderId, payment);
+    await settlePlan(ctx, { companyId, plan, orderId, payment, start, sealedKey: null });
     return "renewed";
   }
+  if (payment && !CLOSED_PAYMENT.has(payment.status)) {return "failed";}
   await failOrder(ctx, orderId);
-  if (due.failures + 1 >= MAX_FAILURES) {
+  return renewalFailed(ctx, companyId, due.failures);
+};
+
+const renewalFailed = async (ctx: Ctx, companyId: string, failures: number): Promise<"failed" | "dropped"> => {
+  if (failures + 1 >= MAX_FAILURES) {
     await drop(ctx, companyId);
     return "dropped";
   }
-  await query(ctx.deps.query, "UPDATE toss_billing SET failures = $2, updated_at = $3 WHERE company_id = $1", [companyId, due.failures + 1, ctx.now.toISOString()]);
+  await query(ctx.deps.query, "UPDATE toss_billing SET failures = $2, updated_at = $3 WHERE company_id = $1", [companyId, failures + 1, ctx.now.toISOString()]);
   return "failed";
+};
+
+// A later Toss plan order that is paid or may still be, or a Stripe subscription started after the order, replaces it.
+const newerPlanExists = async (tx: Ctx, companyId: string, orderId: string): Promise<boolean> => (await query(tx.deps.query,
+  "SELECT 1 FROM toss_orders o WHERE o.order_id = $2 AND (EXISTS (SELECT 1 FROM toss_orders newer WHERE newer.company_id = $1 AND newer.kind = 'PLAN' AND newer.status <> 'FAILED' AND newer.created_at > o.created_at) OR EXISTS (SELECT 1 FROM companies c WHERE c.id = $1 AND c.stripe_subscription_created_at > o.created_at))",
+  [companyId, orderId])).rowCount > 0;
+
+// The charge went through but a newer plan already runs: close the order and leave the refund to an operator.
+const supersede = async (tx: Ctx, companyId: string, orderId: string, payment: TossPayment): Promise<void> => {
+  if (!await doneOrder(tx, orderId, payment)) {return;}
+  console.error(JSON.stringify({ billingAlert: "TOSS_SUPERSEDED", companyId, referenceId: orderId }));
+  await query(tx.deps.query,
+    "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_SUPERSEDED', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET detail = EXCLUDED.detail, resolved_at = NULL",
+    [crypto.randomUUID(), companyId, orderId, "paid toss plan order settled after a newer plan; refund " + payment.paymentKey, tx.now.toISOString()]);
+};
+
+// Every paid plan order settles here, so an older payment can never overwrite a newer plan. Returns false when superseded.
+const settlePlan = async (ctx: Ctx, input: { companyId: string; plan: TossPlan; orderId: string; payment: TossPayment; start: Date; sealedKey: string | null }): Promise<boolean> => {
+  let activated = false;
+  await settle(ctx, input.companyId, async (tx) => {
+    if (await newerPlanExists(tx, input.companyId, input.orderId)) {
+      await supersede(tx, input.companyId, input.orderId, input.payment);
+      return;
+    }
+    await activate(tx, input);
+    activated = true;
+  });
+  return activated;
+};
+
+const settlePaid = async (ctx: Ctx, row: Row): Promise<boolean> => {
+  const companyId = String(row.company_id);
+  const orderId = String(row.order_id);
+  const payment = { status: "DONE", paymentKey: String(row.payment_key), receiptUrl: typeof row.receipt_url === "string" ? row.receipt_url : null };
+  if (row.kind === "TOPUP") {
+    await settle(ctx, companyId, (tx) => creditTopup(tx, { companyId, orderId, payment, packs: Number(row.packs), amount: Number(row.amount) }));
+    return true;
+  }
+  const plan = employerPlanOf(row.plan);
+  if (!plan || row.period_start === null || row.period_start === undefined) {throw new Error("unsettleable toss order " + orderId);}
+  const sealedKey = typeof row.billing_key_enc === "string" ? row.billing_key_enc : null;
+  return settlePlan(ctx, { companyId, plan, orderId, payment, start: new Date(String(row.period_start)), sealedKey });
+};
+
+// An order whose charge outcome never reached us is looked up at Toss: paid settles it, absent or closed fails it.
+// Returns false while Toss still reports it open, so the caller can flag an order that never converges.
+const reconcile = async (ctx: Ctx, row: Row): Promise<boolean> => {
+  const orderId = String(row.order_id);
+  const found = await paymentByOrder(ctx, orderId);
+  if (found?.status === "DONE") {
+    if (!found.paymentKey) {return false;}
+    await paidOrder(ctx, orderId, found);
+    await settlePaid(ctx, { ...row, payment_key: found.paymentKey, receipt_url: found.receiptUrl });
+    return true;
+  }
+  // A top-up still READY an hour on was never paid in the Toss window.
+  const abandoned = !found || CLOSED_PAYMENT.has(found.status) || (row.kind === "TOPUP" && found.status === "READY");
+  if (!abandoned) {return false;}
+  if (!await failOrder(ctx, orderId) || row.kind !== "PLAN" || typeof row.billing_key_enc === "string") {return true;}
+  const companyId = String(row.company_id);
+  const bill = await one(ctx.deps.query, "SELECT plan, period_end, failures FROM toss_billing WHERE company_id = $1", [companyId]);
+  // A renewal failure counts only while its period is still the current one.
+  if (!bill || bill.plan === null || bill.plan === undefined || new Date(String(bill.period_end)) > new Date(String(row.period_start))) {return true;}
+  await renewalFailed(ctx, companyId, Number(bill.failures));
+  return true;
+};
+
+const stuckAlert = (ctx: Ctx, row: Row): Promise<QueryResult> => query(ctx.deps.query,
+  "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_STUCK', $3, $4, $5) ON CONFLICT (kind, reference_id) DO NOTHING",
+  [crypto.randomUUID(), String(row.company_id), String(row.order_id), "toss order could not be settled for a day; the job skips it until resolved", ctx.now.toISOString()]);
+
+const settleUnsettled = async (ctx: Ctx): Promise<void> => {
+  const at = ctx.now.getTime();
+  const rows = await query(ctx.deps.query,
+    "SELECT order_id, company_id, kind, plan, packs, amount, payment_key, receipt_url, period_start, billing_key_enc, created_at FROM toss_orders o WHERE status = 'PENDING' AND (payment_key IS NOT NULL OR created_at < CASE kind WHEN 'PLAN' THEN $1::timestamptz ELSE $2::timestamptz END) AND NOT EXISTS (SELECT 1 FROM billing_alerts a WHERE a.kind = 'TOSS_STUCK' AND a.reference_id = o.order_id::text AND a.resolved_at IS NULL) ORDER BY checked_at NULLS FIRST, created_at LIMIT " + RENEW_BATCH,
+    [new Date(at - PLAN_LOOKUP_AFTER_MS).toISOString(), new Date(at - TOPUP_LOOKUP_AFTER_MS).toISOString()]);
+  for (const row of rows.rows) {
+    let settled = false;
+    try {
+      // Least recently checked first, so orders that stay open rotate through the batch instead of starving newer ones.
+      await query(ctx.deps.query, "UPDATE toss_orders SET checked_at = $2 WHERE order_id = $1", [String(row.order_id), ctx.now.toISOString()]);
+      settled = await (row.payment_key === null || row.payment_key === undefined ? reconcile(ctx, row) : settlePaid(ctx, row).then(() => true));
+    } catch {
+      console.error(JSON.stringify({ tossSettleError: String(row.order_id) }));
+    }
+    // An open alert takes the order out of the batch until an operator resolves it.
+    if (!settled && new Date(String(row.created_at)).getTime() < at - STUCK_AFTER_MS) {
+      await stuckAlert(ctx, row).catch(() => console.error(JSON.stringify({ tossStuckAlertError: String(row.order_id) })));
+    }
+  }
 };
 
 export const runTossRenewals = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   if (!ctx.env.TOSS_SECRET_KEY) {return data(200, { renewed: 0, failed: 0, dropped: 0 }, ctx.rid);}
+  await settleUnsettled(ctx);
   const rows = await query(ctx.deps.query,
     "SELECT company_id, customer_key, billing_key_enc, plan, period_end, canceled_at, failures FROM toss_billing WHERE next_charge_at <= $1 AND plan IS NOT NULL ORDER BY next_charge_at LIMIT " + RENEW_BATCH,
     [ctx.now.toISOString()]);

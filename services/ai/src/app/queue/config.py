@@ -12,7 +12,11 @@ ALERT_S = 60
 # jobs are in flight.
 # A retry waits in q:delayed and a dead worker's job waits for it, so it must be shorter than the first backoff.
 PROMOTE_S = 15
+# While idle the fast tick still reads the pending outbox this often, catching a kick core lost after its timed-out
+# retry; 30 minutes keeps Neon awake ~17% of idle time (each read holds it ~5 minutes) instead of ~50% at 10.
+IDLE_OUTBOX_S = 1800
 PAUSE_PREFIX = "pause:"
+ALERT_PREFIX = "alert:"
 
 # push-bot's worker is group "ai" (q:chat*, q:document); push-agent's is "agent" (q:agent*).
 QUEUE_GROUPS = {

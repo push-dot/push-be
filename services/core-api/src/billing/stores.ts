@@ -238,11 +238,14 @@ let jwksCache: CachedJwks | null = null;
 type PlayToken = { id: string; token: string; expiresAt: number };
 let playToken: PlayToken | null = null;
 
+const MIN_JWKS_TTL_MS = 3_600_000;
+// A key Google revoked must stop verifying even while the certs endpoint stays down.
+const MAX_JWKS_STALE_MS = 86_400_000;
+
 const maxAgeMs = (header: string | null): number => {
   const match = /max-age=(\d+)/i.exec(header ?? "");
-  if (!match) {return 0;}
-  const seconds = Number(match[1]);
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0;
+  const seconds = match ? Number(match[1]) : 0;
+  return Number.isFinite(seconds) ? Math.max(seconds * 1000, MIN_JWKS_TTL_MS) : MIN_JWKS_TTL_MS;
 };
 
 const jwsHeader = (token: string): JsonObject => {
@@ -313,9 +316,16 @@ const fetchJwks = async (fetchImpl: typeof fetch, now: Date): Promise<Map<string
 };
 
 const googleJwk = async (fetchImpl: typeof fetch, now: Date, kid: string): Promise<JsonWebKey> => {
-  const cached = jwksCache && jwksCache.expiresAt > now.getTime() ? jwksCache.byKid.get(kid) : undefined;
-  if (cached) {return cached;}
-  const key = (await fetchJwks(fetchImpl, now)).get(kid);
+  const known = jwksCache?.byKid.get(kid);
+  if (known && jwksCache && jwksCache.expiresAt > now.getTime()) {return known;}
+  let keys: Map<string, JsonWebKey>;
+  try {
+    keys = await fetchJwks(fetchImpl, now);
+  } catch (error) {
+    if (known && jwksCache && now.getTime() - jwksCache.expiresAt <= MAX_JWKS_STALE_MS) {return known;}
+    throw error;
+  }
+  const key = keys.get(kid);
   if (!key) {throw invalidSignature();}
   return key;
 };

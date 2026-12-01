@@ -1,4 +1,6 @@
 from __future__ import annotations
+import asyncio
+import logging
 from app.clock import utcnow
 from datetime import datetime
 from typing import Optional
@@ -16,6 +18,23 @@ from app.jsonutil import to_jsonable
 
 
 IMPORT_FORMATS = {"TEXT", "MARKDOWN", "PDF", "DOCX", "GITHUB"}
+INGEST_PATH = "/api/v1/internal/ingest"
+# Ingest is best-effort and runs inline with the user's write; a slow core must not stall that response.
+INGEST_REQUEST_TIMEOUT_S = 3.0
+
+logger = logging.getLogger(__name__)
+
+
+async def request_ingest(core, user_id: UUID, target: dict) -> None:
+    if core is None:
+        from app.queue.worker import core_from_env
+        core = core_from_env()
+    if core is None:
+        return
+    try:
+        await asyncio.wait_for(core.call("POST", INGEST_PATH, user_id=str(user_id), json=target), INGEST_REQUEST_TIMEOUT_S)
+    except Exception:
+        logger.warning("ingest request failed for %s", target, exc_info=True)
 
 
 def validate_evidence_input(kind: str, title: str, source_text: str,
@@ -44,6 +63,7 @@ class EvidenceService:
         self.evidence = EvidenceStore(db)
         self.sources = SourceStore(db)
         self.ops = OperationStore(db)
+        self.core = None
 
     async def list(self, user_id: UUID, kind: Optional[str], query: str, page) -> ent.Page:
         try:
@@ -73,12 +93,16 @@ class EvidenceService:
                              "kind": kind, "title": title},
             created_at=now, updated_at=now)
         await self._progress_import(op)
+        created = None
 
         async def work():
-            await self._persist_import_result(op)
+            nonlocal created
+            created = await self._persist_import_result(op)
             await self.ops.create(op)
 
         await self.db.run(work)
+        if created is not None:
+            await request_ingest(self.core, user_id, {"evidenceId": str(created)})
         return op
 
     async def _source_text(self, user_id: UUID, source_id: UUID) -> str:
@@ -106,17 +130,18 @@ class EvidenceService:
         raise validation_field(
             "sourceId", "cannot extract text from " + src.mime_type)
 
-    async def _persist_import_result(self, op: ent.Operation) -> None:
+    async def _persist_import_result(self, op: ent.Operation) -> Optional[UUID]:
         if op.status != ent.OP_SUCCEEDED or op.result is None:
-            return
+            return None
         ev_list = (op.result.value or {}).get("evidence") or []
         if not ev_list:
-            return
+            return None
         created = ent.CareerEvidence(**{**ev_list[0], "userId": op.user_id})
         await self.evidence.create(created)
         op.result = ent.OperationResult(
             kind=ent.OP_EVIDENCE_IMPORT,
             value={"evidence": [to_jsonable(created)], "warnings": []})
+        return created.id
 
     async def _progress_import(self, op: ent.Operation) -> None:
         p = op.pending_payload or {}
@@ -157,7 +182,7 @@ class EvidenceService:
         op.status = ent.OP_SUCCEEDED
         op.updated_at = now
 
-    async def complete_import_input(self, op: ent.Operation, fields: dict) -> None:
+    async def complete_import_input(self, op: ent.Operation, fields: dict) -> Optional[UUID]:
         p = op.pending_payload if isinstance(op.pending_payload, dict) else {}
         allowed = {f.name for f in (op.input_request.fields if op.input_request else [])}
         for k, v in fields.items():
@@ -166,4 +191,4 @@ class EvidenceService:
             p[k] = v
         op.pending_payload = p
         await self._progress_import(op)
-        await self._persist_import_result(op)
+        return await self._persist_import_result(op)
