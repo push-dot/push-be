@@ -14,11 +14,27 @@ else
 fi
 
 env_file="$(mktemp)"
-trap 'rm -f "$env_file"' EXIT
-for k in DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET DISPATCH_SECRET ADMIN_TOKEN; do
+trap 'rm -f "$env_file" "$env_file.partial"' EXIT
+for k in DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET DISPATCH_SECRET ADMIN_TOKEN INTERNAL_API_SECRET INTERNAL_JOB_TOKEN; do
   echo "$k=placeholder" >>"$env_file"
 done
-printf 'AI_HOST=ai.example.com\nDISPATCH_HOST=dispatch.example.com\n' >>"$env_file"
+printf 'AI_HOST=ai.example.com\nDISPATCH_HOST=dispatch.example.com\nCORE_ORIGIN=https://core.example.com\n' >>"$env_file"
+
+# Production compose must refuse to render without each value the AI service needs to start.
+for k in CORE_ORIGIN INTERNAL_API_SECRET INTERNAL_JOB_TOKEN; do
+  grep -v "^$k=" "$env_file" >"$env_file.partial"
+  out="$(docker compose --env-file "$env_file.partial" -f compose.yaml config --quiet 2>&1)" && {
+    echo "compose.yaml rendered without $k" >&2
+    exit 1
+  }
+  grep -qF "$k is required" <<<"$out" || { echo "compose.yaml: wrong error without $k: $out" >&2; exit 1; }
+done
+rm -f "$env_file.partial"
+# TOKEN_ENCRYPTION_KEY decrypts billing keys in core; the Chromium containers must never get it.
+if grep -q TOKEN_ENCRYPTION_KEY compose.yaml compose.staging.yaml; then
+  echo "VPS compose passes TOKEN_ENCRYPTION_KEY to a container" >&2
+  exit 1
+fi
 
 docker compose --env-file "$env_file" -f compose.yaml config --quiet
 docker compose --env-file "$env_file" --profile rerank -f compose.yaml config --format json | bin/check-compose
