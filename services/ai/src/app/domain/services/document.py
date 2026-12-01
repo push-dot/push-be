@@ -17,6 +17,7 @@ from app.domain.errors import (
 )
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService, hash_json
+from app.domain.services.evidence import request_ingest
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len, hash_bytes
 from app.infrastructure.store_applications import ApplicationStore
@@ -78,6 +79,7 @@ class DocumentService:
         self.approvals = approvals
         self.ops = OperationStore(db)
         self.ai = ai
+        self.core = None
 
     async def list(self, user_id: UUID, application_id: Optional[UUID],
                    kind: Optional[str], page):
@@ -218,6 +220,7 @@ class DocumentService:
             out_doc, out_ver = d, v
 
         await self.db.run(work)
+        await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
         return out_doc, out_ver
 
     async def get_version(self, user_id: UUID, doc_id: UUID,
@@ -294,6 +297,7 @@ class DocumentService:
             await self.ops.create(op)
 
         await self.db.run(work)
+        await request_ingest(self.core, user_id, {"documentId": str(doc_id)})
         return op
 
     async def create_revision(self, user_id: UUID, doc_id: UUID, expected: int,

@@ -2,7 +2,7 @@ import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
 import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
-import { deleteAccount, exchange, logout, me, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
+import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
@@ -26,6 +26,7 @@ import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
 import { dispatchConsents } from "./routes/consents.ts";
+import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
@@ -120,6 +121,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     if (request.method === "POST" && path === "/api/v1/internal/bots/schedules/run") {
       return await runBotSchedules(base(request, env, deps, rid, url, now, anonymous()));
     }
+    if (request.method === "POST" && path === "/api/v1/internal/ingest") {
+      return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
+    }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
       // A card goes back only when the write it approved surely did not happen: a refusal before the
@@ -208,7 +212,6 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "POST" && path === "/api/v1/auth/exchange") {return exchange(ctx);}
   if (method === "POST" && path === "/api/v1/auth/refresh") {return refresh(ctx);}
   if (method === "POST" && path === "/api/v1/auth/logout") {return logout(ctx);}
-  if (method === "GET" && path === "/api/v1/auth/me") {return me(ctx);}
   if (method === "DELETE" && path === "/api/v1/me") {return deleteAccount(ctx);}
   const emailed = await dispatchEmailAuth(ctx, path);
   if (emailed) {return emailed;}
