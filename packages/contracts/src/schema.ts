@@ -324,7 +324,7 @@ export interface paths {
         put?: never;
         /**
          * Apple native identity token
-         * @description Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. pendingToken is no longer returned; the oneOf stays for older apps. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.
+         * @description Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.
          */
         post: operations["postAuthAppleNative"];
         delete?: never;
@@ -544,7 +544,7 @@ export interface paths {
         put?: never;
         /**
          * Exchange OAuth code for tokens
-         * @description A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. pendingToken is no longer returned; the oneOf stays for older apps. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.
+         * @description A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.
          */
         post: operations["postAuthExchange"];
         delete?: never;
@@ -624,7 +624,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a phone code and sign in
-         * @description Authorization is ignored. Without pendingToken: log into the personal account for this phone, or create a phone-only account (created=true). pendingToken only comes from older app versions. With a pending social token and a new phone: create one account that has that identity and the phone (created=true). With a pending token and a phone-only account: link that one social identity (linked=true plus provider) and return its session. With a pending token and an account that already has a social identity, including the same provider with another subject: log into that account (created=false) and attach nothing. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 401 UNAUTHENTICATED, 401 TOKEN_EXPIRED, 409 PHONE_TAKEN if a login to attach is already linked to another account (details.conflict IDENTITY with details.provider, the pending social provider; or conflict PHONE with provider phone, when the phone itself is linked elsewhere). It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
+         * @description Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
          */
         post: operations["postAuthPhoneVerify"];
         delete?: never;
@@ -844,7 +844,7 @@ export interface paths {
         put?: never;
         /**
          * Issue a Toss billing key and charge the first month
-         * @description EMPLOYER company ADMIN only. customerKey must be the company's own (403 FORBIDDEN otherwise; 409 INVALID_TRANSITION before billing-auth). Issues the billing key from authKey, charges the plan price now, sets the plan with a one-month period, grants that plan's credits and schedules the next charge at the period end. A plan change charges the new plan at once and restarts the period (no proration). 402 PAYMENT_FAILED (details.code) when Toss declines, 502 PROVIDER_ERROR when Toss fails.
+         * @description EMPLOYER company ADMIN only. customerKey must be the company's own (403 FORBIDDEN otherwise; 409 INVALID_TRANSITION before billing-auth). Issues the billing key from authKey, charges the plan price now, sets the plan with a one-month period, grants that plan's credits and schedules the next charge at the period end. A plan change charges the new plan at once and restarts the period (no proration). 402 PAYMENT_FAILED (details.code) when Toss declines, 502 PROVIDER_ERROR when the outcome is unknown (the order stays pending and is reconciled with Toss; retrying with the same authKey reuses it and never charges twice). Before a new charge, an earlier attempt whose outcome is unknown is looked up at Toss: paid → that result is returned; still open → 409 PAYMENT_IN_PROGRESS. 409 INVALID_TRANSITION when a newer plan order superseded this one (refunded by an operator).
          */
         post: operations["postBillingTossBillingConfirm"];
         delete?: never;
@@ -2502,7 +2502,7 @@ export interface paths {
         put?: never;
         /**
          * Sync Gmail and Google Calendar
-         * @description Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}. messages and events are integer counts. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.
+         * @description Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.
          */
         post: operations["postIntegrationsGoogleSync"];
         delete?: never;
@@ -3015,7 +3015,7 @@ export interface paths {
         put?: never;
         /**
          * Verify the contact phone
-         * @description Send the code with POST /auth/phone/send. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.canMoveDocuments true) when another personal account has the number: the code stays open, and the same code again with moveDocuments=true copies that account's live documents (latest version, no application) and files here, then moves the number and its phone login to this account. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.
+         * @description Send the code with POST /auth/phone/send. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.
          */
         post: operations["postMeContactPhone"];
         delete?: never;
@@ -3860,7 +3860,7 @@ export interface paths {
         head?: never;
         /**
          * Change an applicant's stage
-         * @description Company members of the posting only. Same stage returns the application unchanged. The applicant's own notes, nextActionAt and fitScore are never included. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant.
+         * @description Company members of the posting only. Same stage returns the application unchanged. The applicant's own notes, nextActionAt and fitScore are never included. Applications in ACCEPTED, REJECTED or WITHDRAWN return 409 INVALID_TRANSITION. Sends an APPLICATION_STAGE notification to the applicant. Optional expectedRevision gives optimistic concurrency (409 REVISION_CONFLICT with details.currentRevision). On a closed posting, including one closed while the request runs, only REJECTED is allowed (409 INVALID_TRANSITION with details.reason POSTING_CLOSED otherwise).
          */
         patch: operations["patchPostingsByIdApplicantsByApplicationId"];
         trace?: never;
@@ -4195,7 +4195,7 @@ export interface paths {
         put?: never;
         /**
          * Verify project evidence
-         * @description Marks PENDING evidence VERIFIED when its recorded tests passed. 409 INVALID_TRANSITION when already verified or exitCode is not 0. Advances a VERIFYING run to VERIFIED, and an IN_PROGRESS blueprint to VERIFIED. Operation type PROJECT_VERIFY; result.value is the evidence.
+         * @description Marks PENDING evidence SELF_REPORTED (verificationMethod SELF_REPORTED) when its recorded exitCode is 0. The server does not rerun the tests, so the evidence carries no independent trust. 409 INVALID_TRANSITION when already SELF_REPORTED or VERIFIED, or when exitCode is not 0. As workflow progress only, a VERIFYING run moves to VERIFIED and an IN_PROGRESS blueprint to VERIFIED. Operation type PROJECT_VERIFY; result.value is the evidence.
          */
         post: operations["postProjectsByIdEvidenceByEvidenceIdVerify"];
         delete?: never;
@@ -4634,6 +4634,8 @@ export interface components {
             }[];
             /** @description True until any member of the company opens this applicant. Clears on the first GET of the detail. */
             isNew: boolean;
+            /** @description Send as expectedRevision on PATCH /postings/{id}/applicants/{applicationId} */
+            revision: number;
             /** @enum {string} */
             stage: "DISCOVERED" | "PREPARING" | "READY" | "APPLIED" | "SCREENING" | "INTERVIEW" | "OFFER" | "ACCEPTED" | "REJECTED" | "WITHDRAWN";
         };
@@ -5576,8 +5578,11 @@ export interface components {
             revision: number;
             /** Format: uuid */
             runId: string;
-            /** @enum {string} */
-            status: "PENDING" | "VERIFIED";
+            /**
+             * @description SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence.
+             * @enum {string}
+             */
+            status: "PENDING" | "SELF_REPORTED" | "VERIFIED";
             summary: string;
             testResults: {
                 exitCode: number;
@@ -6108,6 +6113,11 @@ export interface components {
             byteLength: number;
             errorCode?: string;
             pageCount?: number;
+            /**
+             * @description CLIENT when the client rendered the file and reported these values
+             * @enum {string}
+             */
+            reportedBy?: "CLIENT";
             sha256: string;
             validation: {
                 atsText: boolean;
@@ -7856,10 +7866,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"] | {
-                            expiresIn: number;
-                            pendingToken: string;
-                        };
+                        data: components["schemas"]["AuthTokens"];
                     };
                 };
             };
@@ -8224,10 +8231,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        data: components["schemas"]["AuthTokens"] | {
-                            expiresIn: number;
-                            pendingToken: string;
-                        };
+                        data: components["schemas"]["AuthTokens"];
                     };
                 };
             };
@@ -8334,7 +8338,6 @@ export interface operations {
             content: {
                 "application/json": {
                     code: string;
-                    pendingToken?: string;
                     phone: string;
                 };
             };
@@ -8351,8 +8354,6 @@ export interface operations {
                             accessToken: string;
                             created: boolean;
                             expiresIn: number;
-                            linked?: boolean;
-                            provider?: string;
                             refreshToken: string;
                             user: {
                                 /** @enum {string} */
@@ -12178,7 +12179,14 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description result.value.gmailPageToken from the previous call */
+                    gmailPageToken?: string;
+                };
+            };
+        };
         responses: {
             /** @description Accepted */
             202: {
@@ -14890,6 +14898,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    expectedRevision?: number;
                     /** @enum {string} */
                     stage: "SCREENING" | "INTERVIEW" | "OFFER" | "REJECTED";
                 };

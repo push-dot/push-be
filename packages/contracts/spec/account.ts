@@ -74,30 +74,20 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Apple native identity token",
     auth: "public",
-    description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. pendingToken is no longer returned; the oneOf stays for older apps. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
+    description: "Verifies an identity token from expo-apple-authentication. Audience is the iOS bundle id. The nonce claim is the lowercase hex SHA-256 of the raw nonce. A linked identity returns AuthTokens. First login creates a personal account without a phone and returns AuthTokens (created=true); the phone is asked for at apply time. Does not join an existing account by email. fullName is optional; Apple sends it only on the first authorization, and a new account takes it as its name. 503 NOT_CONFIGURED when APPLE_BUNDLE_ID is empty. 502 PROVIDER_ERROR when JWKS fetch fails. 401 TOKEN_EXPIRED when the identity token is expired. 409 EMAIL_TAKEN (details.accountType) when that Apple subject is already an EMPLOYER.",
     body: body(obj({ identityToken: str, nonce: str, fullName: obj({ givenName: str, familyName: str }, []) }, ["identityToken", "nonce"])),
     responses: {
-      200: ok({
-        oneOf: [
-          ref("AuthTokens"),
-          obj({ pendingToken: str, expiresIn: int }),
-        ],
-      }),
+      200: ok(ref("AuthTokens")),
     },
   }),
   post("core", "/api/v1/auth/exchange", {
     tag: "auth",
     summary: "Exchange OAuth code for tokens",
     auth: "public",
-    description: "A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. pendingToken is no longer returned; the oneOf stays for older apps. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.",
+    description: "A linked personal identity returns AuthTokens and creates no user. First personal Google, GitHub, or Apple login creates a personal account without a phone and returns AuthTokens (created=true); an email already used by another account is left off the new one. Employer login still creates or joins by email. Apple does not join an existing account by email. 400 EMAIL_NOT_VERIFIED when a new Google or GitHub email is not verified. 409 EMAIL_TAKEN (details.accountType) when the identity, or an employer email, belongs to the other account type. Clears a pending account deletion on session issue.",
     body: body(obj({ code: str, codeVerifier: str })),
     responses: {
-      200: ok({
-        oneOf: [
-          ref("AuthTokens"),
-          obj({ pendingToken: str, expiresIn: int }),
-        ],
-      }),
+      200: ok(ref("AuthTokens")),
     },
   }),
   post("core", "/api/v1/auth/refresh", {
@@ -230,11 +220,10 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Verify a phone code and sign in",
     auth: "optional",
-    description: "Authorization is ignored. Without pendingToken: log into the personal account for this phone, or create a phone-only account (created=true). pendingToken only comes from older app versions. With a pending social token and a new phone: create one account that has that identity and the phone (created=true). With a pending token and a phone-only account: link that one social identity (linked=true plus provider) and return its session. With a pending token and an account that already has a social identity, including the same provider with another subject: log into that account (created=false) and attach nothing. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 401 UNAUTHENTICATED, 401 TOKEN_EXPIRED, 409 PHONE_TAKEN if a login to attach is already linked to another account (details.conflict IDENTITY with details.provider, the pending social provider; or conflict PHONE with provider phone, when the phone itself is linked elsewhere). It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
+    description: "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
-      pendingToken: str,
     }, ["phone", "code"])),
     responses: {
       200: ok(obj({
@@ -242,8 +231,6 @@ export const routes: Array<Route> = [
         refreshToken: str,
         expiresIn: int,
         created: bool,
-        linked: bool,
-        provider: str,
         user: obj({
           id: uuid,
           displayName: str,
@@ -264,7 +251,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/contact/phone", {
     tag: "auth",
     summary: "Verify the contact phone",
-    description: "Send the code with POST /auth/phone/send. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.canMoveDocuments true) when another personal account has the number: the code stays open, and the same code again with moveDocuments=true copies that account's live documents (latest version, no application) and files here, then moves the number and its phone login to this account. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.",
+    description: "Send the code with POST /auth/phone/send. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.",
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
@@ -359,7 +346,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/billing/toss/billing-confirm", {
     tag: "billing",
     summary: "Issue a Toss billing key and charge the first month",
-    description: "EMPLOYER company ADMIN only. customerKey must be the company's own (403 FORBIDDEN otherwise; 409 INVALID_TRANSITION before billing-auth). Issues the billing key from authKey, charges the plan price now, sets the plan with a one-month period, grants that plan's credits and schedules the next charge at the period end. A plan change charges the new plan at once and restarts the period (no proration). 402 PAYMENT_FAILED (details.code) when Toss declines, 502 PROVIDER_ERROR when Toss fails.",
+    description: "EMPLOYER company ADMIN only. customerKey must be the company's own (403 FORBIDDEN otherwise; 409 INVALID_TRANSITION before billing-auth). Issues the billing key from authKey, charges the plan price now, sets the plan with a one-month period, grants that plan's credits and schedules the next charge at the period end. A plan change charges the new plan at once and restarts the period (no proration). 402 PAYMENT_FAILED (details.code) when Toss declines, 502 PROVIDER_ERROR when the outcome is unknown (the order stays pending and is reconciled with Toss; retrying with the same authKey reuses it and never charges twice). Before a new charge, an earlier attempt whose outcome is unknown is looked up at Toss: paid → that result is returned; still open → 409 PAYMENT_IN_PROGRESS. 409 INVALID_TRANSITION when a newer plan order superseded this one (refunded by an operator).",
     body: body(obj({ authKey: str, customerKey: str, planId: enumOf("BASIC", "PRO", "ULTRA") })),
     responses: { 200: ok(obj({ plan: enumOf("BASIC", "PRO", "ULTRA"), amount: int, receiptUrl: nullable(str) })) },
   }),
