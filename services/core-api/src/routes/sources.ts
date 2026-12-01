@@ -59,6 +59,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
       stored);
   }
   const { jobId } = await enqueueJob(ctx.deps.query, {
+    now: ctx.now,
     type: "ingest",
     userId: ctx.user.id,
     plan: "FREE",

@@ -66,6 +66,7 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
     return jobId;
   }
   const { jobId, queue } = await enqueueJob(ctx.deps.query, {
+    now: ctx.now,
     type: companyId ? "employer_ai" : "chat",
     userId: job.userId,
     companyId,

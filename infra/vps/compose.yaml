@@ -114,7 +114,7 @@ services:
 
   proxy:
     <<: *hardened
-    image: traefik:v3.7.19@sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4
+    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/traefik.yml"]
     mem_limit: 128m
@@ -275,7 +275,7 @@ services:
 
   redis:
     <<: *hardened
-    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
     # The image's entrypoint skips its chown/su-exec step when not started as root.
     user: redis
     command:
@@ -308,7 +308,7 @@ services:
 
   embed:
     <<: *hardened
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
     user: "10001:10001"
     command: ["--model-id", "BAAI/bge-m3", "--max-client-batch-size", "32",
               "--max-batch-tokens", "2048", "--max-concurrent-requests", "8"]
@@ -336,7 +336,7 @@ services:
   # start it only with EMBEDDING_PROVIDER=api (embed stopped) or on a larger VPS.
   rerank:
     <<: *hardened
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.4@sha256:2538ea1c9640d3763b15af668039d24172d063b42337b0c27796fc2be180c78d
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
     profiles: ["rerank"]
     user: "10001:10001"
     command: ["--model-id", "BAAI/bge-reranker-v2-m3", "--max-client-batch-size", "32",
