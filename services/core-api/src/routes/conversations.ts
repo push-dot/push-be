@@ -347,6 +347,7 @@ export const enqueueChatMessage = async (
   }
   const headerKey = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
+    now: ctx.now,
     type,
     userId: ctx.user.id,
     companyId,

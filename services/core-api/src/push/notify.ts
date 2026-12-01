@@ -43,6 +43,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
   if (notice.conversationId !== null && notice.conversationId !== undefined) {payload.conversationId = notice.conversationId;}
   if (queued(ctx)) {
     await enqueueJob(ctx.deps.query, {
+      now: ctx.now,
       type: "notify",
       userId: notice.userId,
       plan: "FREE",

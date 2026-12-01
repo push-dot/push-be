@@ -1179,11 +1179,11 @@ const refundAndEnqueue = async (t: TestContext, monthGranted: boolean, hold: (si
   if (monthGranted) {
     // This month's plan credits are granted and spent, so only the pack is left to spend.
     await pg!.query("INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) SELECT $1, $2, 'PURCHASE', 27000000, balance_after + 27000000, $3, now() FROM billing_ledger WHERE user_id = $2",
-      [crypto.randomUUID(), userId, "monthly:" + new Date().toISOString().slice(0, 7)]);
+      [crypto.randomUUID(), userId, "monthly:" + new Date(START + DAY).toISOString().slice(0, 7)]);
     await pg!.query("INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status) VALUES ($1, $2, 'openrouter', 'm', true, 1, 1, 27000000, 'SETTLED')",
       [crypto.randomUUID(), userId]);
   }
-  // The refund and the job's month grant stamp their rows with today, as in production.
+  // The refund stamps its rows with today, as in production; the job grants the month of its request clock (START + DAY).
   const refunding = await storeRefund(userId, tx, Date.now() - DAY, { platform: "APP_STORE", type: "REFUND" }, hooked("refund"));
   const enqueue = async () => {
     resetLimits();
