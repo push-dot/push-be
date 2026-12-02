@@ -41,8 +41,7 @@ import { dispatchBotChat } from "./routes/bot-chat.ts";
 import { dispatchBotSchedules, runBotSchedules } from "./routes/bot-schedules.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
-import { dispatchBotAccess, requireBotAccess } from "./routes/bot-access.ts";
-import { isBotApi, isBotClient } from "./bot-access.ts";
+import { dispatchBotAccess } from "./routes/bot-access.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 
@@ -226,7 +225,6 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const company = await dispatchCompanyVerification(ctx, path);
   if (company) {return company;}
 
-  if (isBotApi(path) && isBotClient(ctx.request)) {await requireBotAccess(ctx);}
   const botAccess = await dispatchBotAccess(ctx, path);
   if (botAccess) {return botAccess;}
 

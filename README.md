@@ -84,7 +84,7 @@ push-bot 입장 (`services/core-api/src/routes/bot-access.ts`). 입장 권한은
 | `POST /api/v1/me/bot-access/invites` | 초대 링크 하나를 만든다. 입장한 계정마다 2개. 링크는 `pushbot://invite/<code>`이고 한 번만 쓴다 |
 | `POST /api/v1/me/bot-access/redeem` | 초대 코드로 입장한다. 쓴 코드는 409 `INVITE_USED`, 없는 코드는 404 |
 
-push-bot은 모든 요청에 `X-Client-App: push-bot`을 보낸다. 이 헤더가 있는 `/api/v1/bots` 요청은 입장하지 않은 계정이면 403 `BOT_ACCESS_REQUIRED`다. 헤더가 없는 Push 앱 요청은 검사하지 않는다. 심사용 로그인은 `APP_ENV=production`일 때만 켜진다. `BOT_REVIEW_PHONE` 번호 하나만 `BOT_REVIEW_CODE`로 로그인하고, 그 번호에는 문자를 보내지 않는다.
+push-bot은 모든 요청에 `X-Client-App: push-bot`을 보낸다. 이 헤더가 있는 `/api/v1/bots` 요청은 입장하지 않은 계정이면 403 `BOT_ACCESS_REQUIRED`다. core, Python, 게이트웨이 중 어디가 답하는 경로든 게이트웨이(`services/gateway/src/routes/bot-access.ts`)가 먼저 검사한다. 헤더가 없는 Push 앱 요청은 검사하지 않는다. 심사용 로그인은 `APP_ENV=production`일 때만 켜진다. `BOT_REVIEW_PHONE` 번호 하나만 `BOT_REVIEW_CODE`로 로그인하고, 그 번호에는 문자를 보내지 않는다.
 
 그 밖의 분기는 `services/gateway/src/routes/owner.ts`의 `ownerOf`다. Python으로 가는 예는 근거 가져오기, 공고·문서·면접·프로젝트의 AI 실행, `operations`, 승인 결정, 대화 공유와 아티팩트다. 인증, 대화 쓰기, 결제, 공고·지원·회사·소셜·프로필, 문서 enqueue, `GET /api/v1/ai/jobs/:id`는 코어다.
 

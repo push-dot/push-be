@@ -3,8 +3,6 @@ import type { CoreEnv } from "./types.ts";
 export const OPEN_SEATS = 200;
 export const INVITES_PER_MEMBER = 2;
 
-const CLIENT_HEADER = "x-client-app";
-const BOT_CLIENT = "push-bot";
 const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH = 8;
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{${CODE_LENGTH}}$`);
@@ -22,19 +20,19 @@ const reviewLogin = (env: CoreEnv): { phone: string; code: string } | null => {
 
 export const isReviewPhone = (env: CoreEnv, phone: string): boolean => reviewLogin(env)?.phone === phone;
 
-export const isReviewLogin = (env: CoreEnv, phone: string, code: string): boolean => {
+const digest = async (text: string): Promise<string> =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), (byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/** Compares digests, not the codes, so the time taken does not track how much of the code matched. */
+export const isReviewLogin = async (env: CoreEnv, phone: string, code: string): Promise<boolean> => {
   const review = reviewLogin(env);
-  return review !== null && review.phone === phone && review.code === code;
+  if (review === null || review.phone !== phone) {return false;}
+  return (await digest(code)) === (await digest(review.code));
 };
 
 /** Team and review accounts enter without an open seat or an invite. */
 export const isStaffPhone = (env: CoreEnv, phone: string): boolean =>
   listOf(env.BOT_STAFF_PHONES).includes(phone) || isReviewPhone(env, phone);
-
-export const isBotClient = (request: Request): boolean =>
-  request.headers.get(CLIENT_HEADER)?.trim().toLowerCase() === BOT_CLIENT;
-
-export const isBotApi = (path: string): boolean => path === "/api/v1/bots" || path.startsWith("/api/v1/bots/");
 
 export const inviteUrl = (code: string): string => `pushbot://invite/${code}`;
 
