@@ -1,3 +1,4 @@
+import { isReviewLogin, isReviewPhone } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
@@ -167,9 +168,16 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   return { cooldownSeconds: cooldown, expiresAt: ts(expires) };
 };
 
+// The review phone gets no SMS: its code is BOT_REVIEW_CODE.
+const reviewSend = (ctx: Ctx) => ({
+  cooldownSeconds: envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600),
+  expiresAt: ts(new Date(ctx.now.getTime() + envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600) * 1000)),
+});
+
 const sendPhone = async (ctx: Ctx): Promise<Response> => {
   const phone = phoneOf(await readObject(ctx.request));
   await callerOf(ctx);
+  if (isReviewPhone(ctx.env, phone)) {return data(202, reviewSend(ctx), ctx.rid);}
   return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
@@ -230,7 +238,8 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
-  await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, codeOf(body)));
+  const code = codeOf(body);
+  if (!isReviewLogin(ctx.env, phone, code)) {await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, code));}
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   if (owner) {return finishOwned(ctx, String(owner.id), phone, false);}
   const userId = crypto.randomUUID();

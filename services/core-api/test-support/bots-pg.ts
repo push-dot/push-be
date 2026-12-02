@@ -80,15 +80,18 @@ export const botsPg = async (url: string) => {
     return { id, plan: "FREE", companyId };
   };
 
-  const call = async (user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {}): Promise<Answer> => {
+  const call = async (
+    user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {},
+    { env: envExtra = {}, headers: headersExtra = {} }: { env?: Partial<CoreEnv>; headers?: Record<string, string> } = {},
+  ): Promise<Answer> => {
     resetLimits();
-    const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json" });
+    const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json", ...headersExtra });
     if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
     const res = await handle(new Request("https://core.example/api/v1" + path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-    }), env, { query: queryAs(user), transaction: pg.transaction, now: () => new Date(), ...extra });
+    }), { ...env, ...envExtra }, { query: queryAs(user), transaction: pg.transaction, now: () => new Date(), ...extra });
     const parsed: unknown = res.status === 204 ? {} : await res.json();
     const json = isObject(parsed) ? parsed : {};
     return { status: res.status, data: isData(json.data) ? json.data : {}, error: errorOf(json.error), body: json };

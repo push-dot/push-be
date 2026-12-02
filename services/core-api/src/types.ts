@@ -61,6 +61,11 @@ export interface CoreEnv {
   PHONE_SEND_GLOBAL_HOURLY?: string;
   PHONE_CODE_TTL_SEC?: string;
   PHONE_CODE_MAX_ATTEMPTS?: string;
+  /** Comma list of E.164 phones (team accounts) that enter push-bot without an open seat or an invite. */
+  BOT_STAFF_PHONES?: string;
+  /** App Review login for push-bot: this one E.164 phone logs in with BOT_REVIEW_CODE, without SMS. Production only. */
+  BOT_REVIEW_PHONE?: string;
+  BOT_REVIEW_CODE?: string;
   NTS_SERVICE_KEY?: string;
   IAP_PRODUCT_PRO?: string;
   IAP_PRODUCT_ULTRA?: string;
