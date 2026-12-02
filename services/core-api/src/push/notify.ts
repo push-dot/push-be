@@ -4,6 +4,12 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { Ctx } from "../types.ts";
 import { deliverPush } from "./notifier.ts";
 
+export type NotificationSource = "bot" | "push";
+
+// Every AI_DONE notice is Bot-originated; the rest come from Push features.
+export const sourceOf = (notice: Pick<Notice, "type" | "source">): NotificationSource =>
+  notice.source ?? (notice.type === "AI_DONE" ? "bot" : "push");
+
 export type Notice = {
   userId: string;
   type: string;
@@ -12,6 +18,7 @@ export type Notice = {
   target: JsonObject;
   conversationId?: string;
   pushBody?: string;
+  source?: NotificationSource;
 };
 
 interface NotifyPayload {
@@ -22,6 +29,7 @@ interface NotifyPayload {
   body: string;
   target: Notice["target"];
   createdAt: string;
+  source: NotificationSource;
   pushBody?: string;
   conversationId?: string;
 }
@@ -38,6 +46,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
     body: notice.body,
     target: notice.target,
     createdAt: ctx.now.toISOString(),
+    source: sourceOf(notice),
   };
   if (notice.pushBody !== null && notice.pushBody !== undefined) {payload.pushBody = notice.pushBody;}
   if (notice.conversationId !== null && notice.conversationId !== undefined) {payload.conversationId = notice.conversationId;}
@@ -54,8 +63,8 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
     return id;
   }
   await query(ctx.deps.query,
-    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8)",
-    [id, notice.userId, notice.type, notice.title, notice.body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null]);
-  await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target);
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8,$9)",
+    [id, notice.userId, notice.type, notice.title, notice.body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null, payload.source]);
+  await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target, payload.source);
   return id;
 };

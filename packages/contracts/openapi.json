@@ -5473,6 +5473,13 @@
       },
       "Device": {
         "properties": {
+          "app": {
+            "enum": [
+              "push",
+              "push-bot"
+            ],
+            "type": "string"
+          },
           "platform": {
             "enum": [
               "ios",
@@ -5486,7 +5493,8 @@
         },
         "required": [
           "token",
-          "platform"
+          "platform",
+          "app"
         ],
         "type": "object"
       },
@@ -7142,6 +7150,14 @@
               }
             ]
           },
+          "source": {
+            "description": "bot: from a Bot (type AI_DONE). push: everything else",
+            "enum": [
+              "bot",
+              "push"
+            ],
+            "type": "string"
+          },
           "target": {
             "additionalProperties": true,
             "description": "Navigation target. Empty object when missing.",
@@ -7179,6 +7195,7 @@
           "title",
           "body",
           "target",
+          "source",
           "readAt",
           "createdAt"
         ],
@@ -12493,13 +12510,20 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Deletes this device's push token (pushToken). Without pushToken every push token of the user is deleted. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
+        "description": "Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
         "operationId": "postAuthLogout",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
+                  "app": {
+                    "enum": [
+                      "push",
+                      "push-bot"
+                    ],
+                    "type": "string"
+                  },
                   "pushToken": {
                     "type": "string"
                   },
@@ -26309,7 +26333,7 @@
     },
     "/api/v1/me/devices": {
       "post": {
-        "description": "Moves the token away from any other account.",
+        "description": "Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.",
         "operationId": "postMeDevices",
         "parameters": [
           {
@@ -26321,6 +26345,13 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "app": {
+                    "enum": [
+                      "push",
+                      "push-bot"
+                    ],
+                    "type": "string"
+                  },
                   "platform": {
                     "enum": [
                       "ios",
@@ -27067,6 +27098,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bot",
+                "push"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27156,6 +27200,21 @@
     "/api/v1/me/notifications/unread": {
       "get": {
         "operationId": "getMeNotificationsUnread",
+        "parameters": [
+          {
+            "description": "Count only this source. Anything else is 400.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bot",
+                "push"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
