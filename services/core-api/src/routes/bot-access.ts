@@ -3,15 +3,17 @@ import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, data, fieldError } from "../http.ts";
 import { ts } from "../page.ts";
+import { allow } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 const ACCESS_PATH = "/api/v1/me/bot-access";
 const INVITES_PATH = "/api/v1/me/bot-access/invites";
 const REDEEM_PATH = "/api/v1/me/bot-access/redeem";
+const REDEEM_PER_HOUR = 5;
+const HOUR_MINUTES = 60;
 
 const STATE = "SELECT u.phone, a.status, a.source, a.invites_left, a.created_at, a.admitted_at FROM users u LEFT JOIN bot_access a ON a.user_id = u.id WHERE u.id = $1";
-const ADMITTED = "SELECT 1 FROM bot_access WHERE user_id = $1 AND status = 'ADMITTED'";
 const ENSURE_ROW = "INSERT INTO bot_access (user_id, status, created_at) VALUES ($1, 'WAITLISTED', $2) ON CONFLICT (user_id) DO NOTHING";
 const ADMIT_STAFF = "UPDATE bot_access SET status = 'ADMITTED', source = 'STAFF', invites_left = $2, admitted_at = $3 WHERE user_id = $1 AND status = 'WAITLISTED'";
 // The caller's own row is locked first, so a double tap re-reads it as ADMITTED and takes no second seat.
@@ -92,6 +94,9 @@ const redeem = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const code = parseInviteCode((await readObject(ctx.request)).code);
   if (!code) {throw fieldError("code", "must be an invite code");}
+  if (!(await allow(ctx.deps.query, "bot-redeem", ctx.user.id, REDEEM_PER_HOUR, ctx.now.getTime(), 1, HOUR_MINUTES))) {
+    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR });
+  }
   const state = await stateOf(ctx);
   verifiedPhone(state);
   if (state.status === "ADMITTED") {return reply(ctx);}
@@ -126,11 +131,6 @@ const createInvite = async (ctx: Ctx): Promise<Response> => {
   if (row) {return data(201, inviteDto(row), ctx.rid);}
   if ((await stateOf(ctx)).status !== "ADMITTED") {throw accessRequired();}
   throw new HttpError(409, "INVITE_LIMIT", "no invites left", { limit: INVITES_PER_MEMBER });
-};
-
-/** push-bot sends x-client-app: push-bot. Its Bot API calls need an admitted account; the Push app sends no such header. */
-export const requireBotAccess = async (ctx: Ctx): Promise<void> => {
-  if (!(await one(ctx.deps.query, ADMITTED, [ctx.user.id]))) {throw accessRequired();}
 };
 
 export const dispatchBotAccess = async (ctx: Ctx, path: string): Promise<Response | null> => {

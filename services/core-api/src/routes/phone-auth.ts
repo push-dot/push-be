@@ -216,6 +216,15 @@ export const consumePhoneCode = async (ctx: Ctx, id: string): Promise<void> => {
   }
 };
 
+// The review phone has no phone_codes row to count attempts on, so its tries are counted per phone per hour, right ones included.
+const checkReviewCode = async (ctx: Ctx, phone: string, code: string): Promise<void> => {
+  const max = envInt(ctx.env.PHONE_CODE_MAX_ATTEMPTS, DEFAULT_ATTEMPTS, 20);
+  if (!(await allow(ctx.deps.query, "phone-review", phone, max, ctx.now.getTime(), 1, HOUR_MINUTES))) {
+    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max });
+  }
+  if (!(await isReviewLogin(ctx.env, phone, code))) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
+};
+
 /** A new personal social login gets its account at once; the phone is asked for later, when the user applies. */
 export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Response> => {
   const userId = crypto.randomUUID();
@@ -239,7 +248,11 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
   const code = codeOf(body);
-  if (!isReviewLogin(ctx.env, phone, code)) {await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, code));}
+  if (isReviewPhone(ctx.env, phone)) {
+    await checkReviewCode(ctx, phone, code);
+  } else {
+    await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, code));
+  }
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   if (owner) {return finishOwned(ctx, String(owner.id), phone, false);}
   const userId = crypto.randomUUID();

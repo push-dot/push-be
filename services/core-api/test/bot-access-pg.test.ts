@@ -11,7 +11,6 @@ import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
 const URL_ = process.env.BILLING_PG_URL;
 const SKIP = URL_ ? false : "set BILLING_PG_URL to a migrated Postgres";
-const BOT_CLIENT = { "x-client-app": "push-bot" };
 
 let db: BotsPg | undefined;
 let seatsBefore = 0;
@@ -194,15 +193,16 @@ test("five waitlisted accounts racing for one invite admit one", { skip: SKIP },
   assert.equal(answers.filter((answer) => answer.error?.code === "INVITE_USED").length, 4);
 });
 
-test("push-bot's Bot API calls need entry; the Push app's do not", { skip: SKIP }, async () => {
-  const outsider = await waitlisted();
-  const gated = await db!.call(outsider, "GET", "/bots", undefined, {}, { headers: BOT_CLIENT });
-  assert.equal(gated.status, 403);
-  assert.equal(gated.error?.code, "BOT_ACCESS_REQUIRED");
-  assert.equal((await db!.call(outsider, "GET", "/bots")).status, 200);
-  assert.equal((await db!.call(outsider, "GET", "/me/bot-access", undefined, {}, { headers: BOT_CLIENT })).status, 200);
-  const member = await admitted();
-  assert.equal((await db!.call(member, "GET", "/bots", undefined, {}, { headers: BOT_CLIENT })).status, 200);
+test("an account gets five redeem tries an hour", { skip: SKIP }, async () => {
+  const host = await admitted();
+  const code = String((await invite(host)).data.code);
+  const guest = await waitlisted();
+  const tryCode = (value: string) => db!.call(guest, "POST", "/me/bot-access/redeem", { code: value }, {}, { realLimits: true });
+  for (let i = 0; i < 5; i += 1) {assert.equal((await tryCode("ZZZZZZZZ")).status, 404);}
+  const blocked = await tryCode(code);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.error?.code, "RATE_LIMITED");
+  assert.equal((await access(guest)).data.status, "WAITLISTED");
 });
 
 test("employer accounts are refused", { skip: SKIP }, async () => {
@@ -254,5 +254,21 @@ test("the review phone logs in with the fixed code in production only, and no ot
   } finally {
     await db!.pg.query("DELETE FROM users WHERE phone = ANY($1::text[])", [[REVIEW_PHONE, other]]);
     await db!.pg.query("DELETE FROM user_identities WHERE provider = 'phone' AND provider_subject = ANY($1::text[])", [[REVIEW_PHONE, other]]);
+  }
+});
+
+test("the review phone gets the same five tries as a texted code, the right code included", { skip: SKIP }, async () => {
+  const phone = `+8210${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+  const env: CoreEnv = { ...REVIEW, BOT_REVIEW_PHONE: phone };
+  try {
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await phoneCall("verify", { phone, code: String(100_000 + i) }, env)).json.error?.code, "PHONE_CODE_INVALID");
+    }
+    const blocked = await phoneCall("verify", { phone, code: "246810" }, env);
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.json.error?.code, "RATE_LIMITED");
+    assert.equal((await db!.pg.query("SELECT 1 FROM users WHERE phone = $1", [phone])).rowCount, 0);
+  } finally {
+    await db!.pg.query("DELETE FROM users WHERE phone = $1", [phone]);
   }
 });
