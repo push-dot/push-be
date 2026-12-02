@@ -177,8 +177,14 @@ test("devices: register upserts the caller's push token and delete removes it", 
   const w = world();
   const res = await w.call("POST", "/api/v1/me/devices", { token: "ExponentPushToken[abc]", platform: "ios" });
   assert.equal(res.status, 201);
-  assert.deepEqual(res.body.data, { token: "ExponentPushToken[abc]", platform: "ios" });
+  assert.deepEqual(res.body.data, { token: "ExponentPushToken[abc]", platform: "ios", app: "push" });
   assert.deepEqual(w.seen.find((c) => c.sql.includes("INSERT INTO user_devices"))?.params.slice(0, 3), [ME, "ExponentPushToken[abc]", "ios"]);
+
+  const bot = await w.call("POST", "/api/v1/me/devices", { token: "ExponentPushToken[bot]", platform: "ios", app: "push-bot" });
+  assert.equal(bot.status, 201);
+  assert.equal(bot.body.data.app, "push-bot");
+  assert.equal(w.seen.filter((c) => c.sql.includes("INSERT INTO user_devices")).at(-1)?.params[4], "push-bot");
+  assert.equal((await w.call("POST", "/api/v1/me/devices", { token: "t", platform: "ios", app: "other" })).status, 422);
 
   const bad = await w.call("POST", "/api/v1/me/devices", { token: "t", platform: "web" });
   assert.equal(bad.status, 422);
@@ -202,13 +208,18 @@ test("notifications: unread count, list mapping and pagination", async () => {
   });
   const unread = await w.call("GET", "/api/v1/me/notifications/unread");
   assert.deepEqual(unread.body.data, { count: 4 });
-  assert.deepEqual(w.seen.at(-1)!.params, [ME]);
+  assert.deepEqual(w.seen.at(-1)!.params, [ME, null]);
+  await w.call("GET", "/api/v1/me/notifications/unread?source=bot");
+  assert.deepEqual(w.seen.at(-1)!.params, [ME, "bot"]);
+  assert.equal((await w.call("GET", "/api/v1/me/notifications?source=nope")).status, 400);
+  await w.call("GET", "/api/v1/me/notifications?source=bot");
+  assert.deepEqual(w.seen.at(-1)!.params, [ME, "bot", 51]);
 
   const list = await w.call("GET", "/api/v1/me/notifications?limit=1");
   assert.deepEqual(list.body.data, [{ id: "f2000000-0000-4000-8000-000000000002", type: "OFFER", title: "새 제안", body: "", target: { kind: "offer", id: "o1" }, readAt: null, createdAt: "2026-10-02T00:00:00Z" }]);
   assert.equal(list.body.page?.hasMore, true);
   await w.call("GET", `/api/v1/me/notifications?cursor=${list.body.page.nextCursor}`);
-  assert.match(w.seen.at(-1)!.sql, /AND \(created_at, id\) < \(\$2, \$3\)/);
+  assert.match(w.seen.at(-1)!.sql, /AND \(created_at, id\) < \(\$3, \$4\)/);
   const rest = await w.call("GET", "/api/v1/me/notifications");
   assert.deepEqual(rest.body.data[1].target, {});
 });

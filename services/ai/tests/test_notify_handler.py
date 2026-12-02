@@ -258,3 +258,31 @@ async def test_remember_keeps_the_send_time_in_the_member():
     [(member, score)] = await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True)
     ticket, sent, to = member.split("|", 2)
     assert (ticket, to) == ("t1", "ExponentPushToken[x]") and float(sent) == score
+
+
+class RecordingQuery(NotifyQuery):
+    def __init__(self):
+        super().__init__()
+        self.fetched = []
+
+    async def fetch(self, sql, *args):
+        self.fetched.append(args)
+        return await super().fetch(sql, *args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra,kind,source", [
+    ({"source": "bot"}, "OFFER", "bot"),
+    ({}, "AI_DONE", "bot"),  # a job queued before the field existed
+    ({}, "OFFER", "push"),
+])
+async def test_notify_handler_stores_source_and_filters_devices_by_it(extra, kind, source):
+    db = RecordingQuery()
+    payload = {**notify_job(FIRST)["payload"], "kind": kind, **extra}
+
+    async def push(messages):
+        return len(messages)
+
+    await make_notify(lambda: db, push)(type("C", (), {"job": {"payload": payload}})())
+    assert db.rows[NOTE][-1] == source
+    assert db.fetched == [(USER, source)]

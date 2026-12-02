@@ -326,8 +326,8 @@ test("push skips users in the deletion grace period", async () => {
       },
     },
   };
-  await deliverPush(ctx, USER, "t", "b", {});
-  assert.match(seen[0], /JOIN users u ON u\.id = d\.user_id WHERE d\.user_id = \$1 AND u\.deletion_requested_at IS NULL/);
+  await deliverPush(ctx, USER, "t", "b", {}, "push");
+  assert.match(seen[0], /JOIN users u ON u\.id = d\.user_id WHERE d\.user_id = \$1 AND u\.deletion_requested_at IS NULL AND \(\$2 = 'bot' OR d\.app = 'push'\)/);
   assert.equal(sent.length, 0);
 });
 

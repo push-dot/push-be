@@ -153,13 +153,15 @@ def make_notify(query, push):
         target = payload.get("target") or {}
         raw_conversation = payload.get("conversationId")
         conversation_id = UUID(raw_conversation) if raw_conversation else None
+        # Jobs queued before this field existed carry no source; AI_DONE is the Bot kind.
+        source = payload.get("source") or ("bot" if payload["kind"] == "AI_DONE" else "push")
         try:
             inserted = await query().fetchval(
-                "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id) "
-                "VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8) ON CONFLICT (id) DO NOTHING RETURNING id",
+                "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) "
+                "VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING id",
                 note_id, user_id, payload["kind"], title, body, target,
                 datetime.fromisoformat(payload["createdAt"].replace("Z", "+00:00")),
-                conversation_id)
+                conversation_id, source)
         except Exception as err:
             if getattr(err, "sqlstate", None) != "23503":
                 raise
@@ -169,7 +171,7 @@ def make_notify(query, push):
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
             "SELECT d.token FROM user_devices d JOIN users u ON u.id = d.user_id "
-            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL", user_id)
+            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push')", user_id, source)
         messages = [{"to": row["token"], "title": title, "body": push_body, "data": target} for row in rows]
         pushed = await push(messages) if messages else 0
         return {"notificationId": str(note_id), "pushed": pushed}
