@@ -624,7 +624,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a phone code and sign in
-         * @description Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
+         * @description Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
          */
         post: operations["postAuthPhoneVerify"];
         delete?: never;
@@ -2811,6 +2811,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/bot-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read my push-bot entry
+         * @description Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).
+         */
+        get: operations["getMeBotAccess"];
+        put?: never;
+        /**
+         * Join push-bot
+         * @description Needs a verified phone (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.
+         */
+        post: operations["postMeBotAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/bot-access/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my push-bot invites
+         * @description Oldest first. usedAt is set once someone entered with the link.
+         */
+        get: operations["getMeBotAccessInvites"];
+        put?: never;
+        /**
+         * Make a push-bot invite link
+         * @description Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.
+         */
+        post: operations["postMeBotAccessInvites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/bot-access/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter push-bot with an invite
+         * @description Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).
+         */
+        post: operations["postMeBotAccessRedeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/career-topics": {
         parameters: {
             query?: never;
@@ -4963,6 +5031,17 @@ export interface components {
              */
             updatedAt: string;
         };
+        BotAccess: {
+            admittedAt: string | null;
+            invitesLeft: number;
+            /** @description When the account first joined or redeemed; the waitlist order */
+            joinedAt: string | null;
+            phoneVerified: boolean;
+            /** @description How an admitted account got in; null otherwise */
+            source: ("OPEN" | "INVITE" | "STAFF") | null;
+            /** @enum {string} */
+            status: "NONE" | "WAITLISTED" | "ADMITTED";
+        };
         /** @description What the bot's thread is doing. since is the run's start for queued, thinking and working, and the card's asking time for waiting. */
         BotActivity: {
             /** @description The caller's own chat runs that started before this one and are not finished. */
@@ -5030,6 +5109,14 @@ export interface components {
                 id: string;
                 title: string;
             } | null;
+        };
+        BotInvite: {
+            code: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description pushbot://invite/<code> */
+            url: string;
+            usedAt: string | null;
         };
         BotLimit: {
             /** @description null is unlimited. */
@@ -6188,7 +6275,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, ... */
+                /** @description VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_LIMIT, INVITE_USED, ... */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -12862,6 +12949,136 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["Posting"][];
                         page: components["schemas"]["Page"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeBotAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeBotAccessInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotInvite"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccessInvites: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotInvite"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccessRedeem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
                     };
                 };
             };

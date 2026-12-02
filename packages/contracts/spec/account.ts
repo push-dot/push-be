@@ -220,7 +220,7 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Verify a phone code and sign in",
     auth: "optional",
-    description: "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
+    description: "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
     body: body(obj({
       phone: { type: "string", pattern: String.raw`^\+[1-9]\d{7,14}$` },
       code: { type: "string", pattern: String.raw`^\d{6}$` },
@@ -275,6 +275,37 @@ export const routes: Array<Route> = [
     description: "The email must be the one the newest code was sent to. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS.",
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(obj({ email: str, verified: { type: "boolean", const: true } })) },
+  }),
+  get("core", "/api/v1/me/bot-access", {
+    tag: "auth",
+    summary: "Read my push-bot entry",
+    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).",
+    responses: { 200: ok(ref("BotAccess")) },
+  }),
+  post("core", "/api/v1/me/bot-access", {
+    tag: "auth",
+    summary: "Join push-bot",
+    description: "Needs a verified phone (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.",
+    responses: { 200: ok(ref("BotAccess")) },
+  }),
+  get("core", "/api/v1/me/bot-access/invites", {
+    tag: "auth",
+    summary: "List my push-bot invites",
+    description: "Oldest first. usedAt is set once someone entered with the link.",
+    responses: { 200: okList(ref("BotInvite")) },
+  }),
+  post("core", "/api/v1/me/bot-access/invites", {
+    tag: "auth",
+    summary: "Make a push-bot invite link",
+    description: "Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.",
+    responses: { 201: ok(ref("BotInvite"), "Created") },
+  }),
+  post("core", "/api/v1/me/bot-access/redeem", {
+    tag: "auth",
+    summary: "Enter push-bot with an invite",
+    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
+    body: body(obj({ code: { type: "string", pattern: "^[0-9A-Za-z]{8}$" } }, ["code"])),
+    responses: { 200: ok(ref("BotAccess")) },
   }),
   get("core", "/api/v1/me/company-verification", {
     tag: "auth",
@@ -610,6 +641,20 @@ export const schemas = {
     email: { ...nullable(str), description: "Contact email, set after a mail code or by choosing the verified login email" },
     loginEmail: { ...nullable(str), description: "The verified login email, or null" },
   }),
+  BotAccess: obj({
+    status: enumOf("NONE", "WAITLISTED", "ADMITTED"),
+    source: { ...nullable(enumOf("OPEN", "INVITE", "STAFF")), description: "How an admitted account got in; null otherwise" },
+    invitesLeft: int,
+    phoneVerified: bool,
+    joinedAt: { ...nullable(dateTime), description: "When the account first joined or redeemed; the waitlist order" },
+    admittedAt: nullable(dateTime),
+  }, ["status", "source", "invitesLeft", "phoneVerified", "joinedAt", "admittedAt"]),
+  BotInvite: obj({
+    code: { type: "string", pattern: "^[0-9A-Z]{8}$" },
+    url: { type: "string", description: "pushbot://invite/<code>" },
+    createdAt: dateTime,
+    usedAt: nullable(dateTime),
+  }, ["code", "url", "createdAt", "usedAt"]),
   CompanyVerification: obj({
     email: { type: "string", description: "The verified company email, shown only to its owner" },
     emailDomain: str,
