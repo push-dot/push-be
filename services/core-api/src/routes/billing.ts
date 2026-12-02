@@ -296,14 +296,14 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
   const storeEnd = await refreshStore(ctx);
   await grantMonthly(ctx, "PERSONAL", plan, ctx.user.id);
   const { monthStart, monthEnd } = utcMonth(ctx.now);
-  const [spentMicroCredits, available, reserved, iap, byBot] = await Promise.all([
+  const [spentMicroCredits, available, reserved, store, byBot] = await Promise.all([
     spentInMonth(ctx, PERSONAL_SPEND, [monthStart, monthEnd, ctx.user.id]),
     availableMicro(ctx.deps.query, ctx.user.id),
     reservedMicro(ctx.deps.query, ctx.user.id),
-    one(ctx.deps.query, "SELECT platform, bundle_id FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1", [ctx.user.id]),
+    currentStore(ctx.deps.query, ctx.user.id, ctx.now),
     usageByBot(ctx, monthStart, monthEnd),
   ]);
-  const platform = (iap?.platform === null || iap?.platform === undefined) ? "" : String(iap.platform);
+  const platform = (store?.platform === null || store?.platform === undefined) ? "" : String(store.platform);
   const source = platform === "APP_STORE" || platform === "GOOGLE_PLAY"
     ? platform
     : ctx.user.subscriptionStatus === "ACTIVE" ? "STRIPE" : null;
@@ -318,7 +318,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     usageByBot: byBot,
     audience: "PERSONAL",
     source,
-    sourceBundleId: (platform && iap?.bundle_id) ? String(iap.bundle_id) : null,
+    sourceBundleId: (platform && store?.bundle_id) ? String(store.bundle_id) : null,
     paymentsEnabled: paymentsEnabled(ctx),
     ...(storeEnd === undefined ? creditsRefill(ctx.now) : Date.parse(storeEnd) > ctx.now.getTime() ? { creditsRefillAt: storeEnd } : {}),
   }, ctx.rid);
@@ -864,22 +864,24 @@ const personalPlanByPrice = (env: CoreEnv, priceId: string): "PRO" | "ULTRA" | n
 };
 
 type IapKind = "PRO" | "ULTRA" | "TOPUP";
+type IapApp = "PUSH" | "BOT";
 
-const iapProducts = (env: CoreEnv): Array<{ bundles: Array<string | undefined>; productId: string | undefined; kind: IapKind }> => {
-  const push = [env.APPLE_BUNDLE_ID, env.GOOGLE_PLAY_PACKAGE];
-  const bot = [env.APPLE_BOT_BUNDLE_ID];
-  return [
-    { bundles: push, productId: env.IAP_PRODUCT_PRO, kind: "PRO" },
-    { bundles: push, productId: env.IAP_PRODUCT_ULTRA, kind: "ULTRA" },
-    { bundles: push, productId: env.IAP_PRODUCT_TOPUP, kind: "TOPUP" },
-    { bundles: bot, productId: env.IAP_BOT_PRODUCT_PRO, kind: "PRO" },
-    { bundles: bot, productId: env.IAP_BOT_PRODUCT_ULTRA, kind: "ULTRA" },
-    { bundles: bot, productId: env.IAP_BOT_PRODUCT_TOPUP, kind: "TOPUP" },
-  ];
-};
+const ANY_APP: Array<IapApp> = ["PUSH", "BOT"];
 
-const productKind = (env: CoreEnv, productId: string, bundleId?: string): IapKind | "UNKNOWN" | "MISSING" => {
-  const products = iapProducts(env).filter((item) => item.productId && (bundleId === undefined || item.bundles.includes(bundleId)));
+const appOf = (env: CoreEnv, bundleId: string | undefined): Array<IapApp> =>
+  bundleId !== undefined && bundleId === env.APPLE_BOT_BUNDLE_ID ? ["BOT"] : ["PUSH"];
+
+const iapProducts = (env: CoreEnv): Array<{ app: IapApp; productId: string | undefined; kind: IapKind }> => [
+  { app: "PUSH", productId: env.IAP_PRODUCT_PRO, kind: "PRO" },
+  { app: "PUSH", productId: env.IAP_PRODUCT_ULTRA, kind: "ULTRA" },
+  { app: "PUSH", productId: env.IAP_PRODUCT_TOPUP, kind: "TOPUP" },
+  { app: "BOT", productId: env.IAP_BOT_PRODUCT_PRO, kind: "PRO" },
+  { app: "BOT", productId: env.IAP_BOT_PRODUCT_ULTRA, kind: "ULTRA" },
+  { app: "BOT", productId: env.IAP_BOT_PRODUCT_TOPUP, kind: "TOPUP" },
+];
+
+const productKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind | "UNKNOWN" | "MISSING" => {
+  const products = iapProducts(env).filter((item) => item.productId && apps.includes(item.app));
   if (!products.length) {return "MISSING";}
   return products.find((item) => item.productId === productId)?.kind ?? "UNKNOWN";
 };
@@ -907,8 +909,8 @@ const claimPurchase = async (
   if (row.status === "REPLACED") {throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");}
 };
 
-const requireKind = (env: CoreEnv, productId: string, bundleId?: string): IapKind => {
-  const kind = productKind(env, productId, bundleId);
+const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
+  const kind = productKind(env, productId, apps);
   if (kind === "MISSING") {throw new HttpError(503, "NOT_CONFIGURED", "iap products are not configured");}
   if (kind === "UNKNOWN") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
   return kind;
@@ -977,7 +979,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   if (typeof body.productId !== "string" || !body.productId) {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "productId" });
   }
-  const kind = requireKind(ctx.env, body.productId);
+  const kind = requireKind(ctx.env, body.productId, ANY_APP);
   if (kind !== "TOPUP" && ctx.user.subscriptionStatus === "ACTIVE" && ctx.user.stripeCustomerId) {
     throw new HttpError(409, "ALREADY_SUBSCRIBED", "already subscribed");
   }
@@ -997,8 +999,8 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   if (receipt.superseded === true) {
     return data(200, { plan: ctx.user.plan || null, periodEndsAt: ts(ctx.user.periodEndsAt) }, ctx.rid);
   }
-  const current = requireKind(ctx.env, receipt.productId, receipt.bundleId);
-  if (current !== kind && !(receipt.deferredProductId && productKind(ctx.env, receipt.deferredProductId, receipt.bundleId) === kind)) {
+  const current = requireKind(ctx.env, receipt.productId, appOf(ctx.env, receipt.bundleId));
+  if (current !== kind && !(receipt.deferredProductId && productKind(ctx.env, receipt.deferredProductId, appOf(ctx.env, receipt.bundleId)) === kind)) {
     throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });
   }
   if (kind !== "TOPUP" && (receipt.expiresAt !== null && receipt.expiresAt !== undefined) && Date.parse(receipt.expiresAt) <= ctx.now.getTime()) {
@@ -1102,7 +1104,7 @@ const storeNote = async (
   }
   const grants = upper === "PURCHASE" || upper === "RENEWAL" || upper === "SUBSCRIBED" || upper === "DID_RENEW";
   if (!grants || !transactionId) {return;}
-  const kind = requireKind(ctx.env, productId, bundleId);
+  const kind = requireKind(ctx.env, productId, appOf(ctx.env, bundleId));
   const row = await one(ctx.deps.query,
     "SELECT user_id FROM iap_subscriptions WHERE original_transaction_id = $1 AND status <> 'REPLACED'",
     [transactionId]);

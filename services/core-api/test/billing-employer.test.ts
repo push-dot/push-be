@@ -551,9 +551,8 @@ test("personal status keeps the pro monthly amount and prefers an active store",
     const taken = capture(sql, params);
     if (taken) {return taken;}
     if (sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
-      return { rows: [{ original_transaction_id: "tx-1", expires_at: "2026-12-10T00:00:00.000Z", live: true, plan: "PRO" }], rowCount: 1 };
+      return { rows: [{ original_transaction_id: "tx-1", expires_at: "2026-12-10T00:00:00.000Z", live: true, plan: "PRO", platform: "APP_STORE", bundle_id: "com.push.app" }], rowCount: 1 };
     }
-    if (sql.includes("iap_subscriptions")) {return { rows: [{ platform: "APP_STORE" }], rowCount: 1 };}
     if (sql.includes("balance_after")) {return { rows: [{ balance_after: 30_000_000 }], rowCount: 1 };}
     return empty;
   }, "PRO", "ACTIVE");

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 import type { TestContext } from "node:test";
 
@@ -39,7 +41,7 @@ const authed = (userId: string): Query => async (sql, params = []) => {
   return pg!.query(sql, params);
 };
 
-const buyer = async (t: TestContext, bundleId: string) => {
+const buyer = async (t: TestContext, bundleOf: string | undefined | ((productId: string) => string), expiries: Record<string, string> = {}) => {
   if (!pg) {
     t.skip("set BILLING_PG_URL to a migrated Postgres");
     return null;
@@ -47,7 +49,7 @@ const buyer = async (t: TestContext, bundleId: string) => {
   const userId = crypto.randomUUID();
   await pg.query("INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'google', $2, 'fixture')", [userId, userId]);
   const receipt = (productId: string, token: string) => ({
-    productId, originalTransactionId: token, bundleId, expiresAt: "2026-12-02T09:00:00.000Z", consumable: false,
+    productId, originalTransactionId: token, bundleId: typeof bundleOf === "function" ? bundleOf(productId) : bundleOf, expiresAt: expiries[productId] ?? "2026-12-02T09:00:00.000Z", consumable: false,
   });
   const deps: Deps = {
     query: authed(userId), now: () => new Date(NOW),
@@ -77,7 +79,7 @@ const buyer = async (t: TestContext, bundleId: string) => {
     const body: Billing = await res.json();
     return body.data;
   };
-  return { verify, billing };
+  return { userId, verify, billing };
 };
 
 test("GET billing names the app a store subscription was bought in", async (t) => {
@@ -107,4 +109,39 @@ test("a receipt for one app's product from the other app's bundle is refused", a
   assert.equal((await crossed.billing()).sourceBundleId, null);
   const back = await buyer(t, "app.push.mobile");
   assert.equal(await back!.verify("APP_STORE", "push.bot.pro.monthly"), 400);
+});
+
+const appOfProduct = (productId: string) => productId.startsWith("push.bot.") ? "app.push.bot" : "app.push.mobile";
+
+test("with a subscription in each app, GET billing names the app of the store subscription that drives the plan", async (t) => {
+  const expiries = { "push.pro.monthly": "2026-12-20T09:00:00.000Z", "push.bot.ultra.monthly": "2026-12-10T09:00:00.000Z" };
+  for (const order of [["push.pro.monthly", "push.bot.ultra.monthly"], ["push.bot.ultra.monthly", "push.pro.monthly"]]) {
+    const both = await buyer(t, appOfProduct, expiries);
+    if (!both) {return;}
+    for (const productId of order) {assert.equal(await both.verify("APP_STORE", productId), 200, productId);}
+    const read = await both.billing();
+    assert.deepEqual([read.source, read.sourceBundleId], ["APP_STORE", "app.push.mobile"], order.join(" then "));
+  }
+});
+
+test("a Google Play receipt never maps a push-bot product, also without a bundle", async (t) => {
+  for (const bundleId of ["app.push.mobile", undefined]) {
+    const play = await buyer(t, bundleId);
+    if (!play) {return;}
+    assert.equal(await play.verify("GOOGLE_PLAY", "push.bot.pro.monthly"), 400, String(bundleId));
+    assert.equal(await play.verify("GOOGLE_PLAY", "push.pro.monthly"), 200, String(bundleId));
+  }
+});
+
+test("migration 0090 labels an earlier purchase as the Push app's", async (t) => {
+  if (!pg) {
+    t.skip("set BILLING_PG_URL to a migrated Postgres");
+    return;
+  }
+  const userId = crypto.randomUUID();
+  const token = `legacy-${userId}`;
+  await pg.query("INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'google', $2, 'fixture')", [userId, userId]);
+  await pg.query("INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status) VALUES ($1, $2, 'APP_STORE', $3, 'push.pro.monthly', 'ACTIVE')", [crypto.randomUUID(), userId, token]);
+  await pg.query(readFileSync(resolve(import.meta.dirname, "../../../db/migrations/0090_iap_subscription_bundle.sql"), "utf8"));
+  assert.equal((await pg.query("SELECT bundle_id FROM iap_subscriptions WHERE original_transaction_id = $1", [token])).rows[0]?.bundle_id, "app.push.mobile");
 });
