@@ -4843,6 +4843,8 @@ export interface components {
             renewsAt?: string | null;
             reservedMicroCredits: number;
             source: ("STRIPE" | "TOSS" | "APP_STORE" | "GOOGLE_PLAY") | null;
+            /** @description PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription. */
+            sourceBundleId?: string | null;
             /** @description Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged */
             spentMicroCredits: number;
             /** @enum {string} */
