@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Log out (revoke refresh token)
-         * @description Deletes this device's push token (pushToken). Without pushToken every push token of the user is deleted. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.
+         * @description Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.
          */
         post: operations["postAuthLogout"];
         delete?: never;
@@ -3035,7 +3035,7 @@ export interface paths {
         put?: never;
         /**
          * Register a push device
-         * @description Moves the token away from any other account.
+         * @description Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.
          */
         post: operations["postMeDevices"];
         delete?: never;
@@ -6002,6 +6002,8 @@ export interface components {
         };
         Device: {
             /** @enum {string} */
+            app: "push" | "push-bot";
+            /** @enum {string} */
             platform: "ios" | "android";
             token: string;
         };
@@ -6414,6 +6416,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             readAt: string | null;
+            /**
+             * @description bot: from a Bot (type AI_DONE). push: everything else
+             * @enum {string}
+             */
+            source: "bot" | "push";
             /** @description Navigation target. Empty object when missing. */
             target: {
                 id?: string;
@@ -8248,6 +8255,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @enum {string} */
+                    app?: "push" | "push-bot";
                     pushToken?: string;
                     refreshToken?: string;
                 };
@@ -13313,6 +13322,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
+                    app?: "push" | "push-bot";
+                    /** @enum {string} */
                     platform: "ios" | "android";
                     token: string;
                 };
@@ -13694,6 +13705,8 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from page.nextCursor */
                 cursor?: string;
+                /** @description Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400. */
+                source?: "bot" | "push";
             };
             header?: never;
             path?: never;
@@ -13747,7 +13760,10 @@ export interface operations {
     };
     getMeNotificationsUnread: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Count only this source. Anything else is 400. */
+                source?: "bot" | "push";
+            };
             header?: never;
             path?: never;
             cookie?: never;

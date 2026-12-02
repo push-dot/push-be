@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { handle } from "../src/handler.ts";
+import { sha256Hex } from "../src/http.ts";
 import { sendNotification } from "../src/push/notify.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
@@ -73,4 +75,34 @@ test("notification list and unread count filter by source", async (t) => {
   assert.equal((await titles("")).length, 2);
   assert.equal((await db.call(user, "GET", "/me/notifications/unread?source=bot")).data.count, 1);
   assert.equal((await db.call(user, "GET", "/me/notifications/unread")).data.count, 2);
+});
+
+test("logout of one app deletes only that app's devices, and a token logout only that token", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const refresh = async (userId: string) => {
+    const token = `rt-${crypto.randomUUID()}`;
+    await db!.pg.query(
+      "INSERT INTO refresh_tokens (id, user_id, token_hash, expires_at) VALUES ($1::uuid, $2::uuid, $3, now() + interval '1 day')",
+      [crypto.randomUUID(), userId, await sha256Hex(token)]);
+    return token;
+  };
+  const logout = (body: Record<string, string>) => handle(new Request("https://core.example/api/v1/auth/logout", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  }), { APP_ENV: "production" }, { query: db!.pg.query, now: () => new Date("2026-11-13T00:00:00.000Z") });
+  const left = async (userId: string) => (await db!.pg.query("SELECT token FROM user_devices WHERE user_id = $1::uuid ORDER BY token", [userId])).rows.map((r) => String(r.token));
+
+  const { user, register } = await setup();
+  assert.equal((await logout({ refreshToken: await refresh(user.id), app: "push-bot" })).status, 204);
+  assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+
+  await register(BOT_TOKEN, "push-bot");
+  assert.equal((await logout({ refreshToken: await refresh(user.id) })).status, 204);
+  assert.deepEqual(await left(user.id), [BOT_TOKEN]);
+
+  await register(PUSH_TOKEN);
+  assert.equal((await logout({ refreshToken: await refresh(user.id), pushToken: BOT_TOKEN, app: "push-bot" })).status, 204);
+  assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+
+  assert.equal((await logout({ refreshToken: await refresh(user.id), app: "ipad" })).status, 400);
+  assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
 });

@@ -216,7 +216,7 @@ test("notifications: unread count, list mapping and pagination", async () => {
   assert.deepEqual(w.seen.at(-1)!.params, [ME, "bot", 51]);
 
   const list = await w.call("GET", "/api/v1/me/notifications?limit=1");
-  assert.deepEqual(list.body.data, [{ id: "f2000000-0000-4000-8000-000000000002", type: "OFFER", title: "새 제안", body: "", target: { kind: "offer", id: "o1" }, readAt: null, createdAt: "2026-10-02T00:00:00Z" }]);
+  assert.deepEqual(list.body.data, [{ id: "f2000000-0000-4000-8000-000000000002", type: "OFFER", title: "새 제안", body: "", source: "push", target: { kind: "offer", id: "o1" }, readAt: null, createdAt: "2026-10-02T00:00:00Z" }]);
   assert.equal(list.body.page?.hasMore, true);
   await w.call("GET", `/api/v1/me/notifications?cursor=${list.body.page.nextCursor}`);
   assert.match(w.seen.at(-1)!.sql, /AND \(created_at, id\) < \(\$3, \$4\)/);

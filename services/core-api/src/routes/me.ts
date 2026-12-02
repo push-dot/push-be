@@ -157,6 +157,7 @@ function notificationDto(row: Row) {
     type: String(row.type ?? ""),
     title: String(row.title ?? ""),
     body: String(row.body ?? ""),
+    source: String(row.source ?? "push"),
     target: jsonObject(row.target),
     readAt: ts(row.read_at),
     createdAt: ts(row.created_at),
@@ -182,7 +183,7 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const source = sourceFilter(ctx.url);
   const params: Array<unknown> = [ctx.user.id, source];
-  let sql = "SELECT id, type, title, body, target, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text)";
+  let sql = "SELECT id, type, title, body, source, target, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text)";
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (created_at, id) < ($${params.length - 1}, $${params.length})`;

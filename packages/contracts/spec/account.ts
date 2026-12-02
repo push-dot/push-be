@@ -102,8 +102,8 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Log out (revoke refresh token)",
     auth: "public",
-    description: "Deletes this device's push token (pushToken). Without pushToken every push token of the user is deleted. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
-    body: body(obj({ refreshToken: str, pushToken: str }, [])),
+    description: "Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
+    body: body(obj({ refreshToken: str, pushToken: str, app: enumOf("push", "push-bot") }, [])),
     responses: { 204: noContent },
   }),
   get("gateway", "/api/v1/auth/me", {
