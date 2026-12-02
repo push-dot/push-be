@@ -1248,6 +1248,90 @@ test("device apple verify checks the x5c chain then the App Store Server API", a
   assert.equal(fetched, beforeMissing);
 });
 
+test("push-bot app store purchases verify against their own bundle and products, and the Push app's stay as they were", async () => {
+  resetLimits();
+  const chain = await appleChain();
+  const signing = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", signing.privateKey));
+  const apiKey = `-----BEGIN PRIVATE KEY-----\n${b64std(pkcs8)}\n-----END PRIVATE KEY-----`;
+  const env = envOf({
+    APPLE_ROOT_PEM: chain.rootPem,
+    APPLE_BUNDLE_ID: "com.push.app",
+    APPLE_BOT_BUNDLE_ID: "app.push.bot",
+    IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly",
+    IAP_BOT_PRODUCT_ULTRA: "push.bot.ultra.monthly",
+    IAP_BOT_PRODUCT_TOPUP: "push.bot.credits.topup",
+    APPLE_IAP_KEY: apiKey,
+    APPLE_IAP_KEY_ID: "key-1",
+    APPLE_ISSUER_ID: "issuer-1",
+  });
+  const bids: Array<string | undefined> = [];
+  let echo = "";
+  const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    bids.push(partJson(auth.slice("Bearer ".length).split(".")[1] ?? "").bid);
+    return Response.json({ signedTransactionInfo: echo });
+  }) as typeof fetch;
+  let n = 0;
+  const buy = async (bundleId: string, productId: string, use: CoreEnv = env) => {
+    n += 1;
+    echo = await jws({
+      bundleId, productId, originalTransactionId: `tx-bundle-${n}`, transactionId: `tx-bundle-${n}`, expiresDate: Date.parse("2026-11-21T00:00:00Z"), type: "Auto-Renewable Subscription",
+    }, chain.privateKey, { x5c: chain.x5c });
+    const seen: Array<Call> = [];
+    const res = await handle(
+      post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId, signedTransaction: echo }, `99999999-9999-4999-8999-9999999a${String(n).padStart(4, "0")}`),
+      use,
+      { query: claimQuery(seen), now: () => NOW, fetch: fetchImpl },
+    );
+    const claimed = seen.find((call) => call.sql.includes("INSERT INTO iap_subscriptions"))?.params[8];
+    return { status: res.status, body: res.status === 200 ? await res.json() : await codeOf(res), claimed };
+  };
+  assert.deepEqual(await buy("app.push.bot", "push.bot.pro.monthly"), { status: 200, body: { data: { plan: "PRO", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "app.push.bot" });
+  assert.deepEqual(await buy("app.push.bot", "push.bot.ultra.monthly"), { status: 200, body: { data: { plan: "ULTRA", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "app.push.bot" });
+  assert.deepEqual(await buy("com.push.app", "ios.pro"), { status: 200, body: { data: { plan: "PRO", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "com.push.app" });
+  assert.deepEqual(bids, ["app.push.bot", "app.push.bot", "com.push.app"]);
+  for (const [bundleId, productId] of [["app.push.bot", "ios.pro"], ["com.push.app", "push.bot.pro.monthly"]]) {
+    const crossed = await buy(bundleId ?? "", productId ?? "");
+    assert.equal(crossed.status, 400, `${bundleId} ${productId}`);
+    assert.equal(crossed.claimed, undefined);
+  }
+  const before = bids.length;
+  const unknownApp = await buy("app.push.bot", "push.bot.pro.monthly", { ...env, APPLE_BOT_BUNDLE_ID: undefined });
+  assert.equal(unknownApp.status, 400);
+  assert.equal(bids.length, before);
+  const pushOnly = await buy("com.push.app", "ios.pro", envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_IAP_KEY: apiKey, APPLE_IAP_KEY_ID: "key-1", APPLE_ISSUER_ID: "issuer-1" }));
+  assert.deepEqual(pushOnly, { status: 200, body: { data: { plan: "PRO", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "com.push.app" });
+  assert.equal(bids.at(-1), "com.push.app");
+});
+
+test("an app store notification from push-bot grants by the push-bot products", async () => {
+  resetLimits();
+  const chain = await appleChain();
+  const seen: Array<Call> = [];
+  const query: Deps["query"] = async (sql, params = []) => {
+    seen.push({ sql, params });
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("SELECT user_id FROM iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
+    if (sql.includes("UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
+    return empty;
+  };
+  const env = envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_BOT_BUNDLE_ID: "app.push.bot", IAP_BOT_PRODUCT_ULTRA: "push.bot.ultra.monthly" });
+  const note = async (bundleId: string, productId: string, use: CoreEnv = env) => {
+    const inner = await jws({ originalTransactionId: `tx-note-${bundleId}-${productId}`, productId, expiresDate: Date.parse("2026-12-01T00:00:00Z") }, chain.privateKey);
+    const body = await jws({ notificationType: "DID_RENEW", data: { bundleId, signedTransactionInfo: inner } }, chain.privateKey, { x5c: chain.x5c });
+    return handle(storeHook("/api/v1/billing/webhook/app-store", body), use, { query, now: () => NOW });
+  };
+  assert.equal((await note("app.push.bot", "push.bot.ultra.monthly")).status, 200);
+  assert.equal(seen.find((call) => call.sql.includes("UPDATE iap_subscriptions") && call.params[0] === "tx-note-app.push.bot-push.bot.ultra.monthly")?.params[1], "push.bot.ultra.monthly");
+  assert.equal((await note(BUNDLE_ID, "ios.pro")).status, 200);
+  assert.equal((await note("app.push.bot", "ios.pro")).status, 400);
+  assert.equal((await note(BUNDLE_ID, "push.bot.ultra.monthly")).status, 400);
+  const unconfigured = await note("app.push.bot", "push.bot.ultra.monthly", { ...env, APPLE_BOT_BUNDLE_ID: undefined });
+  assert.equal(unconfigured.status, 400);
+  assert.equal((await codeOf(unconfigured)).message, "invalid webhook signature");
+});
+
 test("apple verify follows the signed environment and marks sandbox", async () => {
   resetLimits();
   const chain = await appleChain();

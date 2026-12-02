@@ -248,7 +248,7 @@ const refreshStore = async (ctx: Ctx): Promise<string | undefined> => {
     if (!receipt.expiresAt || Date.parse(receipt.expiresAt) <= ctx.now.getTime()) {return expiry;}
     await inTransactionOf(ctx)(async (q) => {
       await boundTransaction(q, "3s");
-      await storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, "RENEWAL", token, receipt.productId, receipt.expiresAt, receipt.sandbox === true, receipt.grace === true);
+      await storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, "RENEWAL", token, receipt.productId, receipt.expiresAt, receipt.sandbox === true, receipt.grace === true, receipt.bundleId);
     });
     return storeExpiry((await currentStore(ctx.deps.query, ctx.user.id, ctx.now))?.expires_at) ?? expiry;
   } catch (error) {
@@ -300,7 +300,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     spentInMonth(ctx, PERSONAL_SPEND, [monthStart, monthEnd, ctx.user.id]),
     availableMicro(ctx.deps.query, ctx.user.id),
     reservedMicro(ctx.deps.query, ctx.user.id),
-    one(ctx.deps.query, "SELECT platform FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1", [ctx.user.id]),
+    one(ctx.deps.query, "SELECT platform, bundle_id FROM iap_subscriptions WHERE user_id = $1 AND status = 'ACTIVE' LIMIT 1", [ctx.user.id]),
     usageByBot(ctx, monthStart, monthEnd),
   ]);
   const platform = (iap?.platform === null || iap?.platform === undefined) ? "" : String(iap.platform);
@@ -318,6 +318,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     usageByBot: byBot,
     audience: "PERSONAL",
     source,
+    sourceBundleId: (platform && iap?.bundle_id) ? String(iap.bundle_id) : null,
     paymentsEnabled: paymentsEnabled(ctx),
     ...(storeEnd === undefined ? creditsRefill(ctx.now) : Date.parse(storeEnd) > ctx.now.getTime() ? { creditsRefillAt: storeEnd } : {}),
   }, ctx.rid);
@@ -862,12 +863,25 @@ const personalPlanByPrice = (env: CoreEnv, priceId: string): "PRO" | "ULTRA" | n
   return null;
 };
 
-const productKind = (env: CoreEnv, productId: string): "PRO" | "ULTRA" | "TOPUP" | "UNKNOWN" | "MISSING" => {
-  if (!env.IAP_PRODUCT_PRO && !env.IAP_PRODUCT_ULTRA && !env.IAP_PRODUCT_TOPUP) {return "MISSING";}
-  if (env.IAP_PRODUCT_PRO && productId === env.IAP_PRODUCT_PRO) {return "PRO";}
-  if (env.IAP_PRODUCT_ULTRA && productId === env.IAP_PRODUCT_ULTRA) {return "ULTRA";}
-  if (env.IAP_PRODUCT_TOPUP && productId === env.IAP_PRODUCT_TOPUP) {return "TOPUP";}
-  return "UNKNOWN";
+type IapKind = "PRO" | "ULTRA" | "TOPUP";
+
+const iapProducts = (env: CoreEnv): Array<{ bundles: Array<string | undefined>; productId: string | undefined; kind: IapKind }> => {
+  const push = [env.APPLE_BUNDLE_ID, env.GOOGLE_PLAY_PACKAGE];
+  const bot = [env.APPLE_BOT_BUNDLE_ID];
+  return [
+    { bundles: push, productId: env.IAP_PRODUCT_PRO, kind: "PRO" },
+    { bundles: push, productId: env.IAP_PRODUCT_ULTRA, kind: "ULTRA" },
+    { bundles: push, productId: env.IAP_PRODUCT_TOPUP, kind: "TOPUP" },
+    { bundles: bot, productId: env.IAP_BOT_PRODUCT_PRO, kind: "PRO" },
+    { bundles: bot, productId: env.IAP_BOT_PRODUCT_ULTRA, kind: "ULTRA" },
+    { bundles: bot, productId: env.IAP_BOT_PRODUCT_TOPUP, kind: "TOPUP" },
+  ];
+};
+
+const productKind = (env: CoreEnv, productId: string, bundleId?: string): IapKind | "UNKNOWN" | "MISSING" => {
+  const products = iapProducts(env).filter((item) => item.productId && (bundleId === undefined || item.bundles.includes(bundleId)));
+  if (!products.length) {return "MISSING";}
+  return products.find((item) => item.productId === productId)?.kind ?? "UNKNOWN";
 };
 
 const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
@@ -879,22 +893,22 @@ const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
 const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores ?? createStoreReceipts(ctx.env, ctx.deps.fetch ?? fetch, ctx.now);
 
 // A store transaction belongs to the first account that verifies it; replaying it from another account is refused.
-const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";
+const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox, bundle_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, bundle_id = COALESCE(EXCLUDED.bundle_id, iap_subscriptions.bundle_id), expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";
 
 const claimPurchase = async (
   ctx: Ctx,
   platform: "APP_STORE" | "GOOGLE_PLAY",
-  receipt: { productId: string; originalTransactionId: string; expiresAt: string | null; sandbox?: boolean },
+  receipt: { productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean },
   status: "ACTIVE" | "CONSUMED",
 ): Promise<void> => {
   const row = await one(ctx.deps.query, CLAIM_PURCHASE,
-    [crypto.randomUUID(), ctx.user.id, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true]);
+    [crypto.randomUUID(), ctx.user.id, platform, receipt.originalTransactionId, receipt.productId, receipt.expiresAt, status, receipt.sandbox === true, receipt.bundleId ?? null]);
   if (!row) {throw new HttpError(409, "CONFLICT", "purchase belongs to another account");}
   if (row.status === "REPLACED") {throw new HttpError(400, "VALIDATION_ERROR", "purchase is not valid");}
 };
 
-const requireKind = (env: CoreEnv, productId: string): "PRO" | "ULTRA" | "TOPUP" => {
-  const kind = productKind(env, productId);
+const requireKind = (env: CoreEnv, productId: string, bundleId?: string): IapKind => {
+  const kind = productKind(env, productId, bundleId);
   if (kind === "MISSING") {throw new HttpError(503, "NOT_CONFIGURED", "iap products are not configured");}
   if (kind === "UNKNOWN") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
   return kind;
@@ -983,8 +997,8 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   if (receipt.superseded === true) {
     return data(200, { plan: ctx.user.plan || null, periodEndsAt: ts(ctx.user.periodEndsAt) }, ctx.rid);
   }
-  const current = requireKind(ctx.env, receipt.productId);
-  if (current !== kind && !(receipt.deferredProductId && productKind(ctx.env, receipt.deferredProductId) === kind)) {
+  const current = requireKind(ctx.env, receipt.productId, receipt.bundleId);
+  if (current !== kind && !(receipt.deferredProductId && productKind(ctx.env, receipt.deferredProductId, receipt.bundleId) === kind)) {
     throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });
   }
   if (kind !== "TOPUP" && (receipt.expiresAt !== null && receipt.expiresAt !== undefined) && Date.parse(receipt.expiresAt) <= ctx.now.getTime()) {
@@ -1034,8 +1048,9 @@ const grantNote = (
   expiresAt: string | null,
   sandbox = false,
   grace = false,
+  bundleId?: string,
 ): Promise<void> => {
-  return inTransactionOf(ctx)((q) => storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, notificationType, transactionId, productId, expiresAt, sandbox, grace));
+  return inTransactionOf(ctx)((q) => storeNote({ ...ctx, deps: { ...ctx.deps, query: q } }, notificationType, transactionId, productId, expiresAt, sandbox, grace, bundleId));
 };
 
 const lockUser = (ctx: Ctx, userId: unknown) => lockOwner(ctx.deps.query, "PERSONAL", String(userId));
@@ -1053,6 +1068,7 @@ const storeNote = async (
   expiresAt: string | null,
   sandbox: boolean,
   grace: boolean,
+  bundleId?: string,
 ): Promise<void> => {
   const upper = notificationType.toUpperCase();
   if (upper === "REFUND" || upper === "EXPIRED" || upper === "REVOKE" || upper === "GRACE_PERIOD_EXPIRED") {
@@ -1086,7 +1102,7 @@ const storeNote = async (
   }
   const grants = upper === "PURCHASE" || upper === "RENEWAL" || upper === "SUBSCRIBED" || upper === "DID_RENEW";
   if (!grants || !transactionId) {return;}
-  const kind = requireKind(ctx.env, productId);
+  const kind = requireKind(ctx.env, productId, bundleId);
   const row = await one(ctx.deps.query,
     "SELECT user_id FROM iap_subscriptions WHERE original_transaction_id = $1 AND status <> 'REPLACED'",
     [transactionId]);
@@ -1117,7 +1133,7 @@ export const appleWebhook = async (ctx: Ctx): Promise<Response> => {
   const raw = await ctx.request.text();
   if (!raw) {throw new HttpError(400, "VALIDATION_ERROR", "unreadable body");}
   const note = await storePort(ctx).decodeAppleNotification(raw);
-  await grantNote(ctx, note.notificationType, note.originalTransactionId, note.productId, note.expiresAt, note.sandbox === true);
+  await grantNote(ctx, note.notificationType, note.originalTransactionId, note.productId, note.expiresAt, note.sandbox === true, false, note.bundleId);
   return data(200, { received: true }, ctx.rid);
 };
 
@@ -1135,6 +1151,7 @@ export const googleWebhook = async (ctx: Ctx): Promise<Response> => {
   let sandbox = false;
   let grace = false;
   let productId = note.productId;
+  let bundleId: string | undefined;
   const pushed = googlePlayPubsub(body);
   const hasSubscriptionNotification = Boolean(pushed?.subscriptionNotification) && typeof pushed?.subscriptionNotification === "object";
   if (hasSubscriptionNotification) {
@@ -1146,8 +1163,9 @@ export const googleWebhook = async (ctx: Ctx): Promise<Response> => {
       sandbox = verified.sandbox === true;
       grace = verified.grace === true;
       productId = verified.productId || productId;
+      bundleId = verified.bundleId;
     }
   }
-  await grantNote(ctx, note.notificationType, note.purchaseToken, productId, expiresAt, sandbox, grace);
+  await grantNote(ctx, note.notificationType, note.purchaseToken, productId, expiresAt, sandbox, grace, bundleId);
   return data(200, { received: true }, ctx.rid);
 };

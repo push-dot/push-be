@@ -66,8 +66,12 @@ export interface CoreEnv {
   IAP_PRODUCT_ULTRA?: string;
   IAP_PRODUCT_TOPUP?: string;
   IAP_TOPUP_CREDITS?: string;
+  IAP_BOT_PRODUCT_PRO?: string;
+  IAP_BOT_PRODUCT_ULTRA?: string;
+  IAP_BOT_PRODUCT_TOPUP?: string;
   STORE_SANDBOX_USER_IDS?: string;
   APPLE_BUNDLE_ID?: string;
+  APPLE_BOT_BUNDLE_ID?: string;
   APPLE_ROOT_PEM?: string;
   APPLE_IAP_KEY?: string;
   APPLE_IAP_KEY_ID?: string;

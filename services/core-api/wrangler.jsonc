@@ -34,6 +34,11 @@
     "IAP_PRODUCT_ULTRA": "push.ultra.monthly",
     "IAP_PRODUCT_TOPUP": "push.credits.topup",
     "APPLE_BUNDLE_ID": "app.push.mobile",
+    // push-bot, a second iOS app on the same accounts and plans, sells its own App Store products.
+    "APPLE_BOT_BUNDLE_ID": "app.push.bot",
+    "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
+    "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
+    "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
     "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
   },
   // Test server: push-be-core-staging behind push-be-staging (see the gateway).
@@ -58,6 +63,11 @@
         "IAP_PRODUCT_ULTRA": "push.ultra.monthly",
         "IAP_PRODUCT_TOPUP": "push.credits.topup",
         "APPLE_BUNDLE_ID": "app.push.mobile",
+        // push-bot, a second iOS app on the same accounts and plans, sells its own App Store products.
+        "APPLE_BOT_BUNDLE_ID": "app.push.bot",
+        "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
+        "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
+        "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
         "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
       }
     }
