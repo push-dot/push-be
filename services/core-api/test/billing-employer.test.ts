@@ -211,12 +211,17 @@ test("iap verify while stripe is active returns 409", async () => {
   const seen: Array<Call> = [];
   let verified = 0;
   const query = authed(seen, false, null, async () => empty, "PRO", "ACTIVE", "cus_live");
+  const lookups: Array<string> = [];
   const res = await handle(
     post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "ios.pro", signedTransaction: "jws" }, "44444444-4444-4444-8444-444444444444"),
     envOf(),
     {
       query,
       now: () => NOW,
+      fetch: (async (input) => {
+        lookups.push(String(input));
+        return Response.json({ data: [{ id: "sub_live", status: "active" }] });
+      }),
       stores: {
         verifyApple: async () => {
           verified += 1;
@@ -232,6 +237,7 @@ test("iap verify while stripe is active returns 409", async () => {
   assert.equal(res.status, 409);
   assert.equal((await codeOf(res)).code, "ALREADY_SUBSCRIBED");
   assert.equal(verified, 0);
+  assert.deepEqual(lookups, ["https://api.stripe.com/v1/subscriptions?limit=100&customer=cus_live"]);
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO billing_ledger")), false);
   assert.equal(seen.some((call) => call.sql.includes("UPDATE users")), false);
 });

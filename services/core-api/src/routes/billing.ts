@@ -20,6 +20,8 @@ export const MAX_PACKS = 20;
 const LIVE = new Set(["active", "trialing"]);
 const CANCELLABLE = new Set(["active", "trialing", "past_due", "unpaid", "incomplete", "paused"]);
 const ENDED = new Set(["canceled", "unpaid", "incomplete_expired"]);
+// Statuses that still charge the card: a store subscription next to one bills the user twice.
+const BILLING = new Set(["active", "trialing", "past_due"]);
 // Written on the cancel that refunds a replaced subscription's unused time, so the successor carries that period's credits.
 const REFUNDED = "push: replaced, unused time refunded";
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -970,6 +972,18 @@ const knownLink = async (ctx: Ctx, stores: StoreReceipts, linkedToken: string, t
   return null;
 };
 
+// users.subscription_status is ACTIVE for a store subscription too, and stripe_customer_id outlives a canceled Stripe
+// subscription, so only Stripe itself can say whether a store purchase would bill the user twice.
+const stripeBilling = async (ctx: Ctx): Promise<boolean> => {
+  if (!configured(ctx) || !ctx.user.stripeCustomerId) {return false;}
+  try {
+    const list = await stripe(ctx, "GET", "/v1/subscriptions?limit=100&customer=" + encodeURIComponent(ctx.user.stripeCustomerId));
+    return subscriptionsOf(list).some((sub) => BILLING.has(String(sub.status)));
+  } catch {
+    throw new HttpError(502, "PROVIDER_ERROR", "stripe subscription lookup failed");
+  }
+};
+
 export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const platform = body.platform;
@@ -980,7 +994,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "productId" });
   }
   const kind = requireKind(ctx.env, body.productId, ANY_APP);
-  if (kind !== "TOPUP" && ctx.user.subscriptionStatus === "ACTIVE" && ctx.user.stripeCustomerId) {
+  if (kind !== "TOPUP" && await stripeBilling(ctx)) {
     throw new HttpError(409, "ALREADY_SUBSCRIBED", "already subscribed");
   }
   if (platform === "APP_STORE" && (typeof body.signedTransaction !== "string" || !body.signedTransaction)) {
