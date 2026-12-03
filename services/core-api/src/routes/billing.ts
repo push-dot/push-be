@@ -889,6 +889,15 @@ const productKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapK
   return products.find((item) => item.productId === productId)?.kind ?? "UNKNOWN";
 };
 
+// Each app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
+const requireAppleMapping = (env: CoreEnv): void => {
+  const pairs: Array<[string | undefined, IapApp]> = [[env.APPLE_BUNDLE_ID, "PUSH"], [env.APPLE_BOT_BUNDLE_ID, "BOT"]];
+  for (const [bundle, app] of pairs) {
+    const mapped = iapProducts(env).some((item) => item.app === app && item.productId);
+    if (Boolean(bundle) !== mapped) {throw new HttpError(503, "BILLING_MISCONFIGURED", "iap bundles and products do not match");}
+  }
+};
+
 const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
   if (ctx.env.APP_ENV === "development") {return true;}
   const allowed = ctx.env.STORE_SANDBOX_USER_IDS ?? "";
@@ -914,7 +923,7 @@ const claimPurchase = async (
 
 const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
   const kind = productKind(env, productId, apps);
-  if (kind === "MISSING") {throw new HttpError(503, "NOT_CONFIGURED", "iap products are not configured");}
+  if (kind === "MISSING") {throw new HttpError(503, "BILLING_MISCONFIGURED", "iap products are not configured");}
   if (kind === "UNKNOWN") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
   return kind;
 };
@@ -995,6 +1004,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
   if (typeof body.productId !== "string" || !body.productId) {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "productId" });
   }
+  if (platform === "APP_STORE") {requireAppleMapping(ctx.env);}
   const kind = requireKind(ctx.env, body.productId, ANY_APP);
   if (platform === "APP_STORE" && (typeof body.signedTransaction !== "string" || !body.signedTransaction)) {
     throw new HttpError(400, "VALIDATION_ERROR", "invalid request body", { field: "signedTransaction" });

@@ -684,8 +684,26 @@ test("iap verify without a store port or key is not configured and does not fetc
     { query, now: () => NOW, fetch: fetchImpl },
   );
   assert.equal(res.status, 503);
-  assert.equal((await codeOf(res)).code, "NOT_CONFIGURED");
+  assert.equal((await codeOf(res)).code, "BILLING_MISCONFIGURED");
   assert.equal(fetched, 0);
+});
+
+test("iap verify answers 503 BILLING_MISCONFIGURED when an app has a bundle without products or products without a bundle", async () => {
+  const query = authed([], false, null, async () => empty, "FREE", "NONE");
+  const half: Array<Partial<CoreEnv>> = [
+    { APPLE_BOT_BUNDLE_ID: "app.push.bot" },
+    { IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly" },
+    { IAP_PRODUCT_PRO: undefined, IAP_PRODUCT_ULTRA: undefined, IAP_PRODUCT_TOPUP: undefined, IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly", APPLE_BOT_BUNDLE_ID: "app.push.bot" },
+  ];
+  for (const extra of half) {
+    const res = await handle(
+      post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "push.bot.pro.monthly", signedTransaction: "jws" }, "66666666-6666-4666-8666-666666666667"),
+      envOf(extra),
+      { query, now: () => NOW },
+    );
+    assert.equal(res.status, 503);
+    assert.equal((await codeOf(res)).code, "BILLING_MISCONFIGURED");
+  }
 });
 
 const bytesText = (bytes: Uint8Array): string => {
@@ -967,7 +985,7 @@ test("an unverified store webhook is rejected", async () => {
     { query, now: () => NOW },
   );
   assert.equal(rawRoot.status, 503);
-  assert.equal((await codeOf(rawRoot)).code, "NOT_CONFIGURED");
+  assert.equal((await codeOf(rawRoot)).code, "BILLING_MISCONFIGURED");
   const missingRoot = await handle(
     storeHook("/api/v1/billing/webhook/app-store", appleBody),
     envOf(),
@@ -1022,7 +1040,7 @@ test("an unverified store webhook is rejected", async () => {
     { query, now: () => NOW },
   );
   assert.equal(googleNoAud.status, 503);
-  assert.equal((await codeOf(googleNoAud)).code, "NOT_CONFIGURED");
+  assert.equal((await codeOf(googleNoAud)).code, "BILLING_MISCONFIGURED");
   const otherKey = await rsaOidc("oidc-webhook-other");
   const googleWrongKey = await handle(
     storeHook("/api/v1/billing/webhook/google-play", playBody, "Bearer " + await otherKey.sign({ iss: "https://accounts.google.com", aud: audience, exp: NOW.getTime() / 1000 + 600 })),
@@ -1249,7 +1267,7 @@ test("device apple verify checks the x5c chain then the App Store Server API", a
   const beforeMissing = fetched;
   const unconfigured = await verify(echo, "99999999-9999-4999-8999-999999999996", envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_BUNDLE_ID: "com.push.app" }));
   assert.equal(unconfigured.status, 503);
-  assert.equal((await codeOf(unconfigured)).code, "NOT_CONFIGURED");
+  assert.equal((await codeOf(unconfigured)).code, "BILLING_MISCONFIGURED");
   assert.equal(fetched, beforeMissing);
 });
 
@@ -1303,7 +1321,8 @@ test("push-bot app store purchases verify against their own bundle and products,
   }
   const before = bids.length;
   const unknownApp = await buy("app.push.bot", "push.bot.pro.monthly", { ...env, APPLE_BOT_BUNDLE_ID: undefined });
-  assert.equal(unknownApp.status, 400);
+  assert.equal((unknownApp.body as { code: string }).code, "BILLING_MISCONFIGURED");
+  assert.equal(unknownApp.status, 503);
   assert.equal(bids.length, before);
   const pushOnly = await buy("com.push.app", "ios.pro", envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_IAP_KEY: apiKey, APPLE_IAP_KEY_ID: "key-1", APPLE_ISSUER_ID: "issuer-1" }));
   assert.deepEqual(pushOnly, { status: 200, body: { data: { plan: "PRO", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "com.push.app" });
@@ -1442,7 +1461,7 @@ test("a non-json google play key is not sent as a bearer", async () => {
     { query: claimQuery([]), now: () => NOW, fetch: fetchImpl },
   );
   assert.equal(res.status, 503);
-  assert.equal((await codeOf(res)).code, "NOT_CONFIGURED");
+  assert.equal((await codeOf(res)).code, "BILLING_MISCONFIGURED");
   assert.equal(fetched, 0);
 });
 

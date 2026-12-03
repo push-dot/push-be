@@ -17,7 +17,7 @@ type JsonObject = { [key: string]: Json };
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
+const notConfigured = (message: string): HttpError => new HttpError(503, "BILLING_MISCONFIGURED", message);
 
 const bytesOf = (input: string): Uint8Array => {
   const pad = input.replaceAll('-', "+").replaceAll('_', "/");
