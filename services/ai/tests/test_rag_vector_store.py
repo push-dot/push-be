@@ -10,7 +10,7 @@ from llama_index.core.vector_stores.types import (
 
 from app.rag.retriever import Retriever
 from app.rag.tenant import Tenant
-from app.rag.vector_store import RagNodesStore
+from app.rag.vector_store import RagNodesStore, _fuse
 
 USER = UUID("33333333-3333-4333-8333-333333333333")
 OTHER = UUID("44444444-4444-4444-8444-444444444444")
@@ -162,3 +162,18 @@ async def test_hybrid_fusion_ranks_a_chunk_found_by_both_searches_first():
     fetches = [sql for kind, sql, _ in db.calls if kind == "fetch"]
     assert any("<=>" in sql for sql in fetches)
     assert any("word_similarity" in sql for sql in fetches)
+
+
+def test_fusion_order_does_not_depend_on_the_scale_of_either_score():
+    def fused(dense_scale, keyword_scale):
+        dense = [row("가", dense=0.9 * dense_scale, seq=0),
+                 row("나", dense=0.8 * dense_scale, seq=1),
+                 row("다", dense=0.7 * dense_scale, seq=2)]
+        keyword = [row("다", keyword=0.4 * keyword_scale, seq=2),
+                   row("라", keyword=0.3 * keyword_scale, seq=3)]
+        dense = [{**r, "similarity": r["dense_similarity"]} for r in dense]
+        keyword = [{**r, "similarity": r["keyword_similarity"]} for r in keyword]
+        return [node.get_content() for node, _score in _fuse(dense, keyword)]
+
+    assert fused(1, 1) == ["다", "가", "나", "라"]
+    assert fused(0.01, 100) == fused(1, 1)
