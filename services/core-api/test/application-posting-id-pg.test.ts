@@ -24,7 +24,8 @@ test("an applied posting answers its posting id on apply, get and list; a pasted
   const got = await db!.call(user, "GET", `/applications/${applied.data.id}`);
   assert.equal(got.data.postingId, posting);
   const listed = await db!.call(user, "GET", "/applications");
-  assert.equal(listed.data.find((item: { id: string }) => item.id === applied.data.id).postingId, posting);
+  const row = (listed.data as Array<{ id: string; postingId: string | null }>).find((item) => item.id === applied.data.id);
+  assert.equal(row?.postingId, posting);
 
   const jobId = crypto.randomUUID();
   await db!.pg.query("INSERT INTO jobs (id, user_id, company, title, source_kind, source_text, created_at, updated_at) VALUES ($1, $2, 'Pasted', 'Role', 'TEXT', 'text', now(), now())", [jobId, user.id]);
