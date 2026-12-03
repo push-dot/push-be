@@ -81,7 +81,7 @@ test("notification list and unread count filter by source", async (t) => {
   assert.equal((await db.call(user, "GET", "/me/notifications/unread")).data.count, 2);
 });
 
-test("logout of one app deletes only that app's devices, and a token logout only that token", async (t) => {
+test("logout deletes only the given device token of the given app, and and a token-less logout deletes nothing for push-bot but all rows for the Push app", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const refresh = async (userId: string) => {
     const token = `rt-${crypto.randomUUID()}`;
@@ -97,18 +97,22 @@ test("logout of one app deletes only that app's devices, and a token logout only
 
   const { user, register } = await setup();
   assert.equal((await logout({ refreshToken: await refresh(user.id), app: "push-bot" })).status, 204);
-  assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+  assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
 
-  await register(BOT_TOKEN, "push-bot");
+  assert.equal((await logout({ refreshToken: await refresh(user.id), pushToken: PUSH_TOKEN, app: "push-bot" })).status, 204);
+  assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
+
+  // The Push app sends only refreshToken (no app, no pushToken): it keeps deleting all its rows, never the Bot's.
   assert.equal((await logout({ refreshToken: await refresh(user.id) })).status, 204);
   assert.deepEqual(await left(user.id), [BOT_TOKEN]);
-
   await register(PUSH_TOKEN);
+
   assert.equal((await logout({ refreshToken: await refresh(user.id), pushToken: BOT_TOKEN, app: "push-bot" })).status, 204);
   assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+  await register(BOT_TOKEN, "push-bot");
 
   assert.equal((await logout({ refreshToken: await refresh(user.id), app: "ipad" })).status, 400);
-  assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+  assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
 });
 
 test("marking the account for deletion removes every app's devices, and a device can register again afterwards", async (t) => {
