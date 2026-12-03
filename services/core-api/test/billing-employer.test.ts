@@ -1321,7 +1321,7 @@ test("push-bot app store purchases verify against their own bundle and products,
   }
   const before = bids.length;
   const unknownApp = await buy("app.push.bot", "push.bot.pro.monthly", { ...env, APPLE_BOT_BUNDLE_ID: undefined });
-  assert.equal((unknownApp.body as { code: string }).code, "BILLING_MISCONFIGURED");
+  assert.equal(unknownApp.body?.code, "BILLING_MISCONFIGURED");
   assert.equal(unknownApp.status, 503);
   assert.equal(bids.length, before);
   const pushOnly = await buy("com.push.app", "ios.pro", envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_IAP_KEY: apiKey, APPLE_IAP_KEY_ID: "key-1", APPLE_ISSUER_ID: "issuer-1" }));
