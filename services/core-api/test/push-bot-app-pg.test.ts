@@ -81,7 +81,7 @@ test("notification list and unread count filter by source", async (t) => {
   assert.equal((await db.call(user, "GET", "/me/notifications/unread")).data.count, 2);
 });
 
-test("logout deletes only the given device token of the given app, and none without a token", async (t) => {
+test("logout deletes only the given device token of the given app, and and a token-less logout deletes nothing for push-bot but all rows for the Push app", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const refresh = async (userId: string) => {
     const token = `rt-${crypto.randomUUID()}`;
@@ -99,11 +99,13 @@ test("logout deletes only the given device token of the given app, and none with
   assert.equal((await logout({ refreshToken: await refresh(user.id), app: "push-bot" })).status, 204);
   assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
 
-  assert.equal((await logout({ refreshToken: await refresh(user.id) })).status, 204);
-  assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
-
   assert.equal((await logout({ refreshToken: await refresh(user.id), pushToken: PUSH_TOKEN, app: "push-bot" })).status, 204);
   assert.deepEqual(await left(user.id), [BOT_TOKEN, PUSH_TOKEN]);
+
+  // The Push app sends only refreshToken (no app, no pushToken): it keeps deleting all its rows, never the Bot's.
+  assert.equal((await logout({ refreshToken: await refresh(user.id) })).status, 204);
+  assert.deepEqual(await left(user.id), [BOT_TOKEN]);
+  await register(PUSH_TOKEN);
 
   assert.equal((await logout({ refreshToken: await refresh(user.id), pushToken: BOT_TOKEN, app: "push-bot" })).status, 204);
   assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
