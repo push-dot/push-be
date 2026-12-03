@@ -5358,7 +5358,7 @@ export interface components {
                 at: string;
                 error: {
                     /**
-                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                      * @enum {string}
                      */
                     code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
@@ -5927,7 +5927,7 @@ export interface components {
             } | {
                 error: {
                     /**
-                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                      * @enum {string}
                      */
                     code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
@@ -7123,7 +7123,7 @@ export interface components {
             at?: string;
             error: {
                 /**
-                 * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                 * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                  * @enum {string}
                  */
                 code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
