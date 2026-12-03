@@ -7,12 +7,18 @@ Runs in memory on the llamaindex chunker. No database writes. Prints one
 JSON line with recall@k, MRR and grounded_rate (share of queries whose
 top-k text contains an expected answer term). The fixtures are made up;
 never add real user data.
+
+    --offline    hashed-bigram embedder, no embedding service needed (proxy
+                 for bge-m3; compare engines with it, do not read absolute numbers)
+    --fusion     max (old: best raw score) | rrf (reciprocal rank fusion)
+    --no-rerank  score the fused order itself, without the reranker
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import sys
@@ -60,15 +66,51 @@ def word_similarity(query: str, text: str) -> float:
     return len(q & _trigrams(text)) / len(q) if q else 0.0
 
 
+class HashEmbedder:
+    model = "hash-bigram"
+    dim = 256
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        out = []
+        for text in texts:
+            vector = [0.0] * self.dim
+            for i in range(len(text) - 1):
+                vector[int(hashlib.md5(text[i:i + 2].encode()).hexdigest(), 16) % self.dim] += 1.0
+            out.append(vector)
+        return out
+
+
 def llamaindex_chunks(text: str) -> list[str]:
     from app.rag.pipeline import split_nodes
     return [n.get_content() for n in split_nodes(text, {})]
 
 
+def max_score_fusion(dense: list[tuple[int, float]], keyword: list[tuple[int, float]]) -> list[int]:
+    best: dict[int, float] = {}
+    for key, score in [*dense, *keyword]:
+        best[key] = max(score, best.get(key, score))
+    return sorted(best, key=best.__getitem__, reverse=True)
+
+
+def rrf_fusion(dense: list[tuple[int, float]], keyword: list[tuple[int, float]]) -> list[int]:
+    from app.rag.fusion import reciprocal_rank_fusion
+
+    rankings = [[str(key) for key, _ in dense], [str(key) for key, _ in keyword]]
+    fused = reciprocal_rank_fusion(rankings)
+    return [int(key) for key, _ in fused]
+
+
+FUSIONS = {"max": max_score_fusion, "rrf": rrf_fusion}
+CANDIDATES = 30
+
+
 class Engine:
-    def __init__(self, embedder, reranker):
+    def __init__(self, embedder, reranker, fusion: str = "rrf", rerank: bool = True):
         self.embedder = embedder
         self.reranker = reranker
+        self.fuse = FUSIONS[fusion]
+        self.fusion = fusion
+        self.rerank = rerank
         self.chunks: list[dict] = []
 
     async def index(self, docs: list[dict]) -> None:
@@ -82,12 +124,19 @@ class Engine:
     async def search(self, query: str, tenant: str, k: int) -> list[dict]:
         pool = [c for c in self.chunks if c["tenant"] == tenant]
         vector = (await self.embedder.embed([query]))[0]
-        dense = sorted(pool, key=lambda c: _cosine(vector, c["vector"]), reverse=True)
-        keyword = sorted(pool, key=lambda c: word_similarity(query, c["text"]), reverse=True)
-        keyword = [c for c in keyword if word_similarity(query, c["text"]) >= 0.3]
-        merged = list({id(c): c for c in [*dense[:30], *keyword[:30]]}.values())
+        by_id = dict(enumerate(pool))
+        dense = sorted(
+            ((i, _cosine(vector, c["vector"])) for i, c in by_id.items()),
+            key=lambda item: item[1], reverse=True)[:CANDIDATES]
+        keyword = sorted(
+            ((i, word_similarity(query, c["text"])) for i, c in by_id.items()),
+            key=lambda item: item[1], reverse=True)
+        keyword = [item for item in keyword if item[1] >= 0.3][:CANDIDATES]
+        merged = [by_id[i] for i in self.fuse(dense, keyword)[:CANDIDATES]]
         if not merged:
             return []
+        if not self.rerank:
+            return merged[:k]
         scores = await self.reranker.rerank(query, [c["text"] for c in merged])
         return [c for _, c in sorted(zip(scores, merged), key=lambda p: p[0], reverse=True)][:k]
 
@@ -104,6 +153,8 @@ async def evaluate(engine: Engine, docs: list[dict], queries: list[dict], k: int
     n = len(queries)
     return {
         "engine": "llamaindex",
+        "fusion": engine.fusion,
+        "rerank": engine.rerank,
         "queries": n,
         f"recall@{k}": round(recall / n, 4),
         "mrr": round(rr / n, 4),
@@ -118,10 +169,20 @@ async def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--fusion", choices=sorted(FUSIONS), default="rrf")
+    parser.add_argument("--no-rerank", action="store_true")
+    parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
     docs, queries = load()
     async with httpx.AsyncClient(timeout=120) as client:
-        engine = Engine(get_embedder(client), get_reranker(client))
+        if args.offline:
+            from app.embedding.api import SimilarityReranker
+            embedder = HashEmbedder()
+            reranker = SimilarityReranker(embedder)
+        else:
+            embedder = get_embedder(client)
+            reranker = get_reranker(client)
+        engine = Engine(embedder, reranker, args.fusion, not args.no_rerank)
         print(json.dumps(await evaluate(engine, docs, queries, args.k)))
 
 

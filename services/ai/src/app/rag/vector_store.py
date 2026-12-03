@@ -11,6 +11,7 @@ from llama_index.core.vector_stores.types import (
     VectorStoreQueryResult,
 )
 
+from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.store import vector_literal
 
 _TENANT = (
@@ -87,14 +88,16 @@ def _node(row: dict) -> tuple[TextNode, float]:
 
 
 def _fuse(dense: list[dict], keyword: list[dict]) -> list[tuple[TextNode, float]]:
-    best: dict[str, tuple[TextNode, float]] = {}
+    nodes: dict[str, TextNode] = {}
+    rankings: list[list[str]] = []
     for batch in (dense, keyword):
+        ranking = []
         for row in batch:
-            node, score = _node(row)
-            current = best.get(node.node_id)
-            if current is None or score > current[1]:
-                best[node.node_id] = (node, score)
-    return sorted(best.values(), key=lambda item: item[1], reverse=True)
+            node, _similarity = _node(row)
+            nodes.setdefault(node.node_id, node)
+            ranking.append(node.node_id)
+        rankings.append(ranking)
+    return [(nodes[key], score) for key, score in reciprocal_rank_fusion(rankings)]
 
 
 class RagNodesStore(BasePydanticVectorStore):
