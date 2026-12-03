@@ -24,7 +24,8 @@ test("an applied posting answers its posting id on apply, get and list; a pasted
   const got = await db!.call(user, "GET", `/applications/${applied.data.id}`);
   assert.equal(got.data.postingId, posting);
   const listed = await db!.call(user, "GET", "/applications");
-  const row = (listed.data as Array<{ id: string; postingId: string | null }>).find((item) => item.id === applied.data.id);
+  assert.ok(Array.isArray(listed.data));
+  const row = listed.data.find((item) => item.id === applied.data.id);
   assert.equal(row?.postingId, posting);
 
   const jobId = crypto.randomUUID();
