@@ -418,6 +418,15 @@ const signedJwt = async (header: JsonObject, payload: JsonObject, key: CryptoKey
 
 export const appleBundles = (env: CoreEnv): Array<string> => [env.APPLE_BUNDLE_ID, env.APPLE_BOT_BUNDLE_ID].filter((id): id is string => Boolean(id));
 
+// Each app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
+const requireAppleMapping = (env: CoreEnv): void => {
+  const apps: Array<[string | undefined, Array<string | undefined>]> = [
+    [env.APPLE_BUNDLE_ID, [env.IAP_PRODUCT_PRO, env.IAP_PRODUCT_ULTRA, env.IAP_PRODUCT_TOPUP]],
+    [env.APPLE_BOT_BUNDLE_ID, [env.IAP_BOT_PRODUCT_PRO, env.IAP_BOT_PRODUCT_ULTRA, env.IAP_BOT_PRODUCT_TOPUP]],
+  ];
+  if (apps.some(([bundle, products]) => Boolean(bundle) !== products.some(Boolean))) {throw notConfigured("iap bundles and products do not match");}
+};
+
 const appleBundleOf = (env: CoreEnv, value: unknown, refuse: () => HttpError): string => {
   const bundles = appleBundles(env);
   if (!bundles.length) {throw notConfigured("app store is not configured");}
@@ -539,6 +548,7 @@ const linkedOf = (body: JsonObject): string | undefined =>
 export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
   verifyApple: async (signedTransaction) => {
     if (!appleBundles(env).length) {throw notConfigured("app store is not configured");}
+    requireAppleMapping(env);
     const { payload } = await appleVerified(signedTransaction, appleRootPem(env), now);
     const bundleId = appleBundleOf(env, payload.bundleId, invalidPurchase);
     if (payload.revocationDate !== null && payload.revocationDate !== undefined) {throw invalidPurchase();}

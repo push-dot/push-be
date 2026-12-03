@@ -690,14 +690,14 @@ test("iap verify without a store port or key is not configured and does not fetc
 
 test("iap verify answers 503 BILLING_MISCONFIGURED when an app has a bundle without products or products without a bundle", async () => {
   const query = authed([], false, null, async () => empty, "FREE", "NONE");
-  const half: Array<Partial<CoreEnv>> = [
-    { APPLE_BOT_BUNDLE_ID: "app.push.bot" },
-    { IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly" },
-    { IAP_PRODUCT_PRO: undefined, IAP_PRODUCT_ULTRA: undefined, IAP_PRODUCT_TOPUP: undefined, IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly", APPLE_BOT_BUNDLE_ID: "app.push.bot" },
+  const half: Array<[string, Partial<CoreEnv>]> = [
+    ["ios.pro", { APPLE_BOT_BUNDLE_ID: "app.push.bot" }],
+    ["push.bot.pro.monthly", { IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly" }],
+    ["push.bot.pro.monthly", { IAP_PRODUCT_PRO: undefined, IAP_PRODUCT_ULTRA: undefined, IAP_PRODUCT_TOPUP: undefined, IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly", APPLE_BOT_BUNDLE_ID: "app.push.bot" }],
   ];
-  for (const extra of half) {
+  for (const [productId, extra] of half) {
     const res = await handle(
-      post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "push.bot.pro.monthly", signedTransaction: "jws" }, "66666666-6666-4666-8666-666666666667"),
+      post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId, signedTransaction: "jws" }, "66666666-6666-4666-8666-666666666667"),
       envOf(extra),
       { query, now: () => NOW },
     );
