@@ -418,21 +418,26 @@ const signedJwt = async (header: JsonObject, payload: JsonObject, key: CryptoKey
 
 export const appleBundles = (env: CoreEnv): Array<string> => [env.APPLE_BUNDLE_ID, env.APPLE_BOT_BUNDLE_ID].filter((id): id is string => Boolean(id));
 
-// Each app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
-const requireAppleMapping = (env: CoreEnv): void => {
-  const apps: Array<[string | undefined, Array<string | undefined>]> = [
-    [env.APPLE_BUNDLE_ID, [env.IAP_PRODUCT_PRO, env.IAP_PRODUCT_ULTRA, env.IAP_PRODUCT_TOPUP]],
-    [env.APPLE_BOT_BUNDLE_ID, [env.IAP_BOT_PRODUCT_PRO, env.IAP_BOT_PRODUCT_ULTRA, env.IAP_BOT_PRODUCT_TOPUP]],
-  ];
-  if (apps.some(([bundle, products]) => Boolean(bundle) !== products.some(Boolean))) {throw notConfigured("iap bundles and products do not match");}
-};
+// An app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
+// Only the receipt's own app is checked, so a deploy with one app configured keeps serving that app.
+const appleApps = (env: CoreEnv): Array<{ bundle: string | undefined; products: boolean }> => [
+  { bundle: env.APPLE_BUNDLE_ID, products: Boolean(env.IAP_PRODUCT_PRO || env.IAP_PRODUCT_ULTRA || env.IAP_PRODUCT_TOPUP) },
+  { bundle: env.APPLE_BOT_BUNDLE_ID, products: Boolean(env.IAP_BOT_PRODUCT_PRO || env.IAP_BOT_PRODUCT_ULTRA || env.IAP_BOT_PRODUCT_TOPUP) },
+];
 
 const appleBundleOf = (env: CoreEnv, value: unknown, refuse: () => HttpError): string => {
   const bundles = appleBundles(env);
   if (!bundles.length) {throw notConfigured("app store is not configured");}
   const bundleId = typeof value === "string" ? value : "";
-  if (!bundles.includes(bundleId)) {throw refuse();}
-  return bundleId;
+  const apps = appleApps(env);
+  const own = apps.find((app) => app.bundle && app.bundle === bundleId);
+  if (own) {
+    if (!own.products) {throw notConfigured("iap bundles and products do not match");}
+    return bundleId;
+  }
+  // An unknown bundle may be the app whose bundle is missing here: products without a bundle.
+  if (apps.some((app) => !app.bundle && app.products)) {throw notConfigured("iap bundles and products do not match");}
+  throw refuse();
 };
 
 const appleApiJwt = async (env: CoreEnv, now: Date, bundleId: string): Promise<string> => {
@@ -548,7 +553,6 @@ const linkedOf = (body: JsonObject): string | undefined =>
 export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
   verifyApple: async (signedTransaction) => {
     if (!appleBundles(env).length) {throw notConfigured("app store is not configured");}
-    requireAppleMapping(env);
     const { payload } = await appleVerified(signedTransaction, appleRootPem(env), now);
     const bundleId = appleBundleOf(env, payload.bundleId, invalidPurchase);
     if (payload.revocationDate !== null && payload.revocationDate !== undefined) {throw invalidPurchase();}

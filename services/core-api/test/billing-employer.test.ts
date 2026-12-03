@@ -688,24 +688,6 @@ test("iap verify without a store port or key is not configured and does not fetc
   assert.equal(fetched, 0);
 });
 
-test("iap verify answers 503 BILLING_MISCONFIGURED when an app has a bundle without products or products without a bundle", async () => {
-  const query = authed([], false, null, async () => empty, "FREE", "NONE");
-  const half: Array<[string, Partial<CoreEnv>]> = [
-    ["ios.pro", { APPLE_BOT_BUNDLE_ID: "app.push.bot" }],
-    ["push.bot.pro.monthly", { IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly" }],
-    ["push.bot.pro.monthly", { IAP_PRODUCT_PRO: undefined, IAP_PRODUCT_ULTRA: undefined, IAP_PRODUCT_TOPUP: undefined, IAP_BOT_PRODUCT_PRO: "push.bot.pro.monthly", APPLE_BOT_BUNDLE_ID: "app.push.bot" }],
-  ];
-  for (const [productId, extra] of half) {
-    const res = await handle(
-      post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId, signedTransaction: "jws" }, "66666666-6666-4666-8666-666666666667"),
-      envOf(extra),
-      { query, now: () => NOW },
-    );
-    assert.equal(res.status, 503);
-    assert.equal((await codeOf(res)).code, "BILLING_MISCONFIGURED");
-  }
-});
-
 const bytesText = (bytes: Uint8Array): string => {
   let bin = "";
   for (let i = 0; i < bytes.length; i++) {bin += String.fromCharCode(bytes[i]);}
@@ -1327,6 +1309,19 @@ test("push-bot app store purchases verify against their own bundle and products,
   const pushOnly = await buy("com.push.app", "ios.pro", envOf({ APPLE_ROOT_PEM: chain.rootPem, APPLE_IAP_KEY: apiKey, APPLE_IAP_KEY_ID: "key-1", APPLE_ISSUER_ID: "issuer-1" }));
   assert.deepEqual(pushOnly, { status: 200, body: { data: { plan: "PRO", periodEndsAt: "2026-11-21T00:00:00Z" } }, claimed: "com.push.app" });
   assert.equal(bids.at(-1), "com.push.app");
+  const noProducts = { IAP_PRODUCT_PRO: undefined, IAP_PRODUCT_ULTRA: undefined, IAP_PRODUCT_TOPUP: undefined } as const;
+  const noBotProducts = { IAP_BOT_PRODUCT_PRO: undefined, IAP_BOT_PRODUCT_ULTRA: undefined, IAP_BOT_PRODUCT_TOPUP: undefined } as const;
+  // Only the receipt's own app must be complete: the other app being half set does not touch it.
+  const botBundleOnly = { ...env, ...noBotProducts };
+  assert.equal((await buy("com.push.app", "ios.pro", botBundleOnly)).status, 200);
+  const botNoProducts = await buy("app.push.bot", "ios.pro", botBundleOnly);
+  assert.equal(botNoProducts.status, 503);
+  assert.equal(botNoProducts.body?.code, "BILLING_MISCONFIGURED");
+  const botProductsOnly = { ...env, APPLE_BOT_BUNDLE_ID: undefined };
+  assert.equal((await buy("com.push.app", "ios.pro", botProductsOnly)).status, 200);
+  const botOnly = { ...env, APPLE_BUNDLE_ID: undefined, ...noProducts };
+  assert.equal((await buy("app.push.bot", "push.bot.pro.monthly", botOnly)).status, 200);
+  assert.equal((await buy("com.other.app", "ios.pro")).status, 400);
 });
 
 test("an app store notification from push-bot grants by the push-bot products", async () => {
@@ -1352,8 +1347,8 @@ test("an app store notification from push-bot grants by the push-bot products", 
   assert.equal((await note("app.push.bot", "ios.pro")).status, 400);
   assert.equal((await note(BUNDLE_ID, "push.bot.ultra.monthly")).status, 400);
   const unconfigured = await note("app.push.bot", "push.bot.ultra.monthly", { ...env, APPLE_BOT_BUNDLE_ID: undefined });
-  assert.equal(unconfigured.status, 400);
-  assert.equal((await codeOf(unconfigured)).message, "invalid webhook signature");
+  assert.equal(unconfigured.status, 503);
+  assert.equal((await codeOf(unconfigured)).code, "BILLING_MISCONFIGURED");
 });
 
 test("apple verify follows the signed environment and marks sandbox", async () => {
