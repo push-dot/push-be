@@ -3,6 +3,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { sha256Hex } from "../src/http.ts";
+import { markForDeletion } from "../src/routes/auth.ts";
 import { sendNotification } from "../src/push/notify.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
@@ -108,4 +109,18 @@ test("logout of one app deletes only that app's devices, and a token logout only
 
   assert.equal((await logout({ refreshToken: await refresh(user.id), app: "ipad" })).status, 400);
   assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
+});
+
+test("marking the account for deletion removes every app's devices, and a restored account registers again", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { user, register } = await setup();
+  const other = await db.person("FREE");
+  await db.call(other, "POST", "/me/devices", { token: "ExponentPushToken[other]", platform: "ios" });
+  const ctx = ctxFor({ query: db.pg.query, fetch: async () => new Response("{}") });
+  await markForDeletion({ ...ctx, user: { ...ctx.user, id: user.id } });
+  const tokens = async (id: string) => (await db!.pg.query("SELECT token FROM user_devices WHERE user_id = $1::uuid", [id])).rows.map((r) => String(r.token));
+  assert.deepEqual(await tokens(user.id), []);
+  assert.deepEqual(await tokens(other.id), ["ExponentPushToken[other]"]);
+  assert.equal((await register(BOT_TOKEN, "push-bot")).status, 201);
+  assert.deepEqual(await tokens(user.id), [BOT_TOKEN]);
 });
