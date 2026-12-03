@@ -290,8 +290,10 @@ class ConversationService:
                         break
                     from app.jsonutil import to_jsonable
 
+                    sources = chunk.get("sources")
                     await self.jobs.emit(
-                        job_id, "done", {"operation": to_jsonable(chunk["operation"])}
+                        job_id, "done",
+                        {"operation": to_jsonable(chunk["operation"]), **({"sources": sources} if sources else {})},
                     )
             if not terminal:
                 if await self.jobs.status(job_id) == "CANCELLED":
