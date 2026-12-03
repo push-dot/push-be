@@ -326,7 +326,7 @@ class AIGate:
                 c = await chat.chat(key, model, system, user, reasoning, headers)
         except Exception as err:
             await self._release(usage_id, generation)
-            raise provider_failure(err, ai.provider, model) from err
+            raise provider_failure(err, ai.provider, model) from None
         except BaseException:
             # Cancellation must not leave the reservation counting against the allowance.
             await self._release(usage_id, generation)
@@ -389,7 +389,7 @@ class AIGate:
         except (DomainError, LostClaim):
             raise
         except Exception as err:
-            raise provider_failure(err, ai.provider, model) from err
+            raise provider_failure(err, ai.provider, model) from None
         finally:
             if not settled:
                 await self._release(usage_id, generation)

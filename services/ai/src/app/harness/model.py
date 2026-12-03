@@ -116,7 +116,7 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            raise provider_failure(err, self.ai.provider, self.ai.model) from err
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
     async def ainvoke(self, messages, **kwargs):
         runnable, invoke = await self._open(messages)
@@ -133,7 +133,7 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            raise provider_failure(err, self.ai.provider, self.ai.model) from err
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
         self._add_usage(raw)
         if parsed is None:
             raise provider_error("AI provider returned an unreadable answer")
@@ -157,7 +157,7 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            raise provider_failure(err, self.ai.provider, self.ai.model) from err
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
         if last is not None:
             self._add_usage(last)
 

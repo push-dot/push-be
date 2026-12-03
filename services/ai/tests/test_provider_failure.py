@@ -8,6 +8,7 @@ from app.framework.provider_failure import provider_failure
 from app.harness.model import GateModel
 
 SECRET = "sk-or-v1-SUPERSECRETKEY123"
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.c2lnbmF0dXJlMTIz"
 REQUEST_BODY = "my private prompt text"
 
 
@@ -15,7 +16,7 @@ class ProviderHttpError(Exception):
     """Shape of openai.APIStatusError: status_code, body, and a str() that echoes the request."""
 
     def __init__(self, status, message, code=None):
-        super().__init__(f"Error code: {status} - {message} headers=Bearer {SECRET} body={REQUEST_BODY}")
+        super().__init__(f"Error code: {status} - {message} headers=Authorization: Bearer {JWT} key={SECRET} body={REQUEST_BODY}")
         self.status_code = status
         self.body = {"error": {"message": message, "code": code}}
 
@@ -33,18 +34,57 @@ def test_category_by_status(status, cause):
                            "provider": "OPENAI", "model": "gpt-x"}
 
 
-def test_log_is_structured_and_free_of_secrets(caplog):
-    err = ProviderHttpError(402, f"Insufficient credits, key {SECRET} api_key=abc", code=402)
+def test_log_has_structured_fields_only(caplog):
+    err = ProviderHttpError(
+        402, f"Insufficient credits {REQUEST_BODY} Authorization: Bearer {JWT} key {SECRET}", code=402)
     with caplog.at_level(logging.WARNING):
         out = provider_failure(err, "OPENAI", "gpt-x")
     rec = next(r for r in caplog.records if r.getMessage() == "provider call failed")
-    assert (rec.provider, rec.model, rec.providerStatus, rec.cause, rec.providerCode) == (
-        "OPENAI", "gpt-x", 402, "credit", 402)
-    assert "Insufficient credits" in rec.providerMessage
+    assert (rec.provider, rec.model, rec.providerStatus, rec.cause, rec.providerCode,
+            rec.errorType) == ("OPENAI", "gpt-x", 402, "credit", 402, "ProviderHttpError")
+    assert not hasattr(rec, "providerMessage")
     everything = repr(rec.__dict__) + rec.getMessage() + repr(out.details) + out.message
-    assert SECRET not in everything and "abc" not in rec.providerMessage
-    assert REQUEST_BODY not in everything
-    assert rec.exc_info is None  # no traceback: it would carry str(err) with request echo
+    for leaked in (SECRET, JWT, "Bearer", REQUEST_BODY, "Insufficient"):
+        assert leaked not in everything
+    assert rec.exc_info is None
+    assert out.__cause__ is None
+
+
+def test_free_text_provider_code_is_dropped(caplog):
+    err = ProviderHttpError(400, "bad", code=f"bad request {REQUEST_BODY}")
+    with caplog.at_level(logging.WARNING):
+        out = provider_failure(err, "OPENAI", "gpt-x")
+    rec = next(r for r in caplog.records if r.getMessage() == "provider call failed")
+    assert rec.providerCode is None and out.details["cause"] == "upstream"
+
+
+def test_moderation_403_is_not_auth():
+    err = ProviderHttpError(403, "flagged")
+    err.body["error"]["metadata"] = {"reasons": ["violence"], "flagged_input": "x"}
+    assert provider_failure(err, "OPENAI", "m").details["cause"] == "upstream"
+    assert provider_failure(ProviderHttpError(403, "key limit"), "OPENAI", "m").details["cause"] == "auth"
+
+
+def test_real_openai_sdk_exception_shapes():
+    openai = pytest.importorskip("openai")
+    import httpx
+
+    def make(status, body):
+        req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions",
+                            headers={"Authorization": f"Bearer {SECRET}"})
+        return openai.APIStatusError(
+            "Error code: " + str(status), response=httpx.Response(status, request=req), body=body)
+
+    out = provider_failure(make(402, {"error": {"message": "credits", "code": 402}}), "OPENAI", "m")
+    assert out.details == {"cause": "credit", "providerStatus": 402, "provider": "OPENAI", "model": "m"}
+    assert provider_failure(openai.AuthenticationError(
+        "x", response=httpx.Response(401, request=httpx.Request("POST", "https://x")), body=None),
+        "OPENAI", "m").details["cause"] == "auth"
+    assert provider_failure(make(404, None), "OPENAI", "m").details["cause"] == "not_found"
+    assert provider_failure(make(429, {}), "OPENAI", "m").details["cause"] == "rate_limit"
+    timeout = provider_failure(openai.APITimeoutError(
+        request=httpx.Request("POST", "https://x")), "OPENAI", "m")
+    assert timeout.details["cause"] == "upstream" and timeout.details["providerStatus"] is None
 
 
 class _Runnable:

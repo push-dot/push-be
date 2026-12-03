@@ -11,9 +11,7 @@ log = logging.getLogger(__name__)
 AUTH, CREDIT, NOT_FOUND, RATE_LIMIT, UPSTREAM = "auth", "credit", "not_found", "rate_limit", "upstream"
 
 _BY_STATUS = {401: AUTH, 403: AUTH, 402: CREDIT, 404: NOT_FOUND, 429: RATE_LIMIT}
-_SECRET = re.compile(
-    r"(?i)(bearer\s+\S+|sk-[\w-]{6,}|(?:api[_-]?key|token|authorization|secret|password)\S*\s*[:=]\s*\S+)")
-_MAX_SUMMARY = 300
+_SAFE_CODE = re.compile(r"[\w.\-]{1,64}")
 
 
 def _status_of(err: BaseException) -> int | None:
@@ -29,15 +27,25 @@ def _body_error(err: BaseException) -> dict:
     return inner if isinstance(inner, dict) else {}
 
 
-def _summary(err: BaseException) -> str:
-    # Only the provider's error message, never the request: str(err) may echo headers or payload.
-    message = _body_error(err).get("message")
-    text = message if isinstance(message, str) else type(err).__name__
-    return _SECRET.sub("[redacted]", text)[:_MAX_SUMMARY]
+def _safe_code(err: BaseException):
+    """Provider error code as a short token only; free text can carry user input or secrets."""
+    code = _body_error(err).get("code")
+    if isinstance(code, int) and not isinstance(code, bool):
+        return code
+    return code if isinstance(code, str) and _SAFE_CODE.fullmatch(code) else None
+
+
+def _moderated(err: BaseException) -> bool:
+    metadata = _body_error(err).get("metadata")
+    return isinstance(metadata, dict) and ("reasons" in metadata or "flagged_input" in metadata)
 
 
 def category_of(err: BaseException) -> str:
-    return _BY_STATUS.get(_status_of(err), UPSTREAM)
+    status = _status_of(err)
+    # A moderation refusal is 403 too, but it is about the input, not the key.
+    if status == 403 and _moderated(err):
+        return UPSTREAM
+    return _BY_STATUS.get(status, UPSTREAM)
 
 
 def provider_failure(err: BaseException, provider: str, model: str,
@@ -45,12 +53,10 @@ def provider_failure(err: BaseException, provider: str, model: str,
     """Log the cause in structured form and return a 502 whose details name a safe category."""
     status = _status_of(err)
     category = category_of(err)
-    code = _body_error(err).get("code")
     log.warning(
         "provider call failed",
         extra={"provider": provider, "model": model, "providerStatus": status, "cause": category,
-               "providerCode": code if isinstance(code, (str, int)) else None,
-               "errorType": type(err).__name__, "providerMessage": _summary(err)})
+               "providerCode": _safe_code(err), "errorType": type(err).__name__})
     error = provider_error(msg)
     error.details = {"cause": category, "providerStatus": status,
                      "provider": provider, "model": model}
