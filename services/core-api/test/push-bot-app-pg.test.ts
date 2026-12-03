@@ -111,12 +111,12 @@ test("logout of one app deletes only that app's devices, and a token logout only
   assert.deepEqual(await left(user.id), [PUSH_TOKEN]);
 });
 
-test("marking the account for deletion removes every app's devices, and a restored account registers again", async (t) => {
+test("marking the account for deletion removes every app's devices, and a device can register again afterwards", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const { user, register } = await setup();
   const other = await db.person("FREE");
   await db.call(other, "POST", "/me/devices", { token: "ExponentPushToken[other]", platform: "ios" });
-  const ctx = ctxFor({ query: db.pg.query, fetch: async () => new Response("{}") });
+  const ctx = ctxFor({ query: db.pg.query, transaction: db.pg.transaction, fetch: async () => new Response("{}") });
   await markForDeletion({ ...ctx, user: { ...ctx.user, id: user.id } });
   const tokens = async (id: string) => (await db!.pg.query("SELECT token FROM user_devices WHERE user_id = $1::uuid", [id])).rows.map((r) => String(r.token));
   assert.deepEqual(await tokens(user.id), []);

@@ -547,9 +547,12 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
   if (soleAdmin) {
     await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [String(membership?.company_id), ctx.now.toISOString()]);
   }
-  await revokeAll(ctx, ctx.user.id);
   // A restored account must not push to a phone someone else may own by then; the apps register again on the next sign-in.
-  await query(ctx.deps.query, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
+  // One transaction, so a failure leaves neither half done.
+  await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id);
+    await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
+  });
 }
 
 export async function deleteAccount(ctx: Ctx): Promise<Response> {
