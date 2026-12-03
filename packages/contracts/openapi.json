@@ -836,6 +836,17 @@
           "revision": {
             "type": "integer"
           },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting)."
+          },
           "stage": {
             "enum": [
               "DISCOVERED",
@@ -872,6 +883,7 @@
           "revision",
           "jobId",
           "postingId",
+          "sourceUrl",
           "company",
           "title",
           "stage",

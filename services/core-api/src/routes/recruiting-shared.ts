@@ -87,6 +87,11 @@ export function httpsUrl(value: string): boolean {
   }
 }
 
+/** A stored job link a client may open: http(s) only, else null. */
+export function openableUrl(value: unknown): string | null {
+  return typeof value === "string" && httpsUrl(value) ? value : null;
+}
+
 export function stringList(value: unknown, field: string, maxItems: number, maxLen: number): Array<string> {
   if ((value === null || value === undefined)) {return [];}
   if (!Array.isArray(value)) {throw fieldError(field, "must be an array");}
