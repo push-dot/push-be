@@ -34,8 +34,10 @@ const sendAs = async (userId: string, type: string, title: string) => {
     fetch: async (_input, init) => { sent.push(String(init?.body ?? "")); return new Response("{}"); },
   }, { APP_ENV: "production", EXPO_ACCESS_TOKEN: "expo-secret" });
   const id = await sendNotification(ctx, { userId, type, title, body: "", target: { kind: "bot", id: "b" } });
-  const recipients = sent.flatMap((body) => parseJson<Array<{ to: string }>>(body).map((m) => m.to)).sort();
-  return { id, recipients };
+  const messages = sent.flatMap((body) => parseJson<Array<{ to: string; data: { navigate?: string } }>>(body));
+  const recipients = messages.map((m) => m.to).sort();
+  const navigate = Object.fromEntries(messages.map((m) => [m.to, m.data.navigate ?? null]));
+  return { id, recipients, navigate };
 };
 
 test("a device registers without app as push, and re-registering moves it to the given app", async (t) => {
@@ -54,6 +56,7 @@ test("a Bot notification reaches both apps and a Push notification only the Push
   const { user } = await setup();
   const bot = await sendAs(user.id, "AI_DONE", "bot");
   assert.deepEqual(bot.recipients, [BOT_TOKEN, PUSH_TOKEN]);
+  assert.deepEqual(bot.navigate, { [BOT_TOKEN]: "/notification/bot/b", [PUSH_TOKEN]: null });
   const push = await sendAs(user.id, "OFFER", "push");
   assert.deepEqual(push.recipients, [PUSH_TOKEN]);
   const sources = (await db.pg.query("SELECT title, source FROM notifications WHERE user_id = $1::uuid ORDER BY title", [user.id])).rows
