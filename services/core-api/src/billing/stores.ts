@@ -17,7 +17,7 @@ type JsonObject = { [key: string]: Json };
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
+const notConfigured = (message: string): HttpError => new HttpError(503, "BILLING_MISCONFIGURED", message);
 
 const bytesOf = (input: string): Uint8Array => {
   const pad = input.replaceAll('-', "+").replaceAll('_', "/");
@@ -418,12 +418,26 @@ const signedJwt = async (header: JsonObject, payload: JsonObject, key: CryptoKey
 
 export const appleBundles = (env: CoreEnv): Array<string> => [env.APPLE_BUNDLE_ID, env.APPLE_BOT_BUNDLE_ID].filter((id): id is string => Boolean(id));
 
+// An app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
+// Only the receipt's own app is checked, so a deploy with one app configured keeps serving that app.
+const appleApps = (env: CoreEnv): Array<{ bundle: string | undefined; products: boolean }> => [
+  { bundle: env.APPLE_BUNDLE_ID, products: Boolean(env.IAP_PRODUCT_PRO || env.IAP_PRODUCT_ULTRA || env.IAP_PRODUCT_TOPUP) },
+  { bundle: env.APPLE_BOT_BUNDLE_ID, products: Boolean(env.IAP_BOT_PRODUCT_PRO || env.IAP_BOT_PRODUCT_ULTRA || env.IAP_BOT_PRODUCT_TOPUP) },
+];
+
 const appleBundleOf = (env: CoreEnv, value: unknown, refuse: () => HttpError): string => {
   const bundles = appleBundles(env);
   if (!bundles.length) {throw notConfigured("app store is not configured");}
   const bundleId = typeof value === "string" ? value : "";
-  if (!bundles.includes(bundleId)) {throw refuse();}
-  return bundleId;
+  const apps = appleApps(env);
+  const own = apps.find((app) => app.bundle && app.bundle === bundleId);
+  if (own) {
+    if (!own.products) {throw notConfigured("iap bundles and products do not match");}
+    return bundleId;
+  }
+  // An unknown bundle may be the app whose bundle is missing here: products without a bundle.
+  if (apps.some((app) => !app.bundle && app.products)) {throw notConfigured("iap bundles and products do not match");}
+  throw refuse();
 };
 
 const appleApiJwt = async (env: CoreEnv, now: Date, bundleId: string): Promise<string> => {

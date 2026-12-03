@@ -914,7 +914,7 @@ const claimPurchase = async (
 
 const requireKind = (env: CoreEnv, productId: string, apps: Array<IapApp>): IapKind => {
   const kind = productKind(env, productId, apps);
-  if (kind === "MISSING") {throw new HttpError(503, "NOT_CONFIGURED", "iap products are not configured");}
+  if (kind === "MISSING") {throw new HttpError(503, "BILLING_MISCONFIGURED", "iap products are not configured");}
   if (kind === "UNKNOWN") {throw new HttpError(400, "VALIDATION_ERROR", "unknown product", { field: "productId" });}
   return kind;
 };
