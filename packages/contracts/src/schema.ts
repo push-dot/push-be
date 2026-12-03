@@ -4817,10 +4817,15 @@ export interface components {
             /** Format: uuid */
             id: string;
             imported: boolean;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The jobs row id, not a posting id. Use postingId to open the posting.
+             */
             jobId: string;
             nextActionAt: string | null;
             notes: string;
+            /** @description The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job. */
+            postingId: string | null;
             revision: number;
             /** @enum {string} */
             stage: "DISCOVERED" | "PREPARING" | "READY" | "APPLIED" | "SCREENING" | "INTERVIEW" | "OFFER" | "ACCEPTED" | "REJECTED" | "WITHDRAWN";

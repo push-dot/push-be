@@ -488,6 +488,7 @@ function applicationDto(row: Row) {
     id: String(row.id),
     revision: Number(row.revision ?? 1),
     jobId: String(row.job_id),
+    postingId: row.posting_id ? String(row.posting_id) : null,
     company: String(row.company ?? ""),
     title: String(row.title ?? ""),
     stage: String(row.stage ?? "APPLIED"),
@@ -504,11 +505,11 @@ function applicationDto(row: Row) {
 
 const companyApplicationDto = (row: Row) => {
   // notes, nextActionAt and fitScore are the applicant's own tracking: never the company's.
-  const { notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, ...dto } = applicationDto(row);
+  const { postingId: _postingId, notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, ...dto } = applicationDto(row);
   return dto;
 };
 
-const APPLICATION_COLS = "a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at";
+const APPLICATION_COLS = "a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at, j.source_posting_id AS posting_id";
 
 const existingApplication = (ctx: Ctx, postingId: string) => one(ctx.deps.query,
   `SELECT ${APPLICATION_COLS}
@@ -644,7 +645,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   await enqueueIngest(ctx, { jobId });
   return data(201, applicationDto({
-    id: applicationId, revision: 1, job_id: jobId, company: posting.company, title: posting.title,
+    id: applicationId, revision: 1, job_id: jobId, posting_id: id, company: posting.company, title: posting.title,
     stage: "APPLIED", notes: "", applied_at: now, next_action_at: null, imported: false, created_at: now, updated_at: now,
     stage_entered_at: { APPLIED: now },
   }), ctx.rid);
