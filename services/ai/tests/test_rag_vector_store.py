@@ -150,10 +150,10 @@ async def test_query_never_returns_another_tenants_nodes():
 
 
 @pytest.mark.asyncio
-async def test_hybrid_fusion_ranks_exact_korean_keyword_above_weak_vector():
+async def test_hybrid_fusion_ranks_a_chunk_found_by_both_searches_first():
     db = FakeDb([
-        row("벡터만 가까운 문장", dense=0.05, seq=0),
-        row("결제 장애", keyword=1.0, seq=1),
+        row("벡터만 가까운 문장", dense=0.9, seq=0),
+        row("결제 장애", dense=0.5, keyword=0.4, seq=1),
     ])
     hits = await Retriever(db, Embedder(), FlatReranker()).search(
         "결제 장애", Tenant(user_id=USER), k=2)
