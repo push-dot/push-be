@@ -16,8 +16,7 @@ _TOKEN_FLUSH_CHARS: Final = 200
 
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.domain.employer_chat import turn_from_payload
-    from app.domain.services.conversation import _live_event
-    from app.jsonutil import to_jsonable
+    from app.domain.services.conversation import _live_event, done_payload
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job
@@ -92,9 +91,9 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                     elif (live := _live_event(chunk, job["id"])) is not None:
                         await emit(*live)
                 elif final:
-                    operation = to_jsonable(chunk["operation"])
-                    result = {"operationId": str(operation.get("id") or "")}
-                    await emit("done", {"operation": operation})
+                    done = done_payload(chunk)
+                    result = {"operationId": str(done["operation"].get("id") or "")}
+                    await emit("done", done)
         await flush()
     except DomainError as err:
         error = {"code": err.code, "message": err.message, "details": err.details}

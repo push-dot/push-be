@@ -274,6 +274,14 @@ async def test_run_job_success_streams_events_and_notifies():
     assert config["configurable"]["thread_id"] == str(j["conversation_id"])
 
 
+async def test_run_job_values_done_carries_sources():
+    jobs = _RunJobs()
+    found = [{"kind": "posting", "id": str(uuid4()), "title": "백엔드"}]
+    svc = _run_svc(jobs, _Graph([("values", {"operation": {"status": "SUCCEEDED"}, "sources": found})]))
+    await svc._run_job(_job(jobs))
+    assert jobs.events[-1]["payload"] == {"operation": {"status": "SUCCEEDED"}, "sources": found}
+
+
 async def test_run_job_cancelled_before_done_never_finishes():
     jobs = _RunJobs(status="CANCELLED")
     svc = _run_svc(jobs, _Graph([("values", {"operation": {"x": 1}})]))

@@ -803,6 +803,7 @@
             "type": "boolean"
           },
           "jobId": {
+            "description": "The jobs row id, not a posting id. Use postingId to open the posting.",
             "format": "uuid",
             "type": "string"
           },
@@ -819,6 +820,18 @@
           },
           "notes": {
             "type": "string"
+          },
+          "postingId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job."
           },
           "revision": {
             "type": "integer"
@@ -858,6 +871,7 @@
           "id",
           "revision",
           "jobId",
+          "postingId",
           "company",
           "title",
           "stage",

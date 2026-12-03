@@ -696,7 +696,10 @@ const frameOf = (row: Row, p: Row, version: string) => {
     return { type: "status", text: String(p.text ?? ""), ...rowOf(fields) };
   }
   if (row.type === "error") {return { type: "error", error: p.error ?? {} };}
-  if (row.type === "done") {return p.awaiting ? { type: "done", operation: p.operation ?? null, awaiting: p.awaiting } : { type: "done", operation: p.operation ?? null };}
+  if (row.type === "done") {
+    const sources = Array.isArray(p.sources) && p.sources.length ? { sources: p.sources } : {};
+    return p.awaiting ? { type: "done", operation: p.operation ?? null, awaiting: p.awaiting, ...sources } : { type: "done", operation: p.operation ?? null, ...sources };
+  }
   if (row.type === "cancelled") {return { type: "cancelled", resumable: p.resumable === true };}
   const surface = surfaceOf(p, version);
   if (surface && typeof row.type === "string" && CARD_KINDS.has(row.type)) {
