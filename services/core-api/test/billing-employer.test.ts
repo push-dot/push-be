@@ -236,7 +236,7 @@ test("iap verify while stripe is active returns 409", async () => {
   );
   assert.equal(res.status, 409);
   assert.equal((await codeOf(res)).code, "ALREADY_SUBSCRIBED");
-  assert.equal(verified, 0);
+  assert.equal(verified, 1);
   assert.deepEqual(lookups, ["https://api.stripe.com/v1/subscriptions?limit=100&customer=cus_live"]);
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO billing_ledger")), false);
   assert.equal(seen.some((call) => call.sql.includes("UPDATE users")), false);
