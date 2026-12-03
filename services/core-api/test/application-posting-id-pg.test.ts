@@ -13,7 +13,7 @@ let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
 
-test("an applied posting answers its posting id on apply, get and list; a pasted job answers null", { skip: URL_ ? false : SKIP }, async () => {
+test("an applied posting answers its posting id on apply, get, list and import; a pasted job answers null", { skip: URL_ ? false : SKIP }, async () => {
   const user = await db!.person("FREE");
   const posting = await db!.posting("공고회사");
   const applied = await db!.call(user, "POST", `/postings/${posting}/apply`, { documentIds: [], sourceIds: [] });
@@ -27,6 +27,10 @@ test("an applied posting answers its posting id on apply, get and list; a pasted
   assert.ok(Array.isArray(listed.data));
   const row = listed.data.find((item) => item.id === applied.data.id);
   assert.equal(row?.postingId, posting);
+
+  const imported = await db!.call(user, "POST", "/applications/import", { jobId: applied.data.jobId, stage: "INTERVIEW", appliedAt: "2026-09-01T10:00:00Z", confirmed: true });
+  assert.equal(imported.status, 201);
+  assert.equal(imported.data.postingId, posting);
 
   const jobId = crypto.randomUUID();
   await db!.pg.query("INSERT INTO jobs (id, user_id, company, title, source_kind, source_text, created_at, updated_at) VALUES ($1, $2, 'Pasted', 'Role', 'TEXT', 'text', now(), now())", [jobId, user.id]);

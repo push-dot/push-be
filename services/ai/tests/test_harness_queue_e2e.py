@@ -89,3 +89,40 @@ async def _flow(svc, db, applies):
     assert len(applies) == 1
     assert svc.ai.reserved == [str(MESSAGE_JOB), str(RESUME_JOB)]
     assert len(svc.ai.settled) == 2
+
+
+class _Graph:
+    def __init__(self, chunks):
+        self.chunks = chunks
+
+    async def astream(self, state, config=None, stream_mode=None):
+        for chunk in self.chunks:
+            yield chunk
+
+
+class _Ctx:
+    def __init__(self):
+        self.job = {"id": MESSAGE_JOB, "user_id": USER, "conversation_id": CONV, "payload": {}}
+        self.events = []
+
+    async def emit(self, kind, body):
+        self.events.append((kind, body))
+
+
+@pytest.mark.asyncio
+async def test_queue_worker_done_row_carries_the_sources_the_turn_read():
+    found = [{"kind": "posting", "id": POSTING, "title": "백엔드"}]
+    ctx = _Ctx()
+
+    async def cancelled(job_id):
+        return False
+
+    svc = type("Svc", (), {"graph": _Graph([("values", {"operation": {"id": "op-1"}, "sources": found})])})()
+    result = await run_queue_turn(svc, ctx, cancelled)
+    assert ctx.events == [("done", {"operation": {"id": "op-1"}, "sources": found})]
+    assert result == {"operationId": "op-1"}
+
+    quiet = _Ctx()
+    svc.graph = _Graph([("values", {"operation": {"id": "op-2"}})])
+    await run_queue_turn(svc, quiet, cancelled)
+    assert quiet.events == [("done", {"operation": {"id": "op-2"}})]
