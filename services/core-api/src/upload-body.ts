@@ -1,7 +1,7 @@
 import { HttpError, fieldError } from "./http.ts";
 
 const FILE_NAME_HEADER = "x-file-name";
-const ENCODED_NAME = /^(?:utf-8'[A-Za-z0-9-]*')?([\x21-\x7e]+)$/i;
+const ENCODED_NAME = /^(?:utf-8'[A-Za-z0-9-]*')?([\u0021-\u007e]+)$/i;
 
 export const tooLarge = (): HttpError => new HttpError(413, "PAYLOAD_TOO_LARGE", "request body too large");
 
@@ -40,7 +40,7 @@ export const fileNameHeader = (request: Request): string => {
   if (!match) {throw fieldError("X-File-Name", "must be percent-encoded UTF-8");}
   let name: string;
   try { name = decodeURIComponent(match[1]); } catch { throw fieldError("X-File-Name", "must be percent-encoded UTF-8"); }
-  if (name.trim() === "" || /[\u0000-\u001f\u007f]/.test(name)) {throw fieldError("X-File-Name", "must be a file name");}
+  if (name.trim() === "" || Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code < 0x20 || code === 0x7f)) {throw fieldError("X-File-Name", "must be a file name");}
   return name;
 };
 
