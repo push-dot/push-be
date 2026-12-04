@@ -300,3 +300,101 @@ test("source content is served with nosniff so the browser keeps the stored type
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
 });
+
+const KIND_URL = "https://core.example/api/v1/sources?kind=RESUME";
+
+const rawUpload = (bytes: Uint8Array<ArrayBuffer> | string, headers: Record<string, string>, url = KIND_URL) =>
+  new Request(url, {
+    method: "POST",
+    headers: { authorization: "Bearer t", "idempotency-key": KEY, ...headers },
+    body: bytes,
+  });
+
+const stored = (seen: Array<Call>) => seen.find((call) => call.sql.includes("INSERT INTO sources"));
+
+test("a raw body upload stores the same row and answers the same shape as multipart", async () => {
+  resetLimits();
+  const bytes = new TextEncoder().encode("hello resume");
+  const seenRaw: Array<Call> = [];
+  const raw = await handle(rawUpload(bytes, { "content-type": "text/plain", "x-file-name": "cv.txt" }), env, deps(seenRaw));
+  resetLimits();
+  const seenForm: Array<Call> = [];
+  const form = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, deps(seenForm));
+  assert.equal(raw.status, 201);
+  const [a, b] = [await readJson<{ data: JsonObject }>(raw), await readJson<{ data: JsonObject }>(form)];
+  assert.deepEqual(Object.keys(a.data), Object.keys(b.data));
+  const { id: _a, jobId: _j, ...restA } = a.data;
+  const { id: _b, jobId: _k, ...restB } = b.data;
+  assert.deepEqual(restA, restB);
+  const [rowA, rowB] = [stored(seenRaw), stored(seenForm)];
+  assert.ok(rowA && rowB);
+  assert.deepEqual(rowA.params.slice(1, 6), rowB.params.slice(1, 6));
+  assert.equal(rowA.params[9], rowB.params[9]);
+  assert.equal(rowA.params[10], "RESUME");
+});
+
+test("a raw upload decodes a percent-encoded NFC Korean file name, with or without the UTF-8'' prefix", async () => {
+  const name = "이력서 최종.pdf".normalize("NFC");
+  for (const header of [encodeURIComponent(name), "UTF-8''" + encodeURIComponent(name)]) {
+    resetLimits();
+    const res = await handle(rawUpload("x", { "content-type": "application/pdf", "x-file-name": header }), env, deps([]));
+    assert.equal(res.status, 201);
+    assert.equal((await readJson<{ data: JsonObject }>(res)).data.fileName, name);
+  }
+});
+
+test("a raw upload rejects a missing or malformed X-File-Name, a missing kind and an unsupported type", async () => {
+  const cases: Array<[Request, string]> = [
+    [rawUpload("x", { "content-type": "text/plain" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%E0%A4%A" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%FF" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%0A" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "caf\u00e9.txt" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "a.txt" }, "https://core.example/api/v1/sources"), "kind"],
+    [rawUpload("x", { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
+  ];
+  for (const [request, field] of cases) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(request, env, deps(seen));
+    assert.equal(res.status, 400);
+    assert.deepEqual((await readJson<{ error: { details: unknown } }>(res)).error.details, { field });
+    assert.equal(stored(seen), undefined);
+  }
+});
+
+test("a raw upload accepts exactly 20 MiB and refuses one byte more with the same 413", async () => {
+  const limit = 20 << 20;
+  resetLimits();
+  const seen: Array<Call> = [];
+  const ok = await handle(rawUpload(new Uint8Array(limit), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
+  assert.equal(ok.status, 201);
+  assert.equal(Number((await readJson<{ data: JsonObject }>(ok)).data.size), limit);
+  resetLimits();
+  const seenBig: Array<Call> = [];
+  const big = await handle(rawUpload(new Uint8Array(limit + 1), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seenBig));
+  assert.equal(big.status, 413);
+  assert.equal((await readJson<{ error: { code: string } }>(big)).error.code, "PAYLOAD_TOO_LARGE");
+  assert.equal(stored(seenBig), undefined);
+});
+
+test("a raw upload with no content-length stops reading once past the limit", async () => {
+  resetLimits();
+  let pulled = 0;
+  const chunk = new Uint8Array(1 << 20);
+  const body = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      pulled += 1;
+      if (pulled > 200) {controller.close();} else {controller.enqueue(chunk);}
+    },
+  });
+  const request = new Request(KIND_URL, {
+    method: "POST",
+    headers: { authorization: "Bearer t", "idempotency-key": KEY, "content-type": "application/pdf", "x-file-name": "a.pdf" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  const res = await handle(request, env, deps([]));
+  assert.equal(res.status, 413);
+  assert.ok(pulled < 40);
+});

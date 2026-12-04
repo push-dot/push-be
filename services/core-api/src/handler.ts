@@ -15,8 +15,9 @@ import { archiveConversation, createConversation, deleteConversation, getArtifac
 import { listUsage } from "./routes/usage.ts";
 import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jobs.ts";
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
-import { dispatchSources } from "./routes/sources.ts";
+import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
 import { dispatchImages, isImageRead } from "./routes/images.ts";
+import { readCapped } from "./upload-body.ts";
 import { dispatchEvidence } from "./routes/evidence.ts";
 import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
@@ -342,7 +343,9 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
   if (!key) {
     return errorResponse(400, "VALIDATION_ERROR", "must be a UUID", ctx.rid, { field: "Idempotency-Key" });
   }
-  const requestBytes = new Uint8Array(await ctx.request.arrayBuffer());
+  const requestBytes = path === "/api/v1/sources"
+    ? await readCapped(ctx.request, SOURCE_UPLOAD_BODY_CAP)
+    : new Uint8Array(await ctx.request.arrayBuffer());
   const requestHash = await sha256Bytes(requestBytes);
   const live: Ctx = {
     ...ctx,
