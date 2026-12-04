@@ -33046,15 +33046,31 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job.",
+        "description": "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
         "operationId": "postSources",
         "parameters": [
+          {
+            "description": "Required for a raw body upload; multipart sends it as a form field",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
           "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "properties": {
