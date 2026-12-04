@@ -441,3 +441,37 @@ test("a raw upload replays on the same key only when body, file name, kind and t
     }
   }
 });
+
+test("a raw upload ignores MIME parameters and case, like multipart", async () => {
+  for (const type of ["Text/Plain; charset=UTF-8", "text/plain;charset=utf-8"]) {
+    resetLimits();
+    const raw = await handle(rawUpload("x", { "content-type": type, "x-file-name": "a.txt" }), env, deps([]));
+    assert.equal(raw.status, 201);
+    assert.equal((await readJson<{ data: JsonObject }>(raw)).data.mimeType, "text/plain");
+  }
+  resetLimits();
+  const form = await handle(upload(new File(["x"], "a.txt", { type: "Text/Plain; charset=UTF-8" })), env, deps([]));
+  assert.equal(form.status, 201);
+  assert.equal((await readJson<{ data: JsonObject }>(form)).data.mimeType, "text/plain");
+});
+
+const sendNamed = (name: string) => handle(rawUpload("x", { "content-type": "text/plain", "x-file-name": encodeURIComponent(name) }), env, deps([]));
+
+test("a raw upload file name is capped at 200 characters after decoding", async () => {
+  resetLimits();
+  assert.equal((await sendNamed("가".repeat(200))).status, 201);
+  resetLimits();
+  const res = await sendNamed("가".repeat(201));
+  assert.equal(res.status, 400);
+  assert.deepEqual((await readJson<{ error: { details: unknown } }>(res)).error.details, { field: "X-File-Name" });
+});
+
+test("a raw upload replays across file name encodings and MIME parameters of the same request", async () => {
+  const name = encodeURIComponent("이력서.txt");
+  resetLimits();
+  const store = keyedStore();
+  assert.equal((await handle(rawUpload("hello", { "content-type": "text/plain", "x-file-name": name }), env, store.deps)).status, 201);
+  const res = await handle(rawUpload("hello", { "content-type": "Text/Plain; charset=utf-8", "x-file-name": "UTF-8''" + name }), env, store.deps);
+  assert.equal(res.status, 201);
+  assert.deepEqual(await readJson(res), { data: { replayed: true } });
+});

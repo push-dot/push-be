@@ -4,7 +4,7 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
-import { fileNameHeader, isMultipart, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
+import { fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
 import { assertUploadQuota, declaredTooLarge } from "./images.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
@@ -43,7 +43,7 @@ const readMultipart = async (request: Request): Promise<SourceUpload> => {
   if (file.size > MAX_SOURCE_BYTES) {throw tooLarge();}
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length > MAX_SOURCE_BYTES) {throw tooLarge();}
-  return { kind, fileName: file.name, mime: file.type || "application/octet-stream", bytes };
+  return { kind, fileName: file.name, mime: mimeBody(file.type), bytes };
 };
 
 const readRaw = async (request: Request): Promise<SourceUpload> => {

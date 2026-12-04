@@ -41,21 +41,25 @@ export const fileNameHeader = (request: Request): string => {
   let name: string;
   try { name = decodeURIComponent(match[1]); } catch { throw fieldError("X-File-Name", "must be percent-encoded UTF-8"); }
   if (name.trim() === "" || Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code < 0x20 || code === 0x7f)) {throw fieldError("X-File-Name", "must be a file name");}
+  if (name.length > MAX_FILE_NAME_CHARS) {throw fieldError("X-File-Name", "must be at most 200 characters");}
   return name;
 };
 
-export const rawMimeType = (request: Request): string =>
-  (request.headers.get("content-type") ?? "").trim().toLowerCase() || "application/octet-stream";
+const MAX_FILE_NAME_CHARS = 200;
 
-export const withRawUploadMeta = (request: Request, body: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => {
-  const meta = new TextEncoder().encode(JSON.stringify([
-    new URL(request.url).searchParams.get("kind"),
-    request.headers.get(FILE_NAME_HEADER),
-    request.headers.get("content-type"),
-  ]));
-  const out = new Uint8Array(4 + meta.length + body.length);
-  new DataView(out.buffer).setUint32(0, meta.length);
-  out.set(meta, 4);
-  out.set(body, 4 + meta.length);
-  return out;
+export const mimeBody = (value: string | null): string =>
+  (value ?? "").split(";", 1)[0].trim().toLowerCase() || "application/octet-stream";
+
+export const rawMimeType = (request: Request): string => mimeBody(request.headers.get("content-type"));
+
+const hashableFileName = (request: Request): string | null => {
+  try { return fileNameHeader(request); } catch { return request.headers.get(FILE_NAME_HEADER); }
 };
+
+export const rawUploadFingerprint = (request: Request, bodyHash: string): Uint8Array<ArrayBuffer> =>
+  new TextEncoder().encode(JSON.stringify([
+    new URL(request.url).searchParams.get("kind"),
+    hashableFileName(request),
+    rawMimeType(request),
+    bodyHash,
+  ]));
