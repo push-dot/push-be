@@ -398,3 +398,46 @@ test("a raw upload with no content-length stops reading once past the limit", as
   assert.equal(res.status, 413);
   assert.ok(pulled < 40);
 });
+
+const keyedStore = () => {
+  const seen: Array<Call> = [];
+  let hash: string | null = null;
+  const base = deps(seen);
+  const query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {
+      seen.push({ sql, params });
+      if (hash !== null) {return { rows: [], rowCount: 0 };}
+      hash = String(params[4]);
+      return { rows: [{ id: "idem" }], rowCount: 1 };
+    }
+    if (sql.includes("idempotency_keys") && sql.includes("SELECT")) {
+      return { rows: [{ id: "idem", request_hash: hash, response_status: 201, response_body: '{"data":{"replayed":true}}', response_headers: {}, created_at: NOW.toISOString() }], rowCount: 1 };
+    }
+    return base.query(sql, params);
+  };
+  return { seen, deps: { ...base, query } };
+};
+
+test("a raw upload replays on the same key only when body, file name, kind and type all match", async () => {
+  const headers = { "content-type": "text/plain", "x-file-name": "a.txt" };
+  const variants: Array<[string, () => Request]> = [
+    ["same", () => rawUpload("hello", headers)],
+    ["file name", () => rawUpload("hello", { ...headers, "x-file-name": "b.txt" })],
+    ["kind", () => rawUpload("hello", headers, "https://core.example/api/v1/sources?kind=PORTFOLIO")],
+    ["content type", () => rawUpload("hello", { ...headers, "content-type": "text/markdown" })],
+    ["body", () => rawUpload("hellp", headers)],
+  ];
+  for (const [label, again] of variants) {
+    resetLimits();
+    const store = keyedStore();
+    assert.equal((await handle(rawUpload("hello", headers), env, store.deps)).status, 201);
+    const res = await handle(again(), env, store.deps);
+    if (label === "same") {
+      assert.equal(res.status, 201, label);
+      assert.deepEqual(await readJson(res), { data: { replayed: true } });
+    } else {
+      assert.equal(res.status, 409, label);
+      assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "IDEMPOTENCY_CONFLICT");
+    }
+  }
+});

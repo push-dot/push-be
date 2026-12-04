@@ -46,3 +46,16 @@ export const fileNameHeader = (request: Request): string => {
 
 export const rawMimeType = (request: Request): string =>
   (request.headers.get("content-type") ?? "").trim().toLowerCase() || "application/octet-stream";
+
+export const withRawUploadMeta = (request: Request, body: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> => {
+  const meta = new TextEncoder().encode(JSON.stringify([
+    new URL(request.url).searchParams.get("kind"),
+    request.headers.get(FILE_NAME_HEADER),
+    request.headers.get("content-type"),
+  ]));
+  const out = new Uint8Array(4 + meta.length + body.length);
+  new DataView(out.buffer).setUint32(0, meta.length);
+  out.set(meta, 4);
+  out.set(body, 4 + meta.length);
+  return out;
+};

@@ -17,7 +17,7 @@ import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jo
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
 import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
 import { dispatchImages, isImageRead } from "./routes/images.ts";
-import { readCapped } from "./upload-body.ts";
+import { isMultipart, readCapped, withRawUploadMeta } from "./upload-body.ts";
 import { dispatchEvidence } from "./routes/evidence.ts";
 import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
@@ -346,7 +346,9 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
   const requestBytes = path === "/api/v1/sources"
     ? await readCapped(ctx.request, SOURCE_UPLOAD_BODY_CAP)
     : new Uint8Array(await ctx.request.arrayBuffer());
-  const requestHash = await sha256Bytes(requestBytes);
+  const requestHash = await sha256Bytes(
+    path === "/api/v1/sources" && !isMultipart(ctx.request) ? withRawUploadMeta(ctx.request, requestBytes) : requestBytes,
+  );
   const live: Ctx = {
     ...ctx,
     request: new Request(ctx.request.url, {
