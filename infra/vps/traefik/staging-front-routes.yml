@@ -1,0 +1,23 @@
+# Routes of staging-front. The longer rule wins under Traefik's default priority (rule length),
+# so /sms-api/ goes to staging-sms-api and everything else to the dispatcher.
+# infra/vps/test/routes.sh checks this with the real Traefik image.
+http:
+  routers:
+    sms-api:
+      rule: 'PathPrefix(`/sms-api/`)'
+      entryPoints: [web]
+      service: sms-api
+    dispatch:
+      rule: 'PathPrefix(`/`)'
+      entryPoints: [web]
+      service: dispatch
+
+  services:
+    sms-api:
+      loadBalancer:
+        servers:
+          - url: http://staging-sms-api:8092
+    dispatch:
+      loadBalancer:
+        servers:
+          - url: http://staging-dispatcher-app:8091

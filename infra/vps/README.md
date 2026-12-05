@@ -77,7 +77,7 @@ CI가 하는 일:
 
 1. VPS: 저장소 tar를 `/opt/push-be/releases/<sha>`에 풀고, 위 값으로 `/opt/push-be/.env`(0600, `deploy` 소유)를 새로 쓴 뒤 `check-compose`를 통과하면 `docker compose up -d --build`를 실행한다. 값은 로그에 찍지 않는다. 작은따옴표나 줄바꿈이 든 값은 거부한다. 최근 릴리스 3개만 남긴다.
 2. Worker: `wrangler secret bulk`로 `push-be`와 `push-be-core`에만 시크릿을 쓴다. 다른 기존 시크릿은 그대로 둔다. OAuth 클라이언트 ID와 Stripe 가격 ID는 비밀이 아니지만 `wrangler deploy`가 지우지 않도록 시크릿으로 넣는다. `push-be-python`은 배포하지 않고 시크릿도 넣지 않는다. `AI_SHARED_SECRET`은 VPS·코어·게이트웨이가 같이 쓴다. 게이트웨이가 Python으로 넘길 때 `x-push-ai-secret`에 넣는다.
-3. `https://<AI_HOST>/healthz`(push-bot)와 `https://<DISPATCH_HOST>/healthz`가 200을 줄 때까지 6분 동안 기다린다. `AGENT_HOST`가 있으면 `https://<AGENT_HOST>/healthz`(push-agent)도 기다린다. 운영 배포는 `https://<DISPATCH_HOST>/sms-api/healthz`(sms-api)도 기다린다. 그다음 `push-deploy ps`가 `push-agent`와 `sms-api` 컨테이너를 `(healthy)`로 보여 줄 때까지 각각 6분 동안 기다린다(`bin/service-healthy`). push-agent는 `AGENT_HOST`가 없으면 공개 주소가 없는데 core는 기업 턴을 항상 `q:agent*`에 넣으므로, 컨테이너가 뜨지 않으면 배포가 실패한다. 테스트 서버의 `/sms-api` 경로는 운영 프록시가 열기 때문에 테스트 배포는 컨테이너만 본다.
+3. `https://<AI_HOST>/healthz`(push-bot)와 `https://<DISPATCH_HOST>/healthz`가 200을 줄 때까지 6분 동안 기다린다. `AGENT_HOST`가 있으면 `https://<AGENT_HOST>/healthz`(push-agent)도 기다린다. `https://<DISPATCH_HOST>/sms-api/healthz`(sms-api)도 기다린다. 그다음 `push-deploy ps`가 `push-agent`와 `sms-api` 컨테이너를 `(healthy)`로 보여 줄 때까지 각각 6분 동안 기다린다(`bin/service-healthy`). push-agent는 `AGENT_HOST`가 없으면 공개 주소가 없는데 core는 기업 턴을 항상 `q:agent*`에 넣으므로, 컨테이너가 뜨지 않으면 배포가 실패한다.
 4. Worker 배포에 `--var AI_ORIGIN:https://<AI_HOST>`를 넘긴다. `AGENT_HOST`가 있으면 `--var AGENT_ORIGIN:https://<AGENT_HOST>`도 넘긴다.
 
 ### 배포 순서
@@ -110,11 +110,12 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 | AI (VPS) | compose 프로젝트 `push-ai`, `/opt/push-be` | `push-ai-staging`, `/opt/push-be-staging`, `compose.staging.yaml` |
 | DB | Neon 기본 브랜치 | Neon `staging` 브랜치 |
 | 모델 | 요금제별 | 모든 요금제 `anthropic/claude-sonnet-5-5` |
-| 로그인 | OAuth, 전화 | 위에 더해 `DEV_AUTH_TOKEN`, 전화 인증번호는 문자 대신 core 로그(`wrangler tail --env staging`) |
+| 로그인 | OAuth, 전화 | 위에 더해 `DEV_AUTH_TOKEN`. 전화 인증번호는 테스트 `sms-api`가 실제 문자로 보낸다 |
 
 - 테스트 AI는 운영 Traefik과 운영 `embed`를 함께 쓴다. 그래서 운영을 먼저 배포해야 한다. 운영 프로젝트가 만드는 전용 네트워크 `push-ai_staging-edge`(프록시만 연결)와 `push-ai_embed-shared`(`embed`만 연결)로만 이어지고, 운영 `edge`·`push-internal`에는 붙지 않는다. Redis와 워커는 테스트 프로젝트 자체 `internal` 네트워크에 있다.
 - GitHub 환경 `staging`이 `DATABASE_URL`, `REDIS_PASSWORD`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `TOKEN_ENCRYPTION_KEY`(core만), `DEV_AUTH_TOKEN`과 변수 `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`을 덮어쓴다. 나머지는 저장소 값을 쓴다.
 - 운영 프록시가 테스트 호스트를 받으려면 저장소 변수 `STAGING_AI_HOST`, `STAGING_DISPATCH_HOST`가 있어야 한다. 테스트 push-agent에 공개 호스트를 주려면 `STAGING_AGENT_HOST`(저장소 변수)와 `staging` 환경의 `AGENT_HOST`를 같은 값으로 넣는다.
+- 운영 프록시는 `STAGING_DISPATCH_HOST`를 `staging-dispatcher:8091`로 보낸다. `push-ai_staging-edge`에서 이 이름은 `staging-front`(Traefik, 64 MB)가 가진다. `staging-front`는 `/sms-api/`를 `staging-sms-api`로, 나머지를 디스패처(`staging-dispatcher-app`)로 보낸다(`traefik/staging-front*.yml`). 그래서 테스트 서버의 경로는 운영 프록시를 다시 배포하지 않고 테스트 배포만으로 바뀐다. `test/routes.sh`가 실제 Traefik 이미지로 이 경로들을 확인한다.
 - 마이그레이션은 `gh workflow run migrate.yml --ref develop -f transport=tcp -f environment=staging`으로 돌린다.
 - 처음 한 번은 root가 `push-deploy`를 다시 설치하고 `/opt/push-be-staging`을 만들어야 한다. `harden.sh`를 다시 돌리거나 아래 세 줄을 실행한다.
 
@@ -199,7 +200,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 ## 컨테이너와 메모리
 
-KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,632 MB를 빼도 OS와 Docker에 약 2.5 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 1,824 MB도 같은 VPS에서 나간다. 둘을 더하면 7,456 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
+KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,632 MB를 빼도 OS와 Docker에 약 2.5 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 1,888 MB도 같은 VPS에서 나간다. 둘을 더하면 7,520 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
 
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |

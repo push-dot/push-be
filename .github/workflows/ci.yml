@@ -581,11 +581,10 @@ jobs:
             ssh_vps "${stage_arg[@]}" logs || true
             exit 1
           fi
-          # push-bot, the dispatcher, and push-agent when it has a public host. sms-api's route is checked
-          # in production only: the staging route lives in the production proxy, which a staging deploy leaves alone.
-          urls=("https://${AI_HOST}/healthz" "https://${DISPATCH_HOST}/healthz")
+          # push-bot, the dispatcher, sms-api, and push-agent when it has a public host. On the test server
+          # the dispatch host goes through staging-front, so these also prove its routes.
+          urls=("https://${AI_HOST}/healthz" "https://${DISPATCH_HOST}/healthz" "https://${DISPATCH_HOST}/sms-api/healthz")
           [ -z "${AGENT_HOST:-}" ] || urls+=("https://${AGENT_HOST}/healthz")
-          [ "$STAGE" = "staging" ] || urls+=("https://${DISPATCH_HOST}/sms-api/healthz")
           for url in "${urls[@]}"; do
             ok=0
             for _ in $(seq 1 36); do
@@ -608,8 +607,8 @@ jobs:
             echo "$url ok"
           done
           # push-agent has no public host unless AGENT_HOST is set, and core queues company turns for it
-          # either way, so its container has to be healthy too. So does sms-api, whose staging route the
-          # URL check above skips. `ps` is the table of the release just started.
+          # either way, so its container has to be healthy too. So does sms-api. `ps` is the table of the
+          # release just started.
           prefix=""
           [ "$STAGE" != "staging" ] || prefix=staging-
           for service in push-agent sms-api; do

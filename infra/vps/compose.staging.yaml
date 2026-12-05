@@ -4,7 +4,7 @@
 # Bot) and staging-push-agent (the enterprise agent). It has its own Redis and data volume
 # and points at the Neon branch in /opt/push-be-staging/.env. It has no proxy and no embed:
 # the production Traefik routes STAGING_AI_HOST / STAGING_AGENT_HOST / STAGING_DISPATCH_HOST
-# (and STAGING_DISPATCH_HOST/sms-api) here over push-ai_staging-edge (traefik/dynamic.yml), and the workers use the production
+# here (STAGING_DISPATCH_HOST through staging-front, which also serves /sms-api) over push-ai_staging-edge (traefik/dynamic.yml), and the workers use the production
 # TEI embed over push-ai_embed-shared (embed only). Redis and the workers sit on this
 # project's own internal network; nothing here joins push-ai_edge or push-ai_push-internal,
 # so staging cannot reach production's push-bot, push-agent, dispatcher or Redis. The
@@ -99,9 +99,11 @@ services:
       - staging-ai-data:/data:ro
     depends_on:
       - staging-redis
+    # Not on staging-edge: there the name staging-dispatcher belongs to staging-front.
     networks:
-      - staging-edge
-      - internal
+      internal:
+        aliases:
+          - staging-dispatcher-app
     expose:
       - "8091"
     healthcheck:
@@ -114,7 +116,35 @@ services:
       timeout: 5s
       retries: 3
 
-  # Production's sms-api (compose.yaml) on the staging hosts: ${STAGING_DISPATCH_HOST}/sms-api/*.
+  # The production proxy routes STAGING_DISPATCH_HOST to http://staging-dispatcher:8091. On
+  # push-ai_staging-edge that name is this container, which sends /sms-api/* to staging-sms-api and
+  # the rest to the dispatcher (traefik/staging-front*.yml). So a staging deploy alone changes the
+  # staging routes, and the production proxy config stays as it is.
+  staging-front:
+    <<: *hardened
+    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    user: "65532:65532"
+    command: ["--configFile=/etc/traefik/staging-front.yml"]
+    mem_limit: 64m
+    pids_limit: 64
+    volumes:
+      - ./traefik/staging-front.yml:/etc/traefik/staging-front.yml:ro
+      - ./traefik/staging-front-routes.yml:/etc/traefik/staging-front-routes.yml:ro
+    networks:
+      staging-edge:
+        aliases:
+          - staging-dispatcher
+      internal:
+    expose:
+      - "8091"
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--configFile=/etc/traefik/staging-front.yml"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Production's sms-api (compose.yaml) for the test server, behind staging-front at
+  # ${STAGING_DISPATCH_HOST}/sms-api/*.
   staging-sms-api:
     <<: *hardened
     build:

@@ -51,13 +51,6 @@ http:
       middlewares: [security-headers, rate-limit]
       tls:
         certResolver: le
-    staging-sms-api:
-      rule: 'Host(`{{ env "STAGING_DISPATCH_HOST" }}`) && PathPrefix(`/sms-api/`)'
-      entryPoints: [websecure]
-      service: staging-sms-api
-      middlewares: [security-headers, rate-limit]
-      tls:
-        certResolver: le
 {{- end }}
 {{- if env "STAGING_AGENT_HOST" }}
     staging-agent:
@@ -81,11 +74,8 @@ http:
     staging-dispatch:
       loadBalancer:
         servers:
+          # staging-front (compose.staging.yaml); it sends /sms-api/ on to staging-sms-api.
           - url: http://staging-dispatcher:8091
-    staging-sms-api:
-      loadBalancer:
-        servers:
-          - url: http://staging-sms-api:8092
     bot:
       loadBalancer:
         servers:

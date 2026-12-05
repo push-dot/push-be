@@ -403,7 +403,7 @@ networks:
   # (Neon, Expo, link fetches); the host firewall limits that egress.
   push-internal:
     driver: bridge
-  # Test server only: proxy <-> staging-push-bot, staging-push-agent, staging-dispatcher
+  # Test server only: proxy <-> staging-push-bot, staging-push-agent, staging-front
   # (compose.staging.yaml joins it as external). Keeps staging off `edge`, so it cannot reach
   # production's push-bot, push-agent or dispatcher.
   staging-edge:

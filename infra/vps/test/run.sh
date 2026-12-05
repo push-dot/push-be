@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh)
+scripts=(harden.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/routes.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
 if command -v shellcheck >/dev/null; then
   shellcheck -x "${scripts[@]}"
@@ -238,4 +238,13 @@ FAKE_AUDIT_INACTIVE=1 purge_pre_14d_logs "$root"
 [ "$(cd "$root/var/log" && find . -type f)" = "./audit/audit.log" ] || fail "inactive left files"
 [ -s "$root/var/lib/push/retention-14d-v2" ] || fail "inactive: wrote no marker"
 rm -rf "$root"
+# Which backend answers each host and path, with the real Traefik image. CI must run it.
+if docker info >/dev/null 2>&1; then
+  test/routes.sh
+elif [ -n "${CI:-}" ]; then
+  echo "test/routes.sh needs a running Docker daemon" >&2
+  exit 1
+else
+  echo "Docker is not running; test/routes.sh skipped" >&2
+fi
 echo "infra/vps checks passed"
