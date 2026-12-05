@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh)
+scripts=(harden.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/routes.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
 if command -v shellcheck >/dev/null; then
   shellcheck -x "${scripts[@]}"
@@ -36,6 +36,12 @@ if grep -q TOKEN_ENCRYPTION_KEY compose.yaml compose.staging.yaml; then
   exit 1
 fi
 
+# NCP accepts the SENS keys only from the VPS IPv4, so no network may give sms-api an IPv6 route.
+for f in compose.yaml compose.staging.yaml; do
+  docker compose --env-file "$env_file" -f "$f" config --format json \
+    | jq -e '[.networks // {} | .[] | select(.enable_ipv6 == true)] | length == 0' >/dev/null \
+    || { echo "$f: a network enables IPv6" >&2; exit 1; }
+done
 docker compose --env-file "$env_file" -f compose.yaml config --quiet
 docker compose --env-file "$env_file" --profile rerank -f compose.yaml config --format json | bin/check-compose
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | bin/check-compose
@@ -70,11 +76,14 @@ fi
 
 # bin/service-healthy reads the table `push-deploy ps` prints and passes only when the named service's
 # container is up and healthy. A container that exited is not in the table at all.
-ps_table() {
+sms_rows='push-ai-sms-api-1      sms-api:local      "python -m sms_api"      sms-api      2 minutes ago   Up 2 minutes (healthy)   8092/tcp
+push-ai-staging-staging-sms-api-1   sms-api:staging   "python -m sms_api"   staging-sms-api   2 minutes ago   Up 2 minutes (healthy)   8092/tcp'
+ps_table() { # <agent row> [sms-api rows, default both stacks healthy]
   cat <<EOF
 NAME                   IMAGE              COMMAND                  SERVICE      CREATED         STATUS                   PORTS
 push-ai-dispatcher-1   push-bot:local     "python -m app.worke…"   dispatcher   2 minutes ago   Up 2 minutes (healthy)   8091/tcp
 push-ai-push-bot-1     push-bot:local     "python -m push_bot.…"   push-bot     2 minutes ago   Up 2 minutes (healthy)   8080/tcp
+${2-$sms_rows}
 $1
 EOF
 }
@@ -125,6 +134,11 @@ deploy_health staging "" "$(ps_table "$(staging_agent_row "$up")")" \
   || { echo "the deploy health phase rejected a healthy staging stack" >&2; exit 1; }
 ! deploy_health staging "" "$(ps_table "$(agent_row "$up")")" \
   || { echo "the staging deploy passed without staging-push-agent" >&2; exit 1; }
+# sms-api has to be up too, and each stack checks its own.
+! deploy_health production "" "$(ps_table "$(agent_row "$up")" "")" \
+  || { echo "the deploy passed with no sms-api container" >&2; exit 1; }
+! deploy_health staging "" "$(ps_table "$(staging_agent_row "$up")" "$(head -1 <<<"$sms_rows")")" \
+  || { echo "the staging deploy passed without staging-sms-api" >&2; exit 1; }
 for host in "" agent.example; do
   for status in "${down[@]}"; do
     ! deploy_health production "$host" "$(ps_table "$(agent_row "$status")")" \
@@ -224,4 +238,13 @@ FAKE_AUDIT_INACTIVE=1 purge_pre_14d_logs "$root"
 [ "$(cd "$root/var/log" && find . -type f)" = "./audit/audit.log" ] || fail "inactive left files"
 [ -s "$root/var/lib/push/retention-14d-v2" ] || fail "inactive: wrote no marker"
 rm -rf "$root"
+# Which backend answers each host and path, with the real Traefik image. CI must run it.
+if docker info >/dev/null 2>&1; then
+  test/routes.sh
+elif [ -n "${CI:-}" ]; then
+  echo "test/routes.sh needs a running Docker daemon" >&2
+  exit 1
+else
+  echo "Docker is not running; test/routes.sh skipped" >&2
+fi
 echo "infra/vps checks passed"

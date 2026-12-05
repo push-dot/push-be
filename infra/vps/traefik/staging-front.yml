@@ -1,0 +1,28 @@
+# Static config of staging-front (compose.staging.yaml). The production proxy sends
+# STAGING_DISPATCH_HOST to http://staging-dispatcher:8091, and that name on push-ai_staging-edge
+# is this container. It splits the path, so a staging deploy alone brings up /sms-api without
+# touching the production proxy. Plain HTTP: TLS ends at the production proxy.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":8091"
+  ping:
+    address: ":8082"
+
+ping:
+  entryPoint: ping
+
+providers:
+  file:
+    filename: /etc/traefik/staging-front-routes.yml
+    watch: false
+
+api:
+  dashboard: false
+  insecure: false
+
+log:
+  level: INFO

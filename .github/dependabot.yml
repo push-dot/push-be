@@ -9,7 +9,7 @@ updates:
       actions:
         patterns: ["*"]
   - package-ecosystem: docker
-    directory: /services/ai
+    directories: [/services/ai, /services/sms-api]
     schedule:
       interval: weekly
   - package-ecosystem: docker-compose

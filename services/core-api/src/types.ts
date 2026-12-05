@@ -51,10 +51,8 @@ export interface CoreEnv {
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   PHONE_SMS_MODE?: string;
-  SENS_ACCESS_KEY?: string;
-  SENS_SECRET_KEY?: string;
-  SENS_SERVICE_ID?: string;
-  SMS_FROM?: string;
+  /** HTTPS origin of the VPS sms-api. Sends with DISPATCH_SECRET; empty leaves SMS unconfigured. */
+  SMS_API_ORIGIN?: string;
   PHONE_CODE_COOLDOWN_SEC?: string;
   PHONE_SEND_IP_DAILY?: string;
   PHONE_SEND_IPV4_DAILY?: string;

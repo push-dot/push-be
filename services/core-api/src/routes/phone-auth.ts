@@ -31,6 +31,7 @@ const INSERT_CODE = "INSERT INTO phone_codes (id, phone, code_hash, expires_at, 
 const ACTIVE_CODE = "SELECT id, code_hash, expires_at, attempts FROM phone_codes WHERE phone = $1 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1";
 // The attempt is taken before the code is compared, so concurrent guesses cannot all read the same count.
 const TAKE_ATTEMPT = "UPDATE phone_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2 AND consumed_at IS NULL RETURNING attempts";
+const DROP_CODE = "DELETE FROM phone_codes WHERE id = $1";
 const CONSUME_ONE = "UPDATE phone_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
 const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2)";
@@ -162,6 +163,8 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   try {
     await sender.send(phone, code);
   } catch (error) {
+    // A code nobody received must not hold the resend cooldown.
+    await query(ctx.deps.query, DROP_CODE, [id]);
     if (error instanceof HttpError) {throw error;}
     throw new HttpError(503, "NOT_CONFIGURED", "sms provider is not configured");
   }
