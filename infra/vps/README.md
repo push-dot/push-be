@@ -209,7 +209,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
 | `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 128 MB |
 | `notify-worker` | `q:notify`. 알림 행을 쓰고 Expo 푸시를 보낸다 | 128 MB |
-| `sms-api` | core가 보낸 인증 문자를 네이버 클라우드 SENS로 보낸다(`services/sms-api`, 표준 라이브러리만 쓴다). SENS 키는 이 컨테이너에만 있다. NCP 서브 계정 키를 이 VPS IP에서만 쓰도록 묶었기 때문이다. `x-push-sms-api-secret`이 `DISPATCH_SECRET`과 다르면 401이다. SENS가 202 외를 주면 502, 5초 안에 답이 없으면 504를 돌려주고, 로그에는 번호를 가려 남긴다 | 64 MB |
+| `sms-api` | core가 보낸 인증 문자를 네이버 클라우드 SENS로 보낸다(`services/sms-api`, 표준 라이브러리만 쓴다). SENS 키는 이 컨테이너에만 있다. NCP 서브 계정 키를 이 VPS IP에서만 쓰도록 묶었기 때문이다. `x-push-sms-api-secret`이 `DISPATCH_SECRET`과 다르면 401이다. SENS가 202 외를 주면 502, 5초 안에 답이 없으면 504를 돌려주고, 로그에는 번호를 가려 남긴다. NCP는 VPS의 IPv4 하나만 허용하므로 SENS에는 IPv4로만 연결한다(`sens.py`의 `ipv4_connection`) | 64 MB |
 | `redis` | 큐, 속도 제한, 락, 임베딩 캐시. 외부 포트가 없고 `push-internal` 네트워크에서만 열린다. AOF `everysec`과 RDB 스냅샷을 쓴다. `maxmemory 128mb`, `volatile-lru`라서 TTL이 있는 임베딩 캐시만 밀려나고 큐 데이터는 남는다 | 192 MB |
 | `embed` | TEI `BAAI/bge-m3` (1024차원). 가중치만 약 2.3 GB라서 `--max-batch-tokens 2048`, `--max-concurrent-requests 8`로 활성 메모리를 줄였다 | 2,816 MB |
 | `volume-init` | 배포할 때 한 번 돌고 끝난다. `traefik-acme`, `tei-models` 볼륨의 최상위 디렉터리 소유자를 non-root 사용자로 바꾼다. `CHOWN` 권한 하나만 있고 네트워크가 없다 | — |

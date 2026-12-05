@@ -186,6 +186,7 @@ services:
   # Sends SMS through NCP SENS for core. NCP accepts the SENS keys only from this host's IP, so
   # they live here and never in a Worker. The proxy routes ${DISPATCH_HOST}/sms-api/* here; core
   # authenticates with DISPATCH_SECRET. Empty SENS values start it anyway and it answers 503.
+  # NCP allows the VPS IPv4 only: sms-api resolves SENS to IPv4, and test/run.sh rejects an IPv6 network.
   sms-api:
     <<: *hardened
     build:

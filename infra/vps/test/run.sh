@@ -36,6 +36,12 @@ if grep -q TOKEN_ENCRYPTION_KEY compose.yaml compose.staging.yaml; then
   exit 1
 fi
 
+# NCP accepts the SENS keys only from the VPS IPv4, so no network may give sms-api an IPv6 route.
+for f in compose.yaml compose.staging.yaml; do
+  docker compose --env-file "$env_file" -f "$f" config --format json \
+    | jq -e '[.networks // {} | .[] | select(.enable_ipv6 == true)] | length == 0' >/dev/null \
+    || { echo "$f: a network enables IPv6" >&2; exit 1; }
+done
 docker compose --env-file "$env_file" -f compose.yaml config --quiet
 docker compose --env-file "$env_file" --profile rerank -f compose.yaml config --format json | bin/check-compose
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | bin/check-compose

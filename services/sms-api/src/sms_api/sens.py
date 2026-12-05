@@ -1,9 +1,11 @@
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import logging
 import re
+import socket
 import time
 import urllib.error
 import urllib.request
@@ -49,9 +51,40 @@ def mask(phone: str) -> str:
     return f"{phone[:4]}****{phone[-2:]}"
 
 
+def ipv4_connection(address: tuple[str, int], timeout: float | None = None, source_address: tuple[str, int] | None = None) -> socket.socket:
+    host, port = address
+    error: OSError = OSError(f"no IPv4 address for {host}")
+    for family, kind, proto, _, addr in socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(addr)
+            return sock
+        except OSError as failed:
+            sock.close()
+            error = failed
+    raise error
+
+
+class IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._create_connection = ipv4_connection
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(IPv4HTTPSConnection, req)
+
+
+_opener = urllib.request.build_opener(_IPv4HTTPSHandler)
+
+
 def urlopen_status(request: urllib.request.Request, timeout: float) -> int:
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as res:
+        with _opener.open(request, timeout=timeout) as res:
             return res.status
     except urllib.error.HTTPError as error:
         return error.code
