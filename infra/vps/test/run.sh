@@ -70,11 +70,14 @@ fi
 
 # bin/service-healthy reads the table `push-deploy ps` prints and passes only when the named service's
 # container is up and healthy. A container that exited is not in the table at all.
-ps_table() {
+sms_rows='push-ai-sms-api-1      sms-api:local      "python -m sms_api"      sms-api      2 minutes ago   Up 2 minutes (healthy)   8092/tcp
+push-ai-staging-staging-sms-api-1   sms-api:staging   "python -m sms_api"   staging-sms-api   2 minutes ago   Up 2 minutes (healthy)   8092/tcp'
+ps_table() { # <agent row> [sms-api rows, default both stacks healthy]
   cat <<EOF
 NAME                   IMAGE              COMMAND                  SERVICE      CREATED         STATUS                   PORTS
 push-ai-dispatcher-1   push-bot:local     "python -m app.worke…"   dispatcher   2 minutes ago   Up 2 minutes (healthy)   8091/tcp
 push-ai-push-bot-1     push-bot:local     "python -m push_bot.…"   push-bot     2 minutes ago   Up 2 minutes (healthy)   8080/tcp
+${2-$sms_rows}
 $1
 EOF
 }
@@ -125,6 +128,11 @@ deploy_health staging "" "$(ps_table "$(staging_agent_row "$up")")" \
   || { echo "the deploy health phase rejected a healthy staging stack" >&2; exit 1; }
 ! deploy_health staging "" "$(ps_table "$(agent_row "$up")")" \
   || { echo "the staging deploy passed without staging-push-agent" >&2; exit 1; }
+# sms-api has to be up too, and each stack checks its own.
+! deploy_health production "" "$(ps_table "$(agent_row "$up")" "")" \
+  || { echo "the deploy passed with no sms-api container" >&2; exit 1; }
+! deploy_health staging "" "$(ps_table "$(staging_agent_row "$up")" "$(head -1 <<<"$sms_rows")")" \
+  || { echo "the staging deploy passed without staging-sms-api" >&2; exit 1; }
 for host in "" agent.example; do
   for status in "${down[@]}"; do
     ! deploy_health production "$host" "$(ps_table "$(agent_row "$status")")" \

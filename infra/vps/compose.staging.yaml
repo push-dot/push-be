@@ -4,7 +4,7 @@
 # Bot) and staging-push-agent (the enterprise agent). It has its own Redis and data volume
 # and points at the Neon branch in /opt/push-be-staging/.env. It has no proxy and no embed:
 # the production Traefik routes STAGING_AI_HOST / STAGING_AGENT_HOST / STAGING_DISPATCH_HOST
-# here over push-ai_staging-edge (traefik/dynamic.yml), and the workers use the production
+# (and STAGING_DISPATCH_HOST/sms-api) here over push-ai_staging-edge (traefik/dynamic.yml), and the workers use the production
 # TEI embed over push-ai_embed-shared (embed only). Redis and the workers sit on this
 # project's own internal network; nothing here joins push-ai_edge or push-ai_push-internal,
 # so staging cannot reach production's push-bot, push-agent, dispatcher or Redis. The
@@ -110,6 +110,36 @@ services:
         - python
         - -c
         - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz')
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Production's sms-api (compose.yaml) on the staging hosts: ${STAGING_DISPATCH_HOST}/sms-api/*.
+  staging-sms-api:
+    <<: *hardened
+    build:
+      context: ../../services/sms-api
+    image: sms-api:staging
+    user: "10001:10001"
+    mem_limit: 64m
+    pids_limit: 32
+    environment:
+      SMS_API_PORT: "8092"
+      SMS_API_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
+      SENS_ACCESS_KEY: ${SENS_ACCESS_KEY:-}
+      SENS_SECRET_KEY: ${SENS_SECRET_KEY:-}
+      SENS_SERVICE_ID: ${SENS_SERVICE_ID:-}
+      SMS_FROM: ${SMS_FROM:-}
+    networks:
+      - staging-edge
+    expose:
+      - "8092"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/sms-api/healthz')
       interval: 30s
       timeout: 5s
       retries: 3

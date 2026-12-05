@@ -1,6 +1,6 @@
 # Dynamic config. Host names come from the proxy container's AI_HOST (push-bot), AGENT_HOST
-# (push-agent) and DISPATCH_HOST through Traefik's Go templating, so this file holds no
-# deployment values.
+# (push-agent) and DISPATCH_HOST (dispatcher, and sms-api under /sms-api/) through Traefik's Go
+# templating, so this file holds no deployment values.
 http:
   routers:
     bot:
@@ -27,6 +27,14 @@ http:
       middlewares: [security-headers, rate-limit]
       tls:
         certResolver: le
+    # Longer rule, so Traefik's default priority puts it ahead of the dispatch router.
+    sms-api:
+      rule: 'Host(`{{ env "DISPATCH_HOST" }}`) && PathPrefix(`/sms-api/`)'
+      entryPoints: [websecure]
+      service: sms-api
+      middlewares: [security-headers, rate-limit]
+      tls:
+        certResolver: le
     # Test server (compose.staging.yaml). Only when the proxy has the staging hosts.
 {{- if env "STAGING_AI_HOST" }}
     staging-bot:
@@ -40,6 +48,13 @@ http:
       rule: 'Host(`{{ env "STAGING_DISPATCH_HOST" }}`)'
       entryPoints: [websecure]
       service: staging-dispatch
+      middlewares: [security-headers, rate-limit]
+      tls:
+        certResolver: le
+    staging-sms-api:
+      rule: 'Host(`{{ env "STAGING_DISPATCH_HOST" }}`) && PathPrefix(`/sms-api/`)'
+      entryPoints: [websecure]
+      service: staging-sms-api
       middlewares: [security-headers, rate-limit]
       tls:
         certResolver: le
@@ -67,6 +82,10 @@ http:
       loadBalancer:
         servers:
           - url: http://staging-dispatcher:8091
+    staging-sms-api:
+      loadBalancer:
+        servers:
+          - url: http://staging-sms-api:8092
     bot:
       loadBalancer:
         servers:
@@ -79,6 +98,10 @@ http:
       loadBalancer:
         servers:
           - url: http://dispatcher:8091
+    sms-api:
+      loadBalancer:
+        servers:
+          - url: http://sms-api:8092
 
   middlewares:
     security-headers:
