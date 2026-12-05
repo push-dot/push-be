@@ -12,6 +12,7 @@ from app.domain.errors import DomainError, provider_error
 from app.domain.plan_levers import PlanLevers
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
+from app.framework.provider_failure import provider_failure
 from app.harness.kstyle import stats
 from app.harness.tools import to_structured_tool
 
@@ -114,9 +115,8 @@ class GateModel:
                 return await runnable.ainvoke(messages, **invoke)
         except DomainError:
             raise
-        except Exception:
-            log.warning("provider call failed", exc_info=True)
-            raise provider_error("AI provider request failed")
+        except Exception as err:
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
     async def ainvoke(self, messages, **kwargs):
         runnable, invoke = await self._open(messages)
@@ -132,9 +132,8 @@ class GateModel:
                 raw, parsed = await astructured_reply(runnable, schema, messages, **invoke)
         except DomainError:
             raise
-        except Exception:
-            log.warning("provider call failed", exc_info=True)
-            raise provider_error("AI provider request failed") from None
+        except Exception as err:
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
         self._add_usage(raw)
         if parsed is None:
             raise provider_error("AI provider returned an unreadable answer")
@@ -157,9 +156,8 @@ class GateModel:
                     yield chunk
         except DomainError:
             raise
-        except Exception:
-            log.warning("provider call failed", exc_info=True)
-            raise provider_error("AI provider request failed")
+        except Exception as err:
+            raise provider_failure(err, self.ai.provider, self.ai.model) from None
         if last is not None:
             self._add_usage(last)
 

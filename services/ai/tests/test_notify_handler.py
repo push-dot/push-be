@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
@@ -258,3 +259,53 @@ async def test_remember_keeps_the_send_time_in_the_member():
     [(member, score)] = await redis.zrange(RECEIPTS_KEY, 0, -1, withscores=True)
     ticket, sent, to = member.split("|", 2)
     assert (ticket, to) == ("t1", "ExponentPushToken[x]") and float(sent) == score
+
+
+class RecordingQuery(NotifyQuery):
+    def __init__(self):
+        super().__init__()
+        self.fetched = []
+
+    async def fetch(self, sql, *args):
+        self.fetched.append(args)
+        return await super().fetch(sql, *args)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extra,kind,source", [
+    ({"source": "bot"}, "OFFER", "bot"),
+    ({}, "AI_DONE", "bot"),  # a job queued before the field existed
+    ({}, "OFFER", "push"),
+])
+async def test_notify_handler_stores_source_and_filters_devices_by_it(extra, kind, source):
+    db = RecordingQuery()
+    payload = {**notify_job(FIRST)["payload"], "kind": kind, **extra}
+
+    async def push(messages):
+        return len(messages)
+
+    await make_notify(lambda: db, push)(type("C", (), {"job": {"payload": payload}})())
+    assert db.rows[NOTE][-1] == source
+    assert db.fetched == [(USER, source)]
+
+
+@pytest.mark.asyncio
+async def test_notify_gives_push_bot_devices_the_target_as_navigate():
+    class TwoApps(NotifyQuery):
+        async def fetch(self, sql, *args):
+            return [{"token": "push-app", "app": "push"}, {"token": "bot-app", "app": "push-bot"}]
+
+    pushed = []
+
+    async def push(messages):
+        pushed.extend(messages)
+        return len(messages)
+
+    job = notify_job(FIRST)
+    job["payload"]["kind"] = "AI_DONE"
+    job["payload"]["target"] = {"kind": "bot", "id": "b/1"}
+    await make_notify(lambda: TwoApps(), push)(SimpleNamespace(job=job))
+    assert {m["to"]: m["data"] for m in pushed} == {
+        "push-app": {"kind": "bot", "id": "b/1"},
+        "bot-app": {"kind": "bot", "id": "b/1", "navigate": "/notification/bot/b%2F1"},
+    }

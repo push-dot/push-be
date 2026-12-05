@@ -1,3 +1,4 @@
+import { isReviewLogin, isReviewPhone } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
@@ -30,6 +31,7 @@ const INSERT_CODE = "INSERT INTO phone_codes (id, phone, code_hash, expires_at, 
 const ACTIVE_CODE = "SELECT id, code_hash, expires_at, attempts FROM phone_codes WHERE phone = $1 AND consumed_at IS NULL ORDER BY sent_at DESC LIMIT 1";
 // The attempt is taken before the code is compared, so concurrent guesses cannot all read the same count.
 const TAKE_ATTEMPT = "UPDATE phone_codes SET attempts = attempts + 1 WHERE id = $1 AND attempts < $2 AND consumed_at IS NULL RETURNING attempts";
+const DROP_CODE = "DELETE FROM phone_codes WHERE id = $1";
 const CONSUME_ONE = "UPDATE phone_codes SET consumed_at = $2 WHERE id = $1 AND consumed_at IS NULL RETURNING id";
 const BY_PHONE = "SELECT id FROM users WHERE phone = $1 AND is_employer = false";
 const INSERT_USER = "INSERT INTO users (id, provider, provider_subject, display_name, locale, created_at, email, email_verified_at, is_employer, password_hash, phone) VALUES ($1,'phone',$2,'user','ko',$3,NULL,NULL,false,NULL,$2)";
@@ -161,15 +163,24 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   try {
     await sender.send(phone, code);
   } catch (error) {
+    // A code nobody received must not hold the resend cooldown.
+    await query(ctx.deps.query, DROP_CODE, [id]);
     if (error instanceof HttpError) {throw error;}
     throw new HttpError(503, "NOT_CONFIGURED", "sms provider is not configured");
   }
   return { cooldownSeconds: cooldown, expiresAt: ts(expires) };
 };
 
+// The review phone gets no SMS: its code is BOT_REVIEW_CODE.
+const reviewSend = (ctx: Ctx) => ({
+  cooldownSeconds: envInt(ctx.env.PHONE_CODE_COOLDOWN_SEC, DEFAULT_COOLDOWN, 3600),
+  expiresAt: ts(new Date(ctx.now.getTime() + envInt(ctx.env.PHONE_CODE_TTL_SEC, DEFAULT_TTL, 3600) * 1000)),
+});
+
 const sendPhone = async (ctx: Ctx): Promise<Response> => {
   const phone = phoneOf(await readObject(ctx.request));
   await callerOf(ctx);
+  if (isReviewPhone(ctx.env, phone)) {return data(202, reviewSend(ctx), ctx.rid);}
   return data(202, await sendPhoneCode(ctx, phone), ctx.rid);
 };
 
@@ -208,6 +219,15 @@ export const consumePhoneCode = async (ctx: Ctx, id: string): Promise<void> => {
   }
 };
 
+// The review phone has no phone_codes row to count attempts on, so its tries are counted per phone per hour, right ones included.
+const checkReviewCode = async (ctx: Ctx, phone: string, code: string): Promise<void> => {
+  const max = envInt(ctx.env.PHONE_CODE_MAX_ATTEMPTS, DEFAULT_ATTEMPTS, 20);
+  if (!(await allow(ctx.deps.query, "phone-review", phone, max, ctx.now.getTime(), 1, HOUR_MINUTES))) {
+    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max });
+  }
+  if (!(await isReviewLogin(ctx.env, phone, code))) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
+};
+
 /** A new personal social login gets its account at once; the phone is asked for later, when the user applies. */
 export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Response> => {
   const userId = crypto.randomUUID();
@@ -230,7 +250,12 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
 const verifyPhone = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const phone = phoneOf(body);
-  await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, codeOf(body)));
+  const code = codeOf(body);
+  if (isReviewPhone(ctx.env, phone)) {
+    await checkReviewCode(ctx, phone, code);
+  } else {
+    await consumePhoneCode(ctx, await checkPhoneCode(ctx, phone, code));
+  }
   const owner = await one(ctx.deps.query, BY_PHONE, [phone]);
   if (owner) {return finishOwned(ctx, String(owner.id), phone, false);}
   const userId = crypto.randomUUID();

@@ -215,3 +215,16 @@ test("a quiet connection closes after its budget when the job is no longer live"
   });
   assert.equal(reads, 3);
 });
+
+test("a done row carries the sources it stored, and omits them when empty", async () => {
+  resetLimits();
+  const sources = [{ kind: "posting", id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", title: "백엔드" }];
+  const text = await stream(authQuery((): Array<Row> => [
+    { id: 30, type: "done", payload: { operation: null, sources } },
+  ]));
+  assert.deepEqual(framesOf(text).find((frame) => frame.type === "done"), { type: "done", operation: null, sources, seq: 30, ...STAMP });
+  const empty = await stream(authQuery((): Array<Row> => [
+    { id: 31, type: "done", payload: { operation: null, sources: [] } },
+  ]));
+  assert.deepEqual(framesOf(empty).find((frame) => frame.type === "done"), { type: "done", operation: null, seq: 31, ...STAMP });
+});

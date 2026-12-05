@@ -605,5 +605,1097 @@
   "answerTerms": [
    "PCI DSS"
   ]
+ },
+ {
+  "id": "q56",
+  "tenant": "user-d",
+  "query": "Redis 클러스터 상품 상세 API",
+  "relevant": [
+   "d-cache"
+  ],
+  "answerTerms": [
+   "45ms"
+  ]
+ },
+ {
+  "id": "q57",
+  "tenant": "user-d",
+  "query": "자주 읽는 화면의 응답을 빠르게 만든 경험",
+  "relevant": [
+   "d-cache"
+  ],
+  "answerTerms": [
+   "45ms"
+  ]
+ },
+ {
+  "id": "q58",
+  "tenant": "user-d",
+  "query": "GitHub Actions 배포 파이프라인",
+  "relevant": [
+   "d-ci"
+  ],
+  "answerTerms": [
+   "7분"
+  ]
+ },
+ {
+  "id": "q59",
+  "tenant": "user-d",
+  "query": "코드 반영부터 운영 투입까지 걸리는 시간을 단축한 사례",
+  "relevant": [
+   "d-ci"
+  ],
+  "answerTerms": [
+   "7분"
+  ]
+ },
+ {
+  "id": "q60",
+  "tenant": "user-d",
+  "query": "PostgreSQL 복합 인덱스 주문 목록",
+  "relevant": [
+   "d-index"
+  ],
+  "answerTerms": [
+   "300ms"
+  ]
+ },
+ {
+  "id": "q61",
+  "tenant": "user-d",
+  "query": "데이터베이스 조회가 오래 걸리던 문제를 해결한 경험",
+  "relevant": [
+   "d-index"
+  ],
+  "answerTerms": [
+   "300ms"
+  ]
+ },
+ {
+  "id": "q62",
+  "tenant": "user-d",
+  "query": "RabbitMQ Kafka 교체",
+  "relevant": [
+   "d-mq"
+  ],
+  "answerTerms": [
+   "1만 2천 건"
+  ]
+ },
+ {
+  "id": "q63",
+  "tenant": "user-d",
+  "query": "메시지 대기열 병목을 풀어낸 일",
+  "relevant": [
+   "d-mq"
+  ],
+  "answerTerms": [
+   "1만 2천 건"
+  ]
+ },
+ {
+  "id": "q64",
+  "tenant": "user-d",
+  "query": "Grafana Prometheus 대시보드",
+  "relevant": [
+   "d-monitor"
+  ],
+  "answerTerms": [
+   "60%"
+  ]
+ },
+ {
+  "id": "q65",
+  "tenant": "user-d",
+  "query": "불필요한 장애 알림을 줄인 활동",
+  "relevant": [
+   "d-monitor"
+  ],
+  "answerTerms": [
+   "60%"
+  ]
+ },
+ {
+  "id": "q66",
+  "tenant": "user-d",
+  "query": "쿠버네티스 오토스케일링",
+  "relevant": [
+   "d-k8s"
+  ],
+  "answerTerms": [
+   "18%"
+  ]
+ },
+ {
+  "id": "q67",
+  "tenant": "user-d",
+  "query": "인프라 비용을 줄인 경험",
+  "relevant": [
+   "d-k8s"
+  ],
+  "answerTerms": [
+   "18%"
+  ]
+ },
+ {
+  "id": "q68",
+  "tenant": "user-d",
+  "query": "OAuth 리프레시 토큰 회전",
+  "relevant": [
+   "d-auth"
+  ],
+  "answerTerms": [
+   "2건"
+  ]
+ },
+ {
+  "id": "q69",
+  "tenant": "user-d",
+  "query": "계정 보안을 강화한 경험",
+  "relevant": [
+   "d-auth"
+  ],
+  "answerTerms": [
+   "2건"
+  ]
+ },
+ {
+  "id": "q70",
+  "tenant": "user-d",
+  "query": "모놀리식 주문 모듈 분리",
+  "relevant": [
+   "d-split"
+  ],
+  "answerTerms": [
+   "무중단"
+  ]
+ },
+ {
+  "id": "q71",
+  "tenant": "user-d",
+  "query": "서비스 중단 없이 시스템을 나눈 경험",
+  "relevant": [
+   "d-split"
+  ],
+  "answerTerms": [
+   "무중단"
+  ]
+ },
+ {
+  "id": "q72",
+  "tenant": "user-d",
+  "query": "Airflow 추천 모델 재학습",
+  "relevant": [
+   "d-ml"
+  ],
+  "answerTerms": [
+   "5%"
+  ]
+ },
+ {
+  "id": "q73",
+  "tenant": "user-d",
+  "query": "머신러닝 모델 갱신을 자동화한 일",
+  "relevant": [
+   "d-ml"
+  ],
+  "answerTerms": [
+   "5%"
+  ]
+ },
+ {
+  "id": "q74",
+  "tenant": "user-d",
+  "query": "계약 테스트 API 변경",
+  "relevant": [
+   "d-contract"
+  ],
+  "answerTerms": [
+   "6건"
+  ]
+ },
+ {
+  "id": "q75",
+  "tenant": "user-d",
+  "query": "서비스끼리 연동이 깨지는 사고를 막은 방법",
+  "relevant": [
+   "d-contract"
+  ],
+  "answerTerms": [
+   "6건"
+  ]
+ },
+ {
+  "id": "q76",
+  "tenant": "user-d",
+  "query": "ELK 로그 수집",
+  "relevant": [
+   "d-elk"
+  ],
+  "answerTerms": [
+   "15분"
+  ]
+ },
+ {
+  "id": "q77",
+  "tenant": "user-d",
+  "query": "문제 원인을 빨리 찾게 만든 개선",
+  "relevant": [
+   "d-elk"
+  ],
+  "answerTerms": [
+   "15분"
+  ]
+ },
+ {
+  "id": "q78",
+  "tenant": "user-d",
+  "query": "정산 마감 배치 청크",
+  "relevant": [
+   "d-batch"
+  ],
+  "answerTerms": [
+   "청크"
+  ]
+ },
+ {
+  "id": "q79",
+  "tenant": "user-d",
+  "query": "작업이 중간에 멈춰도 이어서 돌게 한 경험",
+  "relevant": [
+   "d-batch"
+  ],
+  "answerTerms": [
+   "청크"
+  ]
+ },
+ {
+  "id": "q80",
+  "tenant": "user-d",
+  "query": "OpenAPI 명세",
+  "relevant": [
+   "d-openapi"
+  ],
+  "answerTerms": [
+   "5건"
+  ]
+ },
+ {
+  "id": "q81",
+  "tenant": "user-d",
+  "query": "프런트엔드 팀과 소통 비용을 낮춘 방법",
+  "relevant": [
+   "d-openapi"
+  ],
+  "answerTerms": [
+   "5건"
+  ]
+ },
+ {
+  "id": "q82",
+  "tenant": "user-d",
+  "query": "JVM ZGC 가비지 컬렉션",
+  "relevant": [
+   "d-jvm"
+  ],
+  "answerTerms": [
+   "ZGC"
+  ]
+ },
+ {
+  "id": "q83",
+  "tenant": "user-d",
+  "query": "자바 애플리케이션 멈춤 현상을 줄인 경험",
+  "relevant": [
+   "d-jvm"
+  ],
+  "answerTerms": [
+   "ZGC"
+  ]
+ },
+ {
+  "id": "q84",
+  "tenant": "user-d",
+  "query": "온보딩 문서 첫 배포",
+  "relevant": [
+   "d-onboard"
+  ],
+  "answerTerms": [
+   "1주"
+  ]
+ },
+ {
+  "id": "q85",
+  "tenant": "user-d",
+  "query": "새 팀원이 빨리 적응하도록 도운 일",
+  "relevant": [
+   "d-onboard"
+  ],
+  "answerTerms": [
+   "1주"
+  ]
+ },
+ {
+  "id": "q86",
+  "tenant": "user-d",
+  "query": "의존성 취약점 점검",
+  "relevant": [
+   "d-vuln"
+  ],
+  "answerTerms": [
+   "7일"
+  ]
+ },
+ {
+  "id": "q87",
+  "tenant": "user-d",
+  "query": "보안 위험을 정기적으로 찾아 고친 활동",
+  "relevant": [
+   "d-vuln"
+  ],
+  "answerTerms": [
+   "7일"
+  ]
+ },
+ {
+  "id": "q88",
+  "tenant": "user-d",
+  "query": "Go 이미지 변환 서비스",
+  "relevant": [
+   "d-go"
+  ],
+  "answerTerms": [
+   "800장"
+  ]
+ },
+ {
+  "id": "q89",
+  "tenant": "user-d",
+  "query": "사진 크기를 바꾸는 서버를 만든 경험",
+  "relevant": [
+   "d-go"
+  ],
+  "answerTerms": [
+   "800장"
+  ]
+ },
+ {
+  "id": "q90",
+  "tenant": "user-d",
+  "query": "토스페이먼츠 카카오페이 연동",
+  "relevant": [
+   "d-pay"
+  ],
+  "answerTerms": [
+   "하루"
+  ]
+ },
+ {
+  "id": "q91",
+  "tenant": "user-d",
+  "query": "새로운 결제 방식을 빠르게 붙일 수 있게 한 설계",
+  "relevant": [
+   "d-pay"
+  ],
+  "answerTerms": [
+   "하루"
+  ]
+ },
+ {
+  "id": "q92",
+  "tenant": "user-d",
+  "query": "검색어 자동완성 Redis",
+  "relevant": [
+   "d-suggest"
+  ],
+  "answerTerms": [
+   "30ms"
+  ]
+ },
+ {
+  "id": "q93",
+  "tenant": "user-d",
+  "query": "타이핑하는 동안 추천어를 빠르게 보여준 기능",
+  "relevant": [
+   "d-suggest"
+  ],
+  "answerTerms": [
+   "30ms"
+  ]
+ },
+ {
+  "id": "q94",
+  "tenant": "user-d",
+  "query": "온콜 에스컬레이션",
+  "relevant": [
+   "d-oncall"
+  ],
+  "answerTerms": [
+   "4분"
+  ]
+ },
+ {
+  "id": "q95",
+  "tenant": "user-d",
+  "query": "한밤중 장애 호출에 빨리 대응하게 만든 체계",
+  "relevant": [
+   "d-oncall"
+  ],
+  "answerTerms": [
+   "4분"
+  ]
+ },
+ {
+  "id": "q96",
+  "tenant": "company-e",
+  "query": "서버 개발자 Java Spring 5년",
+  "relevant": [
+   "e-backend"
+  ],
+  "answerTerms": [
+   "5년"
+  ]
+ },
+ {
+  "id": "q97",
+  "tenant": "company-e",
+  "query": "주문 시스템을 맡을 개발자 요건",
+  "relevant": [
+   "e-backend"
+  ],
+  "answerTerms": [
+   "5년"
+  ]
+ },
+ {
+  "id": "q98",
+  "tenant": "company-e",
+  "query": "프런트엔드 React TypeScript",
+  "relevant": [
+   "e-frontend"
+  ],
+  "answerTerms": [
+   "TypeScript"
+  ]
+ },
+ {
+  "id": "q99",
+  "tenant": "company-e",
+  "query": "화면 개발 담당 지원 자격",
+  "relevant": [
+   "e-frontend"
+  ],
+  "answerTerms": [
+   "TypeScript"
+  ]
+ },
+ {
+  "id": "q100",
+  "tenant": "company-e",
+  "query": "머신러닝 엔지니어 PyTorch",
+  "relevant": [
+   "e-ml"
+  ],
+  "answerTerms": [
+   "PyTorch"
+  ]
+ },
+ {
+  "id": "q101",
+  "tenant": "company-e",
+  "query": "추천 알고리즘을 운영한 경험이 필요한 직무",
+  "relevant": [
+   "e-ml"
+  ],
+  "answerTerms": [
+   "PyTorch"
+  ]
+ },
+ {
+  "id": "q102",
+  "tenant": "company-e",
+  "query": "SRE 쿠버네티스 운영",
+  "relevant": [
+   "e-sre"
+  ],
+  "answerTerms": [
+   "3년"
+  ]
+ },
+ {
+  "id": "q103",
+  "tenant": "company-e",
+  "query": "시스템 안정성 담당 채용",
+  "relevant": [
+   "e-sre"
+  ],
+  "answerTerms": [
+   "3년"
+  ]
+ },
+ {
+  "id": "q104",
+  "tenant": "company-e",
+  "query": "프로덕트 매니저 로드맵",
+  "relevant": [
+   "e-pm"
+  ],
+  "answerTerms": [
+   "로드맵"
+  ]
+ },
+ {
+  "id": "q105",
+  "tenant": "company-e",
+  "query": "제품 기획 담당자 모집",
+  "relevant": [
+   "e-pm"
+  ],
+  "answerTerms": [
+   "로드맵"
+  ]
+ },
+ {
+  "id": "q106",
+  "tenant": "company-e",
+  "query": "QA 엔지니어 Playwright",
+  "relevant": [
+   "e-qa"
+  ],
+  "answerTerms": [
+   "Playwright"
+  ]
+ },
+ {
+  "id": "q107",
+  "tenant": "company-e",
+  "query": "품질 검증 직무 우대 기술",
+  "relevant": [
+   "e-qa"
+  ],
+  "answerTerms": [
+   "Playwright"
+  ]
+ },
+ {
+  "id": "q108",
+  "tenant": "company-e",
+  "query": "채용 절차 서류 과제 기술 면접",
+  "relevant": [
+   "e-process"
+  ],
+  "answerTerms": [
+   "3주"
+  ]
+ },
+ {
+  "id": "q109",
+  "tenant": "company-e",
+  "query": "합격까지 걸리는 기간과 순서",
+  "relevant": [
+   "e-process"
+  ],
+  "answerTerms": [
+   "3주"
+  ]
+ },
+ {
+  "id": "q110",
+  "tenant": "company-e",
+  "query": "과제 전형 제출 결과 안내",
+  "relevant": [
+   "e-task"
+  ],
+  "answerTerms": [
+   "5일"
+  ]
+ },
+ {
+  "id": "q111",
+  "tenant": "company-e",
+  "query": "사전 과제 기한은 얼마나 되나요",
+  "relevant": [
+   "e-task"
+  ],
+  "answerTerms": [
+   "5일"
+  ]
+ },
+ {
+  "id": "q112",
+  "tenant": "company-e",
+  "query": "연차 15일 리프레시 휴가",
+  "relevant": [
+   "e-leave"
+  ],
+  "answerTerms": [
+   "15일"
+  ]
+ },
+ {
+  "id": "q113",
+  "tenant": "company-e",
+  "query": "쉬는 날 제도",
+  "relevant": [
+   "e-leave"
+  ],
+  "answerTerms": [
+   "15일"
+  ]
+ },
+ {
+  "id": "q114",
+  "tenant": "company-e",
+  "query": "맥북 리눅스 노트북 모니터",
+  "relevant": [
+   "e-equip"
+  ],
+  "answerTerms": [
+   "맥북"
+  ]
+ },
+ {
+  "id": "q115",
+  "tenant": "company-e",
+  "query": "업무용 컴퓨터는 어떤 걸 주나요",
+  "relevant": [
+   "e-equip"
+  ],
+  "answerTerms": [
+   "맥북"
+  ]
+ },
+ {
+  "id": "q116",
+  "tenant": "company-e",
+  "query": "식대 30만 원 법인카드",
+  "relevant": [
+   "e-meal"
+  ],
+  "answerTerms": [
+   "30만 원"
+  ]
+ },
+ {
+  "id": "q117",
+  "tenant": "company-e",
+  "query": "밥값 지원이 있나요",
+  "relevant": [
+   "e-meal"
+  ],
+  "answerTerms": [
+   "30만 원"
+  ]
+ },
+ {
+  "id": "q118",
+  "tenant": "company-e",
+  "query": "컨퍼런스 참가비 도서 구입",
+  "relevant": [
+   "e-edu"
+  ],
+  "answerTerms": [
+   "200만 원"
+  ]
+ },
+ {
+  "id": "q119",
+  "tenant": "company-e",
+  "query": "공부하는 데 쓰는 비용 보조",
+  "relevant": [
+   "e-edu"
+  ],
+  "answerTerms": [
+   "200만 원"
+  ]
+ },
+ {
+  "id": "q120",
+  "tenant": "company-e",
+  "query": "코드 리뷰 24시간",
+  "relevant": [
+   "e-review"
+  ],
+  "answerTerms": [
+   "24시간"
+  ]
+ },
+ {
+  "id": "q121",
+  "tenant": "company-e",
+  "query": "동료 코드를 얼마나 빨리 봐 주나요",
+  "relevant": [
+   "e-review"
+  ],
+  "answerTerms": [
+   "24시간"
+  ]
+ },
+ {
+  "id": "q122",
+  "tenant": "company-e",
+  "query": "하이브리드 사무실 출근 주 2일",
+  "relevant": [
+   "e-hybrid"
+  ],
+  "answerTerms": [
+   "주 2일"
+  ]
+ },
+ {
+  "id": "q123",
+  "tenant": "company-e",
+  "query": "집에서 일할 수 있는지",
+  "relevant": [
+   "e-hybrid"
+  ],
+  "answerTerms": [
+   "주 2일"
+  ]
+ },
+ {
+  "id": "q124",
+  "tenant": "company-e",
+  "query": "배포 평일 오후 4시 금요일",
+  "relevant": [
+   "e-deploy"
+  ],
+  "answerTerms": [
+   "금요일"
+  ]
+ },
+ {
+  "id": "q125",
+  "tenant": "company-e",
+  "query": "릴리스 가능한 요일과 시간 규칙",
+  "relevant": [
+   "e-deploy"
+  ],
+  "answerTerms": [
+   "금요일"
+  ]
+ },
+ {
+  "id": "q126",
+  "tenant": "company-e",
+  "query": "운영 서버 VPN 하드웨어 보안 키",
+  "relevant": [
+   "e-access"
+  ],
+  "answerTerms": [
+   "보안 키"
+  ]
+ },
+ {
+  "id": "q127",
+  "tenant": "company-e",
+  "query": "서버에 들어가려면 어떤 인증이 필요한가요",
+  "relevant": [
+   "e-access"
+  ],
+  "answerTerms": [
+   "보안 키"
+  ]
+ },
+ {
+  "id": "q128",
+  "tenant": "company-e",
+  "query": "개인정보 AES-256 암호화",
+  "relevant": [
+   "e-pii"
+  ],
+  "answerTerms": [
+   "AES-256"
+  ]
+ },
+ {
+  "id": "q129",
+  "tenant": "company-e",
+  "query": "고객 정보를 어떻게 보호하나요",
+  "relevant": [
+   "e-pii"
+  ],
+  "answerTerms": [
+   "AES-256"
+  ]
+ },
+ {
+  "id": "q130",
+  "tenant": "company-e",
+  "query": "입사 첫날 멘토 첫 이슈 첫 배포",
+  "relevant": [
+   "e-first"
+  ],
+  "answerTerms": [
+   "한 달"
+  ]
+ },
+ {
+  "id": "q131",
+  "tenant": "company-e",
+  "query": "새로 들어오면 처음 한 달 동안 하는 일",
+  "relevant": [
+   "e-first"
+  ],
+  "answerTerms": [
+   "한 달"
+  ]
+ },
+ {
+  "id": "q132",
+  "tenant": "company-e",
+  "query": "결제팀 7명 백엔드 4명",
+  "relevant": [
+   "e-team"
+  ],
+  "answerTerms": [
+   "7명"
+  ]
+ },
+ {
+  "id": "q133",
+  "tenant": "company-e",
+  "query": "팀 규모와 구성원 직군",
+  "relevant": [
+   "e-team"
+  ],
+  "answerTerms": [
+   "7명"
+  ]
+ },
+ {
+  "id": "q134",
+  "tenant": "company-e",
+  "query": "기술 면접 90분 라이브 코딩",
+  "relevant": [
+   "e-tech"
+  ],
+  "answerTerms": [
+   "라이브 코딩"
+  ]
+ },
+ {
+  "id": "q135",
+  "tenant": "company-e",
+  "query": "면접에서 어떤 문제를 푸나요",
+  "relevant": [
+   "e-tech"
+  ],
+  "answerTerms": [
+   "라이브 코딩"
+  ]
+ },
+ {
+  "id": "q136",
+  "tenant": "user-d",
+  "query": "Redis",
+  "relevant": [
+   "d-cache",
+   "d-suggest"
+  ],
+  "answerTerms": [
+   "Redis"
+  ]
+ },
+ {
+  "id": "q137",
+  "tenant": "user-d",
+  "query": "GitHub",
+  "relevant": [
+   "d-ci"
+  ],
+  "answerTerms": [
+   "GitHub"
+  ]
+ },
+ {
+  "id": "q138",
+  "tenant": "user-d",
+  "query": "PostgreSQL",
+  "relevant": [
+   "d-index"
+  ],
+  "answerTerms": [
+   "PostgreSQL"
+  ]
+ },
+ {
+  "id": "q139",
+  "tenant": "user-d",
+  "query": "RabbitMQ",
+  "relevant": [
+   "d-mq"
+  ],
+  "answerTerms": [
+   "RabbitMQ"
+  ]
+ },
+ {
+  "id": "q140",
+  "tenant": "user-d",
+  "query": "Grafana",
+  "relevant": [
+   "d-monitor"
+  ],
+  "answerTerms": [
+   "Grafana"
+  ]
+ },
+ {
+  "id": "q141",
+  "tenant": "user-d",
+  "query": "OAuth",
+  "relevant": [
+   "d-auth"
+  ],
+  "answerTerms": [
+   "OAuth"
+  ]
+ },
+ {
+  "id": "q142",
+  "tenant": "user-d",
+  "query": "Airflow",
+  "relevant": [
+   "d-ml"
+  ],
+  "answerTerms": [
+   "Airflow"
+  ]
+ },
+ {
+  "id": "q143",
+  "tenant": "user-d",
+  "query": "API",
+  "relevant": [
+   "d-cache",
+   "d-contract",
+   "d-openapi"
+  ],
+  "answerTerms": [
+   "API"
+  ]
+ },
+ {
+  "id": "q144",
+  "tenant": "user-d",
+  "query": "ELK",
+  "relevant": [
+   "d-elk"
+  ],
+  "answerTerms": [
+   "ELK"
+  ]
+ },
+ {
+  "id": "q145",
+  "tenant": "user-d",
+  "query": "OpenAPI",
+  "relevant": [
+   "d-openapi"
+  ],
+  "answerTerms": [
+   "OpenAPI"
+  ]
+ },
+ {
+  "id": "q146",
+  "tenant": "user-d",
+  "query": "JVM",
+  "relevant": [
+   "d-jvm"
+  ],
+  "answerTerms": [
+   "JVM"
+  ]
+ },
+ {
+  "id": "q147",
+  "tenant": "user-d",
+  "query": "Go",
+  "relevant": [
+   "d-go"
+  ],
+  "answerTerms": [
+   "Go"
+  ]
+ },
+ {
+  "id": "q148",
+  "tenant": "company-e",
+  "query": "Java",
+  "relevant": [
+   "e-backend"
+  ],
+  "answerTerms": [
+   "Java"
+  ]
+ },
+ {
+  "id": "q149",
+  "tenant": "company-e",
+  "query": "React",
+  "relevant": [
+   "e-frontend"
+  ],
+  "answerTerms": [
+   "React"
+  ]
+ },
+ {
+  "id": "q150",
+  "tenant": "company-e",
+  "query": "PyTorch",
+  "relevant": [
+   "e-ml"
+  ],
+  "answerTerms": [
+   "PyTorch"
+  ]
+ },
+ {
+  "id": "q151",
+  "tenant": "company-e",
+  "query": "SRE",
+  "relevant": [
+   "e-sre"
+  ],
+  "answerTerms": [
+   "SRE"
+  ]
+ },
+ {
+  "id": "q152",
+  "tenant": "company-e",
+  "query": "QA",
+  "relevant": [
+   "e-qa"
+  ],
+  "answerTerms": [
+   "QA"
+  ]
+ },
+ {
+  "id": "q153",
+  "tenant": "company-e",
+  "query": "VPN",
+  "relevant": [
+   "e-access"
+  ],
+  "answerTerms": [
+   "VPN"
+  ]
+ },
+ {
+  "id": "q154",
+  "tenant": "company-e",
+  "query": "AES-256",
+  "relevant": [
+   "e-pii"
+  ],
+  "answerTerms": [
+   "AES-256"
+  ]
  }
 ]

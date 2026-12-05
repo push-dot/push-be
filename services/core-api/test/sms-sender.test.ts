@@ -1,22 +1,17 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import { createSmsSender, smsConfigured } from "../src/sms/sender.ts";
 
-const SENS = {
+const API = {
   APP_ENV: "production",
-  SENS_ACCESS_KEY: "access-key",
-  SENS_SECRET_KEY: "secret-key",
-  SENS_SERVICE_ID: "ncp:sms:kr:1:push",
-  SMS_FROM: "010-1234-5678",
+  SMS_API_ORIGIN: "https://dispatch.test/",
+  DISPATCH_SECRET: "dispatch-secret",
 };
 
 type Call = { url: string; init: RequestInit };
 
-const jsonOf = <T>(res: Response): Promise<T> => res.json();
-
-const recorder = (status = 202) => {
+const recorder = (status = 200) => {
   const calls: Array<Call> = [];
   const fetchImpl: typeof fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
@@ -25,36 +20,64 @@ const recorder = (status = 202) => {
   return { calls, fetchImpl };
 };
 
-test("sens keys make sms configured in production", () => {
-  assert.equal(smsConfigured(SENS), true);
-  assert.equal(smsConfigured({ ...SENS, SMS_FROM: "" }), false);
+const silenced = async (run: () => Promise<void>): Promise<Array<string>> => {
+  const lines: Array<string> = [];
+  const orig = console.error;
+  console.error = (...args: Array<unknown>) => { lines.push(args.map(String).join(" ")); };
+  try {
+    await run();
+  } finally {
+    console.error = orig;
+  }
+  return lines;
+};
+
+test("the sms-api origin and secret make sms configured", () => {
+  assert.equal(smsConfigured(API), true);
+  assert.equal(smsConfigured({ ...API, SMS_API_ORIGIN: "" }), false);
+  assert.equal(smsConfigured({ ...API, DISPATCH_SECRET: "" }), false);
   assert.equal(smsConfigured({ APP_ENV: "production", PHONE_SMS_MODE: "log" }), false);
   assert.equal(smsConfigured({ APP_ENV: "development", PHONE_SMS_MODE: "log" }), true);
 });
 
-test("sens send signs the request and sends a domestic number", async () => {
+test("send posts the number and text to sms-api with the secret", async () => {
   const { calls, fetchImpl } = recorder();
-  await createSmsSender(SENS, fetchImpl).send("+821012345678", "123456");
+  await createSmsSender(API, fetchImpl).send("+821012345678", "123456");
   assert.equal(calls.length, 1);
-  const path = "/sms/v2/services/ncp%3Asms%3Akr%3A1%3Apush/messages";
-  assert.equal(calls[0].url, `https://sens.apigw.ntruss.com${path}`);
+  assert.equal(calls[0].url, "https://dispatch.test/sms-api/send");
+  assert.equal(calls[0].init.method, "POST");
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
   const headers = new Headers(calls[0].init.headers);
-  const timestamp = headers.get("x-ncp-apigw-timestamp");
-  const expected = createHmac("sha256", "secret-key").update(`POST ${path}\n${timestamp}\naccess-key`).digest("base64");
-  assert.equal(headers.get("x-ncp-iam-access-key"), "access-key");
-  assert.equal(headers.get("x-ncp-apigw-signature-v2"), expected);
-  const body = await jsonOf<{ type: string; countryCode: string; from: string; content: string; messages: Array<{ to: string }> }>(new Response(String(calls[0].init.body)));
-  assert.equal(body.type, "SMS");
-  assert.equal(body.countryCode, "82");
-  assert.equal(body.from, "01012345678");
-  assert.equal(body.content.includes("123456"), true);
-  assert.deepEqual(body.messages, [{ to: "01012345678" }]);
+  assert.equal(headers.get("x-push-sms-api-secret"), "dispatch-secret");
+  assert.equal(headers.get("content-type"), "application/json");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { to: "+821012345678", text: "[Push] 인증번호 123456" });
 });
 
-test("sens send rejects a failed response and a non-Korean number", async () => {
-  const failed = recorder(401);
-  await assert.rejects(createSmsSender(SENS, failed.fetchImpl).send("+821012345678", "123456"));
-  const foreign = recorder();
-  await assert.rejects(createSmsSender(SENS, foreign.fetchImpl).send("+14155550123", "123456"));
-  assert.equal(foreign.calls.length, 0);
+test("send rejects every sms-api failure status", async () => {
+  for (const status of [400, 401, 404, 502, 503, 504]) {
+    const lines = await silenced(() => assert.rejects(createSmsSender(API, recorder(status).fetchImpl).send("+821012345678", "123456")));
+    assert.equal(lines.length, 1, `status ${status}`);
+  }
+});
+
+test("send rejects when sms-api times out or is unreachable", async () => {
+  for (const error of [new DOMException("timed out", "TimeoutError"), new TypeError("fetch failed")]) {
+    const fetchImpl: typeof fetch = async () => { throw error; };
+    const lines = await silenced(() => assert.rejects(createSmsSender(API, fetchImpl).send("+821012345678", "123456"), error));
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].includes("+821****78"), true);
+  }
+});
+
+test("a failure log masks the number and never holds the code", async () => {
+  const lines = await silenced(() => assert.rejects(createSmsSender(API, recorder(502).fetchImpl).send("+821012345678", "123456")));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes("123456"), false);
+  assert.equal(lines[0].includes("+821012345678"), false);
+});
+
+test("without sms-api only development log mode sends", async () => {
+  const { calls, fetchImpl } = recorder();
+  await assert.rejects(createSmsSender({ APP_ENV: "production" }, fetchImpl).send("+821012345678", "123456"), /sms not configured/);
+  assert.equal(calls.length, 0);
 });

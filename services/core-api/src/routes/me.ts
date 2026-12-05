@@ -134,12 +134,14 @@ async function registerDevice(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   const token = textOf(body.token, "token", 1, 4096);
   if (body.platform !== "ios" && body.platform !== "android") {throw unprocessable("platform", "unsupported platform");}
+  const app = body.app === undefined ? "push" : body.app;
+  if (app !== "push" && app !== "push-bot") {throw unprocessable("app", "unsupported app");}
   // A push token belongs to one device; after an account switch the old account must stop receiving its pushes.
   await query(ctx.deps.query,
     `WITH moved AS (DELETE FROM user_devices WHERE token = $2 AND user_id <> $1)
-     INSERT INTO user_devices (user_id, token, platform, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, token) DO UPDATE SET platform = EXCLUDED.platform`,
-    [ctx.user.id, token, body.platform, ctx.now.toISOString()]);
-  return data(201, { token, platform: body.platform }, ctx.rid);
+     INSERT INTO user_devices (user_id, token, platform, created_at, app) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (user_id, token) DO UPDATE SET platform = EXCLUDED.platform, app = EXCLUDED.app`,
+    [ctx.user.id, token, body.platform, ctx.now.toISOString(), app]);
+  return data(201, { token, platform: body.platform, app }, ctx.rid);
 }
 
 async function deleteDevice(ctx: Ctx, tokenRaw: string): Promise<Response> {
@@ -155,23 +157,33 @@ function notificationDto(row: Row) {
     type: String(row.type ?? ""),
     title: String(row.title ?? ""),
     body: String(row.body ?? ""),
+    source: String(row.source ?? "push"),
     target: jsonObject(row.target),
     readAt: ts(row.read_at),
     createdAt: ts(row.created_at),
   };
 }
 
+function sourceFilter(url: URL): "bot" | "push" | null {
+  const source = url.searchParams.get("source");
+  if (source === null) {return null;}
+  if (source !== "bot" && source !== "push") {throw fieldError("source", "must be bot or push");}
+  return source;
+}
+
 const unreadNotifications = async (ctx: Ctx): Promise<Response> => {
+  const source = sourceFilter(ctx.url);
   const row = await one(ctx.deps.query,
-    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL",
-    [ctx.user.id]);
+    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR source = $2::text)",
+    [ctx.user.id, source]);
   return data(200, { count: Number(row?.count ?? 0) }, ctx.rid);
 };
 
 async function listNotifications(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
-  const params: Array<unknown> = [ctx.user.id];
-  let sql = "SELECT id, type, title, body, target, read_at, created_at FROM notifications WHERE user_id = $1";
+  const source = sourceFilter(ctx.url);
+  const params: Array<unknown> = [ctx.user.id, source];
+  let sql = "SELECT id, type, title, body, source, target, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text)";
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (created_at, id) < ($${params.length - 1}, $${params.length})`;

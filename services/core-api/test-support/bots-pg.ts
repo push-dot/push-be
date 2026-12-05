@@ -29,8 +29,8 @@ export const botsPg = async (url: string) => {
   const people: Array<string> = [];
   const companies: Array<string> = [];
 
-  const queryAs = (user: Person): Query => async (sql, params = []) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+  const queryAs = (user: Person, realLimits = false): Query => async (sql, params = []) => {
+    if (sql.includes("rate_limits") && !realLimits) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     if (sql.includes("access_tokens")) {
       return {
         rows: [{
@@ -80,15 +80,18 @@ export const botsPg = async (url: string) => {
     return { id, plan: "FREE", companyId };
   };
 
-  const call = async (user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {}): Promise<Answer> => {
+  const call = async (
+    user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {},
+    { env: envExtra = {}, headers: headersExtra = {}, realLimits = false }: { env?: Partial<CoreEnv>; headers?: Record<string, string>; realLimits?: boolean } = {},
+  ): Promise<Answer> => {
     resetLimits();
-    const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json" });
+    const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json", ...headersExtra });
     if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
     const res = await handle(new Request("https://core.example/api/v1" + path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-    }), env, { query: queryAs(user), transaction: pg.transaction, now: () => new Date(), ...extra });
+    }), { ...env, ...envExtra }, { query: queryAs(user, realLimits), transaction: pg.transaction, now: () => new Date(), ...extra });
     const parsed: unknown = res.status === 204 ? {} : await res.json();
     const json = isObject(parsed) ? parsed : {};
     return { status: res.status, data: isData(json.data) ? json.data : {}, error: errorOf(json.error), body: json };

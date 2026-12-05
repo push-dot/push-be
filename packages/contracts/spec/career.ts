@@ -414,7 +414,9 @@ export const schemas = {
   Application: obj({
     id: uuid,
     revision: int,
-    jobId: uuid,
+    jobId: { ...uuid, description: "The jobs row id, not a posting id. Use postingId to open the posting." },
+    postingId: { ...nullable(uuid), description: "The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job." },
+    sourceUrl: { ...nullable(str), description: "The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting)." },
     company: str,
     title: str,
     stage,
@@ -442,7 +444,7 @@ export const schemas = {
       additionalProperties: dateTime,
       description: "When each stage was first entered. A missing history uses the current stage at createdAt.",
     },
-  }, ["id", "revision", "jobId", "company", "title", "stage", "notes", "appliedAt", "nextActionAt", "imported", "createdAt", "updatedAt", "stageEnteredAt"]),
+  }, ["id", "revision", "jobId", "postingId", "sourceUrl", "company", "title", "stage", "notes", "appliedAt", "nextActionAt", "imported", "createdAt", "updatedAt", "stageEnteredAt"]),
   CareerApplicationEvent: obj({
     id: uuid,
     applicationId: uuid,

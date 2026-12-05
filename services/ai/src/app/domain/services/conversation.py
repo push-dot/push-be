@@ -46,6 +46,14 @@ _LIVE_EVENT_TYPES = frozenset(
 )
 
 
+def done_payload(chunk: dict) -> dict:
+    """The done row of a finished turn: its operation, and the materials it read when there are any."""
+    from app.jsonutil import to_jsonable
+
+    sources = chunk.get("sources")
+    return {"operation": to_jsonable(chunk["operation"]), **({"sources": sources} if sources else {})}
+
+
 def _live_event(chunk: dict, job_id):
     kind = chunk.get("type")
     if kind not in _LIVE_EVENT_TYPES:
@@ -288,11 +296,7 @@ class ConversationService:
                     if await self.jobs.status(job_id) == "CANCELLED":
                         terminal = True
                         break
-                    from app.jsonutil import to_jsonable
-
-                    await self.jobs.emit(
-                        job_id, "done", {"operation": to_jsonable(chunk["operation"])}
-                    )
+                    await self.jobs.emit(job_id, "done", done_payload(chunk))
             if not terminal:
                 if await self.jobs.status(job_id) == "CANCELLED":
                     terminal = True

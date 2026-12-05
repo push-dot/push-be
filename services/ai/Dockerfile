@@ -4,7 +4,7 @@
 # Each image starts its API by default; the VPS compose files start the queue worker instead (SERVE_API=1
 # keeps the API in that process).
 # Base images are pinned by digest; Dependabot (.github/dependabot.yml) proposes bumps.
-FROM python:3.15.2-slim-trixie@sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928 AS deps
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS deps
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff \
     /uv /usr/local/bin/uv
