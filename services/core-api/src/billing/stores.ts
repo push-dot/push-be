@@ -5,10 +5,10 @@ import type { CoreEnv } from "../types.ts";
 import { APPLE_ROOT_G3_PEM } from "./apple-root-g3.ts";
 
 export interface StoreReceipts {
-  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean }>;
-  verifyGoogle(purchaseToken: string, productId: string, subscription: boolean, signal?: AbortSignal): Promise<{ productId: string; originalTransactionId: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; linkedPurchaseToken?: string; deferredProductId?: string; grace?: boolean }>;
+  verifyApple(signedTransaction: string): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; superseded?: boolean }>;
+  verifyGoogle(purchaseToken: string, productId: string, subscription: boolean, signal?: AbortSignal): Promise<{ productId: string; originalTransactionId: string; bundleId?: string; expiresAt: string | null; consumable: boolean; sandbox?: boolean; linkedPurchaseToken?: string; deferredProductId?: string; grace?: boolean }>;
   googleLinkedToken(purchaseToken: string): Promise<string | undefined>;
-  decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; expiresAt: string | null; sandbox?: boolean }>;
+  decodeAppleNotification(body: string): Promise<{ notificationType: string; originalTransactionId: string; productId: string; bundleId?: string; expiresAt: string | null; sandbox?: boolean }>;
   decodeGoogleNotification(body: unknown, authorization: string | null): Promise<{ notificationType: string; purchaseToken: string; productId: string; expiresAt: string | null }>;
 }
 
@@ -17,7 +17,7 @@ type JsonObject = { [key: string]: Json };
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
+const notConfigured = (message: string): HttpError => new HttpError(503, "BILLING_MISCONFIGURED", message);
 
 const bytesOf = (input: string): Uint8Array => {
   const pad = input.replaceAll('-', "+").replaceAll('_', "/");
@@ -416,16 +416,40 @@ const signedJwt = async (header: JsonObject, payload: JsonObject, key: CryptoKey
   return `${unsigned}.${b64url(sig)}`;
 };
 
-const appleApiJwt = async (env: CoreEnv, now: Date): Promise<string> => {
+export const appleBundles = (env: CoreEnv): Array<string> => [env.APPLE_BUNDLE_ID, env.APPLE_BOT_BUNDLE_ID].filter((id): id is string => Boolean(id));
+
+// An app needs its bundle and its products together; one without the other would turn a real purchase into "not valid".
+// Only the receipt's own app is checked, so a deploy with one app configured keeps serving that app.
+const appleApps = (env: CoreEnv): Array<{ bundle: string | undefined; products: boolean }> => [
+  { bundle: env.APPLE_BUNDLE_ID, products: Boolean(env.IAP_PRODUCT_PRO || env.IAP_PRODUCT_ULTRA || env.IAP_PRODUCT_TOPUP) },
+  { bundle: env.APPLE_BOT_BUNDLE_ID, products: Boolean(env.IAP_BOT_PRODUCT_PRO || env.IAP_BOT_PRODUCT_ULTRA || env.IAP_BOT_PRODUCT_TOPUP) },
+];
+
+const appleBundleOf = (env: CoreEnv, value: unknown, refuse: () => HttpError): string => {
+  const bundles = appleBundles(env);
+  if (!bundles.length) {throw notConfigured("app store is not configured");}
+  const bundleId = typeof value === "string" ? value : "";
+  const apps = appleApps(env);
+  const own = apps.find((app) => app.bundle && app.bundle === bundleId);
+  if (own) {
+    if (!own.products) {throw notConfigured("iap bundles and products do not match");}
+    return bundleId;
+  }
+  // An unknown bundle may be the app whose bundle is missing here: products without a bundle.
+  if (apps.some((app) => !app.bundle && app.products)) {throw notConfigured("iap bundles and products do not match");}
+  throw refuse();
+};
+
+const appleApiJwt = async (env: CoreEnv, now: Date, bundleId: string): Promise<string> => {
   const keyPem = env.APPLE_IAP_KEY?.trim() ?? "";
   const keyId = env.APPLE_IAP_KEY_ID?.trim() ?? "";
   const issuer = env.APPLE_ISSUER_ID?.trim() ?? "";
-  if (!keyPem || !keyId || !issuer || !env.APPLE_BUNDLE_ID) {throw notConfigured("app store is not configured");}
+  if (!keyPem || !keyId || !issuer) {throw notConfigured("app store is not configured");}
   const key = await importSigningKey(keyPem, "ES256");
   const iat = Math.floor(now.getTime() / 1000);
   return signedJwt(
     { alg: "ES256", kid: keyId, typ: "JWT" },
-    { iss: issuer, iat, exp: iat + 900, aud: "appstoreconnect-v1", bid: env.APPLE_BUNDLE_ID },
+    { iss: issuer, iat, exp: iat + 900, aud: "appstoreconnect-v1", bid: bundleId },
     key,
     "ES256",
   );
@@ -436,11 +460,12 @@ const confirmApple = async (
   fetchImpl: typeof fetch,
   now: Date,
   payload: JsonObject,
+  bundleId: string,
 ): Promise<JsonObject> => {
   const transactionId = String(payload.transactionId ?? payload.originalTransactionId ?? "");
   if (!transactionId) {throw invalidPurchase();}
   const res = await fetchImpl(`${appleHost(payload.environment)}/inApps/v1/transactions/${encodeURIComponent(transactionId)}`, {
-    headers: { authorization: "Bearer " + await appleApiJwt(env, now) },
+    headers: { authorization: "Bearer " + await appleApiJwt(env, now, bundleId) },
   });
   const body = await readStore(res);
   if (typeof body.signedTransactionInfo !== "string" || !body.signedTransactionInfo) {throw invalidPurchase();}
@@ -527,19 +552,20 @@ const linkedOf = (body: JsonObject): string | undefined =>
 
 export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: Date): StoreReceipts => ({
   verifyApple: async (signedTransaction) => {
-    if (!env.APPLE_BUNDLE_ID) {throw notConfigured("app store is not configured");}
+    if (!appleBundles(env).length) {throw notConfigured("app store is not configured");}
     const { payload } = await appleVerified(signedTransaction, appleRootPem(env), now);
-    if (payload.bundleId !== env.APPLE_BUNDLE_ID) {throw invalidPurchase();}
+    const bundleId = appleBundleOf(env, payload.bundleId, invalidPurchase);
     if (payload.revocationDate !== null && payload.revocationDate !== undefined) {throw invalidPurchase();}
     const originalTransactionId = String(payload.originalTransactionId ?? "");
     if (!originalTransactionId) {throw invalidPurchase();}
-    const confirmed = await confirmApple(env, fetchImpl, now, payload);
+    const confirmed = await confirmApple(env, fetchImpl, now, payload, bundleId);
     if (String(confirmed.originalTransactionId ?? "") !== originalTransactionId) {throw invalidPurchase();}
     if (String(confirmed.productId ?? "") !== String(payload.productId ?? "")) {throw invalidPurchase();}
-    if (confirmed.bundleId !== env.APPLE_BUNDLE_ID || (confirmed.revocationDate !== null && confirmed.revocationDate !== undefined)) {throw invalidPurchase();}
+    if (confirmed.bundleId !== bundleId || (confirmed.revocationDate !== null && confirmed.revocationDate !== undefined)) {throw invalidPurchase();}
     return {
       productId: String(confirmed.productId ?? ""),
       originalTransactionId,
+      bundleId,
       expiresAt: expiresOf(confirmed.expiresDate),
       consumable: confirmed.type === "Consumable",
       sandbox: confirmed.environment === "Sandbox",
@@ -557,7 +583,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
     const body = await readStore(res);
     if (!subscription) {
       if (body.purchaseState !== 0) {throw invalidPurchase();}
-      return { productId, originalTransactionId: purchaseToken, expiresAt: null, consumable: true, sandbox: body.purchaseType === 0 };
+      return { productId, originalTransactionId: purchaseToken, bundleId: env.GOOGLE_PLAY_PACKAGE, expiresAt: null, consumable: true, sandbox: body.purchaseType === 0 };
     }
     if (!LIVE_SUBSCRIPTION.has(String(body.subscriptionState ?? ""))) {throw invalidPurchase();}
     const lines = (Array.isArray(body.lineItems) ? body.lineItems : []).filter(isJsonObject);
@@ -568,6 +594,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
     return {
       productId: String(line?.productId ?? ""),
       originalTransactionId: purchaseToken,
+      bundleId: env.GOOGLE_PLAY_PACKAGE,
       expiresAt: expiresOf(line?.expiryTime),
       consumable: false,
       sandbox: body.testPurchase !== null && body.testPurchase !== undefined,
@@ -589,8 +616,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
     const verified = await appleVerified(appleToken(body), appleRootPem(env), now);
     const payload = verified.payload;
     const data = isJsonObject(payload.data) ? payload.data : {};
-    if (!env.APPLE_BUNDLE_ID) {throw notConfigured("app store is not configured");}
-    if (data.bundleId !== env.APPLE_BUNDLE_ID) {throw invalidSignature();}
+    const bundleId = appleBundleOf(env, data.bundleId, invalidSignature);
     const signed = typeof data.signedTransactionInfo === "string"
       ? await verifyJws(data.signedTransactionInfo, verified.leaf, invalidSignature)
       : payload;
@@ -598,6 +624,7 @@ export const createStoreReceipts = (env: CoreEnv, fetchImpl: typeof fetch, now: 
       notificationType: String(payload.notificationType ?? ""),
       originalTransactionId: String(signed.originalTransactionId ?? ""),
       productId: String(signed.productId ?? ""),
+      bundleId,
       expiresAt: expiresOf(signed.expiresDate ?? signed.expiresAt),
       sandbox: (signed.environment ?? data.environment) === "Sandbox",
     };

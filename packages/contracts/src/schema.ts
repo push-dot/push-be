@@ -564,7 +564,7 @@ export interface paths {
         put?: never;
         /**
          * Log out (revoke refresh token)
-         * @description Deletes this device's push token (pushToken). Without pushToken every push token of the user is deleted. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.
+         * @description Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.
          */
         post: operations["postAuthLogout"];
         delete?: never;
@@ -624,7 +624,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a phone code and sign in
-         * @description Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
+         * @description Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.
          */
         post: operations["postAuthPhoneVerify"];
         delete?: never;
@@ -744,7 +744,7 @@ export interface paths {
         put?: never;
         /**
          * Verify an App Store / Google Play purchase
-         * @description signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a Stripe subscription is already active. The same store transaction is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 NOT_CONFIGURED when no IAP product or verify key is set. 502 PROVIDER_ERROR when the store request fails.
+         * @description signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a new store subscription meets a Stripe one that will charge again (active, trialing or past_due and not canceled at period end). A renewal, upgrade or restore of a subscription this account already holds skips that check and is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store or Stripe request fails.
          */
         post: operations["postBillingIapVerify"];
         delete?: never;
@@ -2811,6 +2811,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/bot-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read my push-bot entry
+         * @description Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).
+         */
+        get: operations["getMeBotAccess"];
+        put?: never;
+        /**
+         * Join push-bot
+         * @description Needs a verified phone (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.
+         */
+        post: operations["postMeBotAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/bot-access/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my push-bot invites
+         * @description Oldest first. usedAt is set once someone entered with the link.
+         */
+        get: operations["getMeBotAccessInvites"];
+        put?: never;
+        /**
+         * Make a push-bot invite link
+         * @description Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.
+         */
+        post: operations["postMeBotAccessInvites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/bot-access/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enter push-bot with an invite
+         * @description Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).
+         */
+        post: operations["postMeBotAccessRedeem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/career-topics": {
         parameters: {
             query?: never;
@@ -3035,7 +3103,7 @@ export interface paths {
         put?: never;
         /**
          * Register a push device
-         * @description Moves the token away from any other account.
+         * @description Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.
          */
         post: operations["postMeDevices"];
         delete?: never;
@@ -4420,7 +4488,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -4749,11 +4817,18 @@ export interface components {
             /** Format: uuid */
             id: string;
             imported: boolean;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description The jobs row id, not a posting id. Use postingId to open the posting.
+             */
             jobId: string;
             nextActionAt: string | null;
             notes: string;
+            /** @description The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job. */
+            postingId: string | null;
             revision: number;
+            /** @description The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting). */
+            sourceUrl: string | null;
             /** @enum {string} */
             stage: "DISCOVERED" | "PREPARING" | "READY" | "APPLIED" | "SCREENING" | "INTERVIEW" | "OFFER" | "ACCEPTED" | "REJECTED" | "WITHDRAWN";
             /** @description When each stage was first entered. A missing history uses the current stage at createdAt. */
@@ -4843,6 +4918,8 @@ export interface components {
             renewsAt?: string | null;
             reservedMicroCredits: number;
             source: ("STRIPE" | "TOSS" | "APP_STORE" | "GOOGLE_PLAY") | null;
+            /** @description PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription. */
+            sourceBundleId?: string | null;
             /** @description Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged */
             spentMicroCredits: number;
             /** @enum {string} */
@@ -4961,6 +5038,17 @@ export interface components {
              */
             updatedAt: string;
         };
+        BotAccess: {
+            admittedAt: string | null;
+            invitesLeft: number;
+            /** @description When the account first joined or redeemed; the waitlist order */
+            joinedAt: string | null;
+            phoneVerified: boolean;
+            /** @description How an admitted account got in; null otherwise */
+            source: ("OPEN" | "INVITE" | "STAFF") | null;
+            /** @enum {string} */
+            status: "NONE" | "WAITLISTED" | "ADMITTED";
+        };
         /** @description What the bot's thread is doing. since is the run's start for queued, thinking and working, and the card's asking time for waiting. */
         BotActivity: {
             /** @description The caller's own chat runs that started before this one and are not finished. */
@@ -5028,6 +5116,14 @@ export interface components {
                 id: string;
                 title: string;
             } | null;
+        };
+        BotInvite: {
+            code: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** @description pushbot://invite/<code> */
+            url: string;
+            usedAt: string | null;
         };
         BotLimit: {
             /** @description null is unlimited. */
@@ -5269,7 +5365,7 @@ export interface components {
                 at: string;
                 error: {
                     /**
-                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                      * @enum {string}
                      */
                     code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
@@ -5838,7 +5934,7 @@ export interface components {
             } | {
                 error: {
                     /**
-                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                     * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                      * @enum {string}
                      */
                     code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
@@ -6001,6 +6097,8 @@ export interface components {
             weekday?: number;
         };
         Device: {
+            /** @enum {string} */
+            app: "push" | "push-bot";
             /** @enum {string} */
             platform: "ios" | "android";
             token: string;
@@ -6184,7 +6282,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, ... */
+                /** @description VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, BILLING_MISCONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_LIMIT, INVITE_USED, ... */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -6414,6 +6512,11 @@ export interface components {
             /** Format: uuid */
             id: string;
             readAt: string | null;
+            /**
+             * @description bot: from a Bot (type AI_DONE). push: everything else
+             * @enum {string}
+             */
+            source: "bot" | "push";
             /** @description Navigation target. Empty object when missing. */
             target: {
                 id?: string;
@@ -7027,7 +7130,7 @@ export interface components {
             at?: string;
             error: {
                 /**
-                 * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
+                 * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
                  * @enum {string}
                  */
                 code: "NOT_CONFIGURED" | "PROVIDER_ERROR" | "INTERNAL" | "JOB_FAILED";
@@ -8248,6 +8351,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** @enum {string} */
+                    app?: "push" | "push-bot";
                     pushToken?: string;
                     refreshToken?: string;
                 };
@@ -12857,6 +12962,136 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMeBotAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeBotAccessInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotInvite"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccessInvites: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotInvite"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeBotAccessRedeem: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["BotAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMeCareerTopics: {
         parameters: {
             query?: never;
@@ -13313,6 +13548,8 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
+                    app?: "push" | "push-bot";
+                    /** @enum {string} */
                     platform: "ios" | "android";
                     token: string;
                 };
@@ -13694,6 +13931,8 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from page.nextCursor */
                 cursor?: string;
+                /** @description Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400. */
+                source?: "bot" | "push";
             };
             header?: never;
             path?: never;
@@ -13747,7 +13986,10 @@ export interface operations {
     };
     getMeNotificationsUnread: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Count only this source. Anything else is 400. */
+                source?: "bot" | "push";
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -16038,7 +16280,10 @@ export interface operations {
     };
     postSources: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Required for a raw body upload; multipart sends it as a form field */
+                kind?: string;
+            };
             header: {
                 /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
@@ -16048,6 +16293,7 @@ export interface operations {
         };
         requestBody: {
             content: {
+                "application/octet-stream": string;
                 "multipart/form-data": {
                     /** Format: binary */
                     file: string;

@@ -281,8 +281,8 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/devices", {
     tag,
     summary: "Register a push device",
-    description: "Moves the token away from any other account.",
-    body: body(obj({ token: text(1, 4096), platform: enumOf("ios", "android") })),
+    description: "Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.",
+    body: body(obj({ token: text(1, 4096), platform: enumOf("ios", "android"), app: enumOf("push", "push-bot") }, ["token", "platform"])),
     responses: { 201: ok(ref("Device"), "Created") },
   }),
   del("core", "/api/v1/me/devices/{id}", {
@@ -294,7 +294,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/notifications", {
     tag,
     summary: "List notifications",
-    params: [...pageParams],
+    params: [...pageParams, query("source", enumOf("bot", "push"), "Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400.")],
     responses: { 200: okPage(ref("Notification")) },
   }),
   post("core", "/api/v1/me/notifications/read", {
@@ -307,6 +307,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/notifications/unread", {
     tag,
     summary: "Count unread notifications",
+    params: [query("source", enumOf("bot", "push"), "Count only this source. Anything else is 400.")],
     responses: { 200: ok(obj({ count: int })) },
   }),
   get("core", "/api/v1/me/settings", {
@@ -556,7 +557,7 @@ export const schemas = {
     aiRead: bool,
     createdAt: dateTime,
   }),
-  Device: obj({ token: str, platform: enumOf("ios", "android") }),
+  Device: obj({ token: str, platform: enumOf("ios", "android"), app: enumOf("push", "push-bot") }),
   Notification: obj({
     id: uuid,
     type: { type: "string", description: "OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE" },
@@ -571,6 +572,7 @@ export const schemas = {
       },
       additionalProperties: true,
     },
+    source: { ...enumOf("bot", "push"), description: "bot: from a Bot (type AI_DONE). push: everything else" },
     readAt: nullable(dateTime),
     createdAt: dateTime,
   }),

@@ -15,8 +15,9 @@ import { archiveConversation, createConversation, deleteConversation, getArtifac
 import { listUsage } from "./routes/usage.ts";
 import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jobs.ts";
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
-import { dispatchSources } from "./routes/sources.ts";
+import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
 import { dispatchImages, isImageRead } from "./routes/images.ts";
+import { isMultipart, rawUploadFingerprint, readCapped } from "./upload-body.ts";
 import { dispatchEvidence } from "./routes/evidence.ts";
 import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
@@ -41,6 +42,7 @@ import { dispatchBotChat } from "./routes/bot-chat.ts";
 import { dispatchBotSchedules, runBotSchedules } from "./routes/bot-schedules.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
+import { dispatchBotAccess } from "./routes/bot-access.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 
@@ -224,6 +226,9 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const company = await dispatchCompanyVerification(ctx, path);
   if (company) {return company;}
 
+  const botAccess = await dispatchBotAccess(ctx, path);
+  if (botAccess) {return botAccess;}
+
   if (method === "POST" && path === "/api/v1/conversations") {return createConversation(ctx);}
   const conv = path.match(/^\/api\/v1\/conversations\/([^/]+)$/);
   if (method === "PATCH" && conv) {return patchConversation(ctx, conv[1]);}
@@ -338,8 +343,12 @@ async function idempotent(ctx: Ctx, path: string, route: (ctx: Ctx, path: string
   if (!key) {
     return errorResponse(400, "VALIDATION_ERROR", "must be a UUID", ctx.rid, { field: "Idempotency-Key" });
   }
-  const requestBytes = new Uint8Array(await ctx.request.arrayBuffer());
-  const requestHash = await sha256Bytes(requestBytes);
+  const requestBytes = path === "/api/v1/sources"
+    ? await readCapped(ctx.request, SOURCE_UPLOAD_BODY_CAP)
+    : new Uint8Array(await ctx.request.arrayBuffer());
+  const requestHash = path === "/api/v1/sources" && !isMultipart(ctx.request)
+    ? await sha256Bytes(rawUploadFingerprint(ctx.request, await sha256Bytes(requestBytes)))
+    : await sha256Bytes(requestBytes);
   const live: Ctx = {
     ...ctx,
     request: new Request(ctx.request.url, {

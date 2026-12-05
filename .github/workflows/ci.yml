@@ -33,6 +33,7 @@ jobs:
       deploy: ${{ steps.filter.outputs.deploy }}
       stage: ${{ steps.filter.outputs.stage }}
       vps: ${{ steps.filter.outputs.vps }}
+      sms_api: ${{ steps.filter.outputs.sms_api }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,11 +62,13 @@ jobs:
           core=false
           db=false
           vps=false
+          sms_api=false
           if match '^(services/ai/|packages/contracts/|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
           if match '^(services/core-api/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
           if match '^(services/ai/|infra/vps/|\.github/workflows/ci\.yml)'; then vps=true; fi
+          if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
           deploy=false
           stage=production
           if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "develop" ] && [ "$DEPLOY_BRANCH" != "develop" ]; then
@@ -76,10 +79,11 @@ jobs:
             gateway=true
             core=true
             db=true
+            sms_api=true
             deploy=true
           fi
           printf '%s\n' "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
-            "deploy=$deploy" "stage=$stage" "vps=$vps" >> "$GITHUB_OUTPUT"
+            "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" >> "$GITHUB_OUTPUT"
 
   # 3.12 is the floor (requires-python, Workers); 3.15 is the VPS image (services/ai/Dockerfile).
   test-ai:
@@ -348,6 +352,20 @@ jobs:
         working-directory: services/gateway
         run: npx wrangler deploy --dry-run --outdir /tmp/push-be-front
 
+  # services/sms-api is standard library only, so the runner's python3 runs it with no install.
+  test-sms-api:
+    needs: changes
+    if: needs.changes.outputs.sms_api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test sms-api
+        working-directory: services/sms-api
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+
   # Static checks for the VPS: shellcheck, `docker compose config`, and
   # bin/check-compose (no docker.sock, privileged, host namespaces or Dokploy).
   test-vps:
@@ -390,7 +408,7 @@ jobs:
           sudo CI=true infra/vps/test/real-logrotate.sh "${old[@]}"
 
   deploy:
-    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, bundle-core, bundle-gateway]
+    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, bundle-core, bundle-gateway]
     if: |
       always() &&
       needs.changes.outputs.deploy == 'true' &&
@@ -400,6 +418,7 @@ jobs:
       (needs.test-core.result == 'success' || needs.test-core.result == 'skipped') &&
       (needs.test-db.result == 'success' || needs.test-db.result == 'skipped') &&
       (needs.test-vps.result == 'success' || needs.test-vps.result == 'skipped') &&
+      (needs.test-sms-api.result == 'success' || needs.test-sms-api.result == 'skipped') &&
       (needs.bundle-core.result == 'success' || needs.bundle-core.result == 'skipped') &&
       (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped')
     runs-on: ubuntu-latest
@@ -494,6 +513,11 @@ jobs:
           DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
           EXPO_ACCESS_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+          # Optional: sms-api answers 503 without them. Only the VPS gets these, never a Worker.
+          SENS_ACCESS_KEY: ${{ secrets.SENS_ACCESS_KEY }}
+          SENS_SECRET_KEY: ${{ secrets.SENS_SECRET_KEY }}
+          SENS_SERVICE_ID: ${{ vars.SENS_SERVICE_ID }}
+          SMS_FROM: ${{ vars.SMS_FROM }}
           STAGING_AI_HOST: ${{ vars.STAGING_AI_HOST }}
           STAGING_AGENT_HOST: ${{ vars.STAGING_AGENT_HOST }}
           STAGING_DISPATCH_HOST: ${{ vars.STAGING_DISPATCH_HOST }}
@@ -538,7 +562,8 @@ jobs:
             env
             | {DATABASE_URL, REDIS_PASSWORD, AI_SHARED_SECRET, INTERNAL_API_SECRET, INTERNAL_JOB_TOKEN,
                DISPATCH_SECRET, ADMIN_TOKEN, OPENROUTER_API_KEY, EMBEDDING_API_KEY, RESEND_API_KEY,
-               DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, STAGING_AI_HOST,
+               DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
+               SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN,
                QUEUE_BACKEND, EMBEDDING_PROVIDER, EMBEDDING_API_MODEL,
                RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, ALERT_EMAIL_TO,
@@ -556,8 +581,9 @@ jobs:
             ssh_vps "${stage_arg[@]}" logs || true
             exit 1
           fi
-          # push-bot, the dispatcher, and push-agent when it has a public host.
-          urls=("https://${AI_HOST}/healthz" "https://${DISPATCH_HOST}/healthz")
+          # push-bot, the dispatcher, sms-api, and push-agent when it has a public host. On the test server
+          # the dispatch host goes through staging-front, so these also prove its routes.
+          urls=("https://${AI_HOST}/healthz" "https://${DISPATCH_HOST}/healthz" "https://${DISPATCH_HOST}/sms-api/healthz")
           [ -z "${AGENT_HOST:-}" ] || urls+=("https://${AGENT_HOST}/healthz")
           for url in "${urls[@]}"; do
             ok=0
@@ -581,23 +607,27 @@ jobs:
             echo "$url ok"
           done
           # push-agent has no public host unless AGENT_HOST is set, and core queues company turns for it
-          # either way, so its container has to be healthy too. `ps` is the table of the release just started.
-          agent=push-agent
-          [ "$STAGE" != "staging" ] || agent=staging-push-agent
-          ok=0
-          for _ in $(seq 1 36); do
-            if ssh_vps "${stage_arg[@]}" ps | infra/vps/bin/service-healthy "$agent"; then
-              ok=1
-              break
+          # either way, so its container has to be healthy too. So does sms-api. `ps` is the table of the
+          # release just started.
+          prefix=""
+          [ "$STAGE" != "staging" ] || prefix=staging-
+          for service in push-agent sms-api; do
+            service="$prefix$service"
+            ok=0
+            for _ in $(seq 1 36); do
+              if ssh_vps "${stage_arg[@]}" ps | infra/vps/bin/service-healthy "$service"; then
+                ok=1
+                break
+              fi
+              sleep 10
+            done
+            if [ "$ok" != "1" ]; then
+              echo "::error::$service is not healthy"
+              ssh_vps "${stage_arg[@]}" ps || true
+              ssh_vps "${stage_arg[@]}" logs || true
+              exit 1
             fi
-            sleep 10
           done
-          if [ "$ok" != "1" ]; then
-            echo "::error::$agent is not healthy"
-            ssh_vps "${stage_arg[@]}" ps || true
-            ssh_vps "${stage_arg[@]}" logs || true
-            exit 1
-          fi
       - name: Deploy core worker
         working-directory: services/core-api
         env:
@@ -624,8 +654,6 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
-          SENS_ACCESS_KEY: ${{ secrets.SENS_ACCESS_KEY }}
-          SENS_SECRET_KEY: ${{ secrets.SENS_SECRET_KEY }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
           GH_OAUTH_CLIENT_ID: ${{ vars.GH_OAUTH_CLIENT_ID }}
@@ -635,10 +663,11 @@ jobs:
           STRIPE_PRICE_EMPLOYER_PRO: ${{ vars.STRIPE_PRICE_EMPLOYER_PRO }}
           STRIPE_PRICE_EMPLOYER_ULTRA: ${{ vars.STRIPE_PRICE_EMPLOYER_ULTRA }}
           STRIPE_PRICE_TOPUP: ${{ vars.STRIPE_PRICE_TOPUP }}
-          SENS_SERVICE_ID: ${{ vars.SENS_SERVICE_ID }}
-          SMS_FROM: ${{ vars.SMS_FROM }}
           NTS_SERVICE_KEY: ${{ secrets.NTS_SERVICE_KEY }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
+          BOT_STAFF_PHONES: ${{ secrets.BOT_STAFF_PHONES }}
+          BOT_REVIEW_PHONE: ${{ secrets.BOT_REVIEW_PHONE }}
+          BOT_REVIEW_CODE: ${{ secrets.BOT_REVIEW_CODE }}
         run: |
           set -euo pipefail
           umask 077
@@ -650,8 +679,7 @@ jobs:
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID, STRIPE_PRICE_PRO, STRIPE_PRICE_ULTRA,
                     STRIPE_PRICE_EMPLOYER_BASIC, STRIPE_PRICE_EMPLOYER_PRO, STRIPE_PRICE_EMPLOYER_ULTRA,
-                    STRIPE_PRICE_TOPUP, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY, SENS_SERVICE_ID, SMS_FROM,
-                    NTS_SERVICE_KEY, MAIL_FROM}
+                    STRIPE_PRICE_TOPUP, DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, BOT_STAFF_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npx wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

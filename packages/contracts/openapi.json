@@ -803,6 +803,7 @@
             "type": "boolean"
           },
           "jobId": {
+            "description": "The jobs row id, not a posting id. Use postingId to open the posting.",
             "format": "uuid",
             "type": "string"
           },
@@ -820,8 +821,31 @@
           "notes": {
             "type": "string"
           },
+          "postingId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The posting this application came from (jobs.source_posting_id). Null for an application made from a pasted or imported job."
+          },
           "revision": {
             "type": "integer"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job's original posting link, http(s) only. Null when the job has none (a pasted job, or one made by applying to a posting)."
           },
           "stage": {
             "enum": [
@@ -858,6 +882,8 @@
           "id",
           "revision",
           "jobId",
+          "postingId",
+          "sourceUrl",
           "company",
           "title",
           "stage",
@@ -1208,6 +1234,17 @@
                 "type": "null"
               }
             ]
+          },
+          "sourceBundleId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription."
           },
           "spentMicroCredits": {
             "description": "Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged",
@@ -1629,6 +1666,72 @@
         ],
         "type": "object"
       },
+      "BotAccess": {
+        "properties": {
+          "admittedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "invitesLeft": {
+            "type": "integer"
+          },
+          "joinedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the account first joined or redeemed; the waitlist order"
+          },
+          "phoneVerified": {
+            "type": "boolean"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "OPEN",
+                  "INVITE",
+                  "STAFF"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How an admitted account got in; null otherwise"
+          },
+          "status": {
+            "enum": [
+              "NONE",
+              "WAITLISTED",
+              "ADMITTED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "source",
+          "invitesLeft",
+          "phoneVerified",
+          "joinedAt",
+          "admittedAt"
+        ],
+        "type": "object"
+      },
       "BotActivity": {
         "description": "What the bot's thread is doing. since is the run's start for queued, thinking and working, and the card's asking time for waiting.",
         "oneOf": [
@@ -1911,6 +2014,40 @@
             "type": "object"
           }
         ]
+      },
+      "BotInvite": {
+        "properties": {
+          "code": {
+            "pattern": "^[0-9A-Z]{8}$",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "pushbot://invite/<code>",
+            "type": "string"
+          },
+          "usedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "url",
+          "createdAt",
+          "usedAt"
+        ],
+        "type": "object"
       },
       "BotLimit": {
         "properties": {
@@ -2717,7 +2854,7 @@
                     "error": {
                       "properties": {
                         "code": {
-                          "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                          "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                           "enum": [
                             "NOT_CONFIGURED",
                             "PROVIDER_ERROR",
@@ -4852,7 +4989,7 @@
                     "error": {
                       "properties": {
                         "code": {
-                          "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                          "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                           "enum": [
                             "NOT_CONFIGURED",
                             "PROVIDER_ERROR",
@@ -5473,6 +5610,13 @@
       },
       "Device": {
         "properties": {
+          "app": {
+            "enum": [
+              "push",
+              "push-bot"
+            ],
+            "type": "string"
+          },
           "platform": {
             "enum": [
               "ios",
@@ -5486,7 +5630,8 @@
         },
         "required": [
           "token",
-          "platform"
+          "platform",
+          "app"
         ],
         "type": "object"
       },
@@ -6158,7 +6303,7 @@
           "error": {
             "properties": {
               "code": {
-                "description": "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, ...",
+                "description": "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, BILLING_MISCONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_LIMIT, INVITE_USED, ...",
                 "type": "string"
               },
               "details": {
@@ -7142,6 +7287,14 @@
               }
             ]
           },
+          "source": {
+            "description": "bot: from a Bot (type AI_DONE). push: everything else",
+            "enum": [
+              "bot",
+              "push"
+            ],
+            "type": "string"
+          },
           "target": {
             "additionalProperties": true,
             "description": "Navigation target. Empty object when missing.",
@@ -7179,6 +7332,7 @@
           "title",
           "body",
           "target",
+          "source",
           "readAt",
           "createdAt"
         ],
@@ -9736,7 +9890,7 @@
               "error": {
                 "properties": {
                   "code": {
-                    "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                    "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                     "enum": [
                       "NOT_CONFIGURED",
                       "PROVIDER_ERROR",
@@ -12493,13 +12647,20 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Deletes this device's push token (pushToken). Without pushToken every push token of the user is deleted. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
+        "description": "Deletes this device's push token (pushToken). Without pushToken every push token of the user from this app is deleted; app is push (default) or push-bot, so a push-bot logout leaves the Push app devices alone. An unknown app is 400 and the session stays. With `x-csrf: 1` and no refreshToken in the body, the `push_rt` cookie is the token, and it is cleared.",
         "operationId": "postAuthLogout",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
+                  "app": {
+                    "enum": [
+                      "push",
+                      "push-bot"
+                    ],
+                    "type": "string"
+                  },
                   "pushToken": {
                     "type": "string"
                   },
@@ -12641,7 +12802,7 @@
     },
     "/api/v1/auth/phone/verify": {
       "post": {
-        "description": "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
+        "description": "Authorization is ignored. Logs into the personal account for this phone, or creates a phone-only account (created=true). In production only, BOT_REVIEW_PHONE logs in with BOT_REVIEW_CODE (App Review) and /auth/phone/send texts it nothing; every other phone still needs its SMS code. The review phone gets PHONE_CODE_MAX_ATTEMPTS tries an hour, right ones included, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS). It never links a social login; an unknown pendingToken field from older apps is ignored. 400 PHONE_CODE_INVALID, 400 PHONE_CODE_EXPIRED, 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone) when the phone login is linked to another account. It never names the provider of the account that owns the number. A wrong code is 400 PHONE_CODE_INVALID with details.attemptsLeft. Reaching the attempt limit (default 5) makes the next try 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS and details.maxAttempts. Send does not reveal whether a phone is registered. Signup terms are not stored here.",
         "operationId": "postAuthPhoneVerify",
         "requestBody": {
           "content": {
@@ -13115,7 +13276,7 @@
     },
     "/api/v1/billing/iap/verify": {
       "post": {
-        "description": "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a Stripe subscription is already active. The same store transaction is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 NOT_CONFIGURED when no IAP product or verify key is set. 502 PROVIDER_ERROR when the store request fails.",
+        "description": "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a new store subscription meets a Stripe one that will charge again (active, trialing or past_due and not canceled at period end). A renewal, upgrade or restore of a subscription this account already holds skips that check and is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store or Stripe request fails.",
         "operationId": "postBillingIapVerify",
         "parameters": [
           {
@@ -14510,7 +14671,7 @@
                   "error": {
                     "properties": {
                       "code": {
-                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                         "enum": [
                           "NOT_CONFIGURED",
                           "PROVIDER_ERROR",
@@ -15574,7 +15735,7 @@
                   "error": {
                     "properties": {
                       "code": {
-                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                         "enum": [
                           "NOT_CONFIGURED",
                           "PROVIDER_ERROR",
@@ -19319,7 +19480,7 @@
                   "error": {
                     "properties": {
                       "code": {
-                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                         "enum": [
                           "NOT_CONFIGURED",
                           "PROVIDER_ERROR",
@@ -20066,7 +20227,7 @@
                   "error": {
                     "properties": {
                       "code": {
-                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
+                        "description": "NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is \"managed AI is not configured\"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.",
                         "enum": [
                           "NOT_CONFIGURED",
                           "PROVIDER_ERROR",
@@ -25465,6 +25626,209 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/bot-access": {
+      "get": {
+        "description": "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).",
+        "operationId": "getMeBotAccess",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BotAccess"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read my push-bot entry",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "Needs a verified phone (403 PHONE_REQUIRED). A staff phone is admitted at once. Otherwise the account takes one of the 200 open seats while any are left, first come first served, and waits on the waitlist after that. Concurrent joins never hand out more than 200 seats. Safe to repeat: an admitted account stays as it is, and a waitlisted one takes a seat if one is free.",
+        "operationId": "postMeBotAccess",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BotAccess"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Join push-bot",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/bot-access/invites": {
+      "get": {
+        "description": "Oldest first. usedAt is set once someone entered with the link.",
+        "operationId": "getMeBotAccessInvites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/BotInvite"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List my push-bot invites",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.",
+        "operationId": "postMeBotAccessInvites",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BotInvite"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Make a push-bot invite link",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/bot-access/redeem": {
+      "post": {
+        "description": "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
+        "operationId": "postMeBotAccessRedeem",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "pattern": "^[0-9A-Za-z]{8}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/BotAccess"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Enter push-bot with an invite",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/career-topics": {
       "get": {
         "description": "At most three items, in order career, application, gap. Empty slots are omitted. No model call.",
@@ -26309,7 +26673,7 @@
     },
     "/api/v1/me/devices": {
       "post": {
-        "description": "Moves the token away from any other account.",
+        "description": "Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.",
         "operationId": "postMeDevices",
         "parameters": [
           {
@@ -26321,6 +26685,13 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "app": {
+                    "enum": [
+                      "push",
+                      "push-bot"
+                    ],
+                    "type": "string"
+                  },
                   "platform": {
                     "enum": [
                       "ios",
@@ -27067,6 +27438,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bot",
+                "push"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27156,6 +27540,21 @@
     "/api/v1/me/notifications/unread": {
       "get": {
         "operationId": "getMeNotificationsUnread",
+        "parameters": [
+          {
+            "description": "Count only this source. Anything else is 400.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bot",
+                "push"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -32647,15 +33046,31 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job.",
+        "description": "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
         "operationId": "postSources",
         "parameters": [
+          {
+            "description": "Required for a raw body upload; multipart sends it as a form field",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
           {
             "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "requestBody": {
           "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
             "multipart/form-data": {
               "schema": {
                 "properties": {

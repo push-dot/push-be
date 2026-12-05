@@ -15,6 +15,7 @@ from app.domain.errors import (
 )
 from app.domain.employer_chat import current_employer_plan
 from app.domain.plan_levers import PlanLevers, levers_for
+from app.framework.provider_failure import provider_failure
 from app.domain.validators import code_point_len
 from app.jobs import queue_backend
 from app.infrastructure.store_ai import AiUsageStore
@@ -323,9 +324,9 @@ class AIGate:
                 **self._factory_call(ai, user_id, job_id, usage_id, chat, generation))
             if c is None:
                 c = await chat.chat(key, model, system, user, reasoning, headers)
-        except Exception:
+        except Exception as err:
             await self._release(usage_id, generation)
-            raise provider_error("AI provider request failed")
+            raise provider_failure(err, ai.provider, model) from None
         except BaseException:
             # Cancellation must not leave the reservation counting against the allowance.
             await self._release(usage_id, generation)
@@ -387,8 +388,8 @@ class AIGate:
             settled = True
         except (DomainError, LostClaim):
             raise
-        except Exception:
-            raise provider_error("AI provider request failed")
+        except Exception as err:
+            raise provider_failure(err, ai.provider, model) from None
         finally:
             if not settled:
                 await self._release(usage_id, generation)

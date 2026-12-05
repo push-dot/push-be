@@ -171,7 +171,7 @@ test("login still works before migration 0018 is applied", async () => {
   assert.equal(res.status, 302);
 });
 
-test("logout deletes the caller's push token, or all of the user's when none is sent", async () => {
+test("logout deletes the caller's push token, or all Push-app rows when no token is sent", async () => {
   const seen: Array<{ sql: string; params: Array<unknown> }> = [];
   const query: Deps["query"] = async (sql, params = []) => {
     seen.push({ sql, params });
@@ -190,9 +190,13 @@ test("logout deletes the caller's push token, or all of the user's when none is 
   assert.equal((await logout({ refreshToken: "r1" })).status, 204);
   const calls = seen.filter((c) => c.sql.includes("DELETE FROM user_devices"));
   assert.equal(calls.length, 2);
-  assert.match(calls[0].sql, /user_id IN \(SELECT user_id FROM target\) AND \(\$3::text IS NULL OR token = \$3::text\)/);
+  assert.match(calls[0].sql, /user_id IN \(SELECT user_id FROM target\) AND \(\$3::text IS NULL AND \$4::text = 'push' OR token = \$3::text\) AND app = \$4::text\)/);
   assert.equal(calls[0].params[2], "ExponentPushToken[a]");
   assert.equal(calls[1].params[2], null);
+  assert.equal(calls[1].params[3], "push");
+  assert.equal((await logout({ refreshToken: "r1", pushToken: "ExponentPushToken[b]", app: "push-bot" })).status, 204);
+  assert.equal(seen.filter((c) => c.sql.includes("DELETE FROM user_devices")).at(-1)?.params[3], "push-bot");
+  assert.equal((await logout({ refreshToken: "r1", app: "ipad" })).status, 400);
 });
 
 const reauthDeps = (loginAt: string | null | "none") => {

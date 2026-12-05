@@ -3,6 +3,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -136,6 +137,22 @@ def expo_push(token: str, client: httpx.AsyncClient,
     return push
 
 
+def navigate_of(target: dict) -> str | None:
+    """push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens
+    only data.navigate. It names the target as a path (/notification/<kind>/<id>) so
+    push-bot's own routing table picks the screen."""
+    kind, target_id = target.get("kind"), target.get("id")
+    if not isinstance(kind, str) or not kind:
+        return None
+    target_id = target_id if isinstance(target_id, str) else ""
+    return f"/notification/{quote(kind, safe='')}/{quote(target_id, safe='')}"
+
+
+def data_for(app: object, target: dict) -> dict:
+    navigate = navigate_of(target) if app == "push-bot" else None
+    return {**target, "navigate": navigate} if navigate else target
+
+
 def prune_devices(query):
     async def prune(tokens: list[str]) -> None:
         await query().execute("DELETE FROM user_devices WHERE token = ANY($1::text[])", tokens)
@@ -153,13 +170,15 @@ def make_notify(query, push):
         target = payload.get("target") or {}
         raw_conversation = payload.get("conversationId")
         conversation_id = UUID(raw_conversation) if raw_conversation else None
+        # Jobs queued before this field existed carry no source; AI_DONE is the Bot kind.
+        source = payload.get("source") or ("bot" if payload["kind"] == "AI_DONE" else "push")
         try:
             inserted = await query().fetchval(
-                "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id) "
-                "VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8) ON CONFLICT (id) DO NOTHING RETURNING id",
+                "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) "
+                "VALUES ($1, $2, $3, $4, $5, $6, NULL, $7, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING id",
                 note_id, user_id, payload["kind"], title, body, target,
                 datetime.fromisoformat(payload["createdAt"].replace("Z", "+00:00")),
-                conversation_id)
+                conversation_id, source)
         except Exception as err:
             if getattr(err, "sqlstate", None) != "23503":
                 raise
@@ -168,9 +187,12 @@ def make_notify(query, push):
             return {"notificationId": str(note_id), "pushed": 0}
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
-            "SELECT d.token FROM user_devices d JOIN users u ON u.id = d.user_id "
-            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL", user_id)
-        messages = [{"to": row["token"], "title": title, "body": push_body, "data": target} for row in rows]
+            "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id "
+            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push')", user_id, source)
+        messages = [
+            {"to": row["token"], "title": title, "body": push_body,
+             "data": data_for(row.get("app"), target)}
+            for row in rows]
         pushed = await push(messages) if messages else 0
         return {"notificationId": str(note_id), "pushed": pushed}
     return notify

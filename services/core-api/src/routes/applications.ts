@@ -6,6 +6,7 @@ import { listPage, pageOf, ts } from "../page.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { rejectArchived } from "./documents.ts";
+import { openableUrl } from "./recruiting-shared.ts";
 
 const STAGE_ORDER = ["DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED"];
 const TERMINAL = new Set(["ACCEPTED", "REJECTED", "WITHDRAWN"]);
@@ -13,7 +14,7 @@ const MANUAL = "MANUAL_RECORD";
 const ADAPTER = "ADAPTER";
 
 const APP_COLS = "id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at";
-const APP_SELECT = APP_COLS + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at";
+const APP_SELECT = APP_COLS + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at, (SELECT j.source_posting_id FROM jobs j WHERE j.id = applications.job_id) AS posting_id, (SELECT j.source_url FROM jobs j WHERE j.id = applications.job_id) AS source_url";
 const EVENT_COLS = "id, user_id, application_id, type, payload, created_at";
 const DRAFT_COLS = "id, user_id, application_id, application_revision, mode, adapter, document_version_ids, confirmed_submitted, payload_hash, created_at";
 const SUB_COLS = "id, user_id, application_id, mode, adapter, status, document_version_ids, approval_id, receipt_url, error_code, created_at, updated_at";
@@ -70,6 +71,8 @@ const appDto = (row: Row) => {
     id: String(row.id),
     revision: Number(row.revision),
     jobId: String(row.job_id),
+    postingId: row.posting_id ? String(row.posting_id) : null,
+    sourceUrl: openableUrl(row.source_url),
     company: String(row.company),
     title: String(row.title),
     stage: String(row.stage),
@@ -143,7 +146,7 @@ const loadApp = async (ctx: Ctx, id: string): Promise<Row> => {
 };
 
 const loadJob = async (ctx: Ctx, jobId: string): Promise<Row> => {
-  const row = await one(ctx.deps.query, "SELECT company, title FROM jobs WHERE id = $1 AND user_id = $2", [jobId, ctx.user.id]);
+  const row = await one(ctx.deps.query, "SELECT company, title, source_posting_id, source_url FROM jobs WHERE id = $1 AND user_id = $2", [jobId, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -255,7 +258,7 @@ export const createApplication = async (ctx: Ctx): Promise<Response> => {
   const job = await loadJob(ctx, jobId);
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, job_id: jobId, company: job.company, title: job.title,
+    id: crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title,
     stage: "DISCOVERED", notes: String(values.notes ?? ""), applied_at: null, next_action_at: null,
     imported: false, created_at: now, updated_at: now, stage_entered_at: { DISCOVERED: now },
   };
@@ -282,7 +285,7 @@ export const importApplication = async (ctx: Ctx): Promise<Response> => {
   const job = await loadJob(ctx, jobId);
   const now = ts(ctx.now);
   const row = {
-    id: crypto.randomUUID(), revision: 1, job_id: jobId, company: job.company, title: job.title, stage,
+    id: crypto.randomUUID(), revision: 1, job_id: jobId, posting_id: job.source_posting_id, source_url: job.source_url, company: job.company, title: job.title, stage,
     notes: String(values.notes ?? ""), applied_at: appliedAt, next_action_at: null, imported: true,
     created_at: now, updated_at: now, stage_entered_at: { [stage]: now },
   };

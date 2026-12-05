@@ -3,7 +3,7 @@
 # ${AI_HOST}) and push-agent (the enterprise agent, ${AGENT_HOST}). They share Redis, the
 # dispatcher and the database, and read different streams: push-bot q:chat*, q:document;
 # push-agent q:agent*.
-# Traefik in this file terminates TLS for ${AI_HOST}, ${AGENT_HOST} and ${DISPATCH_HOST}; it is the
+# Traefik in this file terminates TLS for ${AI_HOST}, ${AGENT_HOST} and ${DISPATCH_HOST} (sms-api under /sms-api); it is the
 # only service with published ports (80, 443). Everything else stays on internal networks.
 # This file does not run Postgres: DATABASE_URL points at Neon (pooled -pooler host
 # recommended—several services below each run an asyncpg pool). Migrations stay manual
@@ -12,7 +12,7 @@
 # QUEUE_BACKEND=postgres rolls back to the in-process FOR UPDATE SKIP LOCKED poller in both: push-bot
 # claims the personal conversations' chat_jobs, push-agent a company's.
 # Do not set CF_WORKER or CHAT_EXECUTOR=workflow on this host.
-# Memory: limits sum to 5,568 MB (tmpfs counts against each limit). The table is in README.md.
+# Memory: limits sum to 5,632 MB (tmpfs counts against each limit). The table is in README.md.
 # bin/check-compose rejects docker.sock, privileged, host namespaces and Dokploy in the
 # rendered config; CI and the VPS deploy both run it. Every image is pinned by digest
 # (check-compose rejects a bare tag); Dependabot proposes bumps.
@@ -179,6 +179,39 @@ services:
         - python
         - -c
         - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz')
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Sends SMS through NCP SENS for core. NCP accepts the SENS keys only from this host's IP, so
+  # they live here and never in a Worker. The proxy routes ${DISPATCH_HOST}/sms-api/* here; core
+  # authenticates with DISPATCH_SECRET. Empty SENS values start it anyway and it answers 503.
+  # NCP allows the VPS IPv4 only: sms-api resolves SENS to IPv4, and test/run.sh rejects an IPv6 network.
+  sms-api:
+    <<: *hardened
+    build:
+      context: ../../services/sms-api
+    image: sms-api:local
+    user: "10001:10001"
+    mem_limit: 64m
+    pids_limit: 32
+    environment:
+      SMS_API_PORT: "8092"
+      SMS_API_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
+      SENS_ACCESS_KEY: ${SENS_ACCESS_KEY:-}
+      SENS_SECRET_KEY: ${SENS_SECRET_KEY:-}
+      SENS_SERVICE_ID: ${SENS_SERVICE_ID:-}
+      SMS_FROM: ${SMS_FROM:-}
+    networks:
+      - edge
+    expose:
+      - "8092"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/sms-api/healthz')
       interval: 30s
       timeout: 5s
       retries: 3
@@ -363,14 +396,14 @@ volumes:
   traefik-acme:
 
 networks:
-  # proxy <-> dispatcher, push-bot, push-agent. Needs outbound internet for ACME and the apps.
+  # proxy <-> dispatcher, sms-api, push-bot, push-agent. Needs outbound internet for ACME and the apps.
   edge:
     driver: bridge
   # Redis, embed and the workers. ingest/notify reach the internet through this bridge too
   # (Neon, Expo, link fetches); the host firewall limits that egress.
   push-internal:
     driver: bridge
-  # Test server only: proxy <-> staging-push-bot, staging-push-agent, staging-dispatcher
+  # Test server only: proxy <-> staging-push-bot, staging-push-agent, staging-front
   # (compose.staging.yaml joins it as external). Keeps staging off `edge`, so it cannot reach
   # production's push-bot, push-agent or dispatcher.
   staging-edge:

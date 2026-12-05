@@ -71,6 +71,7 @@ test("notify enqueues instead of sending push inline", async () => {
     notificationId: data.id,
     userId: USER,
     kind: "AI_DONE",
+    source: "bot",
     title: "AI 작업이 끝났어요",
     body: "",
     target: { kind: "conversation", id: CONV },

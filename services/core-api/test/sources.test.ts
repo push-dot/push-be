@@ -300,3 +300,178 @@ test("source content is served with nosniff so the browser keeps the stored type
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
 });
+
+const KIND_URL = "https://core.example/api/v1/sources?kind=RESUME";
+
+const rawUpload = (bytes: Uint8Array<ArrayBuffer> | string, headers: Record<string, string>, url = KIND_URL) =>
+  new Request(url, {
+    method: "POST",
+    headers: { authorization: "Bearer t", "idempotency-key": KEY, ...headers },
+    body: bytes,
+  });
+
+const stored = (seen: Array<Call>) => seen.find((call) => call.sql.includes("INSERT INTO sources"));
+
+test("a raw body upload stores the same row and answers the same shape as multipart", async () => {
+  resetLimits();
+  const bytes = new TextEncoder().encode("hello resume");
+  const seenRaw: Array<Call> = [];
+  const raw = await handle(rawUpload(bytes, { "content-type": "text/plain", "x-file-name": "cv.txt" }), env, deps(seenRaw));
+  resetLimits();
+  const seenForm: Array<Call> = [];
+  const form = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, deps(seenForm));
+  assert.equal(raw.status, 201);
+  const [a, b] = [await readJson<{ data: JsonObject }>(raw), await readJson<{ data: JsonObject }>(form)];
+  assert.deepEqual(Object.keys(a.data), Object.keys(b.data));
+  const { id: _a, jobId: _j, ...restA } = a.data;
+  const { id: _b, jobId: _k, ...restB } = b.data;
+  assert.deepEqual(restA, restB);
+  const [rowA, rowB] = [stored(seenRaw), stored(seenForm)];
+  assert.ok(rowA && rowB);
+  assert.deepEqual(rowA.params.slice(1, 6), rowB.params.slice(1, 6));
+  assert.equal(rowA.params[9], rowB.params[9]);
+  assert.equal(rowA.params[10], "RESUME");
+});
+
+test("a raw upload decodes a percent-encoded NFC Korean file name, with or without the UTF-8'' prefix", async () => {
+  const name = "이력서 최종.pdf".normalize("NFC");
+  for (const header of [encodeURIComponent(name), "UTF-8''" + encodeURIComponent(name)]) {
+    resetLimits();
+    const res = await handle(rawUpload("x", { "content-type": "application/pdf", "x-file-name": header }), env, deps([]));
+    assert.equal(res.status, 201);
+    assert.equal((await readJson<{ data: JsonObject }>(res)).data.fileName, name);
+  }
+});
+
+test("a raw upload rejects a missing or malformed X-File-Name, a missing kind and an unsupported type", async () => {
+  const cases: Array<[Request, string]> = [
+    [rawUpload("x", { "content-type": "text/plain" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%E0%A4%A" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%FF" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%0A" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "caf\u00e9.txt" }), "X-File-Name"],
+    [rawUpload("x", { "content-type": "text/plain", "x-file-name": "a.txt" }, "https://core.example/api/v1/sources"), "kind"],
+    [rawUpload("x", { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
+  ];
+  for (const [request, field] of cases) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(request, env, deps(seen));
+    assert.equal(res.status, 400);
+    assert.deepEqual((await readJson<{ error: { details: unknown } }>(res)).error.details, { field });
+    assert.equal(stored(seen), undefined);
+  }
+});
+
+test("a raw upload accepts exactly 20 MiB and refuses one byte more with the same 413", async () => {
+  const limit = 20 << 20;
+  resetLimits();
+  const seen: Array<Call> = [];
+  const ok = await handle(rawUpload(new Uint8Array(limit), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
+  assert.equal(ok.status, 201);
+  assert.equal(Number((await readJson<{ data: JsonObject }>(ok)).data.size), limit);
+  resetLimits();
+  const seenBig: Array<Call> = [];
+  const big = await handle(rawUpload(new Uint8Array(limit + 1), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seenBig));
+  assert.equal(big.status, 413);
+  assert.equal((await readJson<{ error: { code: string } }>(big)).error.code, "PAYLOAD_TOO_LARGE");
+  assert.equal(stored(seenBig), undefined);
+});
+
+test("a raw upload with no content-length stops reading once past the limit", async () => {
+  resetLimits();
+  let pulled = 0;
+  const chunk = new Uint8Array(1 << 20);
+  const body = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      pulled += 1;
+      if (pulled > 200) {controller.close();} else {controller.enqueue(chunk);}
+    },
+  });
+  const request = new Request(KIND_URL, {
+    method: "POST",
+    headers: { authorization: "Bearer t", "idempotency-key": KEY, "content-type": "application/pdf", "x-file-name": "a.pdf" },
+    body,
+    duplex: "half",
+  } as RequestInit);
+  const res = await handle(request, env, deps([]));
+  assert.equal(res.status, 413);
+  assert.ok(pulled < 40);
+});
+
+const keyedStore = () => {
+  const seen: Array<Call> = [];
+  let hash: string | null = null;
+  const base = deps(seen);
+  const query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {
+      seen.push({ sql, params });
+      if (hash !== null) {return { rows: [], rowCount: 0 };}
+      hash = String(params[4]);
+      return { rows: [{ id: "idem" }], rowCount: 1 };
+    }
+    if (sql.includes("idempotency_keys") && sql.includes("SELECT")) {
+      return { rows: [{ id: "idem", request_hash: hash, response_status: 201, response_body: '{"data":{"replayed":true}}', response_headers: {}, created_at: NOW.toISOString() }], rowCount: 1 };
+    }
+    return base.query(sql, params);
+  };
+  return { seen, deps: { ...base, query } };
+};
+
+test("a raw upload replays on the same key only when body, file name, kind and type all match", async () => {
+  const headers = { "content-type": "text/plain", "x-file-name": "a.txt" };
+  const variants: Array<[string, () => Request]> = [
+    ["same", () => rawUpload("hello", headers)],
+    ["file name", () => rawUpload("hello", { ...headers, "x-file-name": "b.txt" })],
+    ["kind", () => rawUpload("hello", headers, "https://core.example/api/v1/sources?kind=PORTFOLIO")],
+    ["content type", () => rawUpload("hello", { ...headers, "content-type": "text/markdown" })],
+    ["body", () => rawUpload("hellp", headers)],
+  ];
+  for (const [label, again] of variants) {
+    resetLimits();
+    const store = keyedStore();
+    assert.equal((await handle(rawUpload("hello", headers), env, store.deps)).status, 201);
+    const res = await handle(again(), env, store.deps);
+    if (label === "same") {
+      assert.equal(res.status, 201, label);
+      assert.deepEqual(await readJson(res), { data: { replayed: true } });
+    } else {
+      assert.equal(res.status, 409, label);
+      assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "IDEMPOTENCY_CONFLICT");
+    }
+  }
+});
+
+test("a raw upload ignores MIME parameters and case, like multipart", async () => {
+  for (const type of ["Text/Plain; charset=UTF-8", "text/plain;charset=utf-8"]) {
+    resetLimits();
+    const raw = await handle(rawUpload("x", { "content-type": type, "x-file-name": "a.txt" }), env, deps([]));
+    assert.equal(raw.status, 201);
+    assert.equal((await readJson<{ data: JsonObject }>(raw)).data.mimeType, "text/plain");
+  }
+  resetLimits();
+  const form = await handle(upload(new File(["x"], "a.txt", { type: "Text/Plain; charset=UTF-8" })), env, deps([]));
+  assert.equal(form.status, 201);
+  assert.equal((await readJson<{ data: JsonObject }>(form)).data.mimeType, "text/plain");
+});
+
+const sendNamed = (name: string) => handle(rawUpload("x", { "content-type": "text/plain", "x-file-name": encodeURIComponent(name) }), env, deps([]));
+
+test("a raw upload file name is capped at 200 characters after decoding", async () => {
+  resetLimits();
+  assert.equal((await sendNamed("가".repeat(200))).status, 201);
+  resetLimits();
+  const res = await sendNamed("가".repeat(201));
+  assert.equal(res.status, 400);
+  assert.deepEqual((await readJson<{ error: { details: unknown } }>(res)).error.details, { field: "X-File-Name" });
+});
+
+test("a raw upload replays across file name encodings and MIME parameters of the same request", async () => {
+  const name = encodeURIComponent("이력서.txt");
+  resetLimits();
+  const store = keyedStore();
+  assert.equal((await handle(rawUpload("hello", { "content-type": "text/plain", "x-file-name": name }), env, store.deps)).status, 201);
+  const res = await handle(rawUpload("hello", { "content-type": "Text/Plain; charset=utf-8", "x-file-name": "UTF-8''" + name }), env, store.deps);
+  assert.equal(res.status, 201);
+  assert.deepEqual(await readJson(res), { data: { replayed: true } });
+});

@@ -1,6 +1,7 @@
 // Employer email signup on a migrated Postgres (BILLING_PG_URL): a later signup for the same address
 // closes the earlier code, and the code opens only the signup that mailed it.
 import assert from "node:assert/strict";
+import { randomInt } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
@@ -35,8 +36,9 @@ test("only the newest signup code works, and the account takes that signup's nam
   const mails: Array<string> = [];
   let now = new Date();
   const texts: Array<string> = [];
-  const bNo = String(Date.now()).slice(-10).padStart(10, "7");
-  const phone = `+8210${String(Date.now()).slice(-8)}`;
+  // Random, not Date.now(): parallel tests in the same millisecond collided on the unique b_no/phone (409).
+  const bNo = `7${String(randomInt(1e9)).padStart(9, "0")}`;
+  const phone = `+8210${String(randomInt(1e8)).padStart(8, "0")}`;
   const deps = {
     query: pg!.query, now: () => now, fetch: nts,
     mailer: { send: async (mail: { text: string }) => { mails.push(mail.text); } },

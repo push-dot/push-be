@@ -74,6 +74,18 @@ gateway Worker `push-be`          npm 패키지 push-be-front
 | `DELETE /api/v1/materials/:kind/:id` | 삭제한 자료는 30일 보관한 뒤 지운다. 서류는 보관, 링크는 `deleted_at`, 파일과 북마크는 `material_bin`으로 간다. 경력 근거가 가리키는 파일은 409 `INVALID_TRANSITION` |
 | `POST /api/v1/materials/:kind/:id/restore` | 삭제를 되돌린다. 파일과 서류는 검색 색인을 다시 넣는다. 이미 지워졌으면 404 |
 
+push-bot 입장 (`services/core-api/src/routes/bot-access.ts`). 입장 권한은 계정과 따로 있고 Push 앱은 이 권한을 보지 않는다:
+
+| 메서드와 경로 | 내용 |
+| --- | --- |
+| `GET /api/v1/me/bot-access` | 내 입장 상태. `status`는 `NONE`, `WAITLISTED`, `ADMITTED`이고 `invitesLeft`는 남은 초대 수다 |
+| `POST /api/v1/me/bot-access` | 입장 신청. 전화번호 인증이 없으면 403 `PHONE_REQUIRED`. `BOT_STAFF_PHONES`의 번호와 심사 번호는 바로 입장한다. 그 밖에는 선착순 200자리가 남아 있으면 입장하고, 없으면 대기명단에 오른다. 동시에 요청해도 200자리를 넘지 않는다 |
+| `GET /api/v1/me/bot-access/invites` | 내가 만든 초대 링크 |
+| `POST /api/v1/me/bot-access/invites` | 초대 링크 하나를 만든다. 입장한 계정마다 2개. 링크는 `pushbot://invite/<code>`이고 한 번만 쓴다 |
+| `POST /api/v1/me/bot-access/redeem` | 초대 코드로 입장한다. 쓴 코드는 409 `INVITE_USED`, 없는 코드는 404 |
+
+push-bot은 모든 요청에 `X-Client-App: push-bot`을 보낸다. 이 헤더가 있는 `/api/v1/bots` 요청은 입장하지 않은 계정이면 403 `BOT_ACCESS_REQUIRED`다. core, Python, 게이트웨이 중 어디가 답하는 경로든 게이트웨이(`services/gateway/src/routes/bot-access.ts`)가 먼저 검사한다. 헤더가 없는 Push 앱 요청은 검사하지 않는다. 심사용 로그인은 `APP_ENV=production`일 때만 켜진다. `BOT_REVIEW_PHONE` 번호 하나만 `BOT_REVIEW_CODE`로 로그인하고, 그 번호에는 문자를 보내지 않는다.
+
 그 밖의 분기는 `services/gateway/src/routes/owner.ts`의 `ownerOf`다. Python으로 가는 예는 근거 가져오기, 공고·문서·면접·프로젝트의 AI 실행, `operations`, 승인 결정, 대화 공유와 아티팩트다. 인증, 대화 쓰기, 결제, 공고·지원·회사·소셜·프로필, 문서 enqueue, `GET /api/v1/ai/jobs/:id`는 코어다.
 
 코어가 채팅을 넣을 때는 `chat_jobs`에 쓴다. 그 밖의 AI 작업은 `ai_jobs`와 `outbox`에 쓴다. `QUEUE_BACKEND=redis`이면 디스패처가 outbox를 Redis Streams로 넘긴다. 스트림은 `q:chat:priority`, `q:chat`, `q:agent:priority`, `q:agent`, `q:document`, `q:ingest`, `q:notify`다. fit 작업도 `q:document`를 쓴다. 개인 채팅(`chat`)은 `q:chat*`로 가서 `push-bot`이 읽고, 기업 턴(`employer_ai`)은 `q:agent*`로 가서 `push-agent`가 읽는다. 다른 서비스의 턴을 받은 워커는 그 턴을 제 스트림으로 넘긴다. `QUEUE_BACKEND=postgres`이면 프로세스 안 채팅 폴러가 `chat_jobs`를 가져간다. `push-bot`의 폴러는 회사가 없는 대화의 작업만, `push-agent`의 폴러는 회사 대화의 작업만 가져간다. 그 폴러는 `CHAT_EXECUTOR=external`이거나 큐가 redis이면 켜지지 않는다 (`services/ai/src/app/jobs.py`).
@@ -118,6 +130,7 @@ services/ai/            Python AI. 서비스 둘과 공용 패키지 하나, scr
   src/push_agent/       push-agent: 웹의 기업 에이전트. harness(기업 흐름), main, worker(q:agent*)
   src/app/rag/          검색
   src/app/ingest/       페이지·파일 파싱
+services/sms-api/       VPS 문자 발송. core 요청을 받아 SENS로 보낸다. 표준 라이브러리만
 packages/contracts/     OpenAPI 스펙과 생성 타입
 db/migrations/          0001_init.sql … 0056_materials.sql
 db/tests/               schema_checks.sql
@@ -168,9 +181,9 @@ cd services/core-api && npx wrangler dev
 
 ### core (`CoreEnv`)
 
-`AGENT_ORIGIN`, `AI_ORIGIN`, `AI_SHARED_SECRET`, `APP_ENV`, `APP_WEB_ORIGIN`, `APPLE_BUNDLE_ID`, `APPLE_CLIENT_ID`, `APPLE_IAP_KEY`, `APPLE_IAP_KEY_ID`, `APPLE_ISSUER_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_TEAM_ID`, `DATABASE_URL`, `DEV_AUTH_TOKEN`, `DEV_USER_ID`, `DISPATCH_ORIGIN`, `DISPATCH_SECRET`, `EXPO_ACCESS_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_GMAIL_BETA_ENABLED`, `GOOGLE_OIDC_AUDIENCE`, `GOOGLE_OIDC_EMAIL`, `GOOGLE_PLAY_KEY`, `GOOGLE_PLAY_PACKAGE`, `IAP_PRODUCT_PRO`, `IAP_PRODUCT_TOPUP`, `IAP_PRODUCT_ULTRA`, `IAP_TOPUP_CREDITS`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `MAIL_FROM`, `MANAGED_AI`, `NTS_SERVICE_KEY`, `OAUTH_REDIRECT_ORIGINS`, `PHONE_CODE_COOLDOWN_SEC`, `PHONE_CODE_MAX_ATTEMPTS`, `PHONE_CODE_TTL_SEC`, `PHONE_SMS_MODE`, `QUEUE_BACKEND`, `RESEND_API_KEY`, `SENS_ACCESS_KEY`, `SENS_SECRET_KEY`, `SENS_SERVICE_ID`, `SMS_FROM`, `STRIPE_PORTAL_RETURN_URL`, `STRIPE_PRICE_EMPLOYER_BASIC`, `STRIPE_PRICE_EMPLOYER_PRO`, `STRIPE_PRICE_EMPLOYER_ULTRA`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_TOPUP`, `STRIPE_PRICE_ULTRA`, `STRIPE_RETURN_ORIGINS`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`
+`AGENT_ORIGIN`, `AI_ORIGIN`, `AI_SHARED_SECRET`, `APP_ENV`, `APP_WEB_ORIGIN`, `APPLE_BOT_BUNDLE_ID`, `APPLE_BUNDLE_ID`, `APPLE_CLIENT_ID`, `APPLE_IAP_KEY`, `APPLE_IAP_KEY_ID`, `APPLE_ISSUER_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_TEAM_ID`, `BOT_REVIEW_CODE`, `BOT_REVIEW_PHONE`, `BOT_STAFF_PHONES`, `DATABASE_URL`, `DEV_AUTH_TOKEN`, `DEV_USER_ID`, `DISPATCH_ORIGIN`, `DISPATCH_SECRET`, `EXPO_ACCESS_TOKEN`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_GMAIL_BETA_ENABLED`, `GOOGLE_OIDC_AUDIENCE`, `GOOGLE_OIDC_EMAIL`, `GOOGLE_PLAY_KEY`, `GOOGLE_PLAY_PACKAGE`, `IAP_BOT_PRODUCT_PRO`, `IAP_BOT_PRODUCT_TOPUP`, `IAP_BOT_PRODUCT_ULTRA`, `IAP_PRODUCT_PRO`, `IAP_PRODUCT_TOPUP`, `IAP_PRODUCT_ULTRA`, `IAP_TOPUP_CREDITS`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `MAIL_FROM`, `MANAGED_AI`, `NTS_SERVICE_KEY`, `OAUTH_REDIRECT_ORIGINS`, `PHONE_CODE_COOLDOWN_SEC`, `PHONE_CODE_MAX_ATTEMPTS`, `PHONE_CODE_TTL_SEC`, `PHONE_SMS_MODE`, `QUEUE_BACKEND`, `RESEND_API_KEY`, `SMS_API_ORIGIN`, `STRIPE_PORTAL_RETURN_URL`, `STRIPE_PRICE_EMPLOYER_BASIC`, `STRIPE_PRICE_EMPLOYER_PRO`, `STRIPE_PRICE_EMPLOYER_ULTRA`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_TOPUP`, `STRIPE_PRICE_ULTRA`, `STRIPE_RETURN_ORIGINS`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `TOKEN_ENCRYPTION_KEY`
 
-`EMAIL`은 문자 환경 변수가 아니라 선택 Cloudflare Email 바인딩이다. 휴대폰 인증 문자는 `SENS_ACCESS_KEY`, `SENS_SECRET_KEY`, `SENS_SERVICE_ID`, `SMS_FROM`이 모두 있으면 네이버 클라우드 SENS로 보낸다. SENS는 `+82` 번호만 보낸다. 넷 중 하나라도 없으면 `APP_ENV=development`이고 `PHONE_SMS_MODE=log`일 때만 Worker 로그에 인증번호를 찍고, 그 밖에는 `POST /auth/phone/send`가 503 `NOT_CONFIGURED`를 준다. CI는 `SENS_ACCESS_KEY`, `SENS_SECRET_KEY`를 GitHub 시크릿에서, `SENS_SERVICE_ID`, `SMS_FROM`을 GitHub 변수에서 읽어 core Worker 시크릿으로 넣는다. `QUEUE_BACKEND`와 `DISPATCH_ORIGIN`의 운영 기본은 `services/core-api/wrangler.jsonc`의 vars다. 메일 발신 주소 `MAIL_FROM`도 GitHub 변수에서 읽어 core Worker 시크릿으로 넣는다. 비어 있으면 Resend가 422로 거절해 가입·재설정·초대 메일이 나가지 않는다.
+`EMAIL`은 문자 환경 변수가 아니라 선택 Cloudflare Email 바인딩이다. 휴대폰 인증 문자는 core가 직접 보내지 않는다. `SMS_API_ORIGIN`과 `DISPATCH_SECRET`이 있으면 VPS의 `sms-api`(`SMS_API_ORIGIN/sms-api/send`)에 번호와 문구를 보내고, `sms-api`가 네이버 클라우드 SENS로 보낸다. NCP 서브 계정 키를 VPS IP에서만 쓰도록 묶었으므로 `SENS_ACCESS_KEY`, `SENS_SECRET_KEY`, `SENS_SERVICE_ID`, `SMS_FROM`은 VPS에만 있고 Worker에는 없다. SENS는 `+82` 번호만 보낸다. `sms-api`가 실패하거나 8초 안에 답하지 않으면 저장한 인증 코드를 지우고 503 `NOT_CONFIGURED`를 준다. `SMS_API_ORIGIN`이 없으면 `APP_ENV=development`이고 `PHONE_SMS_MODE=log`일 때만 Worker 로그에 인증번호를 찍고, 그 밖에는 `POST /auth/phone/send`가 503 `NOT_CONFIGURED`를 준다. `SMS_API_ORIGIN`은 `services/core-api/wrangler.jsonc`의 vars다. 지금은 테스트 서버(`env.staging`)에만 있다. 운영은 넣기 전까지 문자를 보내지 않는다. `QUEUE_BACKEND`와 `DISPATCH_ORIGIN`의 운영 기본은 `services/core-api/wrangler.jsonc`의 vars다. 메일 발신 주소 `MAIL_FROM`도 GitHub 변수에서 읽어 core Worker 시크릿으로 넣는다. 비어 있으면 Resend가 422로 거절해 가입·재설정·초대 메일이 나가지 않는다.
 
 ### Python·VPS
 
