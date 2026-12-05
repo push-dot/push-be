@@ -30,6 +30,8 @@
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
     "QUEUE_BACKEND": "redis",
     "DISPATCH_ORIGIN": "https://dispatch.187-127-112-169.sslip.io",
+    // The VPS sms-api sits behind the dispatch host at /sms-api; it holds the SENS keys, which NCP allows only from the VPS IP.
+    "SMS_API_ORIGIN": "https://dispatch.187-127-112-169.sslip.io",
     "IAP_PRODUCT_PRO": "push.pro.monthly",
     "IAP_PRODUCT_ULTRA": "push.ultra.monthly",
     "IAP_PRODUCT_TOPUP": "push.credits.topup",
