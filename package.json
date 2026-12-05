@@ -13,8 +13,8 @@
     "lint": "oxlint -c oxlint.config.mjs ."
   },
   "devDependencies": {
-    "@cloudflare/oxlint-config": "^0.1.0",
-    "oxlint": "^1.94.0",
+    "@cloudflare/oxlint-config": "^0.2.0",
+    "oxlint": "^1.96.0",
     "tsrs": "^0.25.0-ts7.1.0-beta"
   }
 }
