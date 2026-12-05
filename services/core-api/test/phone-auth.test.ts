@@ -99,6 +99,11 @@ const createDb = () => {
       if (row) {row.consumed_at = params[1];}
       return { rows: row ? [{ id: row.id }] : [], rowCount: row ? 1 : 0 };
     }
+    if (sql.startsWith("DELETE FROM phone_codes")) {
+      const at = codes.findIndex((item) => item.id === params[0]);
+      if (at >= 0) {codes.splice(at, 1);}
+      return { rows: [], rowCount: at >= 0 ? 1 : 0 };
+    }
     if (sql.startsWith("SELECT id FROM users WHERE phone") || sql.startsWith("SELECT id, provider FROM users WHERE phone")) {
       const row = users.find((item) => item.phone === params[0] && item.is_employer === false);
       return { rows: row ? [{ id: row.id, provider: row.provider }] : [], rowCount: row ? 1 : 0 };
@@ -718,4 +723,19 @@ test("changing the contact phone drops the old phone login, so the old number is
   const res = await contactPhone(db, sent, [], { phone: PHONE, code: sent[0].code });
   assert.equal(res.status, 200);
   assert.deepEqual(db.identities.filter((row) => row.provider === "phone").map((row) => row.provider_subject), [PHONE]);
+});
+
+test("a failed sms send drops the code so the resend cooldown is not held", async () => {
+  const db = createDb();
+  resetLimits();
+  const res = await handle(post("/api/v1/auth/phone/send", { phone: PHONE }), env(), {
+    query: db.query,
+    now: () => db.now,
+    sms: { send: async () => { throw new Error("sens failed"); } },
+  });
+  assert.equal(res.status, 503);
+  assert.equal(db.codes.length, 0);
+  const sent: Array<Sent> = [];
+  assert.equal((await send(db, sent)).status, 202);
+  assert.equal(sent.length, 1);
 });

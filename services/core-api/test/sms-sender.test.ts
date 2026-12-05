@@ -36,7 +36,7 @@ test("sens send signs the request and sends a domestic number", async () => {
   const { calls, fetchImpl } = recorder();
   await createSmsSender(SENS, fetchImpl).send("+821012345678", "123456");
   assert.equal(calls.length, 1);
-  const path = "/sms/v2/services/ncp%3Asms%3Akr%3A1%3Apush/messages";
+  const path = "/sms/v2/services/ncp:sms:kr:1:push/messages";
   assert.equal(calls[0].url, `https://sens.apigw.ntruss.com${path}`);
   const headers = new Headers(calls[0].init.headers);
   const timestamp = headers.get("x-ncp-apigw-timestamp");
@@ -57,4 +57,42 @@ test("sens send rejects a failed response and a non-Korean number", async () => 
   const foreign = recorder();
   await assert.rejects(createSmsSender(SENS, foreign.fetchImpl).send("+14155550123", "123456"));
   assert.equal(foreign.calls.length, 0);
+});
+
+test("sens signature matches a fixed vector", async () => {
+  const realNow = Date.now;
+  Date.now = () => 1_700_000_000_000;
+  try {
+    const { calls, fetchImpl } = recorder();
+    await createSmsSender(SENS, fetchImpl).send("+821012345678", "123456");
+    assert.equal(new Headers(calls[0].init.headers).get("x-ncp-apigw-signature-v2"), "o9upB3u627uXlXWu3juvGgS7z0bwld4couRqZdaflV4=");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("sens send times out and treats any status but 202 as failure", async () => {
+  const ok200 = recorder(200);
+  await assert.rejects(createSmsSender(SENS, ok200.fetchImpl).send("+821012345678", "123456"));
+  const { calls, fetchImpl } = recorder();
+  await createSmsSender(SENS, fetchImpl).send("+821012345678", "123456");
+  assert.ok(calls[0].init.signal instanceof AbortSignal);
+});
+
+test("sens failure logs a masked number and never the code", async () => {
+  const lines: Array<string> = [];
+  const orig = console.error;
+  console.error = (...args: Array<unknown>) => { lines.push(args.map(String).join(" ")); };
+  try {
+    await assert.rejects(createSmsSender(SENS, recorder(401).fetchImpl).send("+821012345678", "123456"));
+  } finally {
+    console.error = orig;
+  }
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes("1234"), false);
+  assert.equal(lines[0].includes("+821012345678"), false);
+});
+
+test("a malformed service id leaves sms unconfigured", () => {
+  assert.equal(smsConfigured({ ...SENS, SENS_SERVICE_ID: "a/../b" }), false);
 });

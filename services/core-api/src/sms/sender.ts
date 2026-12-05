@@ -10,16 +10,20 @@ type SensKeys = { accessKey: string; secretKey: string; serviceId: string; from:
 
 const SENS_ORIGIN = "https://sens.apigw.ntruss.com";
 const KR_PREFIX = "+82";
+const SENS_TIMEOUT_MS = 5000;
+const SERVICE_ID_RE = /^[\w:-]+$/;
 
 const sensKeys = (env: SmsEnv): SensKeys | null => {
   const accessKey = (env.SENS_ACCESS_KEY ?? "").trim();
   const secretKey = (env.SENS_SECRET_KEY ?? "").trim();
   const serviceId = (env.SENS_SERVICE_ID ?? "").trim();
   const from = (env.SMS_FROM ?? "").replaceAll(/\D/g, "");
-  return accessKey && secretKey && serviceId && from ? { accessKey, secretKey, serviceId, from } : null;
+  return accessKey && secretKey && SERVICE_ID_RE.test(serviceId) && from ? { accessKey, secretKey, serviceId, from } : null;
 };
 
 const logMode = (env: SmsEnv): boolean => env.PHONE_SMS_MODE === "log" && env.APP_ENV === "development";
+
+const maskPhone = (phone: string): string => `${phone.slice(0, 4)}****${phone.slice(-2)}`;
 
 export const smsConfigured = (env: SmsEnv): boolean => logMode(env) || sensKeys(env) !== null;
 
@@ -35,10 +39,12 @@ const sign = async (secretKey: string, message: string): Promise<string> => {
 };
 
 const sendSens = async (keys: SensKeys, phone: string, code: string, fetchImpl: typeof fetch): Promise<void> => {
-  const path = `/sms/v2/services/${encodeURIComponent(keys.serviceId)}/messages`;
+  // The service id keeps its colons: SENS signs the path as written in its docs, and a %3A could change what the gateway verifies.
+  const path = `/sms/v2/services/${keys.serviceId}/messages`;
   const timestamp = String(Date.now());
   const res = await fetchImpl(`${SENS_ORIGIN}${path}`, {
     method: "POST",
+    signal: AbortSignal.timeout(SENS_TIMEOUT_MS),
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "x-ncp-apigw-timestamp": timestamp,
@@ -54,8 +60,8 @@ const sendSens = async (keys: SensKeys, phone: string, code: string, fetchImpl: 
       messages: [{ to: domesticNumber(phone) }],
     }),
   });
-  if (!res.ok) {
-    console.info(`[sms] sens status ${res.status}`);
+  if (res.status !== 202) {
+    console.error(`[sms] sens status ${res.status} to ${maskPhone(phone)}`);
     throw new Error("sens failed");
   }
 };
@@ -63,7 +69,14 @@ const sendSens = async (keys: SensKeys, phone: string, code: string, fetchImpl: 
 export const createSmsSender = (env: SmsEnv, fetchImpl?: typeof fetch): SmsSender => ({
   send: async (phone, code) => {
     const keys = sensKeys(env);
-    if (keys) {return sendSens(keys, phone, code, fetchImpl ?? fetch);}
+    if (keys) {
+      try {
+        return await sendSens(keys, phone, code, fetchImpl ?? fetch);
+      } catch (error) {
+        if (error instanceof Error && error.name !== "Error") {console.error(`[sms] sens ${error.name} to ${maskPhone(phone)}`);}
+        throw error;
+      }
+    }
     if (!logMode(env)) {throw new Error("sms not configured");}
     console.info(`[sms] ${phone} ${code}`);
   },
