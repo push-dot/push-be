@@ -45,6 +45,7 @@ test("github callback sends a User-Agent when fetching the user", async () => {
   );
   assert.equal(res.status, 302);
   assert.match(res.headers.get("location") ?? "", /^push:\/\/auth\/callback\?code=/);
+  assert.equal(new URL(res.headers.get("location") ?? "").searchParams.get("state"), "s1");
 });
 
 function deletionDeps(stripeOk: boolean) {
