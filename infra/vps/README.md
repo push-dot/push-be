@@ -271,10 +271,10 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 ```bash
 curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
-  --data @notice.json
+  --data @infra/vps/notices/terms-1.1.json
 ```
 
-`notice.json`: `{"key": "terms-1.1", "title": "…", "body": "…{effectiveOn}…", "url": "https://…", "mail": {"subject": "…", "text": "…", "html": "…"}, "dryRun": true}`. 응답의 `effectiveOn`이 시행일이다.
+`infra/vps/notices/terms-1.1.json`이 약관 1.1 공지 문구다(`key`, `title`, `body`, `url`, `mail.subject`·`text`·`html`, `dryRun`). `dryRun: true`로 들어 있으니 실제로 보낼 때는 `false`로 바꾸거나 지운다. 응답의 `effectiveOn`이 시행일이다.
 
 보내는 순서:
 

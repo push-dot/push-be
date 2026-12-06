@@ -165,3 +165,14 @@ def test_notice_route_rejects_bad_input_and_mail_without_resend():
     res = client(FakeNoticeDb(), fake_mail).post("/admin/notices", headers=AUTH, json={**BODY, "key": "BAD"})
     assert res.status_code == 400 and res.json()["error"]["field"] == "key"
     assert client(FakeNoticeDb()).post("/admin/notices", headers=AUTH, json=BODY).status_code == 503
+
+
+def test_the_terms_notice_draft_parses_and_names_its_effective_day():
+    import json
+    from pathlib import Path
+
+    raw = json.loads((Path(__file__).parents[3] / "infra/vps/notices/terms-1.1.json").read_text())
+    notice = dated(parse_notice(raw), NOW)
+    assert notice.dry_run
+    assert notice.title == "약관과 개인정보 처리방침이 2027년 1월 6일에 바뀌어요"
+    assert notice.mail is not None and "{effectiveOn}" not in notice.mail.text + notice.mail.html
