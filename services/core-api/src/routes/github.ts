@@ -1,5 +1,6 @@
 import { base64ToBytes, hmacSha256Hex } from "../crypto.ts";
 import { one, query } from "../db.ts";
+import type { Row } from "../db.ts";
 import { HttpError, data, noContent, randomToken } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
@@ -72,6 +73,25 @@ const base64url = (bytes: Uint8Array): string => {
   let bin = "";
   for (const byte of bytes) {bin += String.fromCharCode(byte);}
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+};
+
+export const installationToken = async (ctx: Ctx, installationId: number): Promise<string> => {
+  if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {throw notConfigured("github app is not configured");}
+  const token = await appToken(ctx);
+  const http = ctx.deps.fetch ?? fetch;
+  const res = await http(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "push-core",
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not mint an installation token");}
+  const value = String(asObject(await res.json()).token ?? "");
+  if (!value) {throw new HttpError(502, "GITHUB_API_ERROR", "could not mint an installation token");}
+  return value;
 };
 
 const appToken = async (ctx: Ctx): Promise<string> => {
@@ -161,6 +181,68 @@ const handleInstallation = async (ctx: Ctx, payload: JsonObject): Promise<void> 
   }
 };
 
+const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId: number): Promise<Row | null> => {
+  try {
+    const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [userId]);
+    const installationId = installationIdOf(installation?.installation_id);
+    if (installationId === null) {return null;}
+    const token = await installationToken(ctx, installationId);
+    const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/artifacts`, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "user-agent": "push-core",
+        "x-github-api-version": "2022-11-28",
+      },
+    });
+    if (!res.ok) {return null;}
+    const artifacts = asObject(await res.json()).artifacts;
+    const items = (Array.isArray(artifacts) ? artifacts : []).map(asObject).filter((item) => item.expired !== true);
+    return items.find((item) => item.name === "push-evidence") ?? items[0] ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> => {
+  if (String(payload.action ?? "") !== "completed") {return;}
+  const workflow = asObject(payload.workflow_run);
+  const workflowRunId = Number(workflow.id);
+  if (!Number.isSafeInteger(workflowRunId) || workflowRunId <= 0) {return;}
+  const repository = asObject(payload.repository);
+  const repo = String(repository.full_name ?? asObject(workflow.repository).full_name ?? "");
+  if (!repo) {return;}
+  const run = await one(ctx.deps.query,
+    "SELECT id, user_id, revision, project_id, state FROM cli_runs WHERE workflow_run_id = $1 AND repo_full_name = $2",
+    [workflowRunId, repo]);
+  if (!run || run.state === "VERIFIED" || run.state === "FAILED") {return;}
+  const conclusion = String(workflow.conclusion ?? "");
+  const succeeded = conclusion === "success";
+  const headSha = String(workflow.head_sha ?? "") || null;
+  const runUrl = String(workflow.html_url ?? "") || null;
+  const pullRequests = Array.isArray(workflow.pull_requests) ? workflow.pull_requests : [];
+  const prUrl = String(asObject(pullRequests[0]).html_url ?? "") || null;
+  const htmlUrl = String(repository.html_url ?? "") || `https://github.com/${repo}`;
+  const commitUrl = headSha ? `${htmlUrl}/commit/${headSha}` : (runUrl ?? htmlUrl);
+  const now = ts(ctx.now);
+  await query(ctx.deps.query,
+    "UPDATE cli_runs SET revision = revision + 1, state = $3, finished_at = $4, failure_reason = $5, commit_sha = $6, run_url = $7, pr_url = $8, updated_at = $4 WHERE id = $1 AND user_id = $2",
+    [run.id, run.user_id, succeeded ? "VERIFIED" : "FAILED", now, succeeded ? null : (conclusion || "workflow failed"), headSha, runUrl, prUrl]);
+  if (!succeeded) {return;}
+  const artifact = await artifactOf(ctx, String(run.user_id), repo, workflowRunId);
+  const artifactId = artifact && Number.isSafeInteger(Number(artifact.id)) ? Number(artifact.id) : null;
+  const digest = String(artifact?.digest ?? "");
+  const artifactSha = digest.startsWith("sha256:") ? digest.slice(7) : (digest || null);
+  await query(ctx.deps.query,
+    `INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at, run_url, artifact_id, artifact_sha256)
+     SELECT $1, $2, 1, $3, $4, $5, $6, '{}'::jsonb, '[]'::jsonb, $7, 'VERIFIED', 'GITHUB_ACTIONS', $8, NULL, $9, $9, $10, $11, $12
+     WHERE NOT EXISTS (SELECT 1 FROM project_evidence WHERE run_id = $4 AND verification_method = 'GITHUB_ACTIONS')`,
+    [crypto.randomUUID(), run.user_id, run.project_id, run.id, commitUrl, headSha, "GitHub Actions run " + (conclusion || "completed"), now, now, runUrl, artifactId, artifactSha]);
+  await query(ctx.deps.query,
+    "UPDATE project_blueprints SET revision = revision + 1, state = 'VERIFIED', updated_at = $2 WHERE id = $1 AND state = 'IN_PROGRESS'",
+    [run.project_id, now]);
+};
+
 export const githubWebhook = async (ctx: Ctx): Promise<Response> => {
   const secret = ctx.env.GITHUB_APP_WEBHOOK_SECRET;
   if (!secret) {throw notConfigured("github webhook is not configured");}
@@ -169,15 +251,15 @@ export const githubWebhook = async (ctx: Ctx): Promise<Response> => {
   if (!signatureMatches(ctx.request.headers.get("x-hub-signature-256") || "", expected)) {
     throw unauthenticated("invalid webhook signature");
   }
-  if (ctx.request.headers.get("x-github-event") === "installation") {
-    let payload: JsonObject;
-    try {
-      payload = asObject(JSON.parse(new TextDecoder().decode(raw)));
-    } catch {
-      throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
-    }
-    await handleInstallation(ctx, payload);
+  const event = ctx.request.headers.get("x-github-event");
+  let payload: JsonObject;
+  try {
+    payload = asObject(JSON.parse(new TextDecoder().decode(raw)));
+  } catch {
+    throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");
   }
+  if (event === "installation") {await handleInstallation(ctx, payload);}
+  else if (event === "workflow_run") {await handleWorkflowRun(ctx, payload);}
   return data(202, { received: true }, ctx.rid);
 };
 

@@ -67,7 +67,7 @@ class ApprovalService:
                 d = await self.submissions.get_draft(user_id, a.target_id)
                 return {"type": "SUBMISSION_DRAFT", "id": str(d.id), "mode": d.mode,
                         "documentVersionIds": [str(x) for x in d.document_version_ids]}
-            if a.kind == ent.APPROVAL_CLI_EXECUTE:
+            if a.kind in (ent.APPROVAL_CLI_EXECUTE, ent.APPROVAL_PROJECT_RUN):
                 r = await self.projects.get_run(user_id, UUID(int=0), a.target_id)
                 return {"type": "CLI_RUN", "id": str(r.id), "provider": r.provider,
                         "workingDirectory": r.working_directory, "executable": r.executable,
@@ -130,6 +130,11 @@ class ApprovalService:
             if kind == ent.APPROVAL_CLI_EXECUTE:
                 r = await self.projects.get_run(user_id, nil, target_id)
                 if r.application_id != application_id:
+                    raise not_found()
+                return r.payload_hash
+            if kind == ent.APPROVAL_PROJECT_RUN:
+                r = await self.projects.get_run(user_id, nil, target_id)
+                if application_id is not None and r.application_id != application_id:
                     raise not_found()
                 return r.payload_hash
         except NotFoundError:

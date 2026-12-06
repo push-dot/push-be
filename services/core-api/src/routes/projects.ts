@@ -3,12 +3,18 @@ import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, hashJson, parseUuid, requireUuid, sha256Hex } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { availableMicro } from "../jobs/credits.ts";
+import { initialFiles, tasksMarkdown, WORKFLOW_FILE } from "../project-repo-files.ts";
+import { installationToken } from "./github.ts";
 import type { Ctx } from "../types.ts";
 
 const BP_COLS = "id, user_id, revision, application_id, gap_analysis_id, title, skills, problem, solution, tasks, completion_criteria, metrics, estimated_effort, state, created_at, updated_at";
 const RUN_COLS = "id, user_id, revision, project_id, application_id, provider, working_directory, executable, arguments, prompt, payload_hash, state, launch_status, approval_id, device_id, detected_version, started_at, finished_at, failure_reason, exit_code, commit_sha, stdout_hash, stderr_hash, created_at, updated_at";
+const RUN_READ_COLS = RUN_COLS + ", runner, repo_full_name, workflow_run_id, run_url, pr_url, input_tokens, output_tokens, credit_used";
 const PEV_COLS = "id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at";
+const PEV_READ_COLS = PEV_COLS + ", run_url, artifact_id, artifact_sha256";
+const GRAPH_BP_COLS = "id, user_id, revision, title, content, state, access_path, repo_id, repo_full_name, repo_visibility, repo_default_branch, repo_registered_at";
 const EXECUTABLES = new Map([["CODEX", "codex"], ["CLAUDE_CODE", "claude"], ["GROK_BUILD", "grok"]]);
+const ACTION_PROVIDERS = new Set(["PUSH", "ANTHROPIC", "OPENAI"]);
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
@@ -55,10 +61,15 @@ const runDto = (row: Row) => ({
   id: String(row.id),
   revision: Number(row.revision),
   projectId: String(row.project_id),
-  applicationId: String(row.application_id),
+  applicationId: str(row.application_id),
   provider: String(row.provider),
-  workingDirectory: String(row.working_directory),
-  executable: String(row.executable),
+  runner: String(row.runner ?? "DEVICE_CLI"),
+  repoFullName: str(row.repo_full_name),
+  workflowRunId: num(row.workflow_run_id),
+  runUrl: str(row.run_url),
+  prUrl: str(row.pr_url),
+  workingDirectory: str(row.working_directory),
+  executable: str(row.executable),
   arguments: list(row.arguments).map(String),
   prompt: String(row.prompt),
   payloadHash: String(row.payload_hash),
@@ -74,6 +85,9 @@ const runDto = (row: Row) => ({
   commitSha: str(row.commit_sha),
   stdoutHash: str(row.stdout_hash),
   stderrHash: str(row.stderr_hash),
+  inputTokens: num(row.input_tokens),
+  outputTokens: num(row.output_tokens),
+  creditUsed: num(row.credit_used),
   createdAt: ts(row.created_at),
   updatedAt: ts(row.updated_at),
 });
@@ -100,6 +114,9 @@ const evidenceDto = (row: Row) => {
     status: String(row.status),
     verificationMethod: str(row.verification_method),
     verifiedAt: ts(row.verified_at),
+    runUrl: str(row.run_url),
+    artifactId: num(row.artifact_id),
+    artifactSha256: str(row.artifact_sha256),
     careerEvidenceId: str(row.career_evidence_id),
     createdAt: ts(row.created_at),
     updatedAt: ts(row.updated_at),
@@ -115,6 +132,9 @@ const loadBlueprint = async (ctx: Ctx, id: string): Promise<Row> => {
 
 const loadRun = async (ctx: Ctx, projectId: string, runId: string): Promise<Row | null> =>
   one(ctx.deps.query, `SELECT ${RUN_COLS} FROM cli_runs WHERE id = $1 AND user_id = $2 AND project_id = $3`, [runId, ctx.user.id, projectId]);
+
+const loadRunById = async (ctx: Ctx, runId: string): Promise<Row | null> =>
+  one(ctx.deps.query, `SELECT ${RUN_READ_COLS} FROM cli_runs WHERE id = $1 AND user_id = $2`, [runId, ctx.user.id]);
 
 const runFor = async (ctx: Ctx, projectId: string, runId: string, expected: number): Promise<Row> => {
   const run = await loadRun(ctx, projectId, runId);
@@ -465,12 +485,243 @@ export const recordBlueprintAccess = async (ctx: Ctx, idRaw: string): Promise<Re
   throw new HttpError(409, "ACCESS_PATH_LOCKED", "access path already chosen", { path: str(latest.access_path) });
 };
 
+const installationIdOf = (value: unknown): number | null => {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+};
+
+const activeInstallation = async (ctx: Ctx): Promise<Row | null> =>
+  one(ctx.deps.query,
+    "SELECT installation_id, account_login, created_at FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1",
+    [ctx.user.id]);
+
+const loadGraphBlueprint = async (ctx: Ctx, id: string): Promise<Row> => {
+  const row = await one(ctx.deps.query, `SELECT ${GRAPH_BP_COLS} FROM project_blueprints WHERE id = $1 AND user_id = $2 AND source = 'GRAPH'`, [id, ctx.user.id]);
+  if (!row) {throw notFound();}
+  return row;
+};
+
+const repoDto = (row: Row) => ({
+  blueprintId: String(row.id),
+  repoId: num(row.repo_id),
+  repoFullName: str(row.repo_full_name),
+  visibility: str(row.repo_visibility),
+  defaultBranch: str(row.repo_default_branch),
+  registeredAt: ts(row.repo_registered_at),
+});
+
+const base64 = (value: string): string => {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(value)) {binary += String.fromCharCode(byte);}
+  return btoa(binary);
+};
+
+const githubApi = async (ctx: Ctx, token: string, url: string, init: RequestInit = {}): Promise<Response> =>
+  (ctx.deps.fetch ?? fetch)(url, {
+    ...init,
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "push-core",
+      "x-github-api-version": "2022-11-28",
+      "content-type": "application/json",
+    },
+  });
+
+const commitFile = async (ctx: Ctx, token: string, repoFullName: string, path: string, content: string): Promise<void> => {
+  const url = `https://api.github.com/repos/${repoFullName}/contents/${path}`;
+  const payload = JSON.stringify({ message: "chore: initialize project from Push", content: base64(content) });
+  let res = await githubApi(ctx, token, url, { method: "PUT", body: payload });
+  if (res.status === 422) {
+    const existing = await githubApi(ctx, token, url);
+    const sha = existing.ok ? str(obj(await existing.json()).sha) : null;
+    if (sha) {res = await githubApi(ctx, token, url, { method: "PUT", body: JSON.stringify({ message: "chore: initialize project from Push", content: base64(content), sha }) });}
+  }
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not commit the initial files");}
+};
+
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+export const registerBlueprintRepo = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const { values } = await strictBody(ctx.request, { repoFullName: { kind: "str", required: true } });
+  const repoFullName = String(values.repoFullName);
+  if (!REPO_NAME.test(repoFullName)) {throw fieldError("repoFullName", "must be owner/name");}
+  const bp = await loadGraphBlueprint(ctx, id);
+  const registered = str(bp.repo_full_name);
+  if (registered === repoFullName && bp.repo_registered_at) {return data(200, repoDto(bp), ctx.rid);}
+  if (registered && registered !== repoFullName) {throw new HttpError(409, "REPO_LOCKED", "another repository is already registered");}
+  const installation = await activeInstallation(ctx);
+  const installationId = installationIdOf(installation?.installation_id);
+  if (!installation || installationId === null) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub before registering a repository");}
+  const token = await installationToken(ctx, installationId);
+  const res = await githubApi(ctx, token, `https://api.github.com/repos/${repoFullName}`);
+  if (res.status === 404) {throw notFound();}
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository");}
+  const repo = obj(await res.json());
+  const owner = String(obj(repo.owner).login ?? "");
+  const expectedOwner = str(installation.account_login);
+  if (expectedOwner && owner.toLowerCase() !== expectedOwner.toLowerCase()) {
+    throw new HttpError(403, "FORBIDDEN", "repository is not owned by the connected GitHub account");
+  }
+  const connectedAt = Date.parse(String(ts(installation.created_at) ?? ""));
+  const createdAt = Date.parse(String(repo.created_at ?? ""));
+  if (Number.isFinite(connectedAt) && Number.isFinite(createdAt) && createdAt + 60_000 < connectedAt) {
+    throw new HttpError(403, "FORBIDDEN", "repository was created before the GitHub connection");
+  }
+  const title = String(bp.title ?? "");
+  for (const file of initialFiles(title, bp.content)) {await commitFile(ctx, token, repoFullName, file.path, file.content);}
+  const now = ts(ctx.now);
+  const visibility = String(repo.visibility ?? (repo.private === true ? "private" : "public")).toUpperCase();
+  const defaultBranch = String(repo.default_branch ?? "main");
+  const updated = await one(ctx.deps.query,
+    "UPDATE project_blueprints SET repo_id = $3, repo_full_name = $4, repo_visibility = $5, repo_default_branch = $6, repo_registered_at = $7, updated_at = $7 WHERE id = $1 AND user_id = $2 AND source = 'GRAPH' RETURNING id, repo_id, repo_full_name, repo_visibility, repo_default_branch, repo_registered_at",
+    [id, ctx.user.id, Number(repo.id), repoFullName, visibility, defaultBranch, now]);
+  if (!updated) {throw notFound();}
+  return data(200, repoDto(updated), ctx.rid);
+};
+
+export const createActionRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  const projectId = requireUuid(idRaw, "id");
+  const { values } = await strictBody(ctx.request, {
+    runner: { kind: "str", required: true },
+    provider: { kind: "str" },
+  });
+  if (values.runner !== "GITHUB_ACTIONS") {throw fieldError("runner", "must be GITHUB_ACTIONS");}
+  const bp = await loadGraphBlueprint(ctx, projectId);
+  const access = str(bp.access_path);
+  if (!access) {throw new HttpError(409, "ACCESS_PATH_REQUIRED", "choose CREDIT or BYOK first");}
+  const repoFullName = str(bp.repo_full_name);
+  if (!repoFullName) {throw new HttpError(409, "REPO_REQUIRED", "register a repository first");}
+  const provider = String(values.provider ?? (access === "CREDIT" ? "PUSH" : "ANTHROPIC")).toUpperCase();
+  if (!ACTION_PROVIDERS.has(provider)) {throw fieldError("provider", "unsupported provider");}
+  if (access === "CREDIT" && await availableMicro(ctx.deps.query, ctx.user.id) <= 0n) {
+    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");
+  }
+  if (!["DRAFT", "SELECTED", "IN_PROGRESS"].includes(String(bp.state))) {throw transition("blueprint cannot start a run from " + bp.state);}
+  const prompt = tasksMarkdown(String(bp.title ?? ""), bp.content);
+  const payloadHash = await hashJson({ runner: "GITHUB_ACTIONS", provider, projectId, repoFullName, prompt });
+  const now = ts(ctx.now);
+  const runId = crypto.randomUUID();
+  const done = await one(ctx.deps.query,
+    `WITH ok AS (SELECT 1 FROM project_blueprints WHERE id = $3 AND user_id = $2 AND source = 'GRAPH' AND revision = $9 AND state IN ('DRAFT','SELECTED','IN_PROGRESS')),
+     run AS (INSERT INTO cli_runs (id, user_id, revision, project_id, application_id, provider, working_directory, executable, arguments, prompt, payload_hash, state, launch_status, approval_id, device_id, detected_version, started_at, finished_at, failure_reason, exit_code, commit_sha, stdout_hash, stderr_hash, created_at, updated_at, runner, repo_full_name)
+       SELECT $1, $2, 1, $3, NULL, $4, NULL, NULL, '[]'::jsonb, $5, $6, 'APPROVAL_REQUIRED', 'NOT_CLAIMED', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, $7, $7, 'GITHUB_ACTIONS', $8 FROM ok RETURNING id),
+     bp AS (UPDATE project_blueprints SET revision = revision + 1, state = 'IN_PROGRESS', updated_at = $7
+       FROM run WHERE project_blueprints.id = $3 AND project_blueprints.user_id = $2 AND project_blueprints.revision = $9 RETURNING project_blueprints.id)
+     SELECT (SELECT count(*) FROM run)::int AS runs, (SELECT count(*) FROM bp)::int AS moved`,
+    [runId, ctx.user.id, projectId, provider, prompt, payloadHash, now, repoFullName, Number(bp.revision)]);
+  if (Number(done?.runs) !== 1 || Number(done?.moved) !== 1) {await failedUpdate(ctx, "project_blueprints", projectId);}
+  return data(201, runDto({
+    id: runId, revision: 1, project_id: projectId, application_id: null, provider, runner: "GITHUB_ACTIONS",
+    repo_full_name: repoFullName, working_directory: null, executable: null, arguments: [], prompt, payload_hash: payloadHash,
+    state: "APPROVAL_REQUIRED", launch_status: "NOT_CLAIMED", approval_id: null, device_id: null, detected_version: null,
+    started_at: null, finished_at: null, failure_reason: null, exit_code: null, commit_sha: null, stdout_hash: null, stderr_hash: null,
+    input_tokens: null, output_tokens: null, credit_used: null, created_at: now, updated_at: now,
+  }), ctx.rid);
+};
+
+const dispatchWorkflow = async (ctx: Ctx, token: string, repoFullName: string, branch: string, runId: string, provider: string): Promise<{ workflowRunId: number | null; runUrl: string | null }> => {
+  const base = `https://api.github.com/repos/${repoFullName}/actions/workflows/${WORKFLOW_FILE}`;
+  const res = await githubApi(ctx, token, `${base}/dispatches?return_run_details=true`, {
+    method: "POST",
+    body: JSON.stringify({ ref: branch, inputs: { run_id: runId, provider: provider.toLowerCase() } }),
+  });
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "workflow dispatch failed");}
+  if (res.status === 200) {
+    const body = obj(await res.json());
+    const id = Number(body.workflow_run_id);
+    if (Number.isSafeInteger(id) && id > 0) {return { workflowRunId: id, runUrl: str(body.run_url) ?? str(body.html_url) };}
+  }
+  const listed = await githubApi(ctx, token, `${base}/runs?event=workflow_dispatch&per_page=1`);
+  if (!listed.ok) {return { workflowRunId: null, runUrl: null };}
+  const runs = list(obj(await listed.json()).workflow_runs).map(obj);
+  const latest = runs[0];
+  const id = latest ? Number(latest.id) : 0;
+  return Number.isSafeInteger(id) && id > 0 ? { workflowRunId: id, runUrl: str(latest.html_url) } : { workflowRunId: null, runUrl: null };
+};
+
+export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
+  const runId = requireUuid(runRaw, "id");
+  const { values } = await strictBody(ctx.request, { approvalId: { kind: "uuid", required: true } });
+  const approvalId = String(values.approvalId);
+  const run = await loadRunById(ctx, runId);
+  if (!run) {throw notFound();}
+  if (String(run.runner ?? "DEVICE_CLI") !== "GITHUB_ACTIONS") {throw transition("run is not a GitHub Actions run");}
+  if (run.state !== "APPROVAL_REQUIRED") {throw transition("run cannot start from " + run.state);}
+  const bp = await loadGraphBlueprint(ctx, String(run.project_id));
+  if (str(bp.access_path) === "BYOK") {throw new HttpError(409, "NOT_SUPPORTED", "BYOK key handling arrives in the next stage");}
+  const repoFullName = str(bp.repo_full_name);
+  if (!repoFullName) {throw new HttpError(409, "REPO_REQUIRED", "register a repository first");}
+  const branch = str(bp.repo_default_branch) ?? "main";
+  const installation = await activeInstallation(ctx);
+  const installationId = installationIdOf(installation?.installation_id);
+  if (!installation || installationId === null) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub before starting a run");}
+  const approval = await one(ctx.deps.query,
+    "SELECT revision, kind, target_id, payload_hash, status, expires_at FROM approvals WHERE id = $1 AND user_id = $2",
+    [approvalId, ctx.user.id]);
+  if (!approval) {throw approvalRequired("approval not found");}
+  if (String(approval.kind) !== "PROJECT_RUN" || String(approval.target_id) !== runId) {throw approvalRequired("approval does not cover this target");}
+  if ((approval.expires_at !== null && approval.expires_at !== undefined) && ctx.now.getTime() > Date.parse(String(ts(approval.expires_at)))) {throw approvalRequired("approval expired");}
+  if (String(approval.status) !== "APPROVED") {throw approvalRequired("approval is not approved");}
+  if (run.payload_hash && String(approval.payload_hash) !== String(run.payload_hash)) {throw approvalStale("approved content has changed");}
+  const now = ts(ctx.now);
+  const done = await one(ctx.deps.query,
+    `WITH ap AS (UPDATE approvals SET revision = revision + 1, status = 'CONSUMED', consumed_at = $3, updated_at = $3
+       WHERE id = $1 AND user_id = $2 AND revision = $4 AND kind = 'PROJECT_RUN' AND target_id = $5 AND status = 'APPROVED'
+         AND EXISTS (SELECT 1 FROM cli_runs WHERE id = $5 AND user_id = $2 AND revision = $6 AND state = 'APPROVAL_REQUIRED') RETURNING id),
+     run AS (UPDATE cli_runs SET revision = revision + 1, state = 'RUNNING', approval_id = ap.id, started_at = $3, updated_at = $3
+       FROM ap WHERE cli_runs.id = $5 AND cli_runs.user_id = $2 AND cli_runs.revision = $6 RETURNING cli_runs.id)
+     SELECT id FROM run`,
+    [approvalId, ctx.user.id, now, Number(approval.revision), runId, Number(run.revision)]);
+  if (!done) {
+    const latest = await loadRunById(ctx, runId);
+    if (latest && Number(latest.revision) !== Number(run.revision)) {throw conflict(latest.revision);}
+    await failedUpdate(ctx, "approvals", approvalId);
+  }
+  try {
+    const token = await installationToken(ctx, installationId);
+    const details = await dispatchWorkflow(ctx, token, repoFullName, branch, runId, String(run.provider));
+    await query(ctx.deps.query,
+      "UPDATE cli_runs SET revision = revision + 1, workflow_run_id = $3, run_url = $4, updated_at = $5 WHERE id = $1 AND user_id = $2",
+      [runId, ctx.user.id, details.workflowRunId, details.runUrl, now]);
+    return data(200, runDto({
+      ...run, revision: Number(run.revision) + 1, state: "RUNNING", approval_id: approvalId, started_at: now,
+      workflow_run_id: details.workflowRunId, run_url: details.runUrl, updated_at: now,
+    }), ctx.rid);
+  } catch (error) {
+    await query(ctx.deps.query,
+      "UPDATE cli_runs SET revision = revision + 1, state = 'FAILED', failure_reason = $3, finished_at = $4, updated_at = $4 WHERE id = $1 AND user_id = $2",
+      [runId, ctx.user.id, "workflow dispatch failed", now]);
+    throw error instanceof HttpError ? error : new HttpError(502, "GITHUB_API_ERROR", "workflow dispatch failed");
+  }
+};
+
+export const getActionRun = async (ctx: Ctx, runRaw: string): Promise<Response> => {
+  const runId = requireUuid(runRaw, "id");
+  const run = await loadRunById(ctx, runId);
+  if (!run) {throw notFound();}
+  const rows = await query(ctx.deps.query,
+    `SELECT ${PEV_READ_COLS} FROM project_evidence WHERE user_id = $1 AND run_id = $2 ORDER BY created_at ASC, id ASC`,
+    [ctx.user.id, runId]);
+  return data(200, { run: runDto(run), evidence: rows.rows.map(evidenceDto) }, ctx.rid);
+};
+
 export const dispatchProjects = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === "/api/v1/projects") {return method === "GET" ? listProjects(ctx) : null;}
   if (path === "/api/v1/projects/blueprints") {return null;}
   const access = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)\/access$/);
   if (access && method === "POST") {return recordBlueprintAccess(ctx, access[1]);}
+  const repo = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)\/repo$/);
+  if (repo && method === "POST") {return registerBlueprintRepo(ctx, repo[1]);}
+  const actionRuns = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)\/runs$/);
+  if (actionRuns && method === "POST") {return createActionRun(ctx, actionRuns[1]);}
+  const actionRun = path.match(/^\/api\/v1\/projects\/runs\/([^/]+)(\/start)?$/);
+  if (actionRun) {
+    if (!actionRun[2] && method === "GET") {return getActionRun(ctx, actionRun[1]);}
+    if (actionRun[2] && method === "POST") {return startActionRun(ctx, actionRun[1]);}
+  }
   const blueprint = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)$/);
   if (blueprint && method === "GET") {return getBlueprintAccess(ctx, blueprint[1]);}
   const run = path.match(/^\/api\/v1\/projects\/([^/]+)\/runs\/([^/]+)\/(start|launch|recover|result)$/);

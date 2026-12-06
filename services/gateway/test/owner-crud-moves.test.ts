@@ -64,6 +64,10 @@ test("project routes go to core except AI blueprints and verification", () => {
   assert.equal(ownerOf("POST", `/api/v1/projects/${ID}/evidence`), "core");
   assert.equal(ownerOf("POST", "/api/v1/projects/blueprints"), "python");
   assert.equal(ownerOf("POST", `/api/v1/projects/${ID}/evidence/${ID}/verify`), "python");
+  assert.equal(ownerOf("POST", `/api/v1/projects/blueprints/${ID}/repo`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/projects/blueprints/${ID}/runs`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/projects/runs/${ID}/start`), "core");
+  assert.equal(ownerOf("GET", `/api/v1/projects/runs/${ID}`), "core");
 });
 
 test("google integration routes go to core", () => {

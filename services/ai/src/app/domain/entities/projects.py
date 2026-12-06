@@ -96,10 +96,10 @@ class CliRun(Model):
     user_id: UUID = Field(exclude=True)
     revision: int = 1
     project_id: UUID
-    application_id: UUID
+    application_id: Optional[UUID] = None
     provider: str
-    working_directory: str
-    executable: str
+    working_directory: Optional[str] = None
+    executable: Optional[str] = None
     arguments: list[str] = []
     prompt: str
     payload_hash: str

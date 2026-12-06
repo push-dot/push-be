@@ -4247,6 +4247,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/blueprints/{id}/repo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register the repository a device created
+         * @description The server never creates the repository. With the GitHub App installation token it checks that the repository belongs to the connected account and was created after the connection, then commits README.md, docs/tasks.md, .gitignore, scripts/test.sh, scripts/measure.sh and .github/workflows/push-project.yml. 404 NOT_FOUND when GitHub has no such repository, 403 FORBIDDEN when the account or creation time does not match, 409 GITHUB_NOT_CONNECTED without an installation and 409 REPO_LOCKED for a second repository.
+         */
+        post: operations["postProjectsBlueprintsByIdRepo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/blueprints/{id}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a GitHub Actions run
+         * @description runner is GITHUB_ACTIONS. The blueprint needs a recorded access path and a registered repository (409 ACCESS_PATH_REQUIRED, 409 REPO_REQUIRED). The CREDIT path needs a positive balance (402 INSUFFICIENT_CREDITS); the provider defaults to PUSH there and to ANTHROPIC on BYOK. The run starts APPROVAL_REQUIRED and the blueprint moves to IN_PROGRESS.
+         */
+        post: operations["postProjectsBlueprintsByIdRuns"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a run and its evidence */
+        get: operations["getProjectsRunsById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/runs/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a GitHub Actions run
+         * @description Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED).
+         */
+        post: operations["postProjectsRunsByIdStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}": {
         parameters: {
             query?: never;
@@ -5672,6 +5749,8 @@ export interface components {
             threadId: string;
         };
         CareerProjectEvidence: {
+            artifactId: number | null;
+            artifactSha256: string | null;
             careerEvidenceId: string | null;
             commitSha: string | null;
             commitUrl: string;
@@ -5689,6 +5768,7 @@ export interface components {
             revision: number;
             /** Format: uuid */
             runId: string;
+            runUrl: string | null;
             /**
              * @description SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence.
              * @enum {string}
@@ -6903,31 +6983,47 @@ export interface components {
             path: ("CREDIT" | "BYOK") | null;
             status: string;
         };
-        ProjectRun: {
+        ProjectRepo: {
             /** Format: uuid */
-            applicationId: string;
+            blueprintId: string;
+            defaultBranch: string | null;
+            registeredAt: string | null;
+            repoFullName: string | null;
+            repoId: number | null;
+            visibility: ("PUBLIC" | "PRIVATE") | null;
+        };
+        ProjectRun: {
+            applicationId: string | null;
             approvalId: string | null;
             arguments: string[];
             commitSha: string | null;
             /** Format: date-time */
             createdAt: string;
+            creditUsed: number | null;
             detectedVersion: string | null;
             deviceId: string | null;
-            executable: string;
+            executable: string | null;
             exitCode: number | null;
             failureReason: string | null;
             finishedAt: string | null;
             /** Format: uuid */
             id: string;
+            inputTokens: number | null;
             /** @enum {string} */
             launchStatus: "NOT_CLAIMED" | "CLAIMED" | "STARTED" | "UNKNOWN" | "FINISHED";
+            outputTokens: number | null;
             payloadHash: string;
+            prUrl: string | null;
             /** Format: uuid */
             projectId: string;
             prompt: string;
             /** @enum {string} */
-            provider: "CODEX" | "CLAUDE_CODE" | "GROK_BUILD";
+            provider: "CODEX" | "CLAUDE_CODE" | "GROK_BUILD" | "PUSH" | "ANTHROPIC" | "OPENAI";
+            repoFullName: string | null;
             revision: number;
+            runUrl: string | null;
+            /** @enum {string} */
+            runner: "DEVICE_CLI" | "GITHUB_ACTIONS";
             startedAt: string | null;
             /** @enum {string} */
             state: "DRAFT" | "APPROVAL_REQUIRED" | "RUNNING" | "VERIFYING" | "VERIFIED" | "FAILED";
@@ -6935,7 +7031,12 @@ export interface components {
             stdoutHash: string | null;
             /** Format: date-time */
             updatedAt: string;
-            workingDirectory: string;
+            workflowRunId: number | null;
+            workingDirectory: string | null;
+        };
+        ProjectRunDetail: {
+            evidence: components["schemas"]["CareerProjectEvidence"][];
+            run: components["schemas"]["ProjectRun"];
         };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
@@ -15727,6 +15828,137 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["ProjectBlueprintAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postProjectsBlueprintsByIdRepo: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    repoFullName: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectRepo"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postProjectsBlueprintsByIdRuns: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    provider?: "PUSH" | "ANTHROPIC" | "OPENAI";
+                    /** @enum {string} */
+                    runner: "GITHUB_ACTIONS";
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectRun"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectsRunsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectRunDetail"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postProjectsRunsByIdStart: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    approvalId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectRun"];
                     };
                 };
             };
