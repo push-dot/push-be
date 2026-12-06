@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from app.domain.entities.base import Model
 
@@ -36,11 +36,6 @@ class BillingStatus(Model):
     period_ends_at: Optional[datetime] = None
     balance_micro_credits: int
     reserved_micro_credits: int = 0
-
-
-class StripeCheckout(BaseModel):
-    url: str
-    expires_at: Optional[datetime] = None
 
 
 def valid_plan(p: str) -> bool:

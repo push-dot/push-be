@@ -110,6 +110,90 @@ test("a staff phone enters with every open seat taken", { skip: SKIP }, async ()
   assert.equal(await taken(), OPEN_SEATS);
 });
 
+test("a PRO or ULTRA account enters with every open seat taken and takes none", { skip: SKIP }, async () => {
+  await seatsTaken(OPEN_SEATS);
+  for (const plan of ["PRO", "ULTRA"]) {
+    const user = await db!.person(plan);
+    const answer = await join(user);
+    assert.equal(answer.data.status, "ADMITTED", plan);
+    assert.equal(answer.data.source, "PAID", plan);
+    assert.equal(answer.data.invitesLeft, 2, plan);
+    assert.equal((await db!.pg.query("SELECT seat FROM bot_access WHERE user_id = $1", [user.id])).rows[0]?.seat, null);
+  }
+  assert.equal(await taken(), OPEN_SEATS);
+});
+
+test("a free account still waits when the seats are gone", { skip: SKIP }, async () => {
+  await waitlisted();
+});
+
+test("a paid account without a verified phone is still refused", { skip: SKIP }, async () => {
+  const user = await db!.person("PRO");
+  await db!.pg.query("UPDATE users SET phone = NULL WHERE id = $1", [user.id]);
+  assert.equal((await join(user)).error?.code, "PHONE_REQUIRED");
+});
+
+test("a waitlisted account that later pays is admitted as PAID", { skip: SKIP }, async () => {
+  const user = await waitlisted();
+  const answer = await join({ ...user, plan: "PRO" });
+  assert.equal(answer.data.status, "ADMITTED");
+  assert.equal(answer.data.source, "PAID");
+});
+
+test("an expired plan (back to FREE) waits, and a paid admission survives the plan ending", { skip: SKIP }, async () => {
+  await seatsTaken(OPEN_SEATS);
+  const lapsed = await db!.person("FREE");
+  assert.equal((await join(lapsed)).data.status, "WAITLISTED");
+  const user = await db!.person("PRO");
+  assert.equal((await join(user)).data.source, "PAID");
+  const after = { ...user, plan: "FREE" };
+  assert.equal((await access(after)).data.status, "ADMITTED");
+  assert.equal((await join(after)).data.source, "PAID");
+});
+
+test("BOT_ACCESS_OPEN=true admits a free account without a seat; any other value does not", { skip: SKIP }, async () => {
+  await seatsTaken(OPEN_SEATS);
+  const user = await db!.person("FREE");
+  assert.equal((await join(user, { BOT_ACCESS_OPEN: "false" })).data.status, "WAITLISTED");
+  const answer = await join(user, { BOT_ACCESS_OPEN: "true" });
+  assert.equal(answer.data.status, "ADMITTED");
+  assert.equal(answer.data.source, "PUBLIC");
+  assert.equal(await taken(), OPEN_SEATS);
+  const noPhone = await db!.person("FREE");
+  await db!.pg.query("UPDATE users SET phone = NULL WHERE id = $1", [noPhone.id]);
+  assert.equal((await join(noPhone, { BOT_ACCESS_OPEN: "true" })).error?.code, "PHONE_REQUIRED");
+});
+
+test("a paid or flagged account redeeming is admitted without spending the invite", { skip: SKIP }, async () => {
+  const inviter = await admitted();
+  const code = String((await invite(inviter)).data.code);
+  await seatsTaken(OPEN_SEATS);
+  const payer = await db!.person("PRO");
+  const paid = await db!.call(payer, "POST", "/me/bot-access/redeem", { code });
+  assert.equal(paid.data.source, "PAID");
+  assert.equal(paid.data.invitesLeft, 2);
+  const guest = await db!.person("FREE");
+  const open = await db!.call(guest, "POST", "/me/bot-access/redeem", { code }, {}, { env: { BOT_ACCESS_OPEN: "true" } });
+  assert.equal(open.data.source, "PUBLIC");
+  assert.equal((await db!.pg.query("SELECT used_at FROM bot_invites WHERE code = $1", [code])).rows[0]?.used_at, null);
+  assert.equal(await taken(), OPEN_SEATS);
+  const free = await db!.person("FREE");
+  assert.equal((await redeem(free, code)).data.source, "INVITE", "a free account still spends the invite");
+});
+
+test("reading the state admits a waitlisted account that now pays or finds the switch on, never a stranger", { skip: SKIP }, async () => {
+  const user = await waitlisted();
+  assert.equal((await access(user)).data.status, "WAITLISTED");
+  const paid = await access({ ...user, plan: "ULTRA" });
+  assert.deepEqual([paid.data.status, paid.data.source], ["ADMITTED", "PAID"]);
+  const other = await waitlisted();
+  const open = await db!.call(other, "GET", "/me/bot-access", undefined, {}, { env: { BOT_ACCESS_OPEN: "true" } });
+  assert.deepEqual([open.data.status, open.data.source], ["ADMITTED", "PUBLIC"]);
+  const stranger = await db!.person("PRO");
+  assert.equal((await access(stranger)).data.status, "NONE");
+  assert.equal((await db!.pg.query("SELECT 1 FROM bot_access WHERE user_id = $1", [stranger.id])).rowCount, 0);
+});
+
 test("an admitted account makes two invites, then INVITE_LIMIT", { skip: SKIP }, async () => {
   const user = await admitted();
   const one = await invite(user);
