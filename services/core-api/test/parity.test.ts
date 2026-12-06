@@ -6,7 +6,6 @@ import { base64ToBytes, decryptAes, encryptAes, masterKey, verifyPkce } from "..
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
-import { verifyStripe } from "../src/routes/billing.ts";
 import { decodeCursor, encodeCursor, formatJsonTimestamp } from "../src/time.ts";
 import { uuid5Url } from "../src/http.ts";
 
@@ -23,7 +22,6 @@ type Vectors = {
   userMessageId: { jobId: string; id: string };
   pkce: { verifier: string; challenge: string };
   aes: { master: string; userId: string; provider: string; plaintext: string; nonce: string; ciphertext: string };
-  stripe: { payload: string; secret: string; timestamp: number; header: string };
 };
 const VECTORS = parseAs<Vectors>(readFileSync(new URL("../../../packages/contracts/parity-vectors.json", import.meta.url), "utf8"));
 
@@ -32,8 +30,6 @@ function env(extra: Partial<CoreEnv> = {}): CoreEnv {
     APP_ENV: "production", PAYMENTS_ENABLED: "1",
     MANAGED_AI: "1",
     TOKEN_ENCRYPTION_KEY: "test-master-key",
-    STRIPE_SECRET_KEY: "sk_test",
-    STRIPE_PRICE_PRO: "price_pro",
     ...extra,
   };
 }
@@ -42,7 +38,7 @@ function deps(query: Deps["query"], extra: Partial<Deps> = {}): Deps {
   return { query, now: () => NOW, ...extra };
 }
 
-test("timestamps, cursors, uuid5, pkce, AES-GCM, and Stripe match Python", async () => {
+test("timestamps, cursors, uuid5, pkce, and AES-GCM match Python", async () => {
   assert.equal(formatJsonTimestamp(VECTORS.timestamp.input), VECTORS.timestamp.json);
   const encoded = encodeCursor(VECTORS.timestamp.input, VECTORS.aes.userId);
   assert.deepEqual(decodeCursor(encoded), {
@@ -59,12 +55,6 @@ test("timestamps, cursors, uuid5, pkce, AES-GCM, and Stripe match Python", async
   let bin = "";
   for (const b of sealed.ciphertext) {bin += String.fromCharCode(b);}
   assert.equal(btoa(bin), VECTORS.aes.ciphertext);
-  await verifyStripe(
-    new TextEncoder().encode(VECTORS.stripe.payload),
-    VECTORS.stripe.header,
-    VECTORS.stripe.secret,
-    new Date(VECTORS.stripe.timestamp * 1000),
-  );
 });
 
 const query: Deps["query"] = async (sql) => {
@@ -252,28 +242,18 @@ const authed: Deps["query"] = async (sql) => {
   return { rows: [], rowCount: 0 };
 };
 
-test("checkout rejects an unknown plan and an empty webhook body", async () => {
+test("the removed Stripe billing routes answer 404", async () => {
   resetLimits();
-  const bad = await handle(new Request("https://core.example/api/v1/billing/checkout", {
-    method: "POST",
-    headers: {
-      authorization: "Bearer secret-token",
-      "content-type": "application/json",
-      "idempotency-key": "dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-    },
-    body: '{"planId":"FREE"}',
-  }), env(), deps(authed));
-  assert.equal(bad.status, 403);
-  assert.equal((await jsonOf<{ error: { code: string } }>(bad)).error.code, "FORBIDDEN");
-
-  const hook = await handle(new Request("https://core.example/api/v1/billing/webhook", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "",
-  }), env(), deps(async (sql) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    return { rows: [], rowCount: 0 };
-  }));
-  assert.equal(hook.status, 400);
-  assert.equal((await jsonOf<{ error: { message: string } }>(hook)).error.message, "unreadable body");
+  for (const path of ["checkout", "topup", "portal", "webhook"]) {
+    const res = await handle(new Request("https://core.example/api/v1/billing/" + path, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret-token",
+        "content-type": "application/json",
+        "idempotency-key": "dddddddd-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+      },
+      body: "{}",
+    }), env(), deps(authed));
+    assert.equal(res.status, 404, path);
+  }
 });

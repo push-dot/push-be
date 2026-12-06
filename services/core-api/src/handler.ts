@@ -9,7 +9,7 @@ import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
-import { appleWebhook, billingStatus, checkout, googleWebhook, ledger, portal, topup, verifyIap, webhook } from "./routes/billing.ts";
+import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, getArtifact, patchConversation, postAttachment, postMessage, resolveApproval, withApprovalAnswerKey } from "./routes/conversations.ts";
 import { listUsage } from "./routes/usage.ts";
@@ -47,7 +47,7 @@ import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 
 const PAYMENT_PATHS = new Set([
-  "/api/v1/billing/checkout", "/api/v1/billing/topup", "/api/v1/billing/iap/verify",
+  "/api/v1/billing/iap/verify",
   "/api/v1/billing/toss/billing-auth", "/api/v1/billing/toss/billing-confirm", "/api/v1/billing/toss/topup",
   "/api/v1/billing/toss/topup-confirm", "/api/v1/billing/toss/cancel",
 ]);
@@ -56,7 +56,6 @@ const PUBLIC = new Set([
   "/api/v1/auth/exchange",
   "/api/v1/auth/refresh",
   "/api/v1/auth/logout",
-  "/api/v1/billing/webhook",
   "/api/v1/billing/webhook/app-store",
   "/api/v1/billing/webhook/google-play",
 ]);
@@ -253,12 +252,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "GET" && path === "/api/v1/billing") {return billingStatus(ctx);}
   const toss = await dispatchToss(ctx, path);
   if (toss) {return toss;}
-  if (method === "POST" && path === "/api/v1/billing/checkout") {return checkout(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/topup") {return topup(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/portal") {return portal(ctx);}
   if (method === "POST" && path === "/api/v1/billing/iap/verify") {return verifyIap(ctx);}
   if (method === "GET" && path === "/api/v1/billing/ledger") {return ledger(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/webhook") {return webhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/app-store") {return appleWebhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/google-play") {return googleWebhook(ctx);}
 
