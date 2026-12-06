@@ -4210,6 +4210,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/blueprints/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get a graph project blueprint's status and access path */
+        get: operations["getProjectsBlueprintsById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/blueprints/{id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record the chosen execution path for a project blueprint
+         * @description BYOK is always allowed. CREDIT requires credits left: FREE is one lifetime trial (a second use is 403 PLAN_REQUIRED), PRO and ULTRA need a positive balance (402 INSUFFICIENT_CREDITS). Repeating the saved path is idempotent; a different path is 409 ACCESS_PATH_LOCKED.
+         */
+        post: operations["postProjectsBlueprintsByIdAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}": {
         parameters: {
             query?: never;
@@ -6854,6 +6891,12 @@ export interface components {
             title: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        ProjectBlueprintAccess: {
+            /** Format: uuid */
+            id: string;
+            path: ("CREDIT" | "BYOK") | null;
+            status: string;
         };
         ProjectRun: {
             /** Format: uuid */
@@ -15608,6 +15651,66 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Operation"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectsBlueprintsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectBlueprintAccess"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postProjectsBlueprintsByIdAccess: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    path: "CREDIT" | "BYOK";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProjectBlueprintAccess"];
                     };
                 };
             };

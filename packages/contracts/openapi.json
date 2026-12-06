@@ -9052,6 +9052,37 @@
         ],
         "type": "object"
       },
+      "ProjectBlueprintAccess": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CREDIT",
+                  "BYOK"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "path"
+        ],
+        "type": "object"
+      },
       "ProjectRun": {
         "properties": {
           "applicationId": {
@@ -31442,6 +31473,121 @@
           "projects"
         ],
         "x-owner": "ai"
+      }
+    },
+    "/api/v1/projects/blueprints/{id}": {
+      "get": {
+        "operationId": "getProjectsBlueprintsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectBlueprintAccess"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get a graph project blueprint's status and access path",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/projects/blueprints/{id}/access": {
+      "post": {
+        "description": "BYOK is always allowed. CREDIT requires credits left: FREE is one lifetime trial (a second use is 403 PLAN_REQUIRED), PRO and ULTRA need a positive balance (402 INSUFFICIENT_CREDITS). Repeating the saved path is idempotent; a different path is 409 ACCESS_PATH_LOCKED.",
+        "operationId": "postProjectsBlueprintsByIdAccess",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "enum": [
+                      "CREDIT",
+                      "BYOK"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectBlueprintAccess"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Record the chosen execution path for a project blueprint",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/projects/{id}": {

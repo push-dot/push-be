@@ -19,6 +19,7 @@ class ResumeState(BaseModel):
         "feedback",
         "approach",
         "blueprints",
+        "path",
     ] = "mode_select"
     work_mode: Literal["resume_based", "experience_blueprint"] | None = None
     scenario: str | None = None
@@ -38,6 +39,9 @@ class ResumeState(BaseModel):
     bottleneck_level: str | None = None
     prevention_categories: list[str] = Field(default_factory=list)
     blueprints: dict = Field(default_factory=dict)
+    chosen_project: str = ""
+    blueprint_id: str = ""
+    access_path: str | None = None
     access_mode: str = "AUTO"
     conversation_id: str = ""
     user_id: str = ""

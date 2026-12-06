@@ -8,7 +8,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
@@ -254,6 +254,22 @@ _GATES = {
         "recommended": "",
         "options": [],
     },
+    "path": {
+        "title": "부족한 경험, 프로젝트로 채워 볼까요?",
+        "recommended": "credit",
+        "options": [
+            {
+                "id": "credit",
+                "label": "Push 크레딧으로 시작하기",
+                "desc": "기획부터 구현까지 Push가 맡아요 · 크레딧을 써요",
+            },
+            {
+                "id": "byok",
+                "label": "내 API 키로 시작하기",
+                "desc": "Anthropic·OpenAI 키를 연결해요 · 키는 이 기기에 저장돼요",
+            },
+        ],
+    },
     "read_failed": {
         "title": "어떻게 할까요?",
         "recommended": "paste",
@@ -320,6 +336,8 @@ class ResumeGraphState(TypedDict, total=False):
     prevention_categories: list
     chosen_project: str | None
     blueprints: dict
+    blueprint_id: str
+    access_path: str | None
     validation_failures: int
     scores: list
     boost_acked: int
@@ -618,9 +636,19 @@ def _gate_options(state: dict, phase: str) -> list[dict]:
     ]
 
 
+def _chosen_project(state: dict) -> dict:
+    projects = (state.get("blueprints") or {}).get("projects")
+    chosen = str(state.get("chosen_project") or "")
+    for index, project in enumerate(projects if isinstance(projects, list) else [], 1):
+        if isinstance(project, dict) and str(project.get("id") or index) == chosen:
+            return project
+    return {}
+
+
 # AUTO stops only where the user really decides something; the rest is answered with the
 # recommended pick and said in the chat, as a Claude Code run would just go on.
-_DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "approach", "level", "prevention"})
+_DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
+_ACCESS_PATHS = {"credit": "CREDIT", "byok": "BYOK"}
 _BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "read_failed", "ask"})
 
 
@@ -990,7 +1018,7 @@ def _choice(
         options.append(
             {
                 "id": "cancel",
-                "label": "닫기",
+                "label": "나중에 할게요" if phase == "path" else "닫기",
             }
         )
     event = {
@@ -1028,6 +1056,8 @@ def _choice(
         event["detail"] = detail
     if gate.get("multiple"):
         event["multiple"] = True
+    if phase == "path" and state.get("blueprint_id"):
+        event["blueprintId"] = str(state["blueprint_id"])
     if auto:
         event["auto"] = True
         event["recommended"] = _AUTO_PICK.get(phase, event["recommended"])
@@ -1257,6 +1287,10 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
         update["tone"] = str(option_id)
     if phase == "projects" and option_id:
         update["chosen_project"] = str(option_id)
+    if phase == "path":
+        path = _ACCESS_PATHS.get(str(option_id or ""))
+        if path:
+            update["access_path"] = path
     if phase == "approach" and option_id in _APPROACH_IDS:
         update["approach"] = str(option_id)
     if phase == "level" and option_id in _LEVEL_IDS:
@@ -1668,6 +1702,7 @@ _EXITS = {
     "g4a": "g4a",
     "g1": "g1",
     "g_read_failed": "g_read_failed",
+    "g_path": "g_path",
 }
 
 
@@ -1716,7 +1751,9 @@ def _advance(merged: dict, gate_id: str, update: dict) -> dict:
             "goto": "p2x_validate" if capped_at_approach else "end",
         }
     if gate_id == "projects":
-        return {**update, "status": "done", "phase": "blueprints", "goto": "end"}
+        return {**update, "status": "active", "phase": "path", "goto": "g_path"}
+    if gate_id == "path":
+        return {**update, "status": "done", "phase": "path", "goto": "end"}
     if gate_id == "analyze" and _scenario_letter(merged) == "E":
         return {
             **update,
@@ -2096,6 +2133,17 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             )
             update["artifacts"] = artifacts
             merged = {**merged, "artifacts": artifacts}
+        if gate_id == "projects" and db is not None:
+            from app.infrastructure.store_projects import ProjectStore
+
+            project = _chosen_project(merged)
+            blueprint_id = uuid4()
+            title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
+            await ProjectStore(db).create_graph_blueprint(
+                blueprint_id, merged.get("user_id"), merged.get("conversation_id"), title, project
+            )
+            update["blueprint_id"] = str(blueprint_id)
+            merged = {**merged, "blueprint_id": str(blueprint_id)}
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):
@@ -2748,6 +2796,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     add("p2x_validate_bp", validate_bp_node)
     add("g_validate_cap", gate_node("validate_cap"))
     add("g2x", gate_node("projects"))
+    add("g_path", gate_node("path"))
     graph.add_conditional_edges(
         START,
         route_phase,
@@ -2832,6 +2881,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         "g_prevention",
         "g_validate_cap",
         "g2x",
+        "g_path",
     ):
         graph.add_conditional_edges(name, route_goto, _EXITS)
     return graph.compile(checkpointer=checkpointer)
