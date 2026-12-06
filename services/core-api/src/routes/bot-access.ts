@@ -1,4 +1,4 @@
-import { INVITES_PER_MEMBER, OPEN_SEATS, inviteUrl, isStaffPhone, newInviteCode, parseInviteCode } from "../bot-access.ts";
+import { INVITES_PER_MEMBER, OPEN_SEATS, directSource, inviteUrl, newInviteCode, parseInviteCode } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, data, fieldError } from "../http.ts";
@@ -15,7 +15,7 @@ const HOUR_MINUTES = 60;
 
 const STATE = "SELECT u.phone, a.status, a.source, a.invites_left, a.created_at, a.admitted_at FROM users u LEFT JOIN bot_access a ON a.user_id = u.id WHERE u.id = $1";
 const ENSURE_ROW = "INSERT INTO bot_access (user_id, status, created_at) VALUES ($1, 'WAITLISTED', $2) ON CONFLICT (user_id) DO NOTHING";
-const ADMIT_STAFF = "UPDATE bot_access SET status = 'ADMITTED', source = 'STAFF', invites_left = $2, admitted_at = $3 WHERE user_id = $1 AND status = 'WAITLISTED'";
+const ADMIT_DIRECT = "UPDATE bot_access SET status = 'ADMITTED', source = $4, invites_left = $2, admitted_at = $3 WHERE user_id = $1 AND status = 'WAITLISTED'";
 // The caller's own row is locked first, so a double tap re-reads it as ADMITTED and takes no second seat.
 const TAKE_SEAT = `WITH me AS (SELECT user_id FROM bot_access WHERE user_id = $1 AND status = 'WAITLISTED' FOR UPDATE),
   seat AS (UPDATE bot_open_seats SET taken = taken + 1 WHERE id = 1 AND taken < $2 AND EXISTS (SELECT 1 FROM me) RETURNING taken)
@@ -73,7 +73,7 @@ const getAccess = async (ctx: Ctx): Promise<Response> => {
   return reply(ctx);
 };
 
-/** Admits a staff phone, or takes one of the open seats while they last; everyone else waits. Repeating it is safe. */
+/** Admits staff, live paid plans and (with BOT_ACCESS_OPEN) everyone without a seat; others take an open seat while they last or wait. Admission outlives the plan. Repeating it is safe. */
 const join = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const state = await stateOf(ctx);
@@ -81,8 +81,9 @@ const join = async (ctx: Ctx): Promise<Response> => {
   if (state.status === "ADMITTED") {return reply(ctx);}
   const now = ctx.now.toISOString();
   await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
-  if (isStaffPhone(ctx.env, phone)) {
-    await query(ctx.deps.query, ADMIT_STAFF, [ctx.user.id, INVITES_PER_MEMBER, now]);
+  const source = directSource(ctx.env, phone, ctx.user.plan);
+  if (source) {
+    await query(ctx.deps.query, ADMIT_DIRECT, [ctx.user.id, INVITES_PER_MEMBER, now, source]);
   } else {
     await query(ctx.deps.query, TAKE_SEAT, [ctx.user.id, OPEN_SEATS, INVITES_PER_MEMBER, now]);
   }
