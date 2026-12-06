@@ -9,7 +9,6 @@ import { ts } from "../page.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
-import { cancelSubscriptions } from "./billing.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 const ACCESS_TTL = 900;
@@ -504,7 +503,7 @@ export async function logout(ctx: Ctx): Promise<Response> {
 const companyMembership = async (ctx: Ctx): Promise<Row | null> => {
   try {
     return await one(ctx.deps.query,
-      "SELECT m.role, m.company_id, c.stripe_customer_id, (SELECT count(*) FROM company_members o WHERE o.company_id = m.company_id AND o.user_id <> m.user_id) AS others FROM company_members m JOIN companies c ON c.id = m.company_id WHERE m.user_id = $1",
+      "SELECT m.role, m.company_id, (SELECT count(*) FROM company_members o WHERE o.company_id = m.company_id AND o.user_id <> m.user_id) AS others FROM company_members m JOIN companies c ON c.id = m.company_id WHERE m.user_id = $1",
       [ctx.user.id]);
   } catch (error) {
     if (isUndefinedColumn(error) || isMissingRelation(error)) {return null;}
@@ -527,23 +526,14 @@ export const userById = async (ctx: Ctx, id: string): Promise<UserRow | null> =>
   return row ? userFrom(row) : null;
 };
 
-/** Marks ctx.user for deletion, cancels its subscriptions, and ends its sessions; the cron purges it after 30 days. */
+/** Marks ctx.user for deletion and ends its sessions; the cron purges it after 30 days. */
 export async function markForDeletion(ctx: Ctx): Promise<void> {
   const membership = await companyMembership(ctx);
   const soleAdmin = (membership !== null && membership !== undefined) && String(membership.role) === "ADMIN" && Number(membership.others ?? 0) === 0;
   if ((membership !== null && membership !== undefined) && String(membership.role) === "ADMIN" && Number(membership.others ?? 0) > 0) {
     throw new HttpError(409, "ADMIN_TRANSFER_REQUIRED", "transfer admin before deleting the account");
   }
-  // Mark first so a missing migration fails before Stripe is touched; undo the mark if Stripe fails.
   await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = $2 WHERE id = $1", [ctx.user.id, ctx.now.toISOString()]);
-  try {
-    await cancelSubscriptions(ctx);
-    const companyCustomer = soleAdmin && (membership?.stripe_customer_id !== null && membership?.stripe_customer_id !== undefined) ? String(membership.stripe_customer_id) : "";
-    if (companyCustomer && companyCustomer !== (ctx.user.stripeCustomerId ?? "")) {await cancelSubscriptions(ctx, companyCustomer);}
-  } catch (error) {
-    await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = NULL WHERE id = $1", [ctx.user.id]);
-    throw error;
-  }
   if (soleAdmin) {
     await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [String(membership?.company_id), ctx.now.toISOString()]);
   }

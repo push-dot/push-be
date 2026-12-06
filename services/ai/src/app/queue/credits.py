@@ -35,7 +35,7 @@ _WRITE_OFF_COMPANY = (
     "created_at) SELECT $1, NULL, $2::uuid, 'WRITE_OFF', $3::bigint, (SELECT COALESCE(SUM(amount_micro_credits), 0) "
     "FROM billing_ledger WHERE company_id = $2 AND user_id IS NULL) + $3::bigint, $4, $5")
 # Settle, retry and reconcile run in the worker and the dispatcher's maintain pass. A webhook can hold the company row
-# for several Stripe calls, so they give up after this (55P03) and the reconcile pass closes the reservation later.
+# for several store calls, so they give up after this (55P03) and the reconcile pass closes the reservation later.
 LOCK_TIMEOUT = "3s"
 
 

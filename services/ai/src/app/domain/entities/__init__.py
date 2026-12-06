@@ -68,7 +68,6 @@ from app.domain.entities.billing import (
     SUB_NONE,
     BillingStatus,
     LedgerEntry,
-    StripeCheckout,
     valid_plan,
 )
 from app.domain.entities.conversation import (
@@ -411,7 +410,6 @@ __all__ = [
     "Session",
     "Source",
     "SourceLocation",
-    "StripeCheckout",
     "Submission",
     "SubmissionDraft",
     "TestResults",

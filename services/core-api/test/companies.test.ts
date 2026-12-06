@@ -39,7 +39,6 @@ const env = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   DEV_AUTH_TOKEN: "dev",
   DEV_USER_ID: USER,
   NTS_SERVICE_KEY: "nts-key",
-  STRIPE_SECRET_KEY: "sk_test",
   APP_WEB_ORIGIN: "http://localhost:5174",
   ...extra,
 });
@@ -892,16 +891,13 @@ test("DELETE /me for an admin with other members does not mark deletion", async 
   assert.deepEqual(stripe, []);
 });
 
-test("sole admin delete cancels the company Stripe customer and marks the company", async () => {
+test("sole admin delete marks the company and calls no payment provider", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const stripe: Array<string> = [];
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    const method = init?.method ?? "GET";
-    stripe.push(`${method} ${url}`);
-    if (method === "GET") {return Response.json({ data: [{ id: url.includes("cus_co") ? "sub_co" : "sub_user", status: "active" }] });}
-    return Response.json({ id: "sub", status: "canceled" });
+  const providerCalls: Array<string> = [];
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    providerCalls.push(String(input));
+    return Response.json({});
   }) as typeof fetch;
   const query = gate(seen, employer({ stripe_customer_id: "cus_user" }), async (sql) => {
     if (sql.includes("AS others")) {
@@ -911,12 +907,7 @@ test("sole admin delete cancels the company Stripe customer and marks the compan
   });
   const res = await handle(del("/api/v1/me"), env(), deps(query, fetchImpl));
   assert.equal(res.status, 204);
-  assert.deepEqual(stripe, [
-    "GET https://api.stripe.com/v1/subscriptions?limit=100&customer=cus_user",
-    "DELETE https://api.stripe.com/v1/subscriptions/sub_user",
-    "GET https://api.stripe.com/v1/subscriptions?limit=100&customer=cus_co",
-    "DELETE https://api.stripe.com/v1/subscriptions/sub_co",
-  ]);
+  assert.deepEqual(providerCalls, []);
   assert.ok(seen.some((call) => call.sql.includes("UPDATE users SET deletion_requested_at = $2")));
   const company = seen.find((call) => call.sql.includes("UPDATE companies SET deletion_requested_at = $2"));
   assert.ok(company);
@@ -924,29 +915,6 @@ test("sole admin delete cancels the company Stripe customer and marks the compan
   assert.equal(company.params[1], NOW.toISOString());
   assert.ok(seen.some((call) => call.sql.includes("UPDATE refresh_tokens SET revoked_at")));
   assert.equal(seen.some((call) => call.sql.includes("FROM users WHERE id") && call.sql.includes("AS others")), false);
-});
-
-test("company Stripe failure undoes the user deletion mark", async () => {
-  resetLimits();
-  const seen: Array<Call> = [];
-  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.includes("customer=cus_co")) {return Response.json({ error: { message: "no" } }, { status: 500 });}
-    if ((init?.method ?? "GET") === "GET") {return Response.json({ data: [{ id: "sub_user" }] });}
-    return Response.json({ id: "sub_user", status: "canceled" });
-  }) as typeof fetch;
-  const query = gate(seen, employer({ stripe_customer_id: "cus_user" }), async (sql) => {
-    if (sql.includes("AS others")) {
-      return { rows: [{ role: "ADMIN", company_id: COMPANY, stripe_customer_id: "cus_co", others: "0" }], rowCount: 1 };
-    }
-    return { rows: [], rowCount: 1 };
-  });
-  const res = await handle(del("/api/v1/me"), env(), deps(query, fetchImpl));
-  assert.equal(res.status, 502);
-  assert.equal((await readJson<Err>(res)).error.code, "PROVIDER_ERROR");
-  assert.ok(seen.some((call) => call.sql.includes("SET deletion_requested_at = NULL WHERE id = $1")));
-  assert.equal(seen.some((call) => call.sql.includes("UPDATE companies SET deletion_requested_at")), false);
-  assert.equal(seen.some((call) => call.sql.includes("UPDATE refresh_tokens SET revoked_at")), false);
 });
 
 test("email login clears the company deletion mark", async () => {

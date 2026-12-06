@@ -1,8 +1,7 @@
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, data } from "../http.ts";
-import type { Ctx, UserRow } from "../types.ts";
+import type { Ctx } from "../types.ts";
 import { revokeAll, userById } from "./auth.ts";
-import { cancelSubscriptions, raiseAlert } from "./billing.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -114,20 +113,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     await setPhone(tx, phone);
     return rows;
   });
-  if (merged) {await cancelMerged(ctx, merged);}
   return data(200, { phone, moved: { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) } }, ctx.rid);
-};
-
-// Stripe cannot join the transaction, so after the move commits a failed cancel goes to an operator instead of undoing it.
-const cancelMerged = async (ctx: Ctx, merged: UserRow): Promise<void> => {
-  try {
-    await cancelSubscriptions({ ...ctx, user: merged });
-  } catch {
-    await raiseAlert(ctx, null, "CANCEL_FAILED", `merge:${merged.id}`,
-      `phone merge marked ${merged.id} for deletion; cancel Stripe customer ${merged.stripeCustomerId ?? ""} subscriptions by hand`)
-      // raiseAlert logs before it writes, so a failed write still leaves the alert in the logs.
-      .catch(() => undefined);
-  }
 };
 
 const sendEmail = async (ctx: Ctx): Promise<Response> => {
