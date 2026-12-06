@@ -19,6 +19,15 @@ const ENV: CoreEnv = {
   GITHUB_APP_ID: "123",
   GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
   GITHUB_APP_WEBHOOK_SECRET: SECRET,
+  OPENROUTER_PROVISIONING_KEY: "provisioning",
+};
+let recipientPublic: string | null = null;
+const repoPublicKey = async (): Promise<string> => {
+  if (!recipientPublic) {
+    const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+    recipientPublic = Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64");
+  }
+  return recipientPublic;
 };
 const AUTH = { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-000000000099", "content-type": "application/json" };
 
@@ -35,12 +44,26 @@ const call = async (path: string, body: unknown, answer: Parameters<typeof recor
 let repoResponse: () => Response = () => Response.json({});
 let dispatchResponse: () => Response = () => Response.json({});
 let artifactResponse: () => Response = () => Response.json({ artifacts: [] });
+let zipResponse: (() => Response) | null = null;
+let secretDeleteStatus = 204;
+const secretCalls: Array<{ method: string; url: string }> = [];
+const outbound: Array<{ method: string; url: string; body: unknown }> = [];
 
-const fetchFor = (answer: Parameters<typeof recorder>[0]) => async (input: RequestInfo | URL): Promise<Response> => {
+const fetchFor = (answer: Parameters<typeof recorder>[0]) => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = String(input);
+  const method = init?.method ?? "GET";
+  outbound.push({ method, url, body: init?.body });
   if (url.includes("/access_tokens")) {return Response.json({ token: "installation-token" });}
+  if (url.endsWith("/actions/secrets/public-key")) {return Response.json({ key_id: "k1", key: await repoPublicKey() });}
+  if (url.includes("/actions/secrets/")) {
+    secretCalls.push({ method, url });
+    return new Response(null, { status: method === "DELETE" ? secretDeleteStatus : 204 });
+  }
+  if (url.endsWith("/zip") && zipResponse) {return zipResponse();}
   if (url.includes("/artifacts")) {return artifactResponse();}
   if (url.includes("/dispatches")) {return dispatchResponse();}
+  if (url.endsWith("/api/v1/keys") && method === "POST") {return Response.json({ key: "sk-or-run-1234567890", data: { hash: "h1" } });}
+  if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
   if (url.includes("/contents/")) {return Response.json({ content: {} });}
   if (url.includes("api.github.com/repos/")) {return repoResponse();}
   const rows = answer?.(url, []) ?? null;
@@ -88,19 +111,29 @@ const actionRunRow = (): Row => ({
   repo_full_name: "ada/proj", working_directory: null, executable: null, arguments: [], prompt: "p", payload_hash: "h",
   state: "APPROVAL_REQUIRED", launch_status: "NOT_CLAIMED", approval_id: null, device_id: null, detected_version: null,
   started_at: null, finished_at: null, failure_reason: null, exit_code: null, commit_sha: null, stdout_hash: null,
-  stderr_hash: null, input_tokens: null, output_tokens: null, credit_used: null,
+  stderr_hash: null, input_tokens: null, output_tokens: null, credit_used: null, key_mode: null,
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
 });
 
-const startAnswer = (approval: Row | null) => (sql: string): Array<Row> | null => {
-  if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1 AND user_id = $2")) {return [actionRunRow()];}
+const startAnswer = (approval: Row | null, accessPath = "CREDIT") => (sql: string, params: Array<unknown>): Array<Row> | null => {
+  if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1 AND user_id = $2")) {return [{ ...actionRunRow(), provider: accessPath === "BYOK" ? "ANTHROPIC" : "PUSH", prompt: "p" }];}
   if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1") && sql.includes("source = 'GRAPH'")) {
-    return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: "CREDIT", repo_full_name: "ada/proj", repo_default_branch: "main", repo_registered_at: "2026-01-02T00:00:00Z" }];
+    return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: accessPath, repo_full_name: "ada/proj", repo_default_branch: "main", repo_registered_at: "2026-01-02T00:00:00Z" }];
   }
   if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42", account_login: "ada", created_at: "2026-01-01T00:00:00Z" }];}
   if (sql.startsWith("SELECT revision, kind, target_id")) {return approval ? [approval] : [];}
+  if (sql.startsWith("SELECT 1 AS busy")) {return null;}
+  if (sql.startsWith("SELECT count(*)::int AS n")) {return [{ n: 0 }];}
+  if (sql.startsWith("SELECT state FROM cli_runs")) {return null;}
+  if (sql.startsWith("SELECT 1 AS used FROM project_blueprints")) {return null;}
+  if (sql.startsWith("SELECT balance_after FROM billing_ledger")) {return [{ balance_after: "30000000" }];}
+  if (sql.startsWith("SELECT COALESCE(SUM(cost_micro_credits)")) {return [{ settled: "0" }];}
+  if (sql.includes("credit_reservations")) {return [{ reserved: "0" }];}
+  if (sql.startsWith("INSERT INTO project_run_credits")) {return [{ amount_micro: String(params[2]) }];}
+  if (sql.startsWith("UPDATE project_run_credits")) {return [];}
   if (sql.includes("status = 'CONSUMED'")) {return [{ id: RUN }];}
   if (sql.startsWith("UPDATE cli_runs SET revision = revision + 1, workflow_run_id")) {return [{ id: RUN }];}
+  if (sql.startsWith("UPDATE cli_runs SET revision = revision + 1, state = 'FAILED'")) {return [];}
   return null;
 };
 
@@ -146,7 +179,7 @@ test("a completed workflow run records verified evidence", async () => {
   artifactResponse = () => Response.json({ artifacts: [{ id: 9, name: "push-evidence", digest: "sha256:abc", expired: false }] });
   let inserted = false;
   const db = recorder((sql) => {
-    if (sql.startsWith("SELECT id, user_id, revision, project_id, state FROM cli_runs")) {
+    if (sql.startsWith("SELECT id, user_id, revision, project_id, state, key_mode")) {
       return [{ id: RUN, user_id: USER, revision: 2, project_id: BP, state: "RUNNING" }];
     }
     if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42" }];}
@@ -168,7 +201,7 @@ test("a completed workflow run records verified evidence", async () => {
 test("a failed workflow run records the conclusion and no evidence", async () => {
   let inserted = false;
   const db = recorder((sql) => {
-    if (sql.startsWith("SELECT id, user_id, revision, project_id, state FROM cli_runs")) {
+    if (sql.startsWith("SELECT id, user_id, revision, project_id, state, key_mode")) {
       return [{ id: RUN, user_id: USER, revision: 2, project_id: BP, state: "RUNNING" }];
     }
     if (sql.startsWith("UPDATE cli_runs SET revision")) {return [{ id: RUN }];}
@@ -185,4 +218,193 @@ test("a failed workflow run records the conclusion and no evidence", async () =>
   assert.equal(update?.params[2], "FAILED");
   assert.equal(update?.params[4], "failure");
   assert.equal(inserted, false);
+});
+
+const storedZip = (name: string, content: string): Uint8Array => {
+  const nameBytes = Buffer.from(name);
+  const data = Buffer.from(content);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04_03_4b_50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBytes.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02_01_4b_50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(nameBytes.length, 28); central.writeUInt32LE(0, 42);
+  const cdOffset = local.length + nameBytes.length + data.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06_05_4b_50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length + nameBytes.length, 12); eocd.writeUInt32LE(cdOffset, 16);
+  return new Uint8Array(Buffer.concat([local, nameBytes, data, central, nameBytes, eocd]));
+};
+
+const approvalRow = (): Row => ({ revision: 1, kind: "PROJECT_RUN", target_id: RUN, payload_hash: "h", status: "APPROVED", expires_at: "2099-01-01T00:00:00Z" });
+
+test("cache reads are charged at 0.1x the input rate", async () => {
+  const { costMicro } = await import("../src/project-run-credits.ts");
+  assert.equal(costMicro({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }), 2_000_000n);
+  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 0 }), 200_000n);
+  assert.equal(costMicro({ input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0 }), 800_000n);
+  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000 }), 2_000_000n);
+});
+
+test("the credit path reserves, seals the issued key into the Secret, and dispatches", async () => {
+  dispatchResponse = () => Response.json({ workflow_run_id: 777, run_url: "https://github.com/ada/proj/actions/runs/777" });
+  const { res, calls } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approvalRow()));
+  assert.equal(res.status, 200);
+  const started = calls.find((c) => c.sql.startsWith("UPDATE cli_runs SET revision = revision + 1, workflow_run_id"));
+  assert.equal(started?.params[5], "CREDIT");
+  const reserved = calls.find((c) => c.sql.startsWith("INSERT INTO project_run_credits"));
+  assert.equal(reserved?.params[2], "1800000");
+  const issued = outbound.find((c) => c.url.endsWith("/api/v1/keys") && c.method === "POST");
+  assert.match(String(issued?.body), /"limit":1\.8/);
+  const secretPut = secretCalls.find((c) => c.method === "PUT");
+  assert.ok(secretPut);
+  const put = outbound.find((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT");
+  assert.match(String(put?.body), /encrypted_value/);
+  assert.ok(!String(put?.body).includes("sk-or-run-1234567890"));
+  assert.ok(!calls.some((c) => c.params.some((p) => String(p).includes("sk-or-run-1234567890"))));
+});
+
+test("the BYOK path writes the user's key only to the Secret", async () => {
+  dispatchResponse = () => Response.json({ workflow_run_id: 777, run_url: "https://github.com/ada/proj/actions/runs/777" });
+  outbound.length = 0;
+  const key = "sk-ant-api03-user-key-1234567890";
+  const { res, calls } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL, key }, startAnswer(approvalRow(), "BYOK"));
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  const started = calls.find((c) => c.sql.startsWith("UPDATE cli_runs SET revision = revision + 1, workflow_run_id"));
+  assert.equal(started?.params[5], "BYOK");
+  assert.ok(!JSON.stringify(body).includes(key));
+  assert.ok(!calls.some((c) => c.params.some((p) => String(p).includes(key))));
+  assert.ok(!outbound.some((c) => c.url.endsWith("/api/v1/keys")));
+  const put = outbound.find((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT");
+  assert.ok(!String(put?.body).includes(key));
+});
+
+test("a failed dispatch deletes the Secret, releases the reservation, and fails the run", async () => {
+  dispatchResponse = () => new Response(null, { status: 500 });
+  secretCalls.length = 0;
+  const { res, calls } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approvalRow()));
+  assert.equal(res.status, 502);
+  assert.ok(secretCalls.some((c) => c.method === "DELETE"));
+  assert.ok(calls.some((c) => c.sql.startsWith("UPDATE project_run_credits") && c.sql.includes("'RELEASED'")));
+  assert.ok(calls.some((c) => c.sql.startsWith("UPDATE cli_runs SET revision = revision + 1, state = 'FAILED'")));
+});
+
+const noCreditAnswer = (sql: string): Array<Row> | null => {
+  if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1")) {
+    return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: "CREDIT", repo_full_name: "ada/proj", repo_default_branch: "main" }];
+  }
+  if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1")) {return [actionRunRow()];}
+  if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42" }];}
+  if (sql.startsWith("SELECT revision, kind")) {return [approvalRow()];}
+  if (sql.startsWith("SELECT balance_after FROM billing_ledger")) {return [{ balance_after: "0" }];}
+  return null;
+};
+
+test("no available credits refuses the credit start before any key is issued", async () => {
+  outbound.length = 0;
+  const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, noCreditAnswer);
+  assert.equal(res.status, 402);
+  assert.ok(!outbound.some((c) => c.url.endsWith("/api/v1/keys")));
+});
+
+const webhookRunAnswer = (keyMode: string | null, extra: (sql: string, params: Array<unknown>) => Array<Row> | null = () => null) =>
+  (sql: string, params: Array<unknown>): Array<Row> | null => {
+    const fromExtra = extra(sql, params);
+    if (fromExtra) {return fromExtra;}
+    if (sql.startsWith("SELECT id, user_id, revision, project_id, state, key_mode")) {
+      return [{ id: RUN, user_id: USER, revision: 2, project_id: BP, state: "RUNNING", key_mode: keyMode, secret_name: "PUSH_USER_ANTHROPIC_KEY" }];
+    }
+    if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42" }];}
+    if (sql.startsWith("SELECT managed_key_hash")) {return [{ managed_key_hash: "h1", key_revoked: false }];}
+    if (sql.startsWith("UPDATE cli_runs SET revision")) {return [{ id: RUN }];}
+    return null;
+  };
+
+test("a successful credit run settles the reported tokens, capping at the reservation", async () => {
+  artifactResponse = () => Response.json({ artifacts: [{ id: 9, name: "push-evidence", digest: "sha256:abc", expired: false }] });
+  const zip = storedZip("push-evidence.json", JSON.stringify({
+    runId: RUN, conclusion: "success", usage: { inputTokens: 10_000_000, outputTokens: 1_000_000, cacheReadTokens: 10_000_000, cacheWriteTokens: 0 },
+  }));
+  const zipBytes = new Uint8Array(zip.length);
+  zipBytes.set(zip);
+  zipResponse = () => new Response(zipBytes.buffer);
+  secretCalls.length = 0;
+  let usageInsert: Array<unknown> | null = null;
+  let settlementCost: string | null = null;
+  const db = recorder(webhookRunAnswer("CREDIT", (sql, params) => {
+    if (sql.startsWith("UPDATE project_run_credits") && sql.includes("'SETTLED'")) {
+      settlementCost = String(params[1]);
+      return [{ settled_micro: String(Math.min(Number(params[1]), 12_000_000)) }];
+    }
+    if (sql.startsWith("INSERT INTO ai_usage")) {usageInsert = params; return [];}
+    if (sql.startsWith("UPDATE cli_runs SET revision = revision + 1, input_tokens")) {return [];}
+    if (sql.startsWith("INSERT INTO project_evidence")) {return [];}
+    if (sql.startsWith("UPDATE project_blueprints")) {return [{ id: BP }];}
+    return null;
+  }));
+  const res = await handle(await webhook({
+    action: "completed",
+    workflow_run: { id: 777, conclusion: "success", head_sha: "abc123", html_url: "https://github.com/ada/proj/actions/runs/777", pull_requests: [] },
+    repository: { full_name: "ada/proj", html_url: "https://github.com/ada/proj" },
+  }), ENV, { query: db.query, now: () => NOW, fetch: fetchFor(() => null) });
+  assert.equal(res.status, 202);
+  assert.equal(settlementCost, "30000000");
+  assert.equal(usageInsert?.[4], "12000000");
+  assert.equal(usageInsert?.[6], 10_000_000);
+  assert.ok(secretCalls.some((c) => c.method === "DELETE"));
+  assert.ok(outbound.some((c) => c.url.endsWith("/api/v1/keys/h1") && c.method === "DELETE"));
+});
+
+test("a failed credit run releases the reservation and deletes the Secret", async () => {
+  secretCalls.length = 0;
+  const db = recorder(webhookRunAnswer("CREDIT", (sql) => {
+    if (sql.startsWith("UPDATE cli_runs SET revision = revision + 1, state")) {return [{ id: RUN }];}
+    return null;
+  }));
+  const res = await handle(await webhook({
+    action: "completed",
+    workflow_run: { id: 777, conclusion: "failure", head_sha: "abc", html_url: "https://github.com/ada/proj/actions/runs/777" },
+    repository: { full_name: "ada/proj" },
+  }), ENV, { query: db.query, now: () => NOW, fetch: fetchFor(() => null) });
+  assert.equal(res.status, 202);
+  assert.ok(db.calls.some((c) => c.sql.startsWith("UPDATE project_run_credits") && c.sql.includes("'RELEASED'")));
+  assert.ok(secretCalls.some((c) => c.method === "DELETE"));
+});
+
+test("a second concurrent run is refused", async () => {
+  const base = startAnswer(approvalRow());
+  const answer = (sql: string, params: Array<unknown>): Array<Row> | null =>
+    sql.startsWith("SELECT 1 AS busy") ? [{ busy: 1 }] : base(sql, params);
+  const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, answer);
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).error.code, "RUN_IN_PROGRESS");
+});
+
+test("a sixth BYOK dispatch in a day is refused", async () => {
+  const base = startAnswer(approvalRow(), "BYOK");
+  const answer = (sql: string, params: Array<unknown>): Array<Row> | null =>
+    sql.startsWith("SELECT count(*)::int AS n") ? [{ n: 5 }] : base(sql, params);
+  const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL, key: "sk-ant-api03-user-key-1234567890" }, answer);
+  assert.equal(res.status, 429);
+  assert.equal((await res.json()).error.code, "BYOK_DAILY_LIMIT");
+});
+
+test("a Secret deletion that keeps failing is retried and recorded", async () => {
+  secretDeleteStatus = 500;
+  secretCalls.length = 0;
+  const db = recorder(webhookRunAnswer("BYOK"));
+  try {
+    const res = await handle(await webhook({
+      action: "completed",
+      workflow_run: { id: 777, conclusion: "success", head_sha: "abc", html_url: "https://github.com/ada/proj/actions/runs/777" },
+      repository: { full_name: "ada/proj" },
+    }), ENV, { query: db.query, now: () => NOW, fetch: fetchFor(() => null) });
+    assert.equal(res.status, 202);
+  } finally {
+    secretDeleteStatus = 204;
+  }
+  assert.equal(secretCalls.filter((c) => c.method === "DELETE").length, 2);
+  assert.ok(db.calls.some((c) => c.sql.includes("secret_delete_failed = true")));
 });
