@@ -2,6 +2,7 @@ import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, hashJson, parseUuid, requireUuid, sha256Hex } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
+import { availableMicro } from "../jobs/credits.ts";
 import type { Ctx } from "../types.ts";
 
 const BP_COLS = "id, user_id, revision, application_id, gap_analysis_id, title, skills, problem, solution, tasks, completion_criteria, metrics, estimated_effort, state, created_at, updated_at";
@@ -107,7 +108,7 @@ const evidenceDto = (row: Row) => {
 
 
 const loadBlueprint = async (ctx: Ctx, id: string): Promise<Row> => {
-  const row = await one(ctx.deps.query, `SELECT ${BP_COLS} FROM project_blueprints WHERE id = $1 AND user_id = $2`, [id, ctx.user.id]);
+  const row = await one(ctx.deps.query, `SELECT ${BP_COLS} FROM project_blueprints WHERE id = $1 AND user_id = $2 AND source = 'GAP'`, [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -165,7 +166,7 @@ const manifest = async (row: Row): Promise<Row> => {
 export const listProjects = async (ctx: Ctx): Promise<Response> => {
   const appRaw = ctx.url.searchParams.get("applicationId");
   const params: Array<unknown> = [ctx.user.id];
-  const where = ["user_id = $1"];
+  const where = ["user_id = $1", "source = 'GAP'"];
   if (appRaw) {
     const app = parseUuid(appRaw);
     if (!app) {throw fieldError("applicationId", "must be a UUID");}
@@ -415,10 +416,63 @@ export const listProjectEvidence = async (ctx: Ctx, idRaw: string): Promise<Resp
   return listPage(ctx.deps.query, ctx.rid, PEV_COLS, "project_evidence", ["user_id = $1", "project_id = $2"], [ctx.user.id, id], page, evidenceDto);
 };
 
+const ACCESS_PATHS = new Set(["CREDIT", "BYOK"]);
+
+const accessDto = (row: Row) => ({ id: String(row.id), status: String(row.state), path: str(row.access_path) });
+
+const loadBlueprintAccess = async (ctx: Ctx, id: string): Promise<Row> => {
+  const row = await one(ctx.deps.query,
+    "SELECT id, state, access_path FROM project_blueprints WHERE id = $1 AND user_id = $2 AND source = 'GRAPH'",
+    [id, ctx.user.id]);
+  if (!row) {throw notFound();}
+  return row;
+};
+
+export const getBlueprintAccess = async (ctx: Ctx, idRaw: string): Promise<Response> =>
+  data(200, accessDto(await loadBlueprintAccess(ctx, requireUuid(idRaw, "id"))), ctx.rid);
+
+const assertCreditPath = async (ctx: Ctx, id: string, plan: string): Promise<void> => {
+  if (plan === "FREE") {
+    const used = await one(ctx.deps.query,
+      "SELECT 1 AS used FROM project_blueprints WHERE user_id = $1 AND access_path = 'CREDIT' AND id <> $2 AND source = 'GRAPH' LIMIT 1",
+      [ctx.user.id, id]);
+    if (used) {throw new HttpError(403, "PLAN_REQUIRED", "free credit trial already used");}
+  } else if (plan !== "PRO" && plan !== "ULTRA") {
+    throw new HttpError(403, "PLAN_REQUIRED", "credit path requires a paid plan");
+  }
+  if (await availableMicro(ctx.deps.query, ctx.user.id) <= 0n) {
+    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");
+  }
+};
+
+export const recordBlueprintAccess = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const { values } = await strictBody(ctx.request, { path: { kind: "str", required: true } });
+  const path = String(values.path);
+  if (!ACCESS_PATHS.has(path)) {throw fieldError("path", "must be CREDIT or BYOK");}
+  const bp = await loadBlueprintAccess(ctx, id);
+  if (str(bp.access_path) === path) {return data(200, accessDto(bp), ctx.rid);}
+  if (bp.access_path) {
+    throw new HttpError(409, "ACCESS_PATH_LOCKED", "access path already chosen", { path: String(bp.access_path) });
+  }
+  if (path === "CREDIT") {await assertCreditPath(ctx, id, String(ctx.user.plan ?? "FREE").toUpperCase());}
+  const updated = await one(ctx.deps.query,
+    "UPDATE project_blueprints SET access_path = $3, updated_at = $4 WHERE id = $1 AND user_id = $2 AND access_path IS NULL RETURNING id, state, access_path",
+    [id, ctx.user.id, path, ts(ctx.now)]);
+  if (updated) {return data(200, accessDto(updated), ctx.rid);}
+  const latest = await loadBlueprintAccess(ctx, id);
+  if (str(latest.access_path) === path) {return data(200, accessDto(latest), ctx.rid);}
+  throw new HttpError(409, "ACCESS_PATH_LOCKED", "access path already chosen", { path: str(latest.access_path) });
+};
+
 export const dispatchProjects = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === "/api/v1/projects") {return method === "GET" ? listProjects(ctx) : null;}
   if (path === "/api/v1/projects/blueprints") {return null;}
+  const access = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)\/access$/);
+  if (access && method === "POST") {return recordBlueprintAccess(ctx, access[1]);}
+  const blueprint = path.match(/^\/api\/v1\/projects\/blueprints\/([^/]+)$/);
+  if (blueprint && method === "GET") {return getBlueprintAccess(ctx, blueprint[1]);}
   const run = path.match(/^\/api\/v1\/projects\/([^/]+)\/runs\/([^/]+)\/(start|launch|recover|result)$/);
   if (run && method === "POST") {
     if (run[3] === "start") {return startRun(ctx, run[1], run[2]);}

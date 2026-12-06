@@ -231,6 +231,20 @@ export const routes: Array<Route> = [
     body: body(closed({ applicationId: uuid, gapAnalysisId: uuid, ...aiOpt }, ["applicationId", "gapAnalysisId"])),
     responses: op,
   }),
+  get("core", "/api/v1/projects/blueprints/{id}", {
+    tag: "projects",
+    summary: "Get a graph project blueprint's status and access path",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("ProjectBlueprintAccess")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/access", {
+    tag: "projects",
+    summary: "Record the chosen execution path for a project blueprint",
+    description: "BYOK is always allowed. CREDIT requires credits left: FREE is one lifetime trial (a second use is 403 PLAN_REQUIRED), PRO and ULTRA need a positive balance (402 INSUFFICIENT_CREDITS). Repeating the saved path is idempotent; a different path is 409 ACCESS_PATH_LOCKED.",
+    params: [pathParam("id")],
+    body: body(closed({ path: enumOf("CREDIT", "BYOK") }, ["path"])),
+    responses: { 200: ok(ref("ProjectBlueprintAccess")) },
+  }),
   get("core", "/api/v1/projects/{id}", {
     tag: "projects",
     summary: "Get a project blueprint",
@@ -569,6 +583,11 @@ export const schemas = {
     state: enumOf("DRAFT", "SELECTED", "IN_PROGRESS", "VERIFIED", "ARCHIVED"),
     createdAt: dateTime,
     updatedAt: dateTime,
+  }),
+  ProjectBlueprintAccess: obj({
+    id: uuid,
+    status: str,
+    path: nullable(enumOf("CREDIT", "BYOK")),
   }),
   CareerProjectManifest: obj({
     projectId: uuid,

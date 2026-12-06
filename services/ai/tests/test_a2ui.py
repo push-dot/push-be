@@ -457,6 +457,12 @@ def test_open_cards_take_an_answer_and_answered_ones_bake_it():
     assert _data(pending)["open"] is True
 
 
+def test_a_path_card_carries_the_blueprint_id():
+    card = {**_PLAIN, "blueprintId": "bp-1"}
+    assert _data(to_a2ui("choice", card, None))["blueprintId"] == "bp-1"
+    assert "blueprintId" not in _data(to_a2ui("choice", _PLAIN, None))
+
+
 def test_the_two_button_panels_put_the_way_out_left():
     edit = _by_type(_project("approval-edit"), "PushChoice")
     assert edit["form"] == "buttons"

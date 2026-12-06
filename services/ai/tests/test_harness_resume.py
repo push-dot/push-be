@@ -26,6 +26,7 @@ class _Approvals:
     def __init__(self):
         self.rows = {}
         self.files = {}
+        self.sql = []
 
     def q(self):
         return self
@@ -34,6 +35,7 @@ class _Approvals:
         return self.rows.get(str(args[0]))
 
     async def execute(self, sql, *args):
+        self.sql.append(sql)
         if "workspace_files" in sql:
             self.files[args[1]] = args[2]
             return "INSERT 1"
@@ -633,6 +635,31 @@ async def test_blueprint_mode_never_enters_craft():
     assert snap.values["status"] == "done"
     for name in ("p2x_approach", "p2x_validate", "p2x_blueprints"):
         assert name in graph.nodes
+
+
+async def test_the_chosen_blueprint_is_saved_before_the_path_card():
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [{"id": "01", "title": "결제 재시도 큐"}]},
+    })
+    graph = _graph(db, model=model)
+    gates, titles, choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": "byok"}},
+    )
+    assert "path" in gates
+    assert titles["path"] == "부족한 경험, 프로젝트로 채워 볼까요?"
+    assert [option["id"] for option in choices["path"]["options"]] == ["credit", "byok", "cancel"]
+    assert choices["path"]["options"][2]["label"] == "나중에 할게요"
+    assert choices["path"]["options"][1]["desc"].startswith("Anthropic")
+    assert choices["path"]["blueprintId"] == snap.values["blueprint_id"]
+    assert snap.values["access_path"] == "BYOK"
+    assert snap.values["status"] == "done"
+    assert any(
+        "INSERT INTO project_blueprints" in sql and "'GRAPH'" in sql for sql in db.sql
+    )
 
 
 async def test_failed_validation_returns_to_approach():

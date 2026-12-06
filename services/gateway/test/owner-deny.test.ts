@@ -35,6 +35,12 @@ test("python gets only the routes its FastAPI app mounts", () => {
   for (const [method, path] of python) {assert.equal(ownerOf(method, path), "python", `${method} ${path}`);}
 });
 
+test("a graph blueprint's status and path choice are core routes", () => {
+  assert.equal(ownerOf("GET", `/api/v1/projects/blueprints/${ID}`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/projects/blueprints/${ID}/access`), "core");
+  assert.equal(ownerOf("GET", `/api/v1/projects/blueprints/${ID}/access`), "deny");
+});
+
 test("paths no service mounts are denied instead of reaching python", () => {
   for (const [method, path] of [
     ["GET", "/openapi.json"],

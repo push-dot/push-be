@@ -172,6 +172,7 @@ NODE_STATUS: dict[str, str | Callable[[dict[str, Any]], str] | None] = {
     "g_prevention": None,
     "g_validate_cap": None,
     "g2x": None,
+    "g_path": None,
 }
 
 

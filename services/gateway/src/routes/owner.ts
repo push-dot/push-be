@@ -118,6 +118,8 @@ function isCore(method: string, path: string): boolean {
   if (path === "/api/v1/interviews") {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/interviews\/[^/]+$/.test(path)) {return method === "GET" || method === "PATCH";}
   if (path === "/api/v1/projects") {return method === "GET";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+\/access$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+$/.test(path)) {return method === "GET" && path !== "/api/v1/projects/blueprints";}
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}

@@ -339,7 +339,10 @@ def _choice(p: dict, resolution):
         selected = {"q": []}
     if cancel is not None and "submit" in picker:
         picker["secondary"] = {"id": "cancel", "label": _close(str(cancel.get("label") or ""))}
-    return [_bound(picker)], {**_answer_state(resolution), "selected": selected}
+    data = {**_answer_state(resolution), "selected": selected}
+    if p.get("blueprintId"):
+        data["blueprintId"] = str(p["blueprintId"])
+    return [_bound(picker)], data
 
 
 def _plan(p: dict, _resolution):
