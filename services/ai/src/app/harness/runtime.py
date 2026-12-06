@@ -612,7 +612,9 @@ class HarnessRuntime:
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
 
     async def _remember_turn(self, payload: dict, reply: str) -> None:
-        from app.harness.personal.conversation_memory import remember_turn, shared_embedder
+        from app.harness.personal.conversation_memory import remember_turn, self_hosted, shared_embedder
+        if not self_hosted():
+            return
         try:
             await asyncio.wait_for(remember_turn(
                 self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),

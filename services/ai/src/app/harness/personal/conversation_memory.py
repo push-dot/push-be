@@ -7,6 +7,7 @@ statement, so a turn never sees another user's rows and nothing is kept or read 
 from __future__ import annotations
 
 import logging
+import os
 from uuid import UUID, uuid4
 
 from app.harness.memory import estimate_tokens
@@ -53,10 +54,13 @@ _TRIGRAM = (
 _shared: dict = {}
 
 
+def self_hosted() -> bool:
+    # The API embedder sends text to OpenRouter and its 1536 dimensions do not fit the table.
+    return (os.environ.get("EMBEDDING_PROVIDER", "").strip().lower() or "tei") != "api"
+
+
 def shared_embedder():
     if "embedder" not in _shared:
-        import os
-
         import httpx
 
         from app.embedding.factory import get_embedder
@@ -157,6 +161,8 @@ async def recall_lines(db, state: dict) -> list[str]:
         ),
         "",
     )
+    if not self_hosted():
+        return []
     resume = state.get("resume") if isinstance(state.get("resume"), dict) else {}
     try:
         return await recall(

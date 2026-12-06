@@ -117,3 +117,16 @@ async def test_a_personal_turn_sends_recalled_turns_and_saves_its_own(monkeypatc
     assert sent[1] == SystemMessage(content=past)
     assert sent[2] == SystemMessage(content=as_data("원격 근무를 원해요", "user_memories", None))
     assert saved == [(USER, CONV, _stable_ids(job)[1], "그 공고 다시", "기억한 사실만 답해요.")]
+
+
+@pytest.mark.asyncio
+async def test_the_api_embedder_turns_conversation_memory_off(monkeypatch):
+    async def never(*args, **kwargs):
+        raise AssertionError("no text leaves for the API embedder")
+
+    monkeypatch.setattr(cm, "recall", never)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "api")
+    assert not cm.self_hosted()
+    assert await cm.recall_lines(object(), {"messages": [HumanMessage(content="q")]}) == []
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "")
+    assert cm.self_hosted()
