@@ -34,6 +34,9 @@ export interface CoreEnv {
   GITHUB_APP_CLIENT_ID?: string;
   GITHUB_APP_CLIENT_SECRET?: string;
   GITHUB_APP_WEBHOOK_SECRET?: string;
+  /** OpenRouter provisioning key. Empty leaves the credit path unconfigured (503). */
+  OPENROUTER_PROVISIONING_KEY?: string;
+  OPENROUTER_API_ORIGIN?: string;
   APPLE_TEAM_ID?: string;
   APPLE_KEY_ID?: string;
   APPLE_CLIENT_ID?: string;

@@ -1,9 +1,13 @@
+import { usageFromArtifact } from "../artifact-usage.ts";
 import { base64ToBytes, hmacSha256Hex } from "../crypto.ts";
 import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
+import { deleteRunSecret } from "../github-secrets.ts";
 import { HttpError, data, noContent, randomToken } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
+import { managedKeyOf, markKeyRevoked, releaseRunCredits, settleRunCredits } from "../project-run-credits.ts";
+import { revokeRunKey } from "../openrouter-keys.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import type { Ctx } from "../types.ts";
 
@@ -181,11 +185,11 @@ const handleInstallation = async (ctx: Ctx, payload: JsonObject): Promise<void> 
   }
 };
 
-const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId: number): Promise<Row | null> => {
+const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId: number): Promise<{ artifact: Row | null; token: string | null }> => {
   try {
     const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [userId]);
     const installationId = installationIdOf(installation?.installation_id);
-    if (installationId === null) {return null;}
+    if (installationId === null) {return { artifact: null, token: null };}
     const token = await installationToken(ctx, installationId);
     const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/artifacts`, {
       headers: {
@@ -195,12 +199,31 @@ const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId:
         "x-github-api-version": "2022-11-28",
       },
     });
-    if (!res.ok) {return null;}
+    if (!res.ok) {return { artifact: null, token };}
     const artifacts = asObject(await res.json()).artifacts;
     const items = (Array.isArray(artifacts) ? artifacts : []).map(asObject).filter((item) => item.expired !== true);
-    return items.find((item) => item.name === "push-evidence") ?? items[0] ?? null;
+    return { artifact: items.find((item) => item.name === "push-evidence") ?? items[0] ?? null, token };
   } catch {
-    return null;
+    return { artifact: null, token: null };
+  }
+};
+
+/** Deletes the run Secret; records a failed deletion on the run and logs without the key. */
+const deleteRunSecretFor = async (ctx: Ctx, run: Row, repo: string): Promise<void> => {
+  const failed = async (): Promise<void> => {
+    await query(ctx.deps.query,
+      "UPDATE cli_runs SET secret_delete_failed = true, updated_at = $3 WHERE id = $1 AND user_id = $2",
+      [run.id, run.user_id, ts(ctx.now)]);
+    console.error("project run secret deletion failed", { runId: String(run.id), repo });
+  };
+  try {
+    const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [run.user_id]);
+    const installationId = installationIdOf(installation?.installation_id);
+    if (installationId === null) {await failed(); return;}
+    const token = await installationToken(ctx, installationId);
+    if (!await deleteRunSecret(ctx, token, repo)) {await failed();}
+  } catch {
+    await failed();
   }
 };
 
@@ -213,9 +236,10 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
   const repo = String(repository.full_name ?? asObject(workflow.repository).full_name ?? "");
   if (!repo) {return;}
   const run = await one(ctx.deps.query,
-    "SELECT id, user_id, revision, project_id, state FROM cli_runs WHERE workflow_run_id = $1 AND repo_full_name = $2",
+    "SELECT id, user_id, revision, project_id, state, key_mode, secret_name FROM cli_runs WHERE workflow_run_id = $1 AND repo_full_name = $2",
     [workflowRunId, repo]);
-  if (!run || run.state === "VERIFIED" || run.state === "FAILED") {return;}
+  if (!run) {return;}
+  const terminal = run.state === "VERIFIED" || run.state === "FAILED";
   const conclusion = String(workflow.conclusion ?? "");
   const succeeded = conclusion === "success";
   const headSha = String(workflow.head_sha ?? "") || null;
@@ -225,14 +249,27 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
   const htmlUrl = String(repository.html_url ?? "") || `https://github.com/${repo}`;
   const commitUrl = headSha ? `${htmlUrl}/commit/${headSha}` : (runUrl ?? htmlUrl);
   const now = ts(ctx.now);
-  await query(ctx.deps.query,
-    "UPDATE cli_runs SET revision = revision + 1, state = $3, finished_at = $4, failure_reason = $5, commit_sha = $6, run_url = $7, pr_url = $8, updated_at = $4 WHERE id = $1 AND user_id = $2",
-    [run.id, run.user_id, succeeded ? "VERIFIED" : "FAILED", now, succeeded ? null : (conclusion || "workflow failed"), headSha, runUrl, prUrl]);
-  if (!succeeded) {return;}
-  const artifact = await artifactOf(ctx, String(run.user_id), repo, workflowRunId);
+  if (!terminal) {
+    await query(ctx.deps.query,
+      "UPDATE cli_runs SET revision = revision + 1, state = $3, finished_at = $4, failure_reason = $5, commit_sha = $6, run_url = $7, pr_url = $8, updated_at = $4 WHERE id = $1 AND user_id = $2",
+      [run.id, run.user_id, succeeded ? "VERIFIED" : "FAILED", now, succeeded ? null : (conclusion || "workflow failed"), headSha, runUrl, prUrl]);
+  }
+  if (run.key_mode) {await deleteRunSecretFor(ctx, run, repo);}
+  const managed = await managedKeyOf(ctx, String(run.id));
+  if (managed && !managed.revoked && await revokeRunKey(ctx, managed.hash)) {await markKeyRevoked(ctx, String(run.id));}
+  if (!succeeded) {
+    if (run.key_mode === "CREDIT") {await releaseRunCredits(ctx, String(run.id));}
+    return;
+  }
+  const { artifact, token } = await artifactOf(ctx, String(run.user_id), repo, workflowRunId);
   const artifactId = artifact && Number.isSafeInteger(Number(artifact.id)) ? Number(artifact.id) : null;
   const digest = String(artifact?.digest ?? "");
   const artifactSha = digest.startsWith("sha256:") ? digest.slice(7) : (digest || null);
+  if (run.key_mode === "CREDIT") {
+    const usage = artifactId !== null && token ? await usageFromArtifact(ctx, token, repo, artifactId) : null;
+    if (usage) {await settleRunCredits(ctx, { id: String(run.id), user_id: String(run.user_id) }, usage);}
+    else {await releaseRunCredits(ctx, String(run.id));}
+  }
   await query(ctx.deps.query,
     `INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at, run_url, artifact_id, artifact_sha256)
      SELECT $1, $2, 1, $3, $4, $5, $6, '{}'::jsonb, '[]'::jsonb, $7, 'VERIFIED', 'GITHUB_ACTIONS', $8, NULL, $9, $9, $10, $11, $12
