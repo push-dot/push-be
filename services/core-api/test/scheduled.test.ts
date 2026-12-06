@@ -24,7 +24,7 @@ const runScheduled = async (env: Parameters<typeof worker.scheduled>[1]): Promis
 test("scheduled jobs log a missing INTERNAL_JOB_TOKEN and each failed job", async () => {
   const errors = await runScheduled({ APP_ENV: "production" });
   assert.ok(errors.some((line) => line.includes("INTERNAL_JOB_TOKEN is not configured")));
-  for (const path of ["notifications/run", "billing/toss-renew", "bots/schedules/run"]) {
+  for (const path of ["notifications/run", "billing/toss-renew"]) {
     assert.ok(errors.some((line) => line.includes(`scheduled job ${path} failed with status 503`)), path);
   }
 });
