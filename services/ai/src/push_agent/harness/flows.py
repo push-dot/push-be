@@ -22,7 +22,6 @@ import re
 from functools import partial
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from langchain_core.messages import SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel
@@ -1153,7 +1152,3 @@ def flow_summary(flow: dict) -> str:
         "interview": "면접 질문을 만들었어요.",
         "sourcing": "인재 찾기를 마쳤어요.",
     }.get(name, "기업 흐름을 마쳤어요.")
-
-
-def leave_message(flow: dict) -> SystemMessage:
-    return SystemMessage(content=flow_summary(flow))

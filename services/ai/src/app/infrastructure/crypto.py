@@ -53,10 +53,6 @@ class KeyCipher:
             raise ValueError("GCM authentication failed") from None
 
 
-def random_token() -> str:
-    return secrets.token_urlsafe(32)
-
-
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

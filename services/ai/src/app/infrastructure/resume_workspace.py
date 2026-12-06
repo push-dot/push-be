@@ -152,13 +152,6 @@ def _db_blobs() -> bool:
     return os.environ.get("BLOB_STORE") == "db"
 
 
-async def artifact_names(db, conversation_id) -> set[str]:
-    rows = await db.q().fetch(
-        "SELECT name FROM workspace_files WHERE conversation_id=$1",
-        conversation_id)
-    return {r["name"] for r in rows}
-
-
 async def read_artifact(db, conversation_id, name: str) -> str:
     row = await db.q().fetchrow(
         "SELECT body FROM workspace_files WHERE conversation_id=$1 AND name=$2",
