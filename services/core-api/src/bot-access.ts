@@ -34,6 +34,21 @@ export const isReviewLogin = async (env: CoreEnv, phone: string, code: string): 
 export const isStaffPhone = (env: CoreEnv, phone: string): boolean =>
   listOf(env.BOT_STAFF_PHONES).includes(phone) || isReviewPhone(env, phone);
 
+/** Plans that bill the user: the same tiers the bot limits table names, read from users.plan (expiry resets it to FREE). */
+export const isPaidPlan = (plan: unknown): boolean => ["PRO", "ULTRA"].includes(String(plan ?? "").trim().toUpperCase());
+
+/** BOT_ACCESS_OPEN=true lets every verified personal account in. Off unless set. */
+export const isAccessOpen = (env: CoreEnv): boolean => env.BOT_ACCESS_OPEN?.trim().toLowerCase() === "true";
+
+export type DirectSource = "STAFF" | "PAID" | "PUBLIC";
+
+/** How an account enters with no open seat and no invite, or null when it has to take a seat or wait. Staff first, then paid, then the open switch. */
+export const directSource = (env: CoreEnv, phone: string, plan: unknown): DirectSource | null => {
+  if (isStaffPhone(env, phone)) {return "STAFF";}
+  if (isPaidPlan(plan)) {return "PAID";}
+  return isAccessOpen(env) ? "PUBLIC" : null;
+};
+
 export const inviteUrl = (code: string): string => `pushbot://invite/${code}`;
 
 export const newInviteCode = (): string => {

@@ -9,7 +9,6 @@ const accountType = enumOf("PERSONAL", "EMPLOYER");
 const companyRole = enumOf("ADMIN", "MEMBER");
 const employerPlan = enumOf("BASIC", "PRO", "ULTRA");
 const accepted = ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
-const urlOnly = ok(obj({ url: str }));
 const email: Schema = { type: "string", format: "email" };
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
@@ -279,7 +278,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",
-    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).",
+    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
     responses: { 200: ok(ref("BotAccess")) },
   }),
   post("core", "/api/v1/me/bot-access", {
@@ -343,29 +342,15 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
-    description: "Marks the account for deletion (logging in within 30 days restores it), cancels Stripe subscriptions and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
+    description: "Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
     responses: { 204: noContent },
   }),
 
   get("core", "/api/v1/billing", {
     tag: "billing",
     summary: "Billing status and credit balance",
-    description: "EMPLOYER accounts get the company plan and balance (404 without a company). When a Stripe webhook holds the billing row for more than 3 s, the read skips writing this month's plan credits and answers without them; the next read or job writes them. creditsRefillAt is the date to show for the next plan credits; a client must not derive it from the calendar.",
+    description: "EMPLOYER accounts get the company plan and balance (404 without a company). When a billing write holds the billing row for more than 3 s, the read skips writing this month's plan credits and answers without them; the next read or job writes them. creditsRefillAt is the date to show for the next plan credits; a client must not derive it from the calendar.",
     responses: { 200: ok(ref("BillingStatus")) },
-  }),
-  post("core", "/api/v1/billing/checkout", {
-    tag: "billing",
-    summary: "Create Stripe subscription checkout session",
-    description: "Employer company ADMIN only. planId is BASIC, PRO, or ULTRA. Anyone else gets 403. Personal plans are in-app only. Stripe returns the buyer to <origin>/employer/plans?checkout=success&session_id=<id>, or ?checkout=canceled. <origin> is the request Origin when it is in STRIPE_RETURN_ORIGINS, else the first entry. The webhook acts only on a live subscription of that plan's price and never moves the company to an older subscription than it has. A paid plan change ends every older subscription: with a prorated credit to the Stripe balance on an upgrade, without one when this month's plan credits already exceed the new plan (a downgrade). Plan credits are granted once per calendar month at the highest plan of the month: an upgrade adds only the difference, a downgrade adds nothing. 503 NOT_CONFIGURED when the Stripe key, the plan price, or the return origin is missing. 404 when the admin has no company. 502 PROVIDER_ERROR when Stripe fails.",
-    body: body(obj({ planId: enumOf("PRO", "ULTRA", "BASIC") })),
-    responses: { 200: ok(obj({ url: str, expiresAt: nullable(dateTime) })) },
-  }),
-  post("core", "/api/v1/billing/topup", {
-    tag: "billing",
-    summary: "Create Stripe credit top-up checkout session",
-    description: "EMPLOYER: company ADMIN only, credits go to the company. Anyone else gets 403. One pack is 1,500 credits for $10 USD; buy 1 to 20 packs (400 VALIDATION_ERROR, field packs, otherwise). Returns to <origin>/employer/plans?checkout=credits&session_id=<id>, or ?checkout=canceled, with <origin> chosen as for checkout. 503 NOT_CONFIGURED when the Stripe key, the top-up price, or the return origin is missing. 502 PROVIDER_ERROR when Stripe fails.",
-    body: body(obj({ packs: { type: "integer", minimum: 1, maximum: 20, description: "Number of 1,500-credit packs ($10 each)" } })),
-    responses: { 200: urlOnly },
   }),
   post("core", "/api/v1/billing/toss/billing-auth", {
     tag: "billing",
@@ -401,16 +386,10 @@ export const routes: Array<Route> = [
     description: "EMPLOYER company ADMIN only. The plan stays until the period end, then the hourly renewal job removes it. 409 INVALID_TRANSITION without an active Toss subscription.",
     responses: { 204: noContent },
   }),
-  post("core", "/api/v1/billing/portal", {
-    tag: "billing",
-    summary: "Create Stripe customer portal session",
-    description: "409 INVALID_TRANSITION when the user has no Stripe customer. 503 NOT_CONFIGURED when Stripe is unset. 502 PROVIDER_ERROR when Stripe fails.",
-    responses: { 200: urlOnly },
-  }),
   post("core", "/api/v1/billing/iap/verify", {
     tag: "billing",
     summary: "Verify an App Store / Google Play purchase",
-    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a new store subscription meets a Stripe one that will charge again (active, trialing or past_due and not canceled at period end). A renewal, upgrade or restore of a subscription this account already holds skips that check and is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store or Stripe request fails.",
+    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.",
     body: body(obj({
       platform: enumOf("APP_STORE", "GOOGLE_PLAY"),
       productId: str,
@@ -422,7 +401,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/billing/ledger", {
     tag: "billing",
     summary: "Credit ledger",
-    description: "EMPLOYER accounts see the company ledger. Rows with amountUsd are Stripe payments: plan checkouts and renewals (0 credits), credit purchases (the pack credits), and 요금제 변경 환급 refunds (negative amountUsd, credited to the Stripe balance). Plan credits are separate rows, one per tier, written when a Stripe billing period is paid: referenceId period:<subscription>:<period start unix>:BASIC|PRO|ULTRA (a 0-credit tier row was already granted by the period a plan upgrade replaced). Companies with no paid Stripe period yet use calendar months, monthly:YYYY-MM:BASIC|PRO|ULTRA.",
+    description: "EMPLOYER accounts see the company ledger. Rows with amountUsd are past Stripe payments, kept as history (Stripe is no longer offered); new rows come from Toss Payments (amountKrw) or carry only credits. Plan credits are separate rows, one per tier: monthly:YYYY-MM:BASIC|PRO|ULTRA, or period:<subscription>:<period start unix>:BASIC|PRO|ULTRA for a past Stripe period.",
     params: [...pageParams],
     responses: { 200: okPage(ref("LedgerEntry")) },
   }),
@@ -643,7 +622,7 @@ export const schemas = {
   }),
   BotAccess: obj({
     status: enumOf("NONE", "WAITLISTED", "ADMITTED"),
-    source: { ...nullable(enumOf("OPEN", "INVITE", "STAFF")), description: "How an admitted account got in; null otherwise" },
+    source: { ...nullable(enumOf("OPEN", "INVITE", "STAFF", "PAID", "PUBLIC")), description: "How an admitted account got in; null otherwise" },
     invitesLeft: int,
     phoneVerified: bool,
     joinedAt: { ...nullable(dateTime), description: "When the account first joined or redeemed; the waitlist order" },
@@ -689,7 +668,7 @@ export const schemas = {
     audience: accountType,
     source: nullable(enumOf("STRIPE", "TOSS", "APP_STORE", "GOOGLE_PLAY")),
     sourceBundleId: { ...nullable(str), description: "PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription." },
-    paymentsEnabled: { type: "boolean", description: "False while payments are closed (PAYMENTS_ENABLED off): checkout, top-up and iap/verify answer 503 PAYMENTS_DISABLED. Hide every buy button then; a store purchase would charge before verify refuses it." },
+    paymentsEnabled: { type: "boolean", description: "False while payments are closed (PAYMENTS_ENABLED off): Toss checkout, top-up and iap/verify answer 503 PAYMENTS_DISABLED. Hide every buy button then; a store purchase would charge before verify refuses it." },
     creditsRefillAt: { ...dateTime, description: "When the plan credits are granted next: the first instant of the next UTC calendar month. The first read or AI job from then on writes them. A PERSONAL subscriber whose App Store or Google Play subscription drives the plan gets them per paid store period instead, so this is the end of that period, when its renewal grants the next ones. Absent when there is no such date: a store period end that has passed, a company whose credits follow its Stripe billing period gets them when a renewal invoice is paid, and a company without a plan gets none." },
     provider: { type: "string", enum: ["toss"], description: "EMPLOYER only: the web payment provider." },
     currency: { type: "string", enum: ["KRW"], description: "EMPLOYER only: currency of prices." },
