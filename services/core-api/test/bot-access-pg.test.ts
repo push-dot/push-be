@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 
 import { OPEN_SEATS } from "../src/bot-access.ts";
 import { handle } from "../src/handler.ts";
+import type { JsonObject } from "../src/json.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
@@ -36,6 +37,10 @@ const join = (user: Person, env: Partial<CoreEnv> = {}) => db!.call(user, "POST"
 const access = (user: Person) => db!.call(user, "GET", "/me/bot-access");
 const invite = (user: Person) => db!.call(user, "POST", "/me/bot-access/invites");
 const redeem = (user: Person, code: string) => db!.call(user, "POST", "/me/bot-access/redeem", { code });
+
+const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+const inviteLinks = async (user: Person): Promise<Array<JsonObject>> =>
+  Object.values((await db!.call(user, "GET", "/me/bot-access/invites")).data).filter(isJsonObject);
 
 const admitted = async (): Promise<Person> => {
   await seatsTaken(0);
@@ -175,7 +180,7 @@ test("a paid or flagged account redeeming is admitted without spending the invit
   const guest = await db!.person("FREE");
   const open = await db!.call(guest, "POST", "/me/bot-access/redeem", { code }, {}, { env: { BOT_ACCESS_OPEN: "true" } });
   assert.equal(open.data.source, "PUBLIC");
-  assert.equal((await db!.pg.query("SELECT used_at FROM bot_invites WHERE code = $1", [code])).rows[0]?.used_at, null);
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invite_uses WHERE code = $1", [code])).rows[0]?.n, 0);
   assert.equal(await taken(), OPEN_SEATS);
   const free = await db!.person("FREE");
   assert.equal((await redeem(free, code)).data.source, "INVITE", "a free account still spends the invite");
@@ -194,28 +199,41 @@ test("reading the state admits a waitlisted account that now pays or finds the s
   assert.equal((await db!.pg.query("SELECT 1 FROM bot_access WHERE user_id = $1", [stranger.id])).rowCount, 0);
 });
 
-test("an admitted account makes two invites, then INVITE_LIMIT", { skip: SKIP }, async () => {
+test("an admitted account gets one reusable invite with two uses", { skip: SKIP }, async () => {
   const user = await admitted();
-  const one = await invite(user);
-  assert.equal(one.status, 201);
-  assert.match(String(one.data.code), /^[0-9A-Z]{8}$/);
-  assert.equal(one.data.url, `pushbot://invite/${String(one.data.code)}`);
-  assert.equal(one.data.usedAt, null);
-  assert.equal((await invite(user)).status, 201);
-  const third = await invite(user);
-  assert.equal(third.status, 409);
-  assert.equal(third.error?.code, "INVITE_LIMIT");
+  const made = await invite(user);
+  assert.equal(made.status, 201);
+  assert.match(String(made.data.code), /^[0-9A-Z]{8}$/);
+  assert.equal(made.data.url, `pushbot://invite/${String(made.data.code)}`);
+  assert.equal(made.data.usedAt, null);
+  assert.equal(made.data.remaining, 2);
+  assert.equal(made.data.total, 2);
+  const again = await invite(user);
+  assert.equal(again.status, 200);
+  assert.equal(again.data.code, made.data.code);
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invites WHERE inviter_id = $1", [user.id])).rows[0]?.n, 1);
   const list = await db!.call(user, "GET", "/me/bot-access/invites");
-  assert.equal(Object.values(list.data).length, 2);
-  assert.equal((await access(user)).data.invitesLeft, 0);
+  assert.equal(Object.values(list.data).length, 1);
+  assert.equal((await access(user)).data.invitesLeft, 2);
 });
 
-test("five concurrent invite requests make two invites", { skip: SKIP }, async () => {
+test("reading my invites makes the one link, and a waitlisted account gets none", { skip: SKIP }, async () => {
+  const user = await admitted();
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invites WHERE inviter_id = $1", [user.id])).rows[0]?.n, 0);
+  const [link] = await inviteLinks(user);
+  assert.deepEqual([link?.remaining, link?.total], [2, 2]);
+  const [again] = await inviteLinks(user);
+  assert.equal(again?.code, link?.code);
+  const waiting = await waitlisted();
+  assert.deepEqual((await db!.call(waiting, "GET", "/me/bot-access/invites")).data, []);
+});
+
+test("five concurrent invite requests make one link", { skip: SKIP }, async () => {
   const user = await admitted();
   const answers = await Promise.all(Array.from({ length: 5 }, () => invite(user)));
-  assert.equal(answers.filter((answer) => answer.status === 201).length, 2);
-  assert.equal(answers.filter((answer) => answer.error?.code === "INVITE_LIMIT").length, 3);
-  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invites WHERE inviter_id = $1", [user.id])).rows[0]?.n, 2);
+  assert.ok(answers.every((answer) => answer.status === 200 || answer.status === 201));
+  assert.equal(new Set(answers.map((answer) => answer.data.code)).size, 1);
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invites WHERE inviter_id = $1", [user.id])).rows[0]?.n, 1);
 });
 
 test("a waitlisted account cannot invite", { skip: SKIP }, async () => {
@@ -225,25 +243,32 @@ test("a waitlisted account cannot invite", { skip: SKIP }, async () => {
   assert.equal(answer.error?.code, "BOT_ACCESS_REQUIRED");
 });
 
-test("an invite admits one waitlisted account once, and the invited account gets two invites", { skip: SKIP }, async () => {
+test("one invite admits two waitlisted accounts, then INVITE_EXHAUSTED", { skip: SKIP }, async () => {
   const host = await admitted();
   const code = String((await invite(host)).data.code);
-  const guest = await waitlisted();
-  const entered = await redeem(guest, code.toLowerCase());
+  const first = await waitlisted();
+  const entered = await redeem(first, code.toLowerCase());
   assert.equal(entered.status, 200);
   assert.equal(entered.data.status, "ADMITTED");
   assert.equal(entered.data.source, "INVITE");
   assert.equal(entered.data.invitesLeft, 2);
-  assert.equal((await invite(guest)).status, 201);
+  assert.equal((await invite(first)).status, 201, "an invited account gets its own link");
+
+  const [afterFirst] = await inviteLinks(host);
+  assert.deepEqual([afterFirst?.remaining, afterFirst?.total], [1, 2]);
+  assert.notEqual(afterFirst?.usedAt, null);
+
+  const second = await waitlisted();
+  assert.equal((await redeem(second, code)).data.status, "ADMITTED");
+  const [afterSecond] = await inviteLinks(host);
+  assert.deepEqual([afterSecond?.remaining, afterSecond?.total], [0, 2]);
 
   const late = await waitlisted();
   const reused = await redeem(late, code);
   assert.equal(reused.status, 409);
-  assert.equal(reused.error?.code, "INVITE_USED");
+  assert.equal(reused.error?.code, "INVITE_EXHAUSTED");
   assert.equal((await access(late)).data.status, "WAITLISTED");
-
-  const [listed] = Object.values((await db!.call(host, "GET", "/me/bot-access/invites")).data);
-  assert.ok(listed && typeof listed === "object" && "usedAt" in listed && listed.usedAt !== null);
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invite_uses WHERE code = $1", [code])).rows[0]?.n, 2);
 });
 
 test("an invite link works for a phone that never joined, and unknown codes are 404", { skip: SKIP }, async () => {
@@ -263,18 +288,18 @@ test("an admitted account redeeming spends nothing", { skip: SKIP }, async () =>
   const code = String((await invite(host)).data.code);
   const member = await admitted();
   assert.equal((await redeem(member, code)).data.source, "OPEN");
-  assert.equal((await db!.pg.query("SELECT used_at FROM bot_invites WHERE code = $1", [code])).rows[0]?.used_at, null);
+  assert.equal((await db!.pg.query("SELECT count(*)::int AS n FROM bot_invite_uses WHERE code = $1", [code])).rows[0]?.n, 0);
 });
 
-test("five waitlisted accounts racing for one invite admit one", { skip: SKIP }, async () => {
+test("five waitlisted accounts racing for a two-use invite admit two", { skip: SKIP }, async () => {
   const host = await admitted();
   const code = String((await invite(host)).data.code);
   const guests = await Promise.all(Array.from({ length: 5 }, () => db!.person("FREE")));
   await seatsTaken(OPEN_SEATS);
   await Promise.all(guests.map((guest) => join(guest)));
   const answers = await Promise.all(guests.map((guest) => redeem(guest, code)));
-  assert.equal(answers.filter((answer) => answer.data.status === "ADMITTED").length, 1);
-  assert.equal(answers.filter((answer) => answer.error?.code === "INVITE_USED").length, 4);
+  assert.equal(answers.filter((answer) => answer.data.status === "ADMITTED").length, 2);
+  assert.equal(answers.filter((answer) => answer.error?.code === "INVITE_EXHAUSTED").length, 3);
 });
 
 test("an account gets five redeem tries an hour", { skip: SKIP }, async () => {

@@ -1,7 +1,7 @@
 import type { CoreEnv } from "./types.ts";
 
 export const OPEN_SEATS = 200;
-export const INVITES_PER_MEMBER = 2;
+export const INVITE_USES = 2;
 
 const CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_LENGTH = 8;

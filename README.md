@@ -78,11 +78,11 @@ push-bot 입장 (`services/core-api/src/routes/bot-access.ts`). 입장 권한은
 
 | 메서드와 경로 | 내용 |
 | --- | --- |
-| `GET /api/v1/me/bot-access` | 내 입장 상태. `status`는 `NONE`, `WAITLISTED`, `ADMITTED`이고 `invitesLeft`는 남은 초대 수다 |
+| `GET /api/v1/me/bot-access` | 내 입장 상태. `status`는 `NONE`, `WAITLISTED`, `ADMITTED`이고 `invitesLeft`는 내 초대 링크로 아직 입장시킬 수 있는 사람 수다 |
 | `POST /api/v1/me/bot-access` | 입장 신청. 전화번호 인증이 없으면 403 `PHONE_REQUIRED`. `BOT_STAFF_PHONES`의 번호와 심사 번호(`STAFF`), 유료 플랜(PRO·ULTRA) 이용자(`PAID`)는 자리나 초대 없이 바로 입장하고, `BOT_ACCESS_OPEN=true`이면 누구나 바로 입장한다(`PUBLIC`). 이미 입장한 계정은 구독이 끝나도 유지한다. 그 밖에는 선착순 200자리가 남아 있으면 입장하고, 없으면 대기명단에 오른다. 동시에 요청해도 200자리를 넘지 않는다 |
-| `GET /api/v1/me/bot-access/invites` | 내가 만든 초대 링크 |
-| `POST /api/v1/me/bot-access/invites` | 초대 링크 하나를 만든다. 입장한 계정마다 2개. 링크는 `pushbot://invite/<code>`이고 한 번만 쓴다 |
-| `POST /api/v1/me/bot-access/redeem` | 초대 코드로 입장한다. 쓴 코드는 409 `INVITE_USED`, 없는 코드는 404 |
+| `GET /api/v1/me/bot-access/invites` | 내 초대 링크 하나를 돌려준다. 링크가 없으면 처음 읽을 때 만든다. `remaining`은 남은 횟수, `total`은 전체 횟수다. 입장하지 않은 계정은 빈 목록을 받는다 |
+| `POST /api/v1/me/bot-access/invites` | 초대 링크를 만든다. 입장한 계정마다 하나이고, 이미 있으면 같은 링크를 돌려준다. 링크는 `pushbot://invite/<code>`이고 두 번 쓸 수 있다 |
+| `POST /api/v1/me/bot-access/redeem` | 초대 코드로 입장한다. 남은 횟수가 없으면 409 `INVITE_EXHAUSTED`, 없는 코드는 404 |
 
 push-bot은 모든 요청에 `X-Client-App: push-bot`을 보낸다. 이 헤더가 있는 `/api/v1/bots` 요청은 입장하지 않은 계정이면 403 `BOT_ACCESS_REQUIRED`다. core, Python, 게이트웨이 중 어디가 답하는 경로든 게이트웨이(`services/gateway/src/routes/bot-access.ts`)가 먼저 검사한다. 헤더가 없는 Push 앱 요청은 검사하지 않는다. 심사용 로그인은 `APP_ENV=production`일 때만 켜진다. `BOT_REVIEW_PHONE` 번호 하나만 `BOT_REVIEW_CODE`로 로그인하고, 그 번호에는 문자를 보내지 않는다.
 

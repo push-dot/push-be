@@ -278,7 +278,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",
-    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
+    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many people the account's invite link can still admit, 0 when it is not admitted. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
     responses: { 200: ok(ref("BotAccess")) },
   }),
   post("core", "/api/v1/me/bot-access", {
@@ -289,20 +289,20 @@ export const routes: Array<Route> = [
   }),
   get("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
-    summary: "List my push-bot invites",
-    description: "Oldest first. usedAt is set once someone entered with the link.",
+    summary: "List my push-bot invite",
+    description: "One reusable link per admitted account, made on the first read. remaining counts the people it can still admit and total is its capacity. usedAt is the latest entry with the link, or null when nobody used it. An account that is not admitted gets an empty list.",
     responses: { 200: okList(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
-    summary: "Make a push-bot invite link",
-    description: "Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.",
-    responses: { 201: ok(ref("BotInvite"), "Created") },
+    summary: "Make or return my push-bot invite link",
+    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
+    responses: { 201: ok(ref("BotInvite"), "Created"), 200: ok(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/redeem", {
     tag: "auth",
     summary: "Enter push-bot with an invite",
-    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
+    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and its own link with two uses, and spends one use of the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_EXHAUSTED when both uses are gone; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
     body: body(obj({ code: { type: "string", pattern: "^[0-9A-Za-z]{8}$" } }, ["code"])),
     responses: { 200: ok(ref("BotAccess")) },
   }),
@@ -632,8 +632,10 @@ export const schemas = {
     code: { type: "string", pattern: "^[0-9A-Z]{8}$" },
     url: { type: "string", description: "pushbot://invite/<code>" },
     createdAt: dateTime,
-    usedAt: nullable(dateTime),
-  }, ["code", "url", "createdAt", "usedAt"]),
+    usedAt: { ...nullable(dateTime), description: "The latest entry with the link; null when nobody used it" },
+    remaining: { type: "integer", description: "People the link can still admit" },
+    total: { type: "integer", description: "People the link can admit in all" },
+  }, ["code", "url", "createdAt", "usedAt", "remaining", "total"]),
   CompanyVerification: obj({
     email: { type: "string", description: "The verified company email, shown only to its owner" },
     emailDomain: str,
