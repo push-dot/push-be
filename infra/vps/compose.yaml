@@ -163,6 +163,9 @@ services:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # POST /admin/notices pushes every device and mails every employer. Empty skips that channel.
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       NEON_STORAGE_LIMIT_BYTES: ${NEON_STORAGE_LIMIT_BYTES:-1073741824}
     volumes:
       - ai-data:/data:ro

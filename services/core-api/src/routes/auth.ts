@@ -341,7 +341,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   if (provider === "google" && accountType === "EMPLOYER" && !isWorkspaceAccount(email, hostedDomain)) {
     return new Response(null, {
       status: 302,
-      headers: { location: finalUri + "?error=EMPLOYER_WORKSPACE_REQUIRED", "x-request-id": ctx.rid },
+      headers: { location: finalUri + "?error=EMPLOYER_WORKSPACE_REQUIRED&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
     });
   }
   const codeValue = randomToken();
@@ -354,7 +354,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
     });
   return new Response(null, {
     status: 302,
-    headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue), "x-request-id": ctx.rid },
+    headers: { location: finalUri + "?code=" + encodeURIComponent(codeValue) + "&state=" + encodeURIComponent(String(rec.state)), "x-request-id": ctx.rid },
   });
 }
 
