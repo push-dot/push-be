@@ -6,7 +6,6 @@ dependencies = [
     "fastapi>=0.165.0",
     "pydantic>=2.14.4",
     "httpx>=0.29.0",
-    "python-multipart>=0.0.34",
     "langgraph>=1.2.25,<2",
     "pypdf>=7.2.0",
     "redis>=8.2.0",

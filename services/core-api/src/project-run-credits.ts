@@ -42,12 +42,6 @@ export const releaseRunCredits = async (ctx: Ctx, runId: string): Promise<void> 
     [runId, ctx.now.toISOString()]);
 };
 
-export const recordManagedKey = async (ctx: Ctx, runId: string, hash: string): Promise<void> => {
-  await ctx.deps.query(
-    "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
-    [runId, hash, ctx.now.toISOString()]);
-};
-
 export const managedKeyOf = async (ctx: Ctx, runId: string): Promise<{ hash: string; revoked: boolean } | null> => {
   const row = await one(ctx.deps.query,
     "SELECT managed_key_hash, key_revoked FROM project_run_credits WHERE run_id = $1",

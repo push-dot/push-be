@@ -993,9 +993,6 @@ const readShare = async (ctx: Ctx, token: string): Promise<Response> => {
   }, ctx.rid);
 };
 
-export const isDocumentEdit = (method: string, path: string): boolean =>
-  method === "POST" && /^\/api\/v1\/documents\/[^/]+\/edits$/.test(path);
-
 export const dispatchDocuments = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === "/api/v1/documents") {
