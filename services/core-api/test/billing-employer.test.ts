@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createStoreReceipts } from "../src/billing/stores.ts";
-import { hmacSha256Hex } from "../src/crypto.ts";
 import type { QueryResult } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
@@ -40,15 +39,6 @@ const envOf = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   APP_ENV: "production", PAYMENTS_ENABLED: "1",
   GOOGLE_OIDC_EMAIL: PUBSUB_SENDER,
   APPLE_BUNDLE_ID: BUNDLE_ID,
-  STRIPE_SECRET_KEY: "sk_test",
-  STRIPE_WEBHOOK_SECRET: "whsec_test",
-  STRIPE_PRICE_PRO: "price_pro",
-  STRIPE_PRICE_ULTRA: "price_ultra",
-  STRIPE_PRICE_EMPLOYER_BASIC: "price_employer_basic",
-  STRIPE_PRICE_EMPLOYER_PRO: "price_employer_pro",
-  STRIPE_PRICE_EMPLOYER_ULTRA: "price_employer_ultra",
-  STRIPE_PRICE_TOPUP: "price_topup",
-  STRIPE_RETURN_ORIGINS: "https://web.example,http://localhost:5174",
   IAP_PRODUCT_PRO: "ios.pro",
   IAP_PRODUCT_ULTRA: "ios.ultra",
   IAP_PRODUCT_TOPUP: "ios.topup",
@@ -123,126 +113,7 @@ const get = (path: string): Request => new Request("https://core.example" + path
 
 const codeOf = async (res: Response): Promise<Err["error"]> => (await jsonOf<Err>(res)).error;
 
-const stripeFetch = (calls: Array<{ url: string; body: string }>): typeof fetch => (async (input, init) => {
-  calls.push({ url: String(input), body: (init?.body === null || init?.body === undefined) ? "" : String(init.body) });
-  return new Response(JSON.stringify({ url: "https://pay.example/basic", expires_at: 1_761_000_000 }), {
-    status: 200,
-    headers: { "content-type": "application/json" },
-  });
-});
-
-const signedStripe = async (payload: string): Promise<Request> => {
-  const stamp = Math.floor(NOW.getTime() / 1000);
-  const bytes = new TextEncoder().encode(payload);
-  const prefix = new TextEncoder().encode(`${stamp}.`);
-  const signed = new Uint8Array(prefix.length + bytes.length);
-  signed.set(prefix);
-  signed.set(bytes, prefix.length);
-  const hex = await hmacSha256Hex("whsec_test", signed);
-  return new Request("https://core.example/api/v1/billing/webhook", {
-    method: "POST",
-    headers: { "content-type": "application/json", "stripe-signature": `t=${stamp},v1=${hex}` },
-    body: payload,
-  });
-};
-
-test("employer admin checkout uses the employer price and audience", async () => {
-  resetLimits();
-  const seen: Array<Call> = [];
-  const calls: Array<{ url: string; body: string }> = [];
-  const query = authed(seen, true, "ADMIN", async (sql) => {
-    if (sql.includes("FROM companies")) {return { rows: [{ stripe_customer_id: "cus_co", plan: "BASIC" }], rowCount: 1 };}
-    return empty;
-  });
-  const res = await handle(
-    post("/api/v1/billing/checkout", { planId: "BASIC" }, "11111111-1111-4111-8111-111111111111"),
-    envOf(),
-    { query, now: () => NOW, fetch: stripeFetch(calls) },
-  );
-  assert.equal(res.status, 200);
-  assert.equal((await jsonOf<{ data: { url: string } }>(res)).data.url, "https://pay.example/basic");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.url, "https://api.stripe.com/v1/checkout/sessions");
-  const form = new URLSearchParams(calls[0]?.body);
-  assert.equal(form.get("mode"), "subscription");
-  assert.equal(form.get("line_items[0][price]"), "price_employer_basic");
-  assert.equal(form.get("metadata[audience]"), "EMPLOYER");
-  assert.equal(form.get("metadata[plan]"), "BASIC");
-  assert.equal(form.get("client_reference_id"), COMPANY);
-  assert.equal(form.get("customer"), "cus_co");
-  assert.equal(seen.some((call) => call.sql.includes("access_tokens") && call.sql.includes("billing_ledger")), false);
-});
-
-test("employer member checkout is forbidden", async () => {
-  resetLimits();
-  const calls: Array<{ url: string; body: string }> = [];
-  const seen: Array<Call> = [];
-  const query = authed(seen, true, "MEMBER", async () => empty);
-  const res = await handle(
-    post("/api/v1/billing/checkout", { planId: "PRO" }, "22222222-2222-4222-8222-222222222222"),
-    envOf(),
-    { query, now: () => NOW, fetch: stripeFetch(calls) },
-  );
-  assert.equal(res.status, 403);
-  assert.equal((await codeOf(res)).code, "FORBIDDEN");
-  assert.equal(calls.length, 0);
-});
-
-test("personal checkout is forbidden", async () => {
-  resetLimits();
-  const calls: Array<{ url: string; body: string }> = [];
-  const seen: Array<Call> = [];
-  const query = authed(seen, false, null, async () => empty);
-  for (const planId of ["BASIC", "PRO", "ULTRA"]) {
-    resetLimits();
-    const res = await handle(
-      post("/api/v1/billing/checkout", { planId }, "33333333-3333-4333-8333-333333333333"),
-      envOf(),
-      { query, now: () => NOW, fetch: stripeFetch(calls) },
-    );
-    assert.equal(res.status, 403, planId);
-    assert.equal((await codeOf(res)).code, "FORBIDDEN");
-  }
-  assert.equal(calls.length, 0);
-});
-
-test("iap verify while stripe is active returns 409", async () => {
-  resetLimits();
-  const seen: Array<Call> = [];
-  let verified = 0;
-  const query = authed(seen, false, null, async () => empty, "PRO", "ACTIVE", "cus_live");
-  const lookups: Array<string> = [];
-  const res = await handle(
-    post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "ios.pro", signedTransaction: "jws" }, "44444444-4444-4444-8444-444444444444"),
-    envOf(),
-    {
-      query,
-      now: () => NOW,
-      fetch: (async (input) => {
-        lookups.push(String(input));
-        return Response.json({ data: [{ id: "sub_live", status: "active" }] });
-      }),
-      stores: {
-        verifyApple: async () => {
-          verified += 1;
-          return { productId: "ios.pro", originalTransactionId: "tx-pro", expiresAt: null, consumable: false };
-        },
-        googleLinkedToken: async () => undefined,
-        verifyGoogle: async () => { throw new Error("google"); },
-        decodeAppleNotification: async () => { throw new Error("apple"); },
-        decodeGoogleNotification: async () => { throw new Error("google"); },
-      },
-    },
-  );
-  assert.equal(res.status, 409);
-  assert.equal((await codeOf(res)).code, "ALREADY_SUBSCRIBED");
-  assert.equal(verified, 1);
-  assert.deepEqual(lookups, ["https://api.stripe.com/v1/subscriptions?limit=100&customer=cus_live"]);
-  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO billing_ledger")), false);
-  assert.equal(seen.some((call) => call.sql.includes("UPDATE users")), false);
-});
-
-test("iap top-up is allowed during an active stripe subscription and does not double insert", async () => {
+test("iap top-up is allowed during an active subscription and does not double insert", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const ledger: Array<LedgerRow> = [];
@@ -323,146 +194,6 @@ test("apple webhook inserts one ledger row and ignores the same transaction id",
   assert.equal(ledger[0]?.userId, USER);
   assert.equal(ledger[0]?.companyId, null);
   assert.equal(oneOwner(ledger[0]), true);
-});
-
-test("employer checkout with no subscription records the payment once and changes no plan", async () => {
-  resetLimits();
-  const ledger: Array<LedgerRow> = [];
-  const capture = takeLedger(ledger);
-  const updates: Array<string> = [];
-  let events = 0;
-  const query: Deps["query"] = async (sql, params = []) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {
-      events += 1;
-      if (events > 1) {return empty;}
-      return { rows: [{ event_id: "evt_emp" }], rowCount: 1 };
-    }
-    const taken = capture(sql, params);
-    if (taken) {return taken;}
-    if (sql.includes("UPDATE companies")) {
-      updates.push(sql + " " + JSON.stringify(params));
-      return { rows: [{ id: COMPANY }], rowCount: 1 };
-    }
-    if (sql.includes("UPDATE users")) {
-      updates.push("user");
-      return { rows: [{ id: USER }], rowCount: 1 };
-    }
-    return empty;
-  };
-  const payload = JSON.stringify({
-    id: "evt_emp",
-    type: "checkout.session.completed",
-    data: { object: {
-      id: "cs_emp",
-      customer: "cus_co",
-      client_reference_id: COMPANY,
-      metadata: { audience: "EMPLOYER", plan: "BASIC" },
-    } },
-  });
-  const first = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW });
-  assert.equal(first.status, 200);
-  const second = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW });
-  assert.equal(second.status, 200);
-  assert.equal(ledger.length, 1);
-  assert.equal(ledger[0]?.amount, 0);
-  assert.equal(ledger[0]?.reference, "cs_emp");
-  assert.equal(ledger[0]?.companyId, COMPANY);
-  assert.equal(ledger[0]?.userId, null);
-  assert.deepEqual(updates, []);
-});
-
-test("top-up completion inserts micro credits and does not change the plan", async () => {
-  resetLimits();
-  const ledger: Array<LedgerRow> = [];
-  const capture = takeLedger(ledger);
-  const seen: Array<string> = [];
-  const query: Deps["query"] = async (sql, params = []) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: "evt_top" }], rowCount: 1 };}
-    const taken = capture(sql, params);
-    if (taken) {return taken;}
-    if (sql.includes("UPDATE users") || sql.includes("UPDATE companies")) {
-      seen.push(sql);
-      return { rows: [{ id: USER }], rowCount: 1 };
-    }
-    return empty;
-  };
-  const payload = JSON.stringify({
-    id: "evt_top",
-    type: "checkout.session.completed",
-    data: { object: {
-      id: "cs_top",
-      client_reference_id: USER,
-      metadata: { amountMicroCredits: "18000", audience: "PERSONAL", ownerId: USER },
-    } },
-  });
-  const res = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW });
-  assert.equal(res.status, 200);
-  assert.equal(ledger.length, 1);
-  assert.equal(ledger[0]?.amount, 18_000);
-  assert.equal(ledger[0]?.reference, "cs_top");
-  assert.equal(ledger[0]?.userId, USER);
-  assert.equal(ledger[0]?.companyId, null);
-  assert.equal(seen.length, 0);
-});
-
-test("a personal plan checkout sets the period end from its subscription", async () => {
-  resetLimits();
-  const ledger: Array<LedgerRow> = [];
-  const capture = takeLedger(ledger);
-  const seen: Array<Call> = [];
-  const urls: Array<string> = [];
-  const query: Deps["query"] = async (sql, params = []) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: "evt_plan" }], rowCount: 1 };}
-    if (sql.startsWith("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")) {return { rows: [{ id: USER }], rowCount: 1 };}
-    const taken = capture(sql, params);
-    if (taken) {return taken;}
-    seen.push({ sql, params });
-    return empty;
-  };
-  const end = Math.floor(NOW.getTime() / 1000) + 30 * 86_400;
-  const fetchSub: typeof fetch = async (input) => {
-    urls.push(String(input));
-    return new Response(JSON.stringify({ id: "sub_p", status: "active", items: { data: [{ price: { id: "price_pro" }, current_period_end: end }] } }), { status: 200, headers: { "content-type": "application/json" } });
-  };
-  const payload = JSON.stringify({
-    id: "evt_plan",
-    type: "checkout.session.completed",
-    data: { object: { id: "cs_plan", customer: "cus_p", subscription: "sub_p", client_reference_id: USER, metadata: { planId: "PRO" } } },
-  });
-  const res = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW, fetch: fetchSub });
-  assert.equal(res.status, 200);
-  assert.deepEqual(urls, ["https://api.stripe.com/v1/subscriptions/sub_p"]);
-  const update = seen.find((call) => call.sql.startsWith("UPDATE users"));
-  assert.deepEqual(update?.params, [USER, "PRO", "cus_p", new Date(end * 1000).toISOString()]);
-  assert.equal(ledger[0]?.reference, "cs_plan");
-  assert.equal(ledger[0]?.amount, 27_000_000);
-});
-
-test("a company stripe customer cancel does not 500 when no user matches", async () => {
-  resetLimits();
-  let companySql = "";
-  const query: Deps["query"] = async (sql) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: "evt_del" }], rowCount: 1 };}
-    if (sql.startsWith("SELECT id, stripe_subscription_id FROM companies")) {return { rows: [{ id: COMPANY, stripe_subscription_id: "sub_1" }], rowCount: 1 };}
-    if (sql.includes("UPDATE companies")) {
-      companySql = sql;
-      return { rows: [{ id: COMPANY }], rowCount: 1 };
-    }
-    if (sql.includes("UPDATE users")) {return empty;}
-    return empty;
-  };
-  const payload = JSON.stringify({
-    id: "evt_del",
-    type: "customer.subscription.deleted",
-    data: { object: { id: "sub_1", customer: "cus_co", status: "canceled" } },
-  });
-  const res = await handle(await signedStripe(payload), envOf(), { query, now: () => NOW });
-  assert.equal(res.status, 200);
-  assert.match(companySql, /UPDATE companies SET plan = NULL/);
 });
 
 test("employer status grants this month once and leaves periodEndsAt null", async () => {
@@ -859,40 +590,6 @@ const appleChain = async (shape: ChainShape = {}) => {
     privateKey: leaf.privateKey,
   };
 };
-
-test("personal top-up is forbidden", async () => {
-  resetLimits();
-  const calls: Array<{ url: string; body: string }> = [];
-  const res = await handle(
-    post("/api/v1/billing/topup", { packs: 3 }, "77777777-7777-4777-8777-777777777777"),
-    envOf(),
-    { query: authed([], false, null, async () => empty), now: () => NOW, fetch: stripeFetch(calls) },
-  );
-  assert.equal(res.status, 403);
-  assert.equal((await codeOf(res)).code, "FORBIDDEN");
-  assert.equal(calls.length, 0);
-});
-
-test("employer top-up charges one $10 price unit per 1,500-credit pack", async () => {
-  resetLimits();
-  const calls: Array<{ url: string; body: string }> = [];
-  const seen: Array<Call> = [];
-  const query = authed(seen, true, "ADMIN", async (sql) => {
-    if (sql.includes("FROM companies")) {return { rows: [{ stripe_customer_id: "cus_co" }], rowCount: 1 };}
-    return empty;
-  });
-  const res = await handle(
-    post("/api/v1/billing/topup", { packs: 3 }, "77777777-7777-4777-8777-777777777779"),
-    envOf(),
-    { query, now: () => NOW, fetch: stripeFetch(calls) },
-  );
-  assert.equal(res.status, 200);
-  const form = new URLSearchParams(calls[0]?.body);
-  assert.equal(form.get("line_items[0][quantity]"), "3");
-  assert.equal(form.get("metadata[amountMicroCredits]"), String(3 * 1500 * 6000));
-  assert.equal(form.get("metadata[audience]"), "EMPLOYER");
-  assert.equal(form.get("customer"), "cus_co");
-});
 
 const storeHook = (path: string, body: string, authorization?: string): Request => new Request("https://core.example" + path, {
   method: "POST",
@@ -1832,61 +1529,6 @@ test("an expired google oidc bearer is rejected", async () => {
   assert.equal((await hook({ exp: NOW.getTime() / 1000 - 1 })).status, 400);
   assert.equal((await hook({})).status, 400);
   assert.equal((await hook({ exp: NOW.getTime() / 1000 + 60 })).status, 200);
-});
-
-const session = (paymentStatus: string) => ({
-  id: "cs_async", client_reference_id: USER, payment_status: paymentStatus,
-  metadata: { amountMicroCredits: "60000", audience: "PERSONAL", ownerId: USER },
-});
-
-test("an unpaid checkout grants nothing until the async payment succeeds", async () => {
-  resetLimits();
-  const ledger: Array<LedgerRow> = [];
-  const capture = takeLedger(ledger);
-  const query: Deps["query"] = async (sql, params = []) => {
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: String(params[0]) }], rowCount: 1 };}
-    return capture(sql, params) ?? empty;
-  };
-  const unpaid = await handle(await signedStripe(JSON.stringify({ id: "evt_1", type: "checkout.session.completed", data: { object: session("unpaid") } })), envOf(), { query, now: () => NOW });
-  assert.equal(unpaid.status, 200);
-  assert.equal(ledger.length, 0);
-  const paid = await handle(await signedStripe(JSON.stringify({ id: "evt_2", type: "checkout.session.async_payment_succeeded", data: { object: session("paid") } })), envOf(), { query, now: () => NOW });
-  assert.equal(paid.status, 200);
-  assert.equal(ledger.length, 1);
-  assert.equal(ledger[0]?.reference, "cs_async");
-});
-
-test("an unpaid stripe subscription drops the user to FREE", async () => {
-  resetLimits();
-  const seen: Array<Call> = [];
-  const query: Deps["query"] = async (sql, params = []) => {
-    seen.push({ sql, params });
-    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-    if (sql.includes("INSERT INTO stripe_events")) {return { rows: [{ event_id: String(params[0]) }], rowCount: 1 };}
-    if (sql.startsWith("SELECT id FROM users")) {return { rows: [{ id: USER }], rowCount: 1 };}
-    return empty;
-  };
-  const sub = { id: "sub_1", customer: "cus_1", status: "unpaid", items: { data: [{ price: { id: "price_pro" } }] } };
-  const event = { id: "evt_3", type: "customer.subscription.updated", data: { object: { ...sub, status: "active" } } };
-  const fetchSub: typeof fetch = async () => new Response(JSON.stringify(sub), { status: 200, headers: { "content-type": "application/json" } });
-  const res = await handle(await signedStripe(JSON.stringify(event)), envOf(), { query, now: () => NOW, fetch: fetchSub });
-  assert.equal(res.status, 200);
-  const update = seen.find((call) => call.sql.includes("UPDATE users"));
-  assert.equal(update?.params[1], "CANCELED");
-  assert.equal(update?.params[3], "FREE");
-});
-
-test("a top-up above the cap is rejected before stripe is called", async () => {
-  resetLimits();
-  const calls: Array<{ url: string; body: string }> = [];
-  const res = await handle(
-    post("/api/v1/billing/topup", { amount: 100_001 }, "77777777-7777-4777-8777-777777777778"),
-    envOf(),
-    { query: authed([], false, null, async () => empty), now: () => NOW, fetch: stripeFetch(calls) },
-  );
-  assert.equal(res.status, 400);
-  assert.equal(calls.length, 0);
 });
 
 test("a refunded credit top-up keeps the plan; a refunded subscription still ends it", async () => {
