@@ -71,7 +71,7 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 
 필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `STRIPE_PRICE_PRO`, `STRIPE_PRICE_ULTRA`, `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만).
 
 CI가 하는 일:
 
@@ -256,6 +256,33 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 | `503 BILLING_BUSY` | 결제 처리가 소유자 행을 3초 넘게 잡고 있다. 잠시 뒤 다시 부른다 |
 | `POST /admin/jobs/{id}/cancel` | `QUEUED`·`RETRY`·`RUNNING` 작업을 취소하고 예약을 해제한다. 실행 중이던 워커가 취소 뒤에 남기는 사용량은 기록되지 않는다 |
 | `POST /admin/queues/{name}/pause`, `/resume` | 워커가 그 스트림을 읽지 않게 하거나 다시 읽게 한다 |
+| `POST /admin/notices` | 운영 공지(약관·처리방침 변경)를 한 번 보낸다. 아래 「운영 공지」 |
+
+### 운영 공지
+
+약관·처리방침을 바꿀 때 30일 전에 알린다. 한 요청이 살아 있는 모든 계정(탈퇴 신청 중 제외)에 `NOTICE` 알림을 쓰고, 모든 기기에 푸시를 보내고(Push, Push Bot 둘 다), 기업 계정 이메일로 같은 내용을 Resend로 보낸다. 서비스 운영에 필요한 법정 고지라 광고가 아니므로 광고 수신 동의와 알림 설정을 보지 않고 "(광고)"를 붙이지 않는다.
+
+- 시행일은 보낸 날(Asia/Seoul) + 30일이다. 서버가 정하고, 제목·본문·메일의 `{effectiveOn}`을 `2027년 1월 5일`처럼 바꾼다.
+- `key`가 같은 공지는 다시 보내지 않는다(`409 ALREADY_SENT`). 보낸 기록과 수는 `notice_broadcasts`에 남는다.
+- `userIds`(최대 100개)를 주면 그 계정에만 보낸다. 앱 배너(`GET /api/v1/me/notice`)도 그 계정에만 보인다.
+- `dryRun: true`는 아무것도 쓰지 않고, 날짜를 넣은 문구와 받는 사람 수(`personal`, `employer`, `emails`, `devices`)를 돌려준다.
+- `mail`을 주었는데 `RESEND_API_KEY`나 `MAIL_FROM`이 없으면 `503`이다. `EXPO_ACCESS_TOKEN`이 없으면 알림 목록에만 쓰고 푸시는 0건이다.
+
+```bash
+curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
+  --data @notice.json
+```
+
+`notice.json`: `{"key": "terms-1.1", "title": "…", "body": "…{effectiveOn}…", "url": "https://…", "mail": {"subject": "…", "text": "…", "html": "…"}, "dryRun": true}`. 응답의 `effectiveOn`이 시행일이다.
+
+보내는 순서:
+
+1. staging(`STAGING_DISPATCH_HOST`)에 테스트 계정 `userIds`와 `key: "terms-1.1-test-<n>"`로 보내 앱 알림, 배너, 메일을 확인한다.
+2. 운영에 `dryRun: true`로 문구와 수를 확인한다.
+3. 운영에 `dryRun` 없이 보낸다. 응답의 `effectiveOn`을 적어 둔다.
+4. 같은 날 push-fe `operator.ts`의 시행일을 그 날짜로 바꾸는 PR을 낸다(15항·부칙 표의 날짜 포함).
+5. 그 PR을 배포한다.
 
 ## 경보
 

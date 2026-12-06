@@ -174,7 +174,7 @@ function sourceFilter(url: URL): "bot" | "push" | null {
 const unreadNotifications = async (ctx: Ctx): Promise<Response> => {
   const source = sourceFilter(ctx.url);
   const row = await one(ctx.deps.query,
-    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR source = $2::text)",
+    "SELECT count(*)::int AS count FROM notifications WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE')",
     [ctx.user.id, source]);
   return data(200, { count: Number(row?.count ?? 0) }, ctx.rid);
 };
@@ -183,7 +183,7 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const source = sourceFilter(ctx.url);
   const params: Array<unknown> = [ctx.user.id, source];
-  let sql = "SELECT id, type, title, body, source, target, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text)";
+  let sql = "SELECT id, type, title, body, source, target, read_at, created_at FROM notifications WHERE user_id = $1 AND ($2::text IS NULL OR source = $2::text OR type = 'NOTICE')";
   if (page.cursor) {
     params.push(page.cursor.createdAt, page.cursor.id);
     sql += ` AND (created_at, id) < ($${params.length - 1}, $${params.length})`;
@@ -195,6 +195,16 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
   const paged = pageResult(mapped, page.limit, (row) => ({ createdAt: row.createdAt, id: row.id }));
   return pageBody(paged.items.map((row) => row.item), paged.nextCursor, paged.hasMore, ctx.rid);
 }
+
+const CURRENT_NOTICE = `SELECT key, title, body, target->>'url' AS url, effective_on::text AS effective_on FROM notice_broadcasts
+  WHERE effective_on > ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND (user_ids IS NULL OR $1::uuid = ANY(user_ids))
+  ORDER BY created_at DESC LIMIT 1`;
+
+const currentNotice = async (ctx: Ctx): Promise<Response> => {
+  const row = await one(ctx.deps.query, CURRENT_NOTICE, [ctx.user.id, ctx.now.toISOString()]);
+  const notice = row ? { key: String(row.key), title: String(row.title), body: String(row.body), url: String(row.url ?? ""), effectiveOn: String(row.effective_on) } : null;
+  return data(200, notice, ctx.rid);
+};
 
 async function readNotifications(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
@@ -613,6 +623,7 @@ export const dispatchMe = async (ctx: Ctx, path: string): Promise<Response | nul
   if (path === "/api/v1/me/devices" && method === "POST") {return registerDevice(ctx);}
   const device = path.match(/^\/api\/v1\/me\/devices\/([^/]+)$/);
   if (device && method === "DELETE") {return deleteDevice(ctx, device[1]);}
+  if (path === "/api/v1/me/notice" && method === "GET") {return currentNotice(ctx);}
   if (path === "/api/v1/me/notifications/unread" && method === "GET") {return unreadNotifications(ctx);}
   if (path === "/api/v1/me/notifications" && method === "GET") {return listNotifications(ctx);}
   if (path === "/api/v1/me/notifications/read" && method === "POST") {return readNotifications(ctx);}
