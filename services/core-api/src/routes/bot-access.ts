@@ -68,8 +68,21 @@ const accessRequired = (): HttpError => new HttpError(403, "BOT_ACCESS_REQUIRED"
 
 const reply = async (ctx: Ctx): Promise<Response> => data(200, accessDto(await stateOf(ctx)), ctx.rid);
 
+/** The one place a direct entry (staff, paid plan, open switch) is judged. True once the account is admitted by it; no row is made when none applies. */
+const admitDirect = async (ctx: Ctx, phone: string): Promise<boolean> => {
+  const source = directSource(ctx.env, phone, ctx.user.plan);
+  if (!source) {return false;}
+  const now = ctx.now.toISOString();
+  await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
+  await query(ctx.deps.query, ADMIT_DIRECT, [ctx.user.id, INVITES_PER_MEMBER, now, source]);
+  return true;
+};
+
+/** Judges a waitlisted account again, so a plan bought or the open switch turned on admits it without a join. Never-joined accounts stay NONE. */
 const getAccess = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
+  const state = await stateOf(ctx);
+  if (state.status === "WAITLISTED" && state.phone) {await admitDirect(ctx, state.phone);}
   return reply(ctx);
 };
 
@@ -79,18 +92,15 @@ const join = async (ctx: Ctx): Promise<Response> => {
   const state = await stateOf(ctx);
   const phone = verifiedPhone(state);
   if (state.status === "ADMITTED") {return reply(ctx);}
-  const now = ctx.now.toISOString();
-  await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
-  const source = directSource(ctx.env, phone, ctx.user.plan);
-  if (source) {
-    await query(ctx.deps.query, ADMIT_DIRECT, [ctx.user.id, INVITES_PER_MEMBER, now, source]);
-  } else {
+  if (!(await admitDirect(ctx, phone))) {
+    const now = ctx.now.toISOString();
+    await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
     await query(ctx.deps.query, TAKE_SEAT, [ctx.user.id, OPEN_SEATS, INVITES_PER_MEMBER, now]);
   }
   return reply(ctx);
 };
 
-/** Spends one invite on the caller. An admitted caller spends nothing; a failed code still leaves the caller on the waitlist. */
+/** Spends one invite on the caller. An admitted caller, and one a direct entry admits, spends nothing; a failed code still leaves the caller on the waitlist. */
 const redeem = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const code = parseInviteCode((await readObject(ctx.request)).code);
@@ -99,8 +109,8 @@ const redeem = async (ctx: Ctx): Promise<Response> => {
     throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR });
   }
   const state = await stateOf(ctx);
-  verifiedPhone(state);
-  if (state.status === "ADMITTED") {return reply(ctx);}
+  const phone = verifiedPhone(state);
+  if (state.status === "ADMITTED" || await admitDirect(ctx, phone)) {return reply(ctx);}
   const now = ctx.now.toISOString();
   await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
   if (await one(ctx.deps.query, CLAIM_INVITE, [code, ctx.user.id, now, INVITES_PER_MEMBER])) {return reply(ctx);}
