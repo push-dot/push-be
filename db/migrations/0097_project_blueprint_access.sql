@@ -6,6 +6,8 @@
 -- null until picked. It is the app's record only; the server stores no API key (D2).
 -- Revert: ALTER TABLE project_blueprints DROP COLUMN source, DROP COLUMN chat_thread_id,
 -- DROP COLUMN content, DROP COLUMN access_path; then SET NOT NULL on the two link columns.
+-- Shares the 0097 prefix with 0097_drop_bot_schedules.sql on purpose: applied history is keyed by exact filename
+-- (services/ai/src/app/db.py run_migrations), so renaming an applied file re-runs it under a new name.
 
 ALTER TABLE project_blueprints
     ALTER COLUMN application_id DROP NOT NULL,
