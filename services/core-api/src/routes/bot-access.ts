@@ -1,4 +1,4 @@
-import { INVITES_PER_MEMBER, OPEN_SEATS, directSource, inviteUrl, newInviteCode, parseInviteCode } from "../bot-access.ts";
+import { INVITE_USES, OPEN_SEATS, directSource, inviteUrl, newInviteCode, parseInviteCode } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, data, fieldError } from "../http.ts";
@@ -13,22 +13,29 @@ const REDEEM_PATH = "/api/v1/me/bot-access/redeem";
 const REDEEM_PER_HOUR = 5;
 const HOUR_MINUTES = 60;
 
-const STATE = "SELECT u.phone, a.status, a.source, a.invites_left, a.created_at, a.admitted_at FROM users u LEFT JOIN bot_access a ON a.user_id = u.id WHERE u.id = $1";
+const STATE = `SELECT u.phone, a.status, a.source, a.created_at, a.admitted_at,
+  (SELECT i.uses_remaining FROM bot_invites i WHERE i.inviter_id = u.id) AS uses_remaining
+  FROM users u LEFT JOIN bot_access a ON a.user_id = u.id WHERE u.id = $1`;
 const ENSURE_ROW = "INSERT INTO bot_access (user_id, status, created_at) VALUES ($1, 'WAITLISTED', $2) ON CONFLICT (user_id) DO NOTHING";
-const ADMIT_DIRECT = "UPDATE bot_access SET status = 'ADMITTED', source = $4, invites_left = $2, admitted_at = $3 WHERE user_id = $1 AND status = 'WAITLISTED'";
+const ADMIT_DIRECT = "UPDATE bot_access SET status = 'ADMITTED', source = $3, admitted_at = $2 WHERE user_id = $1 AND status = 'WAITLISTED'";
 // The caller's own row is locked first, so a double tap re-reads it as ADMITTED and takes no second seat.
 const TAKE_SEAT = `WITH me AS (SELECT user_id FROM bot_access WHERE user_id = $1 AND status = 'WAITLISTED' FOR UPDATE),
   seat AS (UPDATE bot_open_seats SET taken = taken + 1 WHERE id = 1 AND taken < $2 AND EXISTS (SELECT 1 FROM me) RETURNING taken)
-  UPDATE bot_access a SET status = 'ADMITTED', source = 'OPEN', seat = seat.taken, invites_left = $3, admitted_at = $4
+  UPDATE bot_access a SET status = 'ADMITTED', source = 'OPEN', seat = seat.taken, admitted_at = $3
   FROM seat WHERE a.user_id = $1`;
 const CLAIM_INVITE = `WITH me AS (SELECT user_id FROM bot_access WHERE user_id = $2 AND status = 'WAITLISTED' FOR UPDATE),
-  claimed AS (UPDATE bot_invites SET used_by = $2, used_at = $3 WHERE code = $1 AND used_at IS NULL AND EXISTS (SELECT 1 FROM me) RETURNING code)
-  UPDATE bot_access a SET status = 'ADMITTED', source = 'INVITE', invites_left = $4, admitted_at = $3
+  claimed AS (UPDATE bot_invites SET uses_remaining = uses_remaining - 1 WHERE code = $1 AND uses_remaining > 0 AND EXISTS (SELECT 1 FROM me) RETURNING code),
+  logged AS (INSERT INTO bot_invite_uses (code, user_id, used_at) SELECT code, $2, $3 FROM claimed)
+  UPDATE bot_access a SET status = 'ADMITTED', source = 'INVITE', admitted_at = $3
   FROM claimed WHERE a.user_id = $2 RETURNING a.user_id`;
-const INVITE = "SELECT used_at FROM bot_invites WHERE code = $1";
-const CREATE_INVITE = `WITH me AS (UPDATE bot_access SET invites_left = invites_left - 1 WHERE user_id = $1 AND status = 'ADMITTED' AND invites_left > 0 RETURNING user_id)
-  INSERT INTO bot_invites (code, inviter_id, created_at) SELECT $2, user_id, $3 FROM me RETURNING code, created_at, used_at`;
-const LIST_INVITES = "SELECT code, created_at, used_at FROM bot_invites WHERE inviter_id = $1 ORDER BY created_at, code";
+const INVITE = "SELECT uses_remaining FROM bot_invites WHERE code = $1";
+const LINK = `SELECT i.code, i.created_at, i.uses_remaining, i.uses_total,
+  (SELECT max(u.used_at) FROM bot_invite_uses u WHERE u.code = i.code) AS used_at
+  FROM bot_invites i WHERE i.inviter_id = $1`;
+const CREATE_INVITE = `INSERT INTO bot_invites (code, inviter_id, created_at)
+  SELECT $2, a.user_id, $3 FROM bot_access a WHERE a.user_id = $1 AND a.status = 'ADMITTED'
+  ON CONFLICT (inviter_id) DO NOTHING
+  RETURNING code, created_at, uses_remaining, uses_total, NULL::timestamptz AS used_at`;
 
 type State = { phone: string | null; status: "NONE" | "WAITLISTED" | "ADMITTED"; row: Row | null };
 
@@ -46,7 +53,7 @@ const stateOf = async (ctx: Ctx): Promise<State> => {
 const accessDto = ({ phone, status, row }: State) => ({
   status,
   source: status === "ADMITTED" ? String(row?.source) : null,
-  invitesLeft: status === "ADMITTED" ? Number(row?.invites_left ?? 0) : 0,
+  invitesLeft: status === "ADMITTED" ? Number(row?.uses_remaining ?? INVITE_USES) : 0,
   phoneVerified: phone !== null,
   joinedAt: status === "NONE" ? null : ts(row?.created_at),
   admittedAt: status === "ADMITTED" ? ts(row?.admitted_at) : null,
@@ -57,6 +64,8 @@ const inviteDto = (row: Row) => ({
   url: inviteUrl(String(row.code)),
   createdAt: ts(row.created_at),
   usedAt: ts(row.used_at),
+  remaining: Number(row.uses_remaining),
+  total: Number(row.uses_total),
 });
 
 const verifiedPhone = (state: State): string => {
@@ -74,7 +83,7 @@ const admitDirect = async (ctx: Ctx, phone: string): Promise<boolean> => {
   if (!source) {return false;}
   const now = ctx.now.toISOString();
   await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
-  await query(ctx.deps.query, ADMIT_DIRECT, [ctx.user.id, INVITES_PER_MEMBER, now, source]);
+  await query(ctx.deps.query, ADMIT_DIRECT, [ctx.user.id, now, source]);
   return true;
 };
 
@@ -95,12 +104,12 @@ const join = async (ctx: Ctx): Promise<Response> => {
   if (!(await admitDirect(ctx, phone))) {
     const now = ctx.now.toISOString();
     await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
-    await query(ctx.deps.query, TAKE_SEAT, [ctx.user.id, OPEN_SEATS, INVITES_PER_MEMBER, now]);
+    await query(ctx.deps.query, TAKE_SEAT, [ctx.user.id, OPEN_SEATS, now]);
   }
   return reply(ctx);
 };
 
-/** Spends one invite on the caller. An admitted caller, and one a direct entry admits, spends nothing; a failed code still leaves the caller on the waitlist. */
+/** Spends one use of an invite on the caller. An admitted caller, and one a direct entry admits, spends nothing; a failed code still leaves the caller on the waitlist. */
 const redeem = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   const code = parseInviteCode((await readObject(ctx.request)).code);
@@ -113,19 +122,16 @@ const redeem = async (ctx: Ctx): Promise<Response> => {
   if (state.status === "ADMITTED" || await admitDirect(ctx, phone)) {return reply(ctx);}
   const now = ctx.now.toISOString();
   await query(ctx.deps.query, ENSURE_ROW, [ctx.user.id, now]);
-  if (await one(ctx.deps.query, CLAIM_INVITE, [code, ctx.user.id, now, INVITES_PER_MEMBER])) {return reply(ctx);}
+  if (await one(ctx.deps.query, CLAIM_INVITE, [code, ctx.user.id, now])) {return reply(ctx);}
   const invite = await one(ctx.deps.query, INVITE, [code]);
   if (!invite) {throw new HttpError(404, "NOT_FOUND", "invite not found");}
   const after = await stateOf(ctx);
   if (after.status === "ADMITTED") {return data(200, accessDto(after), ctx.rid);}
+  if (Number(invite.uses_remaining) <= 0) {throw new HttpError(409, "INVITE_EXHAUSTED", "invite has no uses left");}
   throw new HttpError(409, "INVITE_USED", "invite was already used");
 };
 
-const listInvites = async (ctx: Ctx): Promise<Response> => {
-  personal(ctx);
-  const rows = await query(ctx.deps.query, LIST_INVITES, [ctx.user.id]);
-  return data(200, rows.rows.map(inviteDto), ctx.rid);
-};
+const linkOf = async (ctx: Ctx): Promise<Row | null> => one(ctx.deps.query, LINK, [ctx.user.id]);
 
 const insertInvite = async (ctx: Ctx): Promise<Row | null> => {
   try {
@@ -136,12 +142,23 @@ const insertInvite = async (ctx: Ctx): Promise<Row | null> => {
   }
 };
 
+const listInvites = async (ctx: Ctx): Promise<Response> => {
+  personal(ctx);
+  if ((await stateOf(ctx)).status !== "ADMITTED") {return data(200, [], ctx.rid);}
+  const row = (await linkOf(ctx)) ?? (await insertInvite(ctx)) ?? await linkOf(ctx);
+  return data(200, row ? [inviteDto(row)] : [], ctx.rid);
+};
+
 const createInvite = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
+  if ((await stateOf(ctx)).status !== "ADMITTED") {throw accessRequired();}
+  const existing = await linkOf(ctx);
+  if (existing) {return data(200, inviteDto(existing), ctx.rid);}
   const row = await insertInvite(ctx);
   if (row) {return data(201, inviteDto(row), ctx.rid);}
-  if ((await stateOf(ctx)).status !== "ADMITTED") {throw accessRequired();}
-  throw new HttpError(409, "INVITE_LIMIT", "no invites left", { limit: INVITES_PER_MEMBER });
+  const after = await linkOf(ctx);
+  if (after) {return data(200, inviteDto(after), ctx.rid);}
+  throw accessRequired();
 };
 
 export const dispatchBotAccess = async (ctx: Ctx, path: string): Promise<Response | null> => {
