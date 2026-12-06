@@ -4533,6 +4533,36 @@
       },
       "Consents": {
         "properties": {
+          "aiTransfer": {
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "at"
+            ],
+            "type": "object"
+          },
           "conversationMemory": {
             "properties": {
               "at": {
@@ -4657,6 +4687,7 @@
           "referenceData",
           "updatedAt",
           "terms",
+          "aiTransfer",
           "conversationMemory"
         ],
         "type": "object"
@@ -26127,13 +26158,18 @@
         "x-owner": "core"
       },
       "put": {
-        "description": "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+        "description": "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
         "operationId": "putMeConsents",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
+                  "aiTransferVersion": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "conversationMemory": {
                     "type": "boolean"
                   },
@@ -26180,7 +26216,7 @@
     },
     "/api/v1/me/consents/terms": {
       "put": {
-        "description": "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Omitted version is 1.0.",
+        "description": "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.",
         "operationId": "putMeConsentsTerms",
         "requestBody": {
           "content": {

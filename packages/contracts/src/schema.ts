@@ -2922,7 +2922,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
+         * @description Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -2942,7 +2942,7 @@ export interface paths {
         get?: never;
         /**
          * Store signup terms
-         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Omitted version is 1.0.
+         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.
          */
         put: operations["putMeConsentsTerms"];
         post?: never;
@@ -5799,6 +5799,10 @@ export interface components {
             verifiedAt: string;
         };
         Consents: {
+            aiTransfer: {
+                at: string | null;
+                version: string | null;
+            };
             conversationMemory: {
                 /** @description Last time the user turned it on or off */
                 at: string | null;
@@ -13228,6 +13232,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    aiTransferVersion?: string;
                     conversationMemory?: boolean;
                     referenceData?: boolean;
                 };
