@@ -277,10 +277,27 @@ test("the same terms version is idempotent and a new version archives the old ag
   assert.equal(legacy.filter((call) => call.sql.includes("user_consent_history")).length, 1);
 });
 
+test("an old build agreeing to 1.0 is accepted and stored as 1.0, even over a stored 1.1", async () => {
+  resetLimits();
+  const fresh: Array<Call> = [];
+  const freshRes = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: "1.0" }), env(), deps(authed(fresh, async () => empty)));
+  assert.equal(freshRes.status, 200);
+  assert.deepEqual(fresh.find((call) => call.sql.includes("INSERT INTO user_consents"))?.params, [USER, NOW, true, "1.0", false, false]);
+
+  resetLimits();
+  const older: Array<Call> = [];
+  const olderRes = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: "1.0" }), env(), deps(authed(older, async (sql) => {
+    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow(TERMS_VERSION, false)], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(olderRes.status, 200);
+  assert.deepEqual(older.find((call) => call.sql.includes("user_consent_history"))?.params.slice(0, 3), [USER, NOW, "1.0"]);
+});
+
 test("the terms version is defined once and every consumer reads the same value", () => {
   const root = new URL("../../../", import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
-  assert.equal(TERMS_VERSION, "1.0");
+  assert.equal(TERMS_VERSION, "1.1");
   // Only consents.ts may declare it, and no source or contract file may hard-code another version.
   const declared = readdirSync(new URL("services/core-api/src/", root), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts"))
