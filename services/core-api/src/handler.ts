@@ -23,6 +23,7 @@ import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
 import { dispatchProjects } from "./routes/projects.ts";
 import { dispatchIntegrations, isGoogleCallback } from "./routes/integrations.ts";
+import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
@@ -198,6 +199,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
+  if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
   return authorization === "" && isGuestRead(method, path);
 }
@@ -325,6 +327,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (interviews) {return interviews;}
   const projects = await dispatchProjects(ctx, path);
   if (projects) {return projects;}
+  const github = await dispatchGithub(ctx, path);
+  if (github) {return github;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
   const documents = await dispatchDocuments(ctx, path);

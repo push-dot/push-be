@@ -6437,6 +6437,56 @@
         ],
         "type": "object"
       },
+      "GitHubIntegration": {
+        "properties": {
+          "accountLogin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "connectedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "description": "Server has the GitHub App id and slug",
+            "type": "boolean"
+          },
+          "installationId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "connected",
+          "installationId",
+          "accountLogin",
+          "connectedAt"
+        ],
+        "type": "object"
+      },
       "GoogleIntegration": {
         "properties": {
           "calendarStatus": {
@@ -23484,6 +23534,165 @@
           "health"
         ],
         "x-owner": "gateway"
+      }
+    },
+    "/api/v1/integrations/github": {
+      "delete": {
+        "description": "Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.",
+        "operationId": "deleteIntegrationsGithub",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Disconnect GitHub",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "get": {
+        "operationId": "getIntegrationsGithub",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/GitHubIntegration"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get GitHub App connection status",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/app/callback": {
+      "get": {
+        "description": "GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.",
+        "operationId": "getIntegrationsGithubAppCallback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "installation_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "setup_action",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to push://integrations/github/callback with a status",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "GitHub App installation callback",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/install": {
+      "post": {
+        "description": "Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.",
+        "operationId": "postIntegrationsGithubInstall",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "expiresAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "installUrl": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "installUrl",
+                        "state",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Start GitHub App installation",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/integrations/google": {

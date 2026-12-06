@@ -2290,6 +2290,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/github": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get GitHub App connection status */
+        get: operations["getIntegrationsGithub"];
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect GitHub
+         * @description Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.
+         */
+        delete: operations["deleteIntegrationsGithub"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/app/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * GitHub App installation callback
+         * @description GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.
+         */
+        get: operations["getIntegrationsGithubAppCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start GitHub App installation
+         * @description Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.
+         */
+        post: operations["postIntegrationsGithubInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/google": {
         parameters: {
             query?: never;
@@ -6292,6 +6353,14 @@ export interface components {
                 message: string;
                 requestId: string;
             };
+        };
+        GitHubIntegration: {
+            accountLogin: string | null;
+            connected: boolean;
+            connectedAt: string | null;
+            /** @description Server has the GitHub App id and slug */
+            enabled: boolean;
+            installationId: number | null;
         };
         GoogleIntegration: {
             /** @enum {string} */
@@ -11933,6 +12002,103 @@ export interface operations {
                         data: {
                             /** @enum {string} */
                             status: "ok";
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GitHubIntegration"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsGithub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithubAppCallback: {
+        parameters: {
+            query?: {
+                state?: string;
+                installation_id?: string;
+                setup_action?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to push://integrations/github/callback with a status */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsGithubInstall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date-time */
+                            expiresAt: string;
+                            installUrl: string;
+                            state: string;
                         };
                     };
                 };
