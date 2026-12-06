@@ -51,6 +51,8 @@ export interface CoreEnv {
   PHONE_CODE_MAX_ATTEMPTS?: string;
   /** Comma list of E.164 phones (team accounts) that enter push-bot without an open seat or an invite. */
   BOT_STAFF_PHONES?: string;
+  /** "true" admits every verified personal account to push-bot without a seat or invite. Off by default. */
+  BOT_ACCESS_OPEN?: string;
   /** App Review login for push-bot: this one E.164 phone logs in with BOT_REVIEW_CODE, without SMS. Production only. */
   BOT_REVIEW_PHONE?: string;
   BOT_REVIEW_CODE?: string;

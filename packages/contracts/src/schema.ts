@@ -2760,7 +2760,7 @@ export interface paths {
         };
         /**
          * Read my push-bot entry
-         * @description Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).
+         * @description Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).
          */
         get: operations["getMeBotAccess"];
         put?: never;
@@ -4985,7 +4985,7 @@ export interface components {
             joinedAt: string | null;
             phoneVerified: boolean;
             /** @description How an admitted account got in; null otherwise */
-            source: ("OPEN" | "INVITE" | "STAFF") | null;
+            source: ("OPEN" | "INVITE" | "STAFF" | "PAID" | "PUBLIC") | null;
             /** @enum {string} */
             status: "NONE" | "WAITLISTED" | "ADMITTED";
         };
