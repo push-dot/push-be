@@ -79,3 +79,45 @@ test("the table refuses a whitespace-only memory and keeps the user's list uncha
   const left: unknown = (await db.call(user, "GET", "/me/memories")).body.data;
   assert.deepEqual(Array.isArray(left) ? left.map((row: { text: string }) => row.text) : [], ["원격 근무를 원해요"]);
 });
+
+const VECTOR = "[" + Array.from({ length: 1024 }, () => "0.1").join(",") + "]";
+
+const pastTurn = async (userId: string, text: string): Promise<string> => {
+  const conversation = crypto.randomUUID();
+  const message = crypto.randomUUID();
+  await db!.pg.query("INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, 't')", [conversation, userId]);
+  await db!.pg.query("INSERT INTO messages (id, user_id, conversation_id, role, text) VALUES ($1, $2, $3, 'ASSISTANT', $4)",
+    [message, userId, conversation, text]);
+  await db!.pg.query(
+    "INSERT INTO conversation_memories (id, user_id, conversation_id, message_id, mode, text, embedding, embedding_model) VALUES ($1, $2, $3, $4, 'chat', $5, $6::vector, 'BAAI/bge-m3')",
+    [crypto.randomUUID(), userId, conversation, message, text, VECTOR]);
+  return conversation;
+};
+
+const turnsOf = async (userId: string): Promise<number> =>
+  Number((await db!.pg.query("SELECT count(*)::int AS n FROM conversation_memories WHERE user_id = $1", [userId])).rows[0]?.n ?? 0);
+
+test("conversation memory is forgotten by the clear route, by opting out and with its thread, one user at a time", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const stranger = await db.person("PRO");
+  assert.equal((await db.call(user, "PUT", "/me/consents", { conversationMemory: true })).status, 200);
+  const thread = await pastTurn(user.id, "사용자: 백엔드 공고 찾아줘\nBot: 세 곳을 찾았어요");
+  await pastTurn(user.id, "사용자: 이력서 다듬어줘\nBot: 경력 요약을 바꿨어요");
+  await pastTurn(stranger.id, "사용자: 남의 대화\nBot: 남의 답");
+
+  assert.equal((await db.call(user, "DELETE", `/conversations/${thread}`)).status, 204);
+  assert.equal(await turnsOf(user.id), 1, "deleting a thread deletes its recall copy");
+
+  assert.equal((await db.call(user, "DELETE", "/me/conversation-memories")).status, 204);
+  assert.equal(await turnsOf(user.id), 0);
+  assert.equal(await turnsOf(stranger.id), 1, "clearing is one user's rows only");
+
+  await pastTurn(user.id, "사용자: 다시\nBot: 네");
+  const off = await db.call(user, "PUT", "/me/consents", { conversationMemory: false });
+  assert.equal(off.status, 200);
+  const stored = await db.pg.query("SELECT conversation_memory, conversation_memory_version FROM user_consents WHERE user_id = $1", [user.id]);
+  assert.deepEqual(stored.rows[0], { conversation_memory: false, conversation_memory_version: "1.0" });
+  assert.equal(await turnsOf(user.id), 0, "opting out deletes what was kept");
+  assert.equal(await turnsOf(stranger.id), 1);
+});

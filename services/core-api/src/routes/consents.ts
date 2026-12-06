@@ -11,8 +11,16 @@ const TERMS_PATH = "/api/v1/me/consents/terms";
 // The newest terms text, stored for sign-ups that send no version. A client may still send the previous one
 // (1.0, in force until 30 days after the 1.1 notice); every version is stored as sent, and the client decides when it is too old.
 export const TERMS_VERSION = "1.1";
+// The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
+export const CONVERSATION_MEMORY_VERSION = "1.0";
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
-const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at FROM user_consents WHERE user_id = $1";
+const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version FROM user_consents WHERE user_id = $1";
+const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
+  + "VALUES ($1, $2::boolean, $3::timestamptz, $4::text) ON CONFLICT (user_id) DO UPDATE SET "
+  + "conversation_memory = EXCLUDED.conversation_memory, conversation_memory_at = EXCLUDED.conversation_memory_at, "
+  + "conversation_memory_version = EXCLUDED.conversation_memory_version";
+// After the consent row is off: the AI's insert holds that row FOR SHARE, so a turn saved meanwhile is gone too.
+const MEMORY_CLEAR = "DELETE FROM conversation_memories WHERE user_id = $1";
 // Every parameter is cast: $2 is both a VALUES column and a CASE branch, and without
 // casts Postgres reports "inconsistent types deduced for parameter $2".
 const TERMS_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at) "
@@ -52,11 +60,18 @@ const aiTransferOf = (row: Row | null) => ({
   at: ts(row?.ai_transfer_at),
 });
 
+const memoryOf = (row: Row | null) => ({
+  enabled: asBool(row?.conversation_memory),
+  version: row?.conversation_memory_version === null || row?.conversation_memory_version === undefined ? null : String(row.conversation_memory_version),
+  at: ts(row?.conversation_memory_at),
+});
+
 const view = (referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
   referenceData,
   updatedAt,
   terms: termsOf(row),
   aiTransfer: aiTransferOf(row),
+  conversationMemory: memoryOf(row),
 });
 
 const load = async (ctx: Ctx): Promise<Row | null> =>
@@ -70,24 +85,36 @@ const getConsents = async (ctx: Ctx): Promise<Response> => {
 
 const putConsents = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
-  if (typeof body.referenceData !== "boolean") {throw fieldError("referenceData", "must be a boolean");}
+  const memorySet = "conversationMemory" in body;
+  if (memorySet && typeof body.conversationMemory !== "boolean") {throw fieldError("conversationMemory", "must be a boolean");}
+  if ((!memorySet || "referenceData" in body) && typeof body.referenceData !== "boolean") {
+    throw fieldError("referenceData", "must be a boolean");
+  }
   const aiVersion = body.aiTransferVersion;
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
   }
   if (aiVersion !== undefined && body.referenceData !== true) {throw fieldError("aiTransferVersion", "send it only with referenceData true");}
   const now = ctx.now.toISOString();
-  const grantedVersion = body.referenceData ? (aiVersion ?? null) : null;
-  await query(ctx.deps.query,
-    "INSERT INTO user_consents (user_id, reference_data, updated_at, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3,$4::text,CASE WHEN $4::text IS NULL THEN NULL ELSE $3::timestamptz END) "
-    + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at, "
-    + "ai_transfer_version = CASE WHEN $2::boolean THEN COALESCE($4::text, user_consents.ai_transfer_version) ELSE NULL END, "
-    + "ai_transfer_at = CASE WHEN $2::boolean THEN CASE WHEN $4::text IS NULL THEN user_consents.ai_transfer_at ELSE $3::timestamptz END ELSE NULL END",
-    [ctx.user.id, body.referenceData, now, grantedVersion]);
-  if (!body.referenceData) {
-    await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
+  if (typeof body.referenceData === "boolean") {
+    const grantedVersion = body.referenceData ? (aiVersion ?? null) : null;
+    await query(ctx.deps.query,
+      "INSERT INTO user_consents (user_id, reference_data, updated_at, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3,$4::text,CASE WHEN $4::text IS NULL THEN NULL ELSE $3::timestamptz END) "
+      + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at, "
+      + "ai_transfer_version = CASE WHEN $2::boolean THEN COALESCE($4::text, user_consents.ai_transfer_version) ELSE NULL END, "
+      + "ai_transfer_at = CASE WHEN $2::boolean THEN CASE WHEN $4::text IS NULL THEN user_consents.ai_transfer_at ELSE $3::timestamptz END ELSE NULL END",
+      [ctx.user.id, body.referenceData, now, grantedVersion]);
+    if (!body.referenceData) {
+      await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
+    }
   }
-  return data(200, view(body.referenceData, ts(now), await load(ctx)), ctx.rid);
+  if (typeof body.conversationMemory === "boolean") {
+    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
+    if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
+  }
+  const row = await load(ctx);
+  if (typeof body.referenceData === "boolean") {return data(200, view(body.referenceData, ts(now), row), ctx.rid);}
+  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

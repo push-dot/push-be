@@ -26,6 +26,7 @@ RETENTION = {
     "payment": "5 years",        # billing_ledger rows whose owner was purged (전자상거래법)
     "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
+    "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
 }
 
 # Foreign keys cascade from users (migration 0018); workspace_files cascades from
@@ -152,6 +153,12 @@ MATERIAL_BIN_SQL = (
     "WHERE deleted_at < now() - $1::text::interval LIMIT $2)"
 )
 
+# The thread itself stays; only its recall copy ages out.
+CONVERSATION_MEMORIES_SQL = (
+    "DELETE FROM conversation_memories WHERE ctid IN (SELECT ctid FROM conversation_memories "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
+
 
 def remove_images(storage_dir: str, keys) -> None:
     # shortcut: only clears this host's disk; delete from R2 too when images move there.
@@ -210,6 +217,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, LINKS_SQL, "document")
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
+    await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
     if storage_dir and keys:
         # Up to 50 users' files: keep the unlinks off the event loop.
         await asyncio.to_thread(remove_images, storage_dir, keys)

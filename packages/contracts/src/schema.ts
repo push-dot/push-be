@@ -2922,7 +2922,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers.
+         * @description Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -3027,6 +3027,26 @@ export interface paths {
          */
         post: operations["postMeContactPhone"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/conversation-memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget past Bot conversations
+         * @description Deletes the user's conversation memory (embedded past turns that bots recall in later threads). The threads themselves stay. Turning the conversationMemory consent off deletes them too.
+         */
+        delete: operations["deleteMeConversationMemories"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5781,6 +5801,12 @@ export interface components {
         Consents: {
             aiTransfer: {
                 at: string | null;
+                version: string | null;
+            };
+            conversationMemory: {
+                /** @description Last time the user turned it on or off */
+                at: string | null;
+                enabled: boolean;
                 version: string | null;
             };
             referenceData: boolean;
@@ -13207,7 +13233,8 @@ export interface operations {
             content: {
                 "application/json": {
                     aiTransferVersion?: string;
-                    referenceData: boolean;
+                    conversationMemory?: boolean;
+                    referenceData?: boolean;
                 };
             };
         };
@@ -13408,6 +13435,25 @@ export interface operations {
                         };
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeConversationMemories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

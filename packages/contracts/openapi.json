@@ -4563,6 +4563,41 @@
             ],
             "type": "object"
           },
+          "conversationMemory": {
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Last time the user turned it on or off"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "enabled",
+              "version",
+              "at"
+            ],
+            "type": "object"
+          },
           "referenceData": {
             "type": "boolean"
           },
@@ -4652,7 +4687,8 @@
           "referenceData",
           "updatedAt",
           "terms",
-          "aiTransfer"
+          "aiTransfer",
+          "conversationMemory"
         ],
         "type": "object"
       },
@@ -26122,7 +26158,7 @@
         "x-owner": "core"
       },
       "put": {
-        "description": "Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers.",
+        "description": "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
         "operationId": "putMeConsents",
         "requestBody": {
           "content": {
@@ -26134,13 +26170,14 @@
                     "minLength": 1,
                     "type": "string"
                   },
+                  "conversationMemory": {
+                    "type": "boolean"
+                  },
                   "referenceData": {
                     "type": "boolean"
                   }
                 },
-                "required": [
-                  "referenceData"
-                ],
+                "required": [],
                 "type": "object"
               }
             }
@@ -26539,6 +26576,25 @@
         "summary": "Verify the contact phone",
         "tags": [
           "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/conversation-memories": {
+      "delete": {
+        "description": "Deletes the user's conversation memory (embedded past turns that bots recall in later threads). The threads themselves stay. Turning the conversationMemory consent off deletes them too.",
+        "operationId": "deleteMeConversationMemories",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Forget past Bot conversations",
+        "tags": [
+          "me"
         ],
         "x-owner": "core"
       }
