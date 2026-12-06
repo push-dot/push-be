@@ -5610,6 +5610,36 @@
         ],
         "type": "object"
       },
+      "CurrentNotice": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "effectiveOn": {
+            "description": "Effective day, Asia/Seoul: the send day + 30",
+            "format": "date",
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "description": "https page with the change",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "body",
+          "url",
+          "effectiveOn"
+        ],
+        "type": "object"
+      },
       "Device": {
         "properties": {
           "app": {
@@ -7290,7 +7320,7 @@
             ]
           },
           "source": {
-            "description": "bot: from a Bot (type AI_DONE). push: everything else",
+            "description": "bot: from a Bot (type AI_DONE). push: everything else. A NOTICE is push and is listed under either source",
             "enum": [
               "bot",
               "push"
@@ -7305,7 +7335,7 @@
                 "type": "string"
               },
               "kind": {
-                "description": "activity: id is an application id. bot: id is a bot id",
+                "description": "activity: id is an application id. bot: id is a bot id. notice: id is the notice key, url opens the change, effectiveOn is the effective day",
                 "enum": [
                   "offer",
                   "post",
@@ -7313,7 +7343,8 @@
                   "calendar",
                   "activity",
                   "conversation",
-                  "bot"
+                  "bot",
+                  "notice"
                 ],
                 "type": "string"
               }
@@ -7324,7 +7355,7 @@
             "type": "string"
           },
           "type": {
-            "description": "OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE",
+            "description": "OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE, NOTICE. NOTICE is an operator notice (terms or privacy policy change); its target is {kind: notice, id: key, url, effectiveOn}",
             "type": "string"
           }
         },
@@ -27219,6 +27250,47 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/notice": {
+      "get": {
+        "description": "The newest operator notice sent to me whose effective day (Asia/Seoul) has not come yet, or null. A client hides it once the user closes it.",
+        "operationId": "getMeNotice",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/CurrentNotice"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get the notice to show as a banner",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/notifications": {
       "get": {
         "operationId": "getMeNotifications",
@@ -27245,7 +27317,7 @@
             }
           },
           {
-            "description": "Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400.",
+            "description": "Only notifications from this source, plus every NOTICE. Bot notifications are the AI_DONE ones. Anything else is 400.",
             "in": "query",
             "name": "source",
             "required": false,
@@ -27347,7 +27419,7 @@
         "operationId": "getMeNotificationsUnread",
         "parameters": [
           {
-            "description": "Count only this source. Anything else is 400.",
+            "description": "Count only this source, plus every NOTICE. Anything else is 400.",
             "in": "query",
             "name": "source",
             "required": false,
