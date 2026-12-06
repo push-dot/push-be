@@ -3763,6 +3763,26 @@
       },
       "CareerProjectEvidence": {
         "properties": {
+          "artifactId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "artifactSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "careerEvidenceId": {
             "anyOf": [
               {
@@ -3827,6 +3847,16 @@
           "runId": {
             "format": "uuid",
             "type": "string"
+          },
+          "runUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "description": "SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence.",
@@ -3898,6 +3928,9 @@
           "status",
           "verificationMethod",
           "verifiedAt",
+          "runUrl",
+          "artifactId",
+          "artifactSha256",
           "careerEvidenceId",
           "createdAt",
           "updatedAt"
@@ -9094,11 +9127,90 @@
         ],
         "type": "object"
       },
+      "ProjectRepo": {
+        "properties": {
+          "blueprintId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "defaultBranch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "registeredAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repoFullName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repoId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PUBLIC",
+                  "PRIVATE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "blueprintId",
+          "repoId",
+          "repoFullName",
+          "visibility",
+          "defaultBranch",
+          "registeredAt"
+        ],
+        "type": "object"
+      },
       "ProjectRun": {
         "properties": {
           "applicationId": {
-            "format": "uuid",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "approvalId": {
             "anyOf": [
@@ -9131,6 +9243,16 @@
             "format": "date-time",
             "type": "string"
           },
+          "creditUsed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detectedVersion": {
             "anyOf": [
               {
@@ -9152,7 +9274,14 @@
             ]
           },
           "executable": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "exitCode": {
             "anyOf": [
@@ -9189,6 +9318,16 @@
             "format": "uuid",
             "type": "string"
           },
+          "inputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "launchStatus": {
             "enum": [
               "NOT_CLAIMED",
@@ -9199,8 +9338,28 @@
             ],
             "type": "string"
           },
+          "outputTokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "payloadHash": {
             "type": "string"
+          },
+          "prUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "projectId": {
             "format": "uuid",
@@ -9213,12 +9372,42 @@
             "enum": [
               "CODEX",
               "CLAUDE_CODE",
-              "GROK_BUILD"
+              "GROK_BUILD",
+              "PUSH",
+              "ANTHROPIC",
+              "OPENAI"
             ],
             "type": "string"
           },
+          "repoFullName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "revision": {
             "type": "integer"
+          },
+          "runUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "runner": {
+            "enum": [
+              "DEVICE_CLI",
+              "GITHUB_ACTIONS"
+            ],
+            "type": "string"
           },
           "startedAt": {
             "anyOf": [
@@ -9266,8 +9455,25 @@
             "format": "date-time",
             "type": "string"
           },
+          "workflowRunId": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workingDirectory": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9276,6 +9482,11 @@
           "projectId",
           "applicationId",
           "provider",
+          "runner",
+          "repoFullName",
+          "workflowRunId",
+          "runUrl",
+          "prUrl",
           "workingDirectory",
           "executable",
           "arguments",
@@ -9293,8 +9504,29 @@
           "commitSha",
           "stdoutHash",
           "stderrHash",
+          "inputTokens",
+          "outputTokens",
+          "creditUsed",
           "createdAt",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ProjectRunDetail": {
+        "properties": {
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/CareerProjectEvidence"
+            },
+            "type": "array"
+          },
+          "run": {
+            "$ref": "#/components/schemas/ProjectRun"
+          }
+        },
+        "required": [
+          "run",
+          "evidence"
         ],
         "type": "object"
       },
@@ -31613,6 +31845,263 @@
           }
         },
         "summary": "Record the chosen execution path for a project blueprint",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/projects/blueprints/{id}/repo": {
+      "post": {
+        "description": "The server never creates the repository. With the GitHub App installation token it checks that the repository belongs to the connected account and was created after the connection, then commits README.md, docs/tasks.md, .gitignore, scripts/test.sh, scripts/measure.sh and .github/workflows/push-project.yml. 404 NOT_FOUND when GitHub has no such repository, 403 FORBIDDEN when the account or creation time does not match, 409 GITHUB_NOT_CONNECTED without an installation and 409 REPO_LOCKED for a second repository.",
+        "operationId": "postProjectsBlueprintsByIdRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "repoFullName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repoFullName"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectRepo"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Register the repository a device created",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/projects/blueprints/{id}/runs": {
+      "post": {
+        "description": "runner is GITHUB_ACTIONS. The blueprint needs a recorded access path and a registered repository (409 ACCESS_PATH_REQUIRED, 409 REPO_REQUIRED). The CREDIT path needs a positive balance (402 INSUFFICIENT_CREDITS); the provider defaults to PUSH there and to ANTHROPIC on BYOK. The run starts APPROVAL_REQUIRED and the blueprint moves to IN_PROGRESS.",
+        "operationId": "postProjectsBlueprintsByIdRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "provider": {
+                    "enum": [
+                      "PUSH",
+                      "ANTHROPIC",
+                      "OPENAI"
+                    ],
+                    "type": "string"
+                  },
+                  "runner": {
+                    "enum": [
+                      "GITHUB_ACTIONS"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "runner"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectRun"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Create a GitHub Actions run",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/projects/runs/{id}": {
+      "get": {
+        "operationId": "getProjectsRunsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectRunDetail"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get a run and its evidence",
+        "tags": [
+          "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/projects/runs/{id}/start": {
+      "post": {
+        "description": "Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED).",
+        "operationId": "postProjectsRunsByIdStart",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "approvalId": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "approvalId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectRun"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Start a GitHub Actions run",
         "tags": [
           "projects"
         ],

@@ -3,6 +3,8 @@ import { get, post, patch, del, ok, okPage, obj, closed, arr, str, int, num, boo
 
 const stage = enumOf("DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN");
 const cliProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD");
+const actionProvider = enumOf("PUSH", "ANTHROPIC", "OPENAI");
+const anyProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD", "PUSH", "ANTHROPIC", "OPENAI");
 const runState = enumOf("DRAFT", "APPROVAL_REQUIRED", "RUNNING", "VERIFYING", "VERIFIED", "FAILED");
 const launchStatus = enumOf("NOT_CLAIMED", "CLAIMED", "STARTED", "UNKNOWN", "FINISHED");
 const rfc3339 = { type: "string", description: "RFC3339 timestamp; naive values are treated as UTC" };
@@ -244,6 +246,36 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     body: body(closed({ path: enumOf("CREDIT", "BYOK") }, ["path"])),
     responses: { 200: ok(ref("ProjectBlueprintAccess")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/repo", {
+    tag: "projects",
+    summary: "Register the repository a device created",
+    description: "The server never creates the repository. With the GitHub App installation token it checks that the repository belongs to the connected account and was created after the connection, then commits README.md, docs/tasks.md, .gitignore, scripts/test.sh, scripts/measure.sh and .github/workflows/push-project.yml. 404 NOT_FOUND when GitHub has no such repository, 403 FORBIDDEN when the account or creation time does not match, 409 GITHUB_NOT_CONNECTED without an installation and 409 REPO_LOCKED for a second repository.",
+    params: [pathParam("id")],
+    body: body(closed({ repoFullName: str }, ["repoFullName"])),
+    responses: { 200: ok(ref("ProjectRepo")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/runs", {
+    tag: "projects",
+    summary: "Create a GitHub Actions run",
+    description: "runner is GITHUB_ACTIONS. The blueprint needs a recorded access path and a registered repository (409 ACCESS_PATH_REQUIRED, 409 REPO_REQUIRED). The CREDIT path needs a positive balance (402 INSUFFICIENT_CREDITS); the provider defaults to PUSH there and to ANTHROPIC on BYOK. The run starts APPROVAL_REQUIRED and the blueprint moves to IN_PROGRESS.",
+    params: [pathParam("id")],
+    body: body(closed({ runner: enumOf("GITHUB_ACTIONS"), provider: actionProvider }, ["runner"])),
+    responses: { 201: ok(ref("ProjectRun"), "Created") },
+  }),
+  post("core", "/api/v1/projects/runs/{id}/start", {
+    tag: "projects",
+    summary: "Start a GitHub Actions run",
+    description: "Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED).",
+    params: [pathParam("id")],
+    body: body(closed({ approvalId: uuid }, ["approvalId"])),
+    responses: { 200: ok(ref("ProjectRun")) },
+  }),
+  get("core", "/api/v1/projects/runs/{id}", {
+    tag: "projects",
+    summary: "Get a run and its evidence",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("ProjectRunDetail")) },
   }),
   get("core", "/api/v1/projects/{id}", {
     tag: "projects",
@@ -594,14 +626,27 @@ export const schemas = {
     blueprintRevision: int,
     files: arr(obj({ path: str, encoding: enumOf("utf8"), content: str, sha256: str })),
   }),
+  ProjectRepo: obj({
+    blueprintId: uuid,
+    repoId: nullable(int),
+    repoFullName: nullable(str),
+    visibility: nullable(enumOf("PUBLIC", "PRIVATE")),
+    defaultBranch: nullable(str),
+    registeredAt: nullable(dateTime),
+  }),
   ProjectRun: obj({
     id: uuid,
     revision: int,
     projectId: uuid,
-    applicationId: uuid,
-    provider: cliProvider,
-    workingDirectory: str,
-    executable: str,
+    applicationId: nullable(uuid),
+    provider: anyProvider,
+    runner: enumOf("DEVICE_CLI", "GITHUB_ACTIONS"),
+    repoFullName: nullable(str),
+    workflowRunId: nullable(int),
+    runUrl: nullable(str),
+    prUrl: nullable(str),
+    workingDirectory: nullable(str),
+    executable: nullable(str),
     arguments: arr(str),
     prompt: str,
     payloadHash: str,
@@ -617,8 +662,15 @@ export const schemas = {
     commitSha: nullable(str),
     stdoutHash: nullable(str),
     stderrHash: nullable(str),
+    inputTokens: nullable(int),
+    outputTokens: nullable(int),
+    creditUsed: nullable(int),
     createdAt: dateTime,
     updatedAt: dateTime,
+  }),
+  ProjectRunDetail: obj({
+    run: ref("ProjectRun"),
+    evidence: arr(ref("CareerProjectEvidence")),
   }),
   CareerProjectEvidence: obj({
     id: uuid,
@@ -633,6 +685,9 @@ export const schemas = {
     status: { ...enumOf("PENDING", "SELF_REPORTED", "VERIFIED"), description: "SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence." },
     verificationMethod: nullable(str),
     verifiedAt: nullable(dateTime),
+    runUrl: nullable(str),
+    artifactId: nullable(int),
+    artifactSha256: nullable(str),
     careerEvidenceId: nullable(uuid),
     createdAt: dateTime,
     updatedAt: dateTime,
