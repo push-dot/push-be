@@ -2922,7 +2922,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Setting referenceData false deletes the user's reference samples.
+         * @description Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -5779,6 +5779,10 @@ export interface components {
             verifiedAt: string;
         };
         Consents: {
+            aiTransfer: {
+                at: string | null;
+                version: string | null;
+            };
             referenceData: boolean;
             terms: {
                 age14At: string | null;
@@ -13202,6 +13206,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    aiTransferVersion?: string;
                     referenceData: boolean;
                 };
             };

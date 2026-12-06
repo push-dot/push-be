@@ -4533,6 +4533,36 @@
       },
       "Consents": {
         "properties": {
+          "aiTransfer": {
+            "properties": {
+              "at": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "at"
+            ],
+            "type": "object"
+          },
           "referenceData": {
             "type": "boolean"
           },
@@ -4621,7 +4651,8 @@
         "required": [
           "referenceData",
           "updatedAt",
-          "terms"
+          "terms",
+          "aiTransfer"
         ],
         "type": "object"
       },
@@ -26091,13 +26122,18 @@
         "x-owner": "core"
       },
       "put": {
-        "description": "Setting referenceData false deletes the user's reference samples.",
+        "description": "Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers.",
         "operationId": "putMeConsents",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
+                  "aiTransferVersion": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "referenceData": {
                     "type": "boolean"
                   }
