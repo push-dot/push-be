@@ -519,6 +519,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 # After the fixed system prompt, so its cached prefix stays the same across turns.
                 facts = SystemMessage(content=as_data("\n".join(kept), "user_memories", None))
                 messages = [messages[0], facts, *messages[1:]]
+            from app.harness.personal.conversation_memory import PAST_NOTE, recall_lines
+            recalled = await recall_lines(db, state)
+            if recalled:
+                # Only on a hit, so a user without the consent pays no prompt tokens for it.
+                past = SystemMessage(content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
+                messages = [messages[0], past, *messages[1:]]
         about = spec.context(state) if spec.context is not None else None
         if about:
             # After the fixed system prompt, so its cached prefix stays the same across threads.

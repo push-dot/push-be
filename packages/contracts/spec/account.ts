@@ -552,8 +552,8 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Update data consents",
-    description: "Setting referenceData false deletes the user's reference samples.",
-    body: body(obj({ referenceData: bool })),
+    description: "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+    body: body(obj({ referenceData: bool, conversationMemory: bool }, [])),
     responses: { 200: ok(ref("Consents")) },
   }),
   put("core", "/api/v1/me/consents/terms", {
@@ -750,6 +750,11 @@ export const schemas = {
       privacyAt: nullable(dateTime),
       marketing: bool,
       marketingAt: nullable(dateTime),
+    }),
+    conversationMemory: obj({
+      enabled: bool,
+      version: nullable(str),
+      at: { ...nullable(dateTime), description: "Last time the user turned it on or off" },
     }),
   }),
   UploadedImage: obj({

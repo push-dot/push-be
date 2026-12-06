@@ -43,6 +43,8 @@ _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
+# The embed service is on the same host; a slower call skips the save instead of holding the done event.
+_REMEMBER_TIMEOUT_S = 3
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
@@ -535,6 +537,8 @@ class HarnessRuntime:
         else:
             reply = _final_text(after.values)
             operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
+        if spec.id == "personal" and operation is not None:
+            await self._remember_turn(payload, strip_exfil(reply, seen))
         found = listed()
         if done is not None:
             extra = {"operation": to_jsonable(operation)} if operation is not None else {}
@@ -606,6 +610,16 @@ class HarnessRuntime:
             if mode == "values" and isinstance(chunk, dict) and chunk.get("__interrupt__"):
                 value = getattr(chunk["__interrupt__"][0], "value", None) or {}
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
+
+    async def _remember_turn(self, payload: dict, reply: str) -> None:
+        from app.harness.personal.conversation_memory import remember_turn, shared_embedder
+        try:
+            await asyncio.wait_for(remember_turn(
+                self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),
+                _stable_ids(payload.get("job_id"))[1], payload.get("text") or "", reply), _REMEMBER_TIMEOUT_S)
+        except Exception:
+            # The reply is already saved; a turn left out of memory only recalls less later.
+            logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
 
     async def _persist(self, payload: dict, reply: str, ai, turn: dict) -> ent.Operation:
         from app.domain.services.ai import record_usage

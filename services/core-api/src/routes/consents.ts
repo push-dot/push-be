@@ -9,8 +9,16 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
 export const TERMS_VERSION = "1.0";
+// The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
+export const CONVERSATION_MEMORY_VERSION = "1.0";
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
-const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at FROM user_consents WHERE user_id = $1";
+const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, conversation_memory, conversation_memory_at, conversation_memory_version FROM user_consents WHERE user_id = $1";
+const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
+  + "VALUES ($1, $2::boolean, $3::timestamptz, $4::text) ON CONFLICT (user_id) DO UPDATE SET "
+  + "conversation_memory = EXCLUDED.conversation_memory, conversation_memory_at = EXCLUDED.conversation_memory_at, "
+  + "conversation_memory_version = EXCLUDED.conversation_memory_version";
+// After the consent row is off: the AI's insert holds that row FOR SHARE, so a turn saved meanwhile is gone too.
+const MEMORY_CLEAR = "DELETE FROM conversation_memories WHERE user_id = $1";
 // Every parameter is cast: $2 is both a VALUES column and a CASE branch, and without
 // casts Postgres reports "inconsistent types deduced for parameter $2".
 const TERMS_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at) "
@@ -45,10 +53,17 @@ const termsOf = (row: Row | null) => ({
   marketingAt: ts(row?.marketing_at),
 });
 
+const memoryOf = (row: Row | null) => ({
+  enabled: asBool(row?.conversation_memory),
+  version: row?.conversation_memory_version === null || row?.conversation_memory_version === undefined ? null : String(row.conversation_memory_version),
+  at: ts(row?.conversation_memory_at),
+});
+
 const view = (referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
   referenceData,
   updatedAt,
   terms: termsOf(row),
+  conversationMemory: memoryOf(row),
 });
 
 const load = async (ctx: Ctx): Promise<Row | null> =>
@@ -62,15 +77,27 @@ const getConsents = async (ctx: Ctx): Promise<Response> => {
 
 const putConsents = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
-  if (typeof body.referenceData !== "boolean") {throw fieldError("referenceData", "must be a boolean");}
-  const now = ctx.now.toISOString();
-  await query(ctx.deps.query,
-    "INSERT INTO user_consents (user_id, reference_data, updated_at) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at",
-    [ctx.user.id, body.referenceData, now]);
-  if (!body.referenceData) {
-    await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
+  const memorySet = "conversationMemory" in body;
+  if (memorySet && typeof body.conversationMemory !== "boolean") {throw fieldError("conversationMemory", "must be a boolean");}
+  if ((!memorySet || "referenceData" in body) && typeof body.referenceData !== "boolean") {
+    throw fieldError("referenceData", "must be a boolean");
   }
-  return data(200, view(body.referenceData, ts(now), await load(ctx)), ctx.rid);
+  const now = ctx.now.toISOString();
+  if (typeof body.referenceData === "boolean") {
+    await query(ctx.deps.query,
+      "INSERT INTO user_consents (user_id, reference_data, updated_at) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at",
+      [ctx.user.id, body.referenceData, now]);
+    if (!body.referenceData) {
+      await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
+    }
+  }
+  if (typeof body.conversationMemory === "boolean") {
+    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
+    if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
+  }
+  const row = await load(ctx);
+  if (typeof body.referenceData === "boolean") {return data(200, view(body.referenceData, ts(now), row), ctx.rid);}
+  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

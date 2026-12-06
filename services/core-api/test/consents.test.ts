@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
-import { TERMS_VERSION } from "../src/routes/consents.ts";
+import { CONVERSATION_MEMORY_VERSION, TERMS_VERSION } from "../src/routes/consents.ts";
 import { parseJson } from "../test-support/recorder.ts";
 import type { Row } from "../test-support/recorder.ts";
 
@@ -24,7 +24,9 @@ type Terms = {
   marketing: boolean;
   marketingAt: string | null;
 };
-type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms } };
+type Memory = { enabled: boolean; version: string | null; at: string | null };
+type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; conversationMemory: Memory } };
+const NO_MEMORY: Memory = { enabled: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
   version: null,
   age14At: null,
@@ -81,8 +83,8 @@ test("missing consent row is false and does not insert", async () => {
   const res = await handle(get(), env(), deps(authed(seen, async () => empty)));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms"]);
-  assert.deepEqual(body.data, { referenceData: false, updatedAt: null, terms: EMPTY_TERMS });
+  assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms", "conversationMemory"]);
+  assert.deepEqual(body.data, { referenceData: false, updatedAt: null, terms: EMPTY_TERMS, conversationMemory: NO_MEMORY });
   const select = seen.find((call) => call.sql.startsWith("SELECT reference_data"));
   assert.deepEqual(select?.params, [USER]);
   assert.equal(consentSql(seen, "INSERT").length, 0);
@@ -100,7 +102,7 @@ test("existing consent returns the stored choice", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T03:04:05Z", terms: EMPTY_TERMS });
+  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T03:04:05Z", terms: EMPTY_TERMS, conversationMemory: NO_MEMORY });
   assert.equal(consentSql(seen, "INSERT").length, 0);
 });
 
@@ -110,8 +112,8 @@ test("turning reference data on upserts and keeps samples", async () => {
   const res = await handle(put({ referenceData: true }), env(), deps(authed(seen, async () => empty)));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms"]);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS });
+  assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms", "conversationMemory"]);
+  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS, conversationMemory: NO_MEMORY });
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upsert?.sql.includes("ON CONFLICT (user_id)"), true);
   assert.deepEqual(upsert?.params, [USER, true, NOW]);
@@ -124,7 +126,7 @@ test("turning reference data off deletes samples and stores false", async () => 
   const res = await handle(put({ referenceData: false }), env(), deps(authed(seen, async () => empty)));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS });
+  assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS, conversationMemory: NO_MEMORY });
   const deleted = seen.find((call) => call.sql.includes("reference_samples"));
   assert.equal(deleted?.sql, "DELETE FROM reference_samples WHERE source_user_id = $1");
   assert.deepEqual(deleted?.params, [USER]);
@@ -291,5 +293,48 @@ test("the terms version is defined once and every consumer reads the same value"
   }
   for (const file of ["packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
     assert.match(read(file), new RegExp(`Omitted version is ${TERMS_VERSION.replace(".", String.raw`\.`)}\\.`), file);
+  }
+});
+
+test("conversation memory on stores the time and wording version and leaves reference data alone", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(put({ conversationMemory: true }), env(), deps(authed(seen, async (sql) => {
+    if (sql.startsWith("SELECT reference_data")) {
+      return { rows: [{ reference_data: true, updated_at: STORED_AT, conversation_memory: true, conversation_memory_at: NOW, conversation_memory_version: CONVERSATION_MEMORY_VERSION }], rowCount: 1 };
+    }
+    return empty;
+  })));
+  assert.equal(res.status, 200);
+  const body = await read(res);
+  assert.deepEqual(body.data.conversationMemory, { enabled: true, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
+  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
+  const upsert = seen.find((call) => call.sql.includes("conversation_memory_version"));
+  assert.deepEqual(upsert?.params, [USER, true, NOW, CONVERSATION_MEMORY_VERSION]);
+  assert.equal(seen.some((call) => /reference_data\) VALUES/.test(call.sql)), false);
+  assert.equal(seen.some((call) => call.sql.includes("DELETE")), false);
+});
+
+test("conversation memory off deletes every stored turn after the consent row is off", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(put({ conversationMemory: false }), env(), deps(authed(seen, async () => empty)));
+  assert.equal(res.status, 200);
+  const upsertAt = seen.findIndex((call) => call.sql.includes("conversation_memory_version"));
+  const deleteAt = seen.findIndex((call) => call.sql.startsWith("DELETE FROM conversation_memories"));
+  assert.equal(upsertAt >= 0 && upsertAt < deleteAt, true);
+  assert.deepEqual(seen[deleteAt]?.params, [USER]);
+  assert.deepEqual(seen[upsertAt]?.params, [USER, false, NOW, CONVERSATION_MEMORY_VERSION]);
+});
+
+test("a non-boolean conversationMemory or an empty body is a validation error", async () => {
+  for (const [sent, field] of [[{ conversationMemory: "yes" }, "conversationMemory"], [{}, "referenceData"], [{ conversationMemory: true, referenceData: 1 }, "referenceData"]] as const) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(put(sent), env(), deps(authed(seen, async () => empty)));
+    assert.equal(res.status, 400);
+    assert.equal(parseJson<Err>(await res.text()).error.details?.field, field);
+    assert.equal(seen.some((call) => /^(INSERT|DELETE)/.test(call.sql) && /user_consents|conversation_memories/.test(call.sql)), false);
   }
 });
