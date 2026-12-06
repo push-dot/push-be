@@ -139,7 +139,7 @@ test("an AI transfer version without referenceData true is a validation error", 
   const seen: Array<Call> = [];
   const res = await handle(put({ referenceData: false, aiTransferVersion: "1.0" }), env(), deps(authed(seen, async () => empty)));
   assert.equal(res.status, 400);
-  const body = (await res.json()) as Err;
+  const body = parseJson<Err>(await res.text());
   assert.equal(body.error.details?.field, "aiTransferVersion");
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO user_consents")), false);
 });
