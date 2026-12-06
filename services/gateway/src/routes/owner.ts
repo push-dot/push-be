@@ -126,6 +126,11 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+\/link$/.test(path)) {return method === "POST";}
+  if (path === "/api/v1/integrations/github") {return method === "GET" || method === "DELETE";}
+  if (path === "/api/v1/integrations/github/install") {return method === "POST";}
+  if (path === "/api/v1/integrations/github/app/callback") {return method === "GET";}
+  // GitHub signs the body; core verifies X-Hub-Signature-256.
+  if (path === "/api/v1/webhooks/github") {return method === "POST";}
   if (path === "/api/v1/applications") {return method === "GET" || method === "POST";}
   if (path === "/api/v1/applications/import") {return method === "POST";}
   if (/^\/api\/v1\/applications\/[^/]+$/.test(path)) {return method === "GET" || method === "PATCH";}

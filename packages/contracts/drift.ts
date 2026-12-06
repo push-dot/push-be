@@ -59,6 +59,7 @@ export const INTERNAL_ROUTES: Array<[string, string]> = [
   ["POST", "/api/v1/billing/webhook"],
   ["POST", "/api/v1/billing/webhook/app-store"],
   ["POST", "/api/v1/billing/webhook/google-play"],
+  ["POST", "/api/v1/webhooks/github"],
   ["POST", "/api/v1/documents/{id}/edits"],
 ];
 

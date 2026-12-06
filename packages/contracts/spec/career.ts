@@ -389,6 +389,32 @@ export const routes: Array<Route> = [
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
   }),
 
+  get("core", "/api/v1/integrations/github", {
+    tag: "integrations",
+    summary: "Get GitHub App connection status",
+    responses: { 200: ok(ref("GitHubIntegration")) },
+  }),
+  del("core", "/api/v1/integrations/github", {
+    tag: "integrations",
+    summary: "Disconnect GitHub",
+    description: "Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.",
+    responses: { 204: noContent },
+  }),
+  post("core", "/api/v1/integrations/github/install", {
+    tag: "integrations",
+    summary: "Start GitHub App installation",
+    description: "Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.",
+    responses: { 200: ok(obj({ installUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  get("core", "/api/v1/integrations/github/app/callback", {
+    tag: "integrations",
+    summary: "GitHub App installation callback",
+    description: "GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.",
+    auth: "public",
+    params: [query("state"), query("installation_id"), query("setup_action")],
+    responses: { 302: redirect("Redirect to push://integrations/github/callback with a status") },
+  }),
+
   post("ai", "/api/v1/ai/generate", {
     tag: "ai",
     summary: "Generate free-form AI text for an application",
@@ -599,6 +625,13 @@ export const schemas = {
     gmailStatus: enumOf("CONNECTED", "DISCONNECTED", "DISABLED"),
     calendarStatus: enumOf("CONNECTED", "DISCONNECTED"),
     lastSyncedAt: nullable(dateTime),
+  }),
+  GitHubIntegration: obj({
+    enabled: { type: "boolean", description: "Server has the GitHub App id and slug" },
+    connected: bool,
+    installationId: nullable(int),
+    accountLogin: nullable(str),
+    connectedAt: nullable(dateTime),
   }),
   CareerGoogleMessage: obj({
     id: uuid,
