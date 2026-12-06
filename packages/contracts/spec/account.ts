@@ -552,8 +552,8 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Update data consents",
-    description: "Setting referenceData false deletes the user's reference samples.",
-    body: body(obj({ referenceData: bool })),
+    description: "Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers.",
+    body: body(obj({ referenceData: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 } }, ["referenceData"])),
     responses: { 200: ok(ref("Consents")) },
   }),
   put("core", "/api/v1/me/consents/terms", {
@@ -751,6 +751,7 @@ export const schemas = {
       marketing: bool,
       marketingAt: nullable(dateTime),
     }),
+    aiTransfer: obj({ version: nullable(str), at: nullable(dateTime) }),
   }),
   UploadedImage: obj({
     key: { type: "string", pattern: String.raw`^[0-9a-f]{32}\.(jpg|png|webp|heic)$` },
