@@ -95,6 +95,10 @@ services:
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      # POST /admin/notices: send a test notice to test accounts only (userIds).
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - staging-ai-data:/data:ro
     depends_on:

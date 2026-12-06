@@ -3227,6 +3227,26 @@ export interface paths {
         patch: operations["patchMeMemoriesById"];
         trace?: never;
     };
+    "/api/v1/me/notice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the notice to show as a banner
+         * @description The newest operator notice sent to me whose effective day (Asia/Seoul) has not come yet, or null. A client hides it once the user closes it.
+         */
+        get: operations["getMeNotice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/notifications": {
         parameters: {
             query?: never;
@@ -6040,6 +6060,18 @@ export interface components {
             /** @description 0 Sunday to 6 Saturday, Korea time. Set exactly when cadence is WEEKLY. */
             weekday?: number;
         };
+        CurrentNotice: {
+            body: string;
+            /**
+             * Format: date
+             * @description Effective day, Asia/Seoul: the send day + 30
+             */
+            effectiveOn: string;
+            key: string;
+            title: string;
+            /** @description https page with the change */
+            url: string;
+        };
         Device: {
             /** @enum {string} */
             app: "push" | "push-bot";
@@ -6457,7 +6489,7 @@ export interface components {
             id: string;
             readAt: string | null;
             /**
-             * @description bot: from a Bot (type AI_DONE). push: everything else
+             * @description bot: from a Bot (type AI_DONE). push: everything else. A NOTICE is push and is listed under either source
              * @enum {string}
              */
             source: "bot" | "push";
@@ -6465,15 +6497,15 @@ export interface components {
             target: {
                 id?: string;
                 /**
-                 * @description activity: id is an application id. bot: id is a bot id
+                 * @description activity: id is an application id. bot: id is a bot id. notice: id is the notice key, url opens the change, effectiveOn is the effective day
                  * @enum {string}
                  */
-                kind?: "offer" | "post" | "posting" | "calendar" | "activity" | "conversation" | "bot";
+                kind?: "offer" | "post" | "posting" | "calendar" | "activity" | "conversation" | "bot" | "notice";
             } & {
                 [key: string]: unknown;
             };
             title: string;
-            /** @description OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE */
+            /** @description OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE, NOTICE. NOTICE is an operator notice (terms or privacy policy change); its target is {kind: notice, id: key, url, effectiveOn} */
             type: string;
         };
         Offer: {
@@ -13770,6 +13802,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMeNotice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CurrentNotice"] | null;
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMeNotifications: {
         parameters: {
             query?: {
@@ -13777,7 +13832,7 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor from page.nextCursor */
                 cursor?: string;
-                /** @description Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400. */
+                /** @description Only notifications from this source, plus every NOTICE. Bot notifications are the AI_DONE ones. Anything else is 400. */
                 source?: "bot" | "push";
             };
             header?: never;
@@ -13833,7 +13888,7 @@ export interface operations {
     getMeNotificationsUnread: {
         parameters: {
             query?: {
-                /** @description Count only this source. Anything else is 400. */
+                /** @description Count only this source, plus every NOTICE. Anything else is 400. */
                 source?: "bot" | "push";
             };
             header?: never;
