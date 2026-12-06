@@ -22,7 +22,7 @@ ALTER TABLE ai_usage
 -- SETTLED replaces it with the actual charge; RELEASED refunds a run that never ran.
 CREATE TABLE project_run_credits (
     run_id uuid PRIMARY KEY REFERENCES cli_runs(id) ON DELETE CASCADE,
-    user_id uuid NOT NULL REFERENCES users(id),
+    user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     amount_micro bigint NOT NULL,
     settled_micro bigint,
     status text NOT NULL DEFAULT 'RESERVED',

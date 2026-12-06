@@ -1,4 +1,5 @@
 import { HttpError } from "./http.ts";
+import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
 
 const DEFAULT_ORIGIN = "https://openrouter.ai";
@@ -21,9 +22,9 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint):
     body: JSON.stringify({ name: `push-run-${runId}`, limit }),
   });
   if (!res.ok) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
-  const body = await res.json() as { key?: unknown; data?: { hash?: unknown } };
+  const body = asJsonObject(await res.json());
   const key = String(body.key ?? "");
-  const hash = String(body.data?.hash ?? "");
+  const hash = String(asJsonObject(body.data).hash ?? "");
   if (!key || !hash) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
   return { key, hash };
 };

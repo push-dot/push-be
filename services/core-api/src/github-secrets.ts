@@ -1,4 +1,5 @@
 import { HttpError } from "./http.ts";
+import { asJsonObject } from "./json.ts";
 import { seal } from "./sealed-box.ts";
 import type { Ctx } from "./types.ts";
 
@@ -35,7 +36,7 @@ const fromBase64 = (value: string): Uint8Array => {
 const publicKey = async (ctx: Ctx, token: string, repo: string): Promise<{ keyId: string; key: Uint8Array }> => {
   const res = await request(ctx, token, `${API}/repos/${repo}/actions/secrets/public-key`);
   if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository secret key");}
-  const body = await res.json() as { key?: unknown; key_id?: unknown };
+  const body = asJsonObject(await res.json());
   const keyId = String(body.key_id ?? "");
   const key = String(body.key ?? "");
   if (!keyId || !key) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository secret key");}

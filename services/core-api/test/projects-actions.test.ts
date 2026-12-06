@@ -24,7 +24,7 @@ const ENV: CoreEnv = {
 let recipientPublic: string | null = null;
 const repoPublicKey = async (): Promise<string> => {
   if (!recipientPublic) {
-    const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]) as CryptoKeyPair;
+    const pair = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
     recipientPublic = Buffer.from(new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey))).toString("base64");
   }
   return recipientPublic;
@@ -224,15 +224,15 @@ const storedZip = (name: string, content: string): Uint8Array => {
   const nameBytes = Buffer.from(name);
   const data = Buffer.from(content);
   const local = Buffer.alloc(30);
-  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(0x04_03_4b_50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 8);
   local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(nameBytes.length, 26);
   const central = Buffer.alloc(46);
-  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(0x02_01_4b_50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
   central.writeUInt32LE(data.length, 20); central.writeUInt32LE(data.length, 24);
   central.writeUInt16LE(nameBytes.length, 28); central.writeUInt32LE(0, 42);
   const cdOffset = local.length + nameBytes.length + data.length;
   const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(0x06_05_4b_50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
   eocd.writeUInt32LE(central.length + nameBytes.length, 12); eocd.writeUInt32LE(cdOffset, 16);
   return new Uint8Array(Buffer.concat([local, nameBytes, data, central, nameBytes, eocd]));
 };
@@ -291,20 +291,20 @@ test("a failed dispatch deletes the Secret, releases the reservation, and fails 
   assert.ok(calls.some((c) => c.sql.startsWith("UPDATE cli_runs SET revision = revision + 1, state = 'FAILED'")));
 });
 
+const noCreditAnswer = (sql: string): Array<Row> | null => {
+  if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1")) {
+    return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: "CREDIT", repo_full_name: "ada/proj", repo_default_branch: "main" }];
+  }
+  if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1")) {return [actionRunRow()];}
+  if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42" }];}
+  if (sql.startsWith("SELECT revision, kind")) {return [approvalRow()];}
+  if (sql.startsWith("SELECT balance_after FROM billing_ledger")) {return [{ balance_after: "0" }];}
+  return null;
+};
+
 test("no available credits refuses the credit start before any key is issued", async () => {
   outbound.length = 0;
-  const answer = (sql: string, params: Array<unknown>): Array<Row> | null => {
-    if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1")) {
-      return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: "CREDIT", repo_full_name: "ada/proj", repo_default_branch: "main" }];
-    }
-    if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1")) {return [actionRunRow()];}
-    if (sql.startsWith("SELECT installation_id")) {return [{ installation_id: "42" }];}
-    if (sql.startsWith("SELECT revision, kind")) {return [approvalRow()];}
-    if (sql.startsWith("SELECT balance_after FROM billing_ledger")) {return [{ balance_after: "0" }];}
-    if (sql.startsWith("SELECT state FROM cli_runs")) {return null;}
-    return null;
-  };
-  const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, answer);
+  const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, noCreditAnswer);
   assert.equal(res.status, 402);
   assert.ok(!outbound.some((c) => c.url.endsWith("/api/v1/keys")));
 });
@@ -332,10 +332,10 @@ test("a successful credit run settles the reported tokens, capping at the reserv
   zipResponse = () => new Response(zipBytes.buffer);
   secretCalls.length = 0;
   let usageInsert: Array<unknown> | null = null;
-  let settlementCost: unknown = null;
+  let settlementCost: string | null = null;
   const db = recorder(webhookRunAnswer("CREDIT", (sql, params) => {
     if (sql.startsWith("UPDATE project_run_credits") && sql.includes("'SETTLED'")) {
-      settlementCost = params[1];
+      settlementCost = String(params[1]);
       return [{ settled_micro: String(Math.min(Number(params[1]), 12_000_000)) }];
     }
     if (sql.startsWith("INSERT INTO ai_usage")) {usageInsert = params; return [];}
