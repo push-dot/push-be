@@ -8,7 +8,9 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
 const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
-export const TERMS_VERSION = "1.0";
+// The newest terms text, stored for sign-ups that send no version. A client may still send the previous one
+// (1.0, in force until 30 days after the 1.1 notice); every version is stored as sent, and the client decides when it is too old.
+export const TERMS_VERSION = "1.1";
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at FROM user_consents WHERE user_id = $1";
 // Every parameter is cast: $2 is both a VALUES column and a CASE branch, and without
