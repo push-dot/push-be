@@ -645,7 +645,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
-        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }}
+        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload core sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'
@@ -709,7 +709,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
-        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }}
+        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload gateway sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'

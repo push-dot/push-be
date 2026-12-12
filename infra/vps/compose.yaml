@@ -62,13 +62,13 @@ x-queue-env: &queue-env
   QUEUE_BACKEND: ${QUEUE_BACKEND:-redis}
   REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
   # Optional observability. Empty keys disable Sentry/Datadog; the deploy job
-  # only writes secrets that exist in GitHub. DD_SITE targets AP1 by default.
+  # only writes secrets that exist in GitHub. DD_SITE targets US1 by default.
   SENTRY_DSN: ${SENTRY_DSN:-}
   SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
   SENTRY_RELEASE: ${SENTRY_RELEASE:-}
   SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
   DD_API_KEY: ${DD_API_KEY:-}
-  DD_SITE: ${DD_SITE:-ap1.datadoghq.com}
+  DD_SITE: ${DD_SITE:-datadoghq.com}
   DD_ENV: ${DD_ENV:-}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
