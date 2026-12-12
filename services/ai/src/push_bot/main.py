@@ -2,7 +2,7 @@
 
 from app.observability import init_observability
 
-init_observability("push-bot")
+init_observability("push-bot", fastapi=True)
 
 from app.main import create_app  # noqa: E402
 

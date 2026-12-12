@@ -26,7 +26,7 @@ async def main() -> None:
     from app.workers.handlers.notify import expo_push
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    init_observability("dispatcher")
+    init_observability("dispatcher", fastapi=False)
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     client = httpx.AsyncClient(timeout=10)
     expo_token = os.environ.get("EXPO_ACCESS_TOKEN", "").strip()

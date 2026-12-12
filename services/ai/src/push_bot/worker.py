@@ -4,7 +4,7 @@ import asyncio
 
 from app.observability import init_observability, shutdown_observability
 
-init_observability("push-bot")
+init_observability("push-bot", fastapi=True)
 
 QUEUES = ["q:chat:priority", "q:chat", "q:document"]
 

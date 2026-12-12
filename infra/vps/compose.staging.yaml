@@ -94,7 +94,7 @@ services:
   staging-dispatcher:
     <<: *bot-image
     command: ["python", "-m", "app.workers.dispatcher_main"]
-    mem_limit: 128m
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -256,7 +256,7 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]
-    mem_limit: 128m
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777

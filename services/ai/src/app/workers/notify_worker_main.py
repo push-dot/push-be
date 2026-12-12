@@ -25,7 +25,7 @@ async def main() -> None:
     )
     from app.workers.shutdown import stop_on_signals
 
-    init_observability("notify-worker")
+    init_observability("notify-worker", fastapi=False)
     pool = await create_pool(os.environ["DATABASE_URL"])
     db = DB(pool)
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
