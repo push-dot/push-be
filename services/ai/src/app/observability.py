@@ -1,0 +1,260 @@
+"""Sentry and Datadog (OpenTelemetry) wiring for the AI services.
+
+Every setting is optional. With no ``SENTRY_DSN`` and no ``DD_API_KEY`` /
+``OTEL_EXPORTER_OTLP_ENDPOINT`` this module is a no-op: init does not touch the
+global loggers and nothing is exported. Datadog is reached agentless over OTLP;
+set ``OTEL_EXPORTER_OTLP_ENDPOINT`` to point the same code at a local Agent.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, Final
+
+import sentry_sdk
+from opentelemetry import trace as trace_api
+from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+
+DEFAULT_DD_SITE: Final = "ap1.datadoghq.com"
+DEFAULT_SAMPLE_RATE: Final = 0.1
+TRACE_ID_MASK: Final = (1 << 64) - 1
+_SENSITIVE_HEADER: Final = re.compile(
+    r"(?i)^(authorization|cookie|proxy-authorization|x-api-key|x-push-ai-secret|x-internal-)"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ObservabilitySettings:
+    service: str
+    environment: str
+    release: str
+    sentry_dsn: str
+    sentry_traces_sample_rate: float
+    dd_api_key: str
+    dd_site: str
+    otlp_endpoint: str
+
+    @property
+    def datadog_enabled(self) -> bool:
+        return bool(self.dd_api_key or self.otlp_endpoint)
+
+
+_lock = threading.Lock()
+_settings: ObservabilitySettings | None = None
+_tracer_provider: TracerProvider | None = None
+_logger_provider: LoggerProvider | None = None
+_log_handler: logging.Handler | None = None
+_tracer: trace_api.Tracer | None = None
+_httpx_instrumented = False
+
+
+def _env(key: str, default: str = "") -> str:
+    return (os.environ.get(key) or "").strip() or default
+
+
+def settings_from_env(service_name: str) -> ObservabilitySettings:
+    raw = _env("SENTRY_TRACES_SAMPLE_RATE")
+    try:
+        rate = float(raw) if raw else DEFAULT_SAMPLE_RATE
+    except ValueError:
+        rate = DEFAULT_SAMPLE_RATE
+    return ObservabilitySettings(
+        service=service_name,
+        environment=_env("SENTRY_ENVIRONMENT") or _env("DD_ENV") or _env("APP_ENV", "production"),
+        release=_env("SENTRY_RELEASE"),
+        sentry_dsn=_env("SENTRY_DSN"),
+        sentry_traces_sample_rate=min(max(rate, 0.0), 1.0),
+        dd_api_key=_env("DD_API_KEY"),
+        dd_site=_env("DD_SITE", DEFAULT_DD_SITE),
+        otlp_endpoint=_env("OTEL_EXPORTER_OTLP_ENDPOINT"),
+    )
+
+
+def init_observability(service_name: str) -> ObservabilitySettings:
+    """Initializes Sentry and the Datadog OTLP pipeline once per process."""
+    global _settings
+    with _lock:
+        if _settings is not None:
+            return _settings
+        settings = settings_from_env(service_name)
+        _settings = settings
+        if settings.sentry_dsn:
+            _init_sentry(settings)
+        if settings.datadog_enabled:
+            _init_otel(settings)
+        return settings
+
+
+def _init_sentry(settings: ObservabilitySettings) -> None:
+    from sentry_sdk.integrations.fastapi import FastApiIntegration
+    from sentry_sdk.integrations.httpx import HttpxIntegration
+    from sentry_sdk.integrations.logging import LoggingIntegration
+
+    sentry_sdk.init(
+        dsn=settings.sentry_dsn,
+        environment=settings.environment,
+        release=settings.release or None,
+        traces_sample_rate=settings.sentry_traces_sample_rate,
+        max_request_body_size="never",
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_headers": {"request": {"mode": "off"}},
+            "http_bodies": [],
+            "url_query_params": {"mode": "off"},
+            "gen_ai": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+            "queues": False,
+            "stack_frame_variables": False,
+        },
+        before_send=sanitize_event,  # type: ignore[arg-type]
+        integrations=[
+            FastApiIntegration(),
+            HttpxIntegration(),
+            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
+        ],
+    )
+
+
+def _signal_endpoint(settings: ObservabilitySettings, signal: str) -> str:
+    if settings.otlp_endpoint:
+        base = settings.otlp_endpoint.rstrip("/")
+        return base if base.endswith(f"/v1/{signal}") else f"{base}/v1/{signal}"
+    return f"https://otlp.{settings.dd_site}/v1/{signal}"
+
+
+def _init_otel(settings: ObservabilitySettings) -> None:
+    global _tracer_provider, _logger_provider, _log_handler, _tracer, _httpx_instrumented
+
+    resource = Resource.create(
+        {
+            "service.name": settings.service,
+            "deployment.environment": settings.environment,
+            **({"service.version": settings.release} if settings.release else {}),
+        }
+    )
+    headers: dict[str, str] = {}
+    if settings.dd_api_key:
+        headers = {"dd-api-key": settings.dd_api_key, "compute_stats": "true"}
+
+    tracer_provider = TracerProvider(
+        sampler=TraceIdRatioBased(settings.sentry_traces_sample_rate), resource=resource
+    )
+    tracer_provider.add_span_processor(
+        BatchSpanProcessor(
+            OTLPSpanExporter(endpoint=_signal_endpoint(settings, "traces"), headers=headers)
+        )
+    )
+
+    logger_provider = LoggerProvider(resource=resource)
+    logger_provider.add_log_record_processor(
+        BatchLogRecordProcessor(
+            OTLPLogExporter(endpoint=_signal_endpoint(settings, "logs"), headers=headers)
+        )
+    )
+    handler = LoggingHandler(level=logging.INFO, logger_provider=logger_provider)
+    logging.getLogger().addHandler(handler)
+
+    _tracer_provider = tracer_provider
+    _logger_provider = logger_provider
+    _log_handler = handler
+    _tracer = tracer_provider.get_tracer("app")
+    if not _httpx_instrumented:
+        HTTPXClientInstrumentor().instrument(tracer_provider=tracer_provider)
+        _httpx_instrumented = True
+
+
+def instrument_fastapi_app(app: Any) -> None:
+    """Traces FastAPI requests, except the health checks."""
+    if _tracer_provider is None or getattr(app.state, "_otel_instrumented", False):
+        return
+    FastAPIInstrumentor.instrument_app(
+        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz"
+    )
+    app.state._otel_instrumented = True
+
+
+@contextmanager
+def trace_span(name: str, attributes: dict[str, Any] | None = None) -> Iterator[Any]:
+    """A span when OTel is configured; otherwise a null context."""
+    tracer = _tracer
+    if tracer is None:
+        yield None
+        return
+    with tracer.start_as_current_span(name, attributes=attributes or {}) as span:
+        yield span
+
+
+def get_datadog_trace_context() -> dict[str, str]:
+    """Datadog reserved log attributes for the active span, empty when there is none."""
+    settings = _settings
+    context = trace_api.get_current_span().get_span_context()
+    if settings is None or not context.is_valid:
+        return {}
+    return {
+        "dd.trace_id": str(context.trace_id & TRACE_ID_MASK),
+        "dd.span_id": str(context.span_id),
+        "dd.service": settings.service,
+        "dd.env": settings.environment,
+    }
+
+
+def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
+    """Sentry before_send: drop bodies and query strings, mask credentials and headers."""
+    from app.api.errors import redact
+
+    request = event.get("request")
+    if isinstance(request, dict):
+        request.pop("data", None)
+        request.pop("query_string", None)
+        headers = request.get("headers")
+        if isinstance(headers, dict):
+            request["headers"] = {
+                key: "[REDACTED]" if _SENSITIVE_HEADER.match(str(key)) else redact(str(value))
+                for key, value in headers.items()
+            }
+    exception = event.get("exception")
+    if isinstance(exception, dict):
+        for value in exception.get("values") or []:
+            if isinstance(value, dict) and isinstance(value.get("value"), str):
+                value["value"] = redact(value["value"])
+    return event
+
+
+def shutdown_observability() -> None:
+    """Flushes both SDKs and detaches the OTel log handler. Safe when never initialized."""
+    global _settings, _tracer_provider, _logger_provider, _log_handler, _tracer, _httpx_instrumented
+    with _lock:
+        handler, logger_provider, tracer_provider = _log_handler, _logger_provider, _tracer_provider
+        sentry_on = bool(_settings and _settings.sentry_dsn)
+        _settings = None
+        _tracer_provider = None
+        _logger_provider = None
+        _log_handler = None
+        _tracer = None
+        if handler is not None:
+            logging.getLogger().removeHandler(handler)
+        if _httpx_instrumented:
+            HTTPXClientInstrumentor().uninstrument()
+            _httpx_instrumented = False
+        if logger_provider is not None:
+            logger_provider.shutdown()
+        if tracer_provider is not None:
+            tracer_provider.shutdown()
+        if sentry_on:
+            sentry_sdk.flush(timeout=2)

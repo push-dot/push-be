@@ -37,6 +37,9 @@ from app.api.errors import (
     BodyLimitMiddleware, RequestIDMiddleware, domain_error_handler,
     http_error_handler, unhandled_error_handler, validation_error_handler,
 )
+from app.observability import (
+    init_observability, instrument_fastapi_app, shutdown_observability,
+)
 from app.api.gateway_secret import SharedSecretMiddleware
 from app.api.middleware import ApiMiddleware
 from app.api.routers import (
@@ -179,6 +182,8 @@ API_ROUTERS = (
 def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None) -> FastAPI:
     """`routers` are the /api/v1 routes this service answers. `audience` is whose chat jobs its
     in-process worker claims ("personal", "company"); None claims every one."""
+    init_observability(os.environ.get("OTEL_SERVICE_NAME", "").strip() or "push-be-ai")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await ensure_ready(app, cfg)
@@ -186,6 +191,7 @@ def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str 
             yield
         finally:
             await _shutdown(app)
+            shutdown_observability()
 
     app = FastAPI(lifespan=lifespan)
     app.state.audience = audience
@@ -215,6 +221,7 @@ def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str 
 
     app.get("/healthz")(_healthz)
     app.get("/api/v1/healthz")(_healthz)
+    instrument_fastapi_app(app)
     return app
 
 

@@ -1,0 +1,186 @@
+"""Behavior of the optional Sentry/Datadog wiring: no-op when unset, masked when on."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from app.api.errors import RequestIDMiddleware
+from app.observability import (
+    get_datadog_trace_context,
+    init_observability,
+    sanitize_event,
+    shutdown_observability,
+    trace_span,
+)
+
+_SECRET_KEYS = (
+    "SENTRY_DSN",
+    "SENTRY_TRACES_SAMPLE_RATE",
+    "SENTRY_ENVIRONMENT",
+    "SENTRY_RELEASE",
+    "DD_API_KEY",
+    "DD_SITE",
+    "DD_ENV",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+)
+
+
+@pytest.fixture(autouse=True)
+def clean_observability(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    shutdown_observability()
+    for key in _SECRET_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    yield
+    shutdown_observability()
+
+
+class _RecordingServer(ThreadingHTTPServer):
+    def __init__(self, address: tuple[str, int]) -> None:
+        super().__init__(address, _RecordingHandler)
+        self.requests: list[tuple[str, dict[str, str], bytes]] = []
+
+
+class _RecordingHandler(BaseHTTPRequestHandler):
+    server: _RecordingServer
+
+    def do_POST(self) -> None:
+        length = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(length)
+        self.server.requests.append((self.path, dict(self.headers.items()), body))
+        self.send_response(200)
+        self.send_header("content-type", "application/x-protobuf")
+        self.end_headers()
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+
+@contextmanager
+def otlp_server() -> Iterator[_RecordingServer]:
+    server = _RecordingServer(("127.0.0.1", 0))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def test_unset_settings_are_a_noop_and_init_is_idempotent() -> None:
+    first = init_observability("svc")
+    assert first.service == "svc"
+    assert first.sentry_dsn == ""
+    assert first.dd_api_key == ""
+    assert first.datadog_enabled is False
+    assert init_observability("other") is first
+    assert get_datadog_trace_context() == {}
+
+
+def test_sentry_before_send_masks_headers_body_and_credentials() -> None:
+    event = {
+        "request": {
+            "headers": {
+                "authorization": "Bearer top-secret",
+                "x-api-key": "api-secret",
+                "x-internal-secret": "internal-secret",
+                "user-agent": "pytest",
+            },
+            "data": "resume body",
+            "query_string": "token=abc",
+        },
+        "exception": {
+            "values": [
+                {
+                    "value": "connect postgres://user:pass@db.example/app password=hunter2",
+                }
+            ]
+        },
+    }
+
+    sanitized = sanitize_event(event)
+
+    headers = sanitized["request"]["headers"]
+    assert headers["authorization"] == "[REDACTED]"
+    assert headers["x-api-key"] == "[REDACTED]"
+    assert headers["x-internal-secret"] == "[REDACTED]"
+    assert headers["user-agent"] == "pytest"
+    assert "data" not in sanitized["request"]
+    assert "query_string" not in sanitized["request"]
+    value = sanitized["exception"]["values"][0]["value"]
+    assert "hunter2" not in value
+    assert "user:pass" not in value
+
+
+@pytest.mark.asyncio
+async def test_request_log_carries_request_id_and_datadog_trace_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with otlp_server() as server:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("DD_API_KEY", "test-key")
+        monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+        init_observability("svc")
+
+        async def app(scope, receive, send):  # type: ignore[no-untyped-def]
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        middleware = RequestIDMiddleware(app)
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/jobs",
+            "headers": [(b"x-request-id", b"req_test")],
+            "state": {},
+        }
+
+        async def receive():  # type: ignore[no-untyped-def]
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(_message):  # type: ignore[no-untyped-def]
+            return None
+
+        caplog.set_level(logging.INFO, logger="app.api.errors")
+        with trace_span("http.request") as span:
+            await middleware(scope, receive, send)
+            context = span.get_span_context()
+
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["event"] == "http_request"
+    assert line["requestId"] == "req_test"
+    assert line["dd.trace_id"] == str(context.trace_id & ((1 << 64) - 1))
+    assert line["dd.span_id"] == str(context.span_id)
+    assert line["dd.service"] == "svc"
+    assert line["dd.env"] == "production"
+
+
+def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with otlp_server() as server:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setenv("DD_API_KEY", "test-key")
+        monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+        init_observability("svc")
+
+        with trace_span("test.span", {"key": "value"}):
+            logging.getLogger("obs.test").warning("hello datadog")
+        shutdown_observability()
+
+    requests = {path: headers for path, headers, _body in server.requests}
+    assert "/v1/traces" in requests
+    assert "/v1/logs" in requests
+    assert requests["/v1/traces"]["dd-api-key"] == "test-key"
+    assert requests["/v1/traces"]["compute_stats"] == "true"
+    assert requests["/v1/logs"]["dd-api-key"] == "test-key"
+    assert all(body for _path, _headers, body in server.requests)
