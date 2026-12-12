@@ -1,0 +1,50 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "code-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-17",
+  "compatibility_flags": ["nodejs_compat"],
+  // Not a public workers.dev host. The gateway reaches this worker
+  // through the CODE service binding (or CODE_ORIGIN).
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
+  "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  // One Durable Object per Code session. SQLite-backed so the class can
+  // keep the live run alive with waitUntil across the stream.
+  "durable_objects": {
+    "bindings": [
+      { "name": "CODE_SESSIONS", "class_name": "CodeSession" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CodeSession"] }
+  ],
+  // Secrets, set with `wrangler secret put` (never here):
+  // CODE_HMAC_SECRET — shared with the gateway and core-api. Requests without a valid HMAC are rejected.
+  // DATABASE_URL — Neon connection string for the `code` schema (same database as core).
+  // INTERNAL_API_SECRET — same value the AI worker uses to sign act-as calls.
+  // CORE_ORIGIN — gateway origin the AI worker already calls (CORE_ORIGIN). Push App tools are signed to it.
+  "vars": {
+    "APP_ENV": "production",
+    "CODE_RUNNER": "mock"
+  },
+  "env": {
+    "staging": {
+      "name": "code-api-staging",
+      "workers_dev": false,
+      "durable_objects": {
+        "bindings": [
+          { "name": "CODE_SESSIONS", "class_name": "CodeSession" }
+        ]
+      },
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["CodeSession"] }
+      ],
+      "vars": {
+        "APP_ENV": "development",
+        "CODE_RUNNER": "mock"
+      }
+    }
+  }
+}

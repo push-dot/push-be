@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { verifyCodeRequest } from "../../code-api/src/hmac.ts";
+import { handle, resetLimits } from "../src/handler.ts";
+import type { Deps, FrontEnv } from "../src/handler.ts";
+
+const USER = "12345678-1234-5678-1234-567812345678";
+const NOW = new Date("2026-12-12T00:00:00.000Z");
+const SECRET = "code-test-secret";
+
+function userRow(plan: string) {
+  return {
+    id: USER,
+    display_name: "Ada",
+    locale: "ko",
+    created_at: "2026-01-02T03:04:05.000000Z",
+    is_employer: false,
+    email: "ada@example.com",
+    provider: "dev",
+    plan,
+    company_id: null,
+    company_role: null,
+  };
+}
+
+function harness(plan: string) {
+  const seen: Array<Request> = [];
+  const env: FrontEnv = {
+    APP_ENV: "development",
+    DEV_AUTH_TOKEN: "dev-token",
+    DEV_USER_ID: USER,
+    CODE_HMAC_SECRET: SECRET,
+    CODE: {
+      fetch: async (request) => {
+        seen.push(request);
+        return new Response(JSON.stringify({ data: { ok: true } }), { status: 200, headers: { "content-type": "application/json" } });
+      },
+    },
+  };
+  const deps: Deps = {
+    query: async (sql) => {
+      if (sql.includes("rate_limits")) {return [{ hits: 1 }];}
+      if (sql.includes("FROM users")) {return [userRow(plan)];}
+      return [];
+    },
+    now: () => NOW,
+    sleep: async () => {},
+  };
+  return { env, deps, seen };
+}
+
+test("FREE is refused before the code worker is called", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("FREE");
+  const res = await handle(new Request("https://push-be.example/api/v1/code/sessions", {
+    headers: { authorization: "Bearer dev-token" },
+  }), env, deps);
+  assert.equal(res.status, 403);
+  const body: { error: { code: string; details: { requiredPlan: string } } } = await res.json();
+  assert.equal(body.error.code, "PLAN_REQUIRED");
+  assert.equal(body.error.details.requiredPlan, "PRO");
+  assert.equal(seen.length, 0);
+});
+
+test("PRO is signed and forwarded, and a client act-as header is replaced", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const res = await handle(new Request("https://push-be.example/api/v1/code/plugins/pstack/install", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer dev-token",
+      "content-type": "application/json",
+      "x-push-act-as": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "idempotency-key": "install-1",
+    },
+    body: "{}",
+  }), env, deps);
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 1);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  assert.equal(forwarded.headers.get("x-push-act-as"), USER);
+  assert.equal(forwarded.headers.get("authorization"), null);
+  assert.equal(new URL(forwarded.url).pathname, "/api/v1/code/plugins/pstack/install");
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
+});
+
+test("ULTRA can list sessions and an unknown code path stays 404", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("ULTRA");
+  const res = await handle(new Request("https://push-be.example/api/v1/code/sessions", {
+    headers: { authorization: "Bearer dev-token" },
+  }), env, deps);
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 1);
+  resetLimits();
+  const missing = await handle(new Request("https://push-be.example/api/v1/code/nope", {
+    headers: { authorization: "Bearer dev-token" },
+  }), env, deps);
+  assert.equal(missing.status, 404);
+});

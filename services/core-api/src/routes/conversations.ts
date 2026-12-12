@@ -6,6 +6,7 @@ import { one, query } from "../db.ts";
 import { HttpError, asBool, codePoints, data, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
+import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
@@ -563,6 +564,8 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     throw new HttpError(410, "APPROVAL_EXPIRED", "approval expired");
   }
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
+  // Checked before the card is spent so a FREE user can still answer it later.
+  if (optionId === "start_code") {assertPlanAllows(ctx.user.plan, "code_session");}
   const kind = String(row.kind ?? "");
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
   const updated = await one(ctx.deps.query,
@@ -570,6 +573,18 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     [status, optionId, approvalId, ctx.user.id]);
   if (!updated) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   const result = { id: approvalId, status, optionId, ...(picked.optionIds ? { optionIds: picked.optionIds } : undefined) };
+  // The Code session is the continuation. The bot job is not resumed.
+  if (optionId === "start_code") {
+    try {
+      const codeSession = await openCodeSession(ctx, conversationId, approvalId);
+      return data(200, { ...result, codeSession }, ctx.rid);
+    } catch (error) {
+      await query(ctx.deps.query,
+        "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
+        [approvalId, status]);
+      throw error;
+    }
+  }
   const resumes = RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
   if (!resumes) {return data(200, result, ctx.rid);}
   const resume: JsonObject = { approvalId, optionId };

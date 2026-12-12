@@ -1,0 +1,157 @@
+/**
+ * In-memory store for tests and for a worker that has no database.
+ * Production uses postgres.ts against the `code` schema.
+ */
+
+import type { JsonObject } from "./http.ts";
+import type {
+  CodeEvent, CodeMessage, EventKind, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+} from "./types.ts";
+
+const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
+
+export class MemoryStore implements SessionStore {
+  private readonly sessions = new Map<string, Session>();
+  private readonly messages: Array<CodeMessage> = [];
+  private readonly events: Array<CodeEvent> = [];
+  private readonly seq = new Map<string, number>();
+  private readonly installs = new Map<string, PluginInstall>();
+  private readonly dismissals = new Set<string>();
+
+  insertSession(row: NewSession): Promise<Session | null> {
+    if (row.idempotencyKey) {
+      const existing = [...this.sessions.values()].find((session) =>
+        session.ownerUserId === row.ownerUserId && session.idempotencyKey === row.idempotencyKey);
+      if (existing) {return Promise.resolve(null);}
+    }
+    const session: Session = {
+      id: row.id,
+      ownerUserId: row.ownerUserId,
+      title: row.title,
+      status: "idle",
+      repoFullName: row.repoFullName,
+      prUrl: null,
+      conversationId: row.conversationId,
+      approvalId: row.approvalId,
+      idempotencyKey: row.idempotencyKey,
+      createdAt: row.at,
+      updatedAt: row.at,
+    };
+    this.sessions.set(session.id, session);
+    return Promise.resolve(session);
+  }
+
+  findByIdempotency(userId: string, idempotencyKey: string): Promise<Session | null> {
+    const found = [...this.sessions.values()].find((session) =>
+      session.ownerUserId === userId && session.idempotencyKey === idempotencyKey);
+    return Promise.resolve(found ?? null);
+  }
+
+  listSessions(userId: string, limit: number): Promise<Array<Session>> {
+    const rows = [...this.sessions.values()]
+      .filter((session) => session.ownerUserId === userId)
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : b.id.localeCompare(a.id)));
+    return Promise.resolve(rows.slice(0, limit));
+  }
+
+  getSession(id: string): Promise<Session | null> {
+    const session = this.sessions.get(id);
+    return Promise.resolve(session ? { ...session } : null);
+  }
+
+  setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (session) {
+      session.status = status;
+      session.updatedAt = at;
+    }
+    return Promise.resolve();
+  }
+
+  addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage> {
+    const message: CodeMessage = {
+      id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: row.at,
+    };
+    this.messages.push(message);
+    return Promise.resolve(message);
+  }
+
+  listMessages(sessionId: string): Promise<Array<CodeMessage>> {
+    return Promise.resolve(this.messages.filter((message) => message.sessionId === sessionId));
+  }
+
+  addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent> {
+    const seq = (this.seq.get(row.sessionId) ?? 0) + 1;
+    this.seq.set(row.sessionId, seq);
+    const event: CodeEvent = {
+      sessionId: row.sessionId, seq, kind: row.kind, payload: row.payload, createdAt: row.at,
+    };
+    this.events.push(event);
+    return Promise.resolve(event);
+  }
+
+  eventsAfter(sessionId: string, seq: number): Promise<Array<CodeEvent>> {
+    return Promise.resolve(this.events.filter((event) => event.sessionId === sessionId && event.seq > seq));
+  }
+
+  listInstalls(userId: string): Promise<Array<PluginInstall>> {
+    const rows: Array<PluginInstall> = [];
+    for (const row of this.installs.values()) {
+      if (row.userId === userId) {rows.push({ ...row, config: { ...row.config } });}
+    }
+    return Promise.resolve(rows);
+  }
+
+  getInstall(userId: string, pluginId: string): Promise<PluginInstall | null> {
+    const row = this.installs.get(keyOf(userId, pluginId));
+    return Promise.resolve(row ? { ...row, config: { ...row.config } } : null);
+  }
+
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void> {
+    const key = keyOf(row.userId, row.pluginId);
+    if (!this.installs.has(key)) {
+      this.installs.set(key, {
+        userId: row.userId,
+        pluginId: row.pluginId,
+        enabled: row.enabled,
+        version: row.version,
+        config: { ...row.config },
+        createdAt: row.at,
+        updatedAt: row.at,
+      });
+    }
+    return Promise.resolve();
+  }
+
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean> {
+    const row = this.installs.get(keyOf(userId, pluginId));
+    if (!row) {return Promise.resolve(false);}
+    row.enabled = enabled;
+    row.updatedAt = at;
+    return Promise.resolve(true);
+  }
+
+  removeInstall(userId: string, pluginId: string): Promise<void> {
+    this.installs.delete(keyOf(userId, pluginId));
+    return Promise.resolve();
+  }
+
+  listDismissals(userId: string): Promise<Array<string>> {
+    const prefix = `${userId}\0`;
+    const ids: Array<string> = [];
+    for (const item of this.dismissals) {
+      if (item.startsWith(prefix)) {ids.push(item.slice(prefix.length));}
+    }
+    return Promise.resolve(ids);
+  }
+
+  dismiss(userId: string, pluginId: string, _at: string): Promise<void> {
+    this.dismissals.add(keyOf(userId, pluginId));
+    return Promise.resolve();
+  }
+
+  undismiss(userId: string, pluginId: string): Promise<void> {
+    this.dismissals.delete(keyOf(userId, pluginId));
+    return Promise.resolve();
+  }
+}

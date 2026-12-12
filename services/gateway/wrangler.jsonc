@@ -19,7 +19,8 @@
   // routes go to push-be-core. AI routes go to AI_ORIGIN (push-bot), or to AGENT_ORIGIN
   // (push-agent) for a company's conversation when that var is set.
   "services": [
-    { "binding": "CORE", "service": "push-be-core" }
+    { "binding": "CORE", "service": "push-be-core" },
+    { "binding": "CODE", "service": "code-api" }
   ],
   "vars": {
     "APP_ENV": "production",
@@ -45,7 +46,8 @@
       "name": "push-be-staging",
       "triggers": { "crons": [] },
       "services": [
-        { "binding": "CORE", "service": "push-be-core-staging" }
+        { "binding": "CORE", "service": "push-be-core-staging" },
+        { "binding": "CODE", "service": "code-api-staging" }
       ],
       "vars": {
         "APP_ENV": "development",

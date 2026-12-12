@@ -1,0 +1,221 @@
+/**
+ * Public and internal HTTP for the Code worker. The gateway (or core-api,
+ * for POST /internal/code/sessions) has already signed the request.
+ * Live runs are forwarded to the session host, which is a Durable Object
+ * in production and an in-process runtime in tests.
+ */
+
+import { readJson, verifyCodeRequest } from "./hmac.ts";
+import type { VerifiedCodeCall } from "./hmac.ts";
+import { HttpError, data, errorOf, errorResponse, fieldError, parseUuid, requestIdOf } from "./http.ts";
+import type { JsonObject } from "./http.ts";
+import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
+import type { SessionHost } from "./session.ts";
+import type { CodeEnv, Session, SessionStore } from "./types.ts";
+
+export interface CodeDeps {
+  store: SessionStore;
+  host: SessionHost;
+  now: () => Date;
+  nowMs: () => number;
+}
+
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+interface SessionBody {
+  id: string;
+  title: string;
+  status: Session["status"];
+  repoFullName: string | null;
+  prUrl: string | null;
+  conversationId: string | null;
+  approvalId: string | null;
+  path: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+function present(session: Session): SessionBody {
+  return {
+    id: session.id,
+    title: session.title,
+    status: session.status,
+    repoFullName: session.repoFullName,
+    prUrl: session.prUrl,
+    conversationId: session.conversationId,
+    approvalId: session.approvalId,
+    path: `/code/${session.id}`,
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+  };
+}
+
+function titleOf(value: unknown): string {
+  if (value === undefined || value === null || value === "") {return "Code";}
+  if (typeof value !== "string") {throw fieldError("title", "must be a string");}
+  const title = value.trim();
+  if (!title || title.length > 200) {throw fieldError("title", "must be 1-200 characters");}
+  return title;
+}
+
+function repoOf(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") {return null;}
+  if (typeof value !== "string" || !REPO.test(value)) {throw fieldError("repoFullName", "must be owner/name");}
+  return value;
+}
+
+function textOf(body: JsonObject): string {
+  const raw = body.text ?? body.prompt;
+  return typeof raw === "string" ? raw : "";
+}
+
+function optionalUuid(value: unknown, field: string): string | null {
+  if (value === undefined || value === null || value === "") {return null;}
+  if (typeof value !== "string") {throw fieldError(field, "must be a UUID");}
+  const id = parseUuid(value);
+  if (!id) {throw fieldError(field, "must be a UUID");}
+  return id;
+}
+
+async function forward(host: SessionHost, sessionId: string, userId: string, path: string, method: string, body?: string, lastEventId?: string): Promise<Response> {
+  const headers = new Headers({ "x-push-act-as": userId, "x-code-session": sessionId });
+  if (lastEventId) {headers.set("last-event-id", lastEventId);}
+  if (body !== undefined) {headers.set("content-type", "application/json");}
+  return host.fetch(new Request(`https://code-session${path}`, { method, headers, body }));
+}
+
+export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Promise<Response> {
+  const rid = requestIdOf(request);
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return errorResponse(400, "VALIDATION_ERROR", "invalid url", rid);
+  }
+  const path = url.pathname;
+  if (request.method === "GET" && (path === "/healthz" || path === "/api/v1/healthz")) {
+    return data(200, { status: "ok" }, rid);
+  }
+  try {
+    const secret = (env.CODE_HMAC_SECRET || "").trim();
+    const verified = await verifyCodeRequest(request, secret, deps.nowMs());
+    if (verified instanceof Response) {return verified;}
+    const internal = path === "/internal/code/sessions";
+    if (internal && verified.audience !== "internal") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+    if (!internal && verified.audience !== "user") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+    return await route(request, url, path, verified, deps, rid);
+  } catch (error) {
+    if (error instanceof HttpError) {return errorOf(error, rid);}
+    console.error(`code-api failed: ${error instanceof Error ? error.message : String(error)}`);
+    return errorResponse(500, "INTERNAL", "internal error", rid);
+  }
+}
+
+async function route(request: Request, url: URL, path: string, verified: VerifiedCodeCall, deps: CodeDeps, rid: string): Promise<Response> {
+  const { store, host, now } = deps;
+  const at = now().toISOString();
+  if (request.method === "POST" && path === "/internal/code/sessions") {
+    return createSession(store, host, verified, true, at, rid);
+  }
+  if (path === "/api/v1/code/plugins" && request.method === "GET") {
+    return data(200, await listPlugins(store, verified.userId, at), rid);
+  }
+  const plugin = path.match(/^\/api\/v1\/code\/plugins\/([^/]+)\/(install|uninstall|enable|disable)$/);
+  if (plugin && request.method === "POST") {
+    const id = decodeURIComponent(plugin[1] ?? "");
+    const action = plugin[2];
+    if (action === "install") {
+      const config = parseConfig(readJson(verified.rawBody).config);
+      return data(200, await installPlugin(store, verified.userId, id, config, at), rid);
+    }
+    if (action === "uninstall") {return data(200, await uninstallPlugin(store, verified.userId, id, at), rid);}
+    if (action === "enable") {return data(200, await enablePlugin(store, verified.userId, id, at), rid);}
+    return data(200, await disablePlugin(store, verified.userId, id, at), rid);
+  }
+  if (path === "/api/v1/code/sessions" && request.method === "GET") {
+    const limit = limitOf(url);
+    const sessions = await store.listSessions(verified.userId, limit);
+    return data(200, sessions.map(present), rid);
+  }
+  if (path === "/api/v1/code/sessions" && request.method === "POST") {
+    return createSession(store, host, verified, false, at, rid);
+  }
+  const one = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)$/);
+  if (one && request.method === "GET") {return getSession(store, verified.userId, one[1] ?? "", rid);}
+  const stream = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/messages\/stream$/);
+  if (stream && request.method === "POST") {
+    const id = parseUuid(stream[1] ?? "");
+    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    const text = textOf(readJson(verified.rawBody));
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text }));
+  }
+  const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
+  if (active && request.method === "GET") {
+    const id = parseUuid(active[1] ?? "");
+    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    return forward(host, id, verified.userId, "/active", "GET", undefined, request.headers.get("last-event-id") || "0");
+  }
+  const cancel = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/cancel$/);
+  if (cancel && request.method === "POST") {
+    const id = parseUuid(cancel[1] ?? "");
+    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    return forward(host, id, verified.userId, "/cancel", "POST");
+  }
+  return errorResponse(404, "NOT_FOUND", "resource not found", rid);
+}
+
+function limitOf(url: URL): number {
+  const raw = url.searchParams.get("limit");
+  if (!raw) {return 50;}
+  if (!/^[1-9]\d*$/.test(raw)) {throw fieldError("limit", "must be a positive integer");}
+  return Math.min(Number(raw), 100);
+}
+
+async function getSession(store: SessionStore, userId: string, rawId: string, rid: string): Promise<Response> {
+  const id = parseUuid(rawId);
+  const session = id ? await store.getSession(id) : null;
+  if (!session || session.ownerUserId !== userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  const [messages, events] = await Promise.all([store.listMessages(session.id), store.eventsAfter(session.id, 0)]);
+  return data(200, {
+    ...present(session),
+    messages: messages.map((message) => ({ id: message.id, role: message.role, body: message.body, createdAt: message.createdAt })),
+    events: events.map((event) => ({ seq: event.seq, kind: event.kind, payload: event.payload, createdAt: event.createdAt })),
+  }, rid);
+}
+
+async function createSession(
+  store: SessionStore, host: SessionHost, verified: VerifiedCodeCall, internal: boolean, at: string, rid: string,
+): Promise<Response> {
+  const body = readJson(verified.rawBody);
+  if (internal) {
+    const claimed = optionalUuid(body.userId, "userId");
+    if (claimed && claimed !== verified.userId) {throw new HttpError(403, "FORBIDDEN", "user does not match the signature");}
+  }
+  if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
+  const key = verified.idempotencyKey || null;
+  if (key) {
+    const existing = await store.findByIdempotency(verified.userId, key);
+    if (existing) {return data(200, present(existing), rid);}
+  }
+  const id = crypto.randomUUID();
+  const inserted = await store.insertSession({
+    id,
+    ownerUserId: verified.userId,
+    title: titleOf(body.title),
+    repoFullName: repoOf(body.repoFullName),
+    conversationId: internal ? optionalUuid(body.conversationId, "conversationId") : null,
+    approvalId: internal ? optionalUuid(body.approvalId, "approvalId") : null,
+    idempotencyKey: key,
+    at,
+  });
+  const session = inserted ?? (key ? await store.findByIdempotency(verified.userId, key) : null);
+  if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const text = textOf(body);
+  if (text.trim()) {
+    if (session.id !== id) {return data(200, present(session), rid);}
+    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text }));
+    if (!started.ok) {return started;}
+  }
+  const fresh = await store.getSession(session.id);
+  return data(inserted ? 201 : 200, present(fresh ?? session), rid);
+}

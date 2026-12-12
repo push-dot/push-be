@@ -54,6 +54,12 @@ export interface CoreEnv {
   EXPO_ACCESS_TOKEN?: string;
   INTERNAL_JOB_TOKEN?: string;
   INTERNAL_API_SECRET?: string;
+  /** code-api service binding. Preferred over CODE_ORIGIN. */
+  CODE?: { fetch(input: Request): Promise<Response> };
+  /** HTTPS origin of code-api when the service binding is unset. */
+  CODE_ORIGIN?: string;
+  /** Shared HMAC secret for POST /internal/code/sessions. */
+  CODE_HMAC_SECRET?: string;
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   PHONE_SMS_MODE?: string;

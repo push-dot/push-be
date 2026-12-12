@@ -4,6 +4,7 @@ __pycache__/
 .coverage
 data/
 .env
+.dev.vars
 .venv/
 .venv-workers/
 .wrangler/

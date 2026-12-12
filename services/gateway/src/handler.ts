@@ -17,6 +17,7 @@ import {
 import { aiModels, jobSites } from "./routes/catalog.ts";
 import { botAccessGate } from "./routes/bot-access.ts";
 import { ownerOf } from "./routes/owner.ts";
+import { isCodeRoute, proxyCode } from "./routes/code.ts";
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
 
 export type { Deps, FrontEnv, Query } from "./types.ts";
@@ -114,6 +115,9 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   }
   if (request.method === "GET" && path === "/api/v1/integrations/job-sites") {
     return jobSites(request, env, deps, rid, limits, now);
+  }
+  if (isCodeRoute(request.method, path)) {
+    return proxyCode(request, env, deps, rid, limits, now);
   }
   const owner = ownerOf(request.method, path);
   if (owner === "deny") {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}

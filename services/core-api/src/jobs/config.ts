@@ -8,7 +8,7 @@ export type Plan = "FREE" | "BASIC" | "PRO" | "ULTRA";
 
 export type Audience = "PERSONAL" | "EMPLOYER";
 
-export type Gate = "employer_interview" | "pdf_attachment";
+export type Gate = "employer_interview" | "pdf_attachment" | "code_session";
 
 const ESTIMATE_MICRO: Record<JobType, bigint> = {
   chat: 60_000n,
@@ -40,6 +40,7 @@ const PLAN_RANK: Record<Plan, number> = { FREE: 0, BASIC: 1, PRO: 2, ULTRA: 3 };
 const REQUIRED_PLAN: Record<Gate, { plan: Plan; message: string }> = {
   employer_interview: { plan: "PRO", message: "interview requires the PRO plan" },
   pdf_attachment: { plan: "ULTRA", message: "pdf attachments require the ULTRA plan" },
+  code_session: { plan: "PRO", message: "code sessions require the PRO plan" },
 };
 
 export const planTier = (value: unknown): Plan => {

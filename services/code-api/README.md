@@ -1,0 +1,104 @@
+# code-api
+
+Code sessions for the Push app. A user on PRO or ULTRA opens a session, sends a prompt, and a coding agent streams events back. The worker is independent of the bot on the VPS (`services/ai`): its own Worker, its own tables, reached only through the gateway.
+
+## Architecture
+
+```text
+app  --Bearer-->  gateway  --HMAC-->  code-api Worker
+                                      |-- Durable Object per session (live stream)
+                                      |-- Neon schema `code` (sessions, messages, events, plugins)
+                                      `-- Push App tools --HMAC--> gateway --> core-api
+core-api  --HMAC-->  POST /internal/code/sessions
+```
+
+The gateway checks the access token and `users.plan`. FREE and BASIC get `403 PLAN_REQUIRED`. PRO and ULTRA are forwarded with `x-push-act-as`, `x-push-plan`, and an HMAC (`x-push-code-sig`). The worker rejects a missing or invalid signature.
+
+One Durable Object per session holds the in-flight run and fans the event stream out, so `GET .../stream/active` can reconnect. Events are written to Postgres before they are published. `state.waitUntil` keeps a run alive after `POST /start` has answered.
+
+The agent that actually edits a repo is not chosen yet. `AgentRunner` is the seam. `CODE_RUNNER=mock` (the default) emits a planning line, tokens, a tool call, a diff, and done. A prompt containing `[[wait]]` ends in `waiting_input`. `[[fail]]` ends in `failed`.
+
+## Endpoints
+
+All `/api/v1/code/*` routes are signed by the gateway after auth. `POST /internal/code/sessions` is signed by core-api (`audience=internal`) and is not on the public gateway.
+
+| Method | Path | What |
+|---|---|---|
+| GET, POST | `/api/v1/code/sessions` | List, or create. Body: `title?`, `repoFullName?` (`owner/name`), `text?` or `prompt?` to start a run. `Idempotency-Key` replays the same session. |
+| GET | `/api/v1/code/sessions/:id` | Session, messages, and events. Another user's id is 404. |
+| POST | `/api/v1/code/sessions/:id/messages/stream` | `{ "text" }` starts a run and returns `text/event-stream`. 409 `SESSION_BUSY` when one is already running. |
+| GET | `/api/v1/code/sessions/:id/stream/active` | Rejoin the live run. `Last-Event-ID` skips events already seen. 409 `NO_ACTIVE_STREAM` when nothing is running. |
+| POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`. |
+| GET | `/api/v1/code/plugins` | Catalog plus this user's installed and enabled flags. |
+| POST | `/api/v1/code/plugins/:id/install` | Install. New installs are enabled. Optional `{ "config": { ... } }`. |
+| POST | `/api/v1/code/plugins/:id/uninstall` | Remove the install row. |
+| POST | `/api/v1/code/plugins/:id/enable` | Turn an installed plugin on. 409 `NOT_INSTALLED` otherwise. |
+| POST | `/api/v1/code/plugins/:id/disable` | Turn it off. The row stays, so it is still installed. |
+| POST | `/internal/code/sessions` | core-api only. Body: `userId`, `title?`, `conversationId?`, `approvalId?`, `prompt?`. |
+
+Session status is `idle`, `running`, `waiting_input`, `completed`, or `failed`. Stream frames are SSE: `id: <seq>` and `data: {"type":"token"|"status"|"tool"|"diff"|"done"|"error"|"cancelled", ...}`.
+
+`start_code` on an approval card (`Code 세션에서 진행`) calls the internal route and returns `codeSession: { id, path }` where `path` is `/code/:sessionId`. The bot job is not resumed.
+
+## Plugins
+
+Two levels. A row in `code.plugin_installs` means installed (`plugin_id`, `enabled`, `version`, `config` jsonb, timestamps). Enable and disable flip `enabled`. Only a plugin that is installed, enabled, and meets its catalog requirements is passed into the runner.
+
+| id | kind | default |
+|---|---|---|
+| `push-app` | tools | Installed and enabled for every user. Can be disabled or uninstalled. |
+| `pstack` | skill | In the catalog, not installed. Install enables it and injects its instructions. |
+| `superpowers` | skill | Same as pstack. |
+
+Push App is `defaultInstalled`. The first list or session inserts the row. Uninstall also writes `code.plugin_dismissals`, so the default does not come back. Install after that deletes the dismissal and inserts a new row. Adding a plugin later is a catalog entry in `src/plugins.ts`, not a migration: `plugin_id` is free text, and `config` plus `requirements` (`config`, `account`, `consent`) cover settings and account linking. A requirement that the config does not satisfy keeps the plugin out of the run.
+
+`pstack` and `superpowers` are skill bundles. The full bundle text is not vendored yet. The runner receives a short instruction and the user's `config`.
+
+### Push App tools
+
+The personal harness tools that are already a core-api call (`_core` in `services/ai/src/app/harness/personal/tools.py`, plus `list_bookmarks`) are the tool definitions. The Python functions are LangGraph tools bound to the bot process, so this worker does not import them. It signs the same HMAC as `core_client.sign_core_request` (gateway `signInternal`) and calls `CORE_ORIGIN` as the session user. core-api then applies that user's permissions, including approval cards for `apply_to_posting` and `accept_offer`.
+
+A private `CORE` binding is the fallback when `CORE_ORIGIN` is unset. That path sends `x-push-internal-secret`, which core-api checks, because the binding skips the gateway.
+
+Fit score, document edit, memories, and page reads stay in the Python harness. They need the model and the bot database.
+
+The mock runner records the resolved plugins on `MockRunner.seen` and emits them as the first `status` frame (`phase: "plugins"`), including skill instructions and Push App tool names.
+
+## Environment
+
+Set secrets with `wrangler secret put`. Do not commit them. Local values go in `services/code-api/.dev.vars` (gitignored).
+
+| Name | Where | What |
+|---|---|---|
+| `CODE_HMAC_SECRET` | gateway, core-api, code-api | HMAC for `/api/v1/code/*` and `/internal/code/sessions`. |
+| `DATABASE_URL` | code-api | Neon URL. Tables live in schema `code` on the same database as core. |
+| `CODE_RUNNER` | code-api | `mock` today. Anything else fails closed. |
+| `INTERNAL_API_SECRET` | code-api | Same value the AI worker uses to sign act-as calls. |
+| `CORE_ORIGIN` | code-api | Gateway origin the AI worker already uses. Push App tools are signed to it. |
+| `CORE` | code-api binding | Optional private path to core-api when `CORE_ORIGIN` is unset. |
+| `CODE` | gateway and core-api binding | Service binding to this worker (`code-api`, staging `code-api-staging`). |
+| `CODE_ORIGIN` | gateway and core-api | HTTPS origin when the binding is unset. |
+
+`CODE_RUNNER`, `APP_ENV` are vars in `wrangler.jsonc`, not secrets.
+
+The gateway and core-api wrangler files bind `CODE`. Deploying those scripts fails until the `code-api` worker exists on the account. This repo does not deploy code-api yet. Create the worker before the next gateway or core deploy, or drop the binding and set `CODE_ORIGIN`.
+
+## Local dev
+
+```sh
+npm ci
+npm test -w code-api
+npm run typecheck -w code-api
+cd services/code-api && npx wrangler dev
+```
+
+`wrangler dev` needs `CODE_HMAC_SECRET` and `DATABASE_URL` in `.dev.vars`. Do not point `DATABASE_URL` at production. Apply `db/migrations/0101_code_schema.sql` only to a database you own. Tests use an in-memory store and do not need Postgres.
+
+## Open decisions
+
+- **Database.** Schema `code` on the existing Neon database. The repo keeps every other table in `public`, but Code is a separate product and the account purge already walks every foreign key to `users`. A second database would mean a second connection and no `users` foreign key. The migration is in `db/migrations` and is not applied by this change.
+- **GitHub.** `repo_full_name` and `pr_url` are columns only. Nothing mints a repo, opens a pull request, or reads `github_installations`.
+- **Agent runner.** Cloudflare Sandbox, an external agent, or something else is undecided. `AgentRunner` plus the mock is the stand-in. Push App tool execution is implemented; the mock does not call it unless a runner does.
+- **A2UI.** `PushCodePlan` (`code_plan`: view, copy, share, `start_code`, dismiss) and `PushCodeSession` (`code_session`: open `/code/:sessionId`) are not in the catalog. Surfaces are built in `services/ai/src/app/domain/a2ui.py`, and the gateway only draws kinds in `CARD_KINDS`. Wiring that changes the bot stream, so it is left as a TODO on `openCodeSession`. The approval response already includes `codeSession`.
+- **Skill text.** pstack and superpowers instructions are short placeholders. The full bundles are not in this repo.
+- **OpenAPI.** Public routes are not in `packages/contracts` yet. `x-owner` is only `gateway`, `core`, or `ai`, and the drift test classifies a proxied response as one of those.

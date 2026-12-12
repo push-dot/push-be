@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { verifyCodeRequest } from "../../code-api/src/hmac.ts";
+import { handle } from "../src/handler.ts";
+import type { CoreEnv, Deps } from "../src/handler.ts";
+import { resetLimits } from "../src/ratelimit.ts";
+
+const USER = "12345678-1234-5678-1234-567812345678";
+const CONV = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const APPROVAL = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+const NOW = new Date("2026-12-12T00:00:00.000Z");
+const SECRET = "code-test-secret";
+const OPTIONS = JSON.stringify([
+  { id: "start_code", label: "Code 세션에서 진행" },
+  { id: "reject", label: "닫기" },
+]);
+
+type Row = Awaited<ReturnType<Deps["query"]>>["rows"][number];
+
+const rows = (list: Array<Row>) => ({ rows: list, rowCount: list.length });
+
+function fake(plan: string) {
+  const state = {
+    status: "PENDING",
+    jobs: 0,
+  };
+  const query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("access_tokens")) {
+      return rows([{ id: USER, display_name: "Ada", locale: "ko", plan, created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z" }]);
+    }
+    if (sql.includes("rate_limits")) {return rows([{ hits: 1 }]);}
+    if (sql.includes("user_consents")) {return rows([{ reference_data: true }]);}
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return rows([{ id: "idem" }]);}
+    if (sql.includes("FROM users") && sql.includes("display_name")) {
+      return rows([{ id: USER, display_name: "Ada", locale: "ko", plan, created_at: NOW.toISOString() }]);
+    }
+    if (sql.startsWith("SELECT id, status, kind, options, job_id, expires_at FROM approvals")) {
+      return rows(params[2] === USER ? [{
+        id: APPROVAL, status: state.status, kind: "TOOL_ACTION", options: OPTIONS, job_id: "job-1", expires_at: "2026-12-13T00:00:00Z",
+      }] : []);
+    }
+    if (sql.startsWith("UPDATE approvals SET status = 'PENDING'")) {
+      state.status = "PENDING";
+      return rows([]);
+    }
+    if (sql.startsWith("UPDATE approvals SET status = $1")) {
+      if (state.status !== "PENDING") {return rows([]);}
+      state.status = String(params[0]);
+      return rows([{ id: APPROVAL }]);
+    }
+    if (sql.includes("INSERT INTO chat_jobs")) {
+      state.jobs += 1;
+      return rows([{ job_id: "job-new" }]);
+    }
+    return rows([]);
+  };
+  return { query, state };
+}
+
+const request = (): Request => new Request(`https://core.example/api/v1/conversations/${CONV}/approvals/${APPROVAL}`, {
+  method: "POST",
+  headers: { authorization: "Bearer t", "content-type": "application/json", "idempotency-key": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" },
+  body: JSON.stringify({ optionId: "start_code" }),
+});
+
+test("start_code opens a signed code session and does not resume the bot", async () => {
+  resetLimits();
+  const db = fake("PRO");
+  const seen: Array<Request> = [];
+  const env: CoreEnv = {
+    APP_ENV: "production",
+    CODE_HMAC_SECRET: SECRET,
+    CODE: {
+      fetch: async (input) => {
+        seen.push(input);
+        return new Response(JSON.stringify({ data: { id: "99999999-9999-4999-8999-999999999999", path: "/code/99999999-9999-4999-8999-999999999999" } }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  };
+  const deps: Deps = { query: db.query, now: () => NOW };
+  const res = await handle(request(), env, deps);
+  assert.equal(res.status, 200);
+  const body: { data: { optionId: string; status: string; codeSession: { id: string; path: string }; jobId?: string } } = await res.json();
+  assert.equal(body.data.optionId, "start_code");
+  assert.equal(body.data.status, "APPROVED");
+  assert.equal(body.data.codeSession.path, "/code/99999999-9999-4999-8999-999999999999");
+  assert.equal(body.data.jobId, undefined);
+  assert.equal(db.state.jobs, 0);
+  assert.equal(db.state.status, "APPROVED");
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("code-api was not called");}
+  assert.equal(new URL(forwarded.url).pathname, "/internal/code/sessions");
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
+  if (verified instanceof Response) {return;}
+  assert.equal(verified.audience, "internal");
+  assert.equal(verified.userId, USER);
+  assert.equal(verified.plan, "PRO");
+});
+
+test("FREE cannot start a code session and the card stays pending", async () => {
+  resetLimits();
+  const db = fake("FREE");
+  let called = 0;
+  const env: CoreEnv = {
+    APP_ENV: "production",
+    CODE_HMAC_SECRET: SECRET,
+    CODE: { fetch: async () => { called += 1; return new Response("{}", { status: 201 }); } },
+  };
+  const res = await handle(request(), env, { query: db.query, now: () => NOW });
+  assert.equal(res.status, 403);
+  const err: { error: { code: string } } = await res.json();
+  assert.equal(err.error.code, "PLAN_REQUIRED");
+  assert.equal(called, 0);
+  assert.equal(db.state.status, "PENDING");
+  assert.equal(db.state.jobs, 0);
+});
+
+test("a missing code-api rolls the approval back", async () => {
+  resetLimits();
+  const db = fake("ULTRA");
+  const res = await handle(request(), { APP_ENV: "production" }, { query: db.query, now: () => NOW });
+  assert.equal(res.status, 503);
+  assert.equal(db.state.status, "PENDING");
+  assert.equal(db.state.jobs, 0);
+});
