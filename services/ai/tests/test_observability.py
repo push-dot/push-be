@@ -92,6 +92,12 @@ def test_sentry_before_send_masks_headers_body_and_credentials() -> None:
                 "authorization": "Bearer top-secret",
                 "x-api-key": "api-secret",
                 "x-internal-secret": "internal-secret",
+                "x-push-internal-secret": "push-internal-secret",
+                "x-push-internal-sig": "push-internal-sig",
+                "x-push-ai-secret": "push-ai-secret",
+                "x-hub-signature-256": "sha256=hub-signature",
+                "cf-connecting-ip": "203.0.113.7",
+                "x-forwarded-for": "198.51.100.9",
                 "user-agent": "pytest",
             },
             "data": "resume body",
@@ -112,6 +118,12 @@ def test_sentry_before_send_masks_headers_body_and_credentials() -> None:
     assert headers["authorization"] == "[REDACTED]"
     assert headers["x-api-key"] == "[REDACTED]"
     assert headers["x-internal-secret"] == "[REDACTED]"
+    assert headers["x-push-internal-secret"] == "[REDACTED]"
+    assert headers["x-push-internal-sig"] == "[REDACTED]"
+    assert headers["x-push-ai-secret"] == "[REDACTED]"
+    assert headers["x-hub-signature-256"] == "[REDACTED]"
+    assert headers["cf-connecting-ip"] == "[REDACTED]"
+    assert headers["x-forwarded-for"] == "[REDACTED]"
     assert headers["user-agent"] == "pytest"
     assert "data" not in sanitized["request"]
     assert "query_string" not in sanitized["request"]

@@ -658,7 +658,6 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/sentry-core-api"
           npx wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
-          npx --yes @sentry/cli@2 sourcemaps inject "$out"
           npx --yes @sentry/cli@2 sourcemaps upload --org "$SENTRY_ORG" \
             --project "$SENTRY_PROJECT" --release "$GITHUB_SHA" "$out"
       # OAuth client IDs are not secret, but they are
@@ -723,7 +722,6 @@ jobs:
           set -euo pipefail
           out="$RUNNER_TEMP/sentry-gateway"
           npx wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
-          npx --yes @sentry/cli@2 sourcemaps inject "$out"
           npx --yes @sentry/cli@2 sourcemaps upload --org "$SENTRY_ORG" \
             --project "$SENTRY_PROJECT" --release "$GITHUB_SHA" "$out"
       - name: Set gateway secrets

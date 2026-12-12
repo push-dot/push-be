@@ -107,9 +107,7 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
   assertBody<LogRecord>(logged);
   assert.equal(logged.event, "request_error");
   assert.equal(logged.request_id, "req_core_err");
-  const headers = logged.headers;
-  assertBody<Record<string, string>>(headers);
-  assert.equal(headers.authorization, "[REDACTED]");
+  assert.equal(logged.headers, undefined);
   const error = logged.error;
   assertBody<Record<string, string>>(error);
   assert.ok(!error.message.includes("hunter2"));
@@ -118,4 +116,46 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
   const [log] = jsonBody(calls[0]);
   assert.equal(log.event, "request_error");
   assert.equal(log.request_id, "req_core_err");
+  assert.ok(!String(calls[0].init.body).includes("top-secret"));
+});
+
+test("a 500 log drops internal, signature and client-IP headers", async (t) => {
+  const calls = stubFetch(t);
+  const pending: Array<Promise<unknown>> = [];
+  const errors: Array<string> = [];
+  t.mock.method(console, "error", (...args: Array<unknown>) => {
+    errors.push(args.map(String).join(" "));
+  });
+  const deps: Deps = {
+    query: async () => {
+      throw new Error("boom");
+    },
+    waitUntil: (promise) => pending.push(promise),
+    capture: () => {},
+  };
+  const headers = {
+    "content-type": "application/json",
+    "x-push-internal-secret": "internal-secret-value",
+    "x-push-internal-sig": "internal-sig-value",
+    "x-hub-signature-256": "sha256=hub-signature-value",
+    "cf-connecting-ip": "203.0.113.7",
+    "x-forwarded-for": "198.51.100.9",
+  };
+  const res = await handle(new Request("https://core.example/api/v1/auth/exchange", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ code: "abc", codeVerifier: "verifier" }),
+  }), { APP_ENV: "production", DD_API_KEY: "dd-key", INTERNAL_API_SECRET: "internal-secret-value" }, deps);
+  await Promise.all(pending);
+
+  assert.equal(res.status, 500);
+  const consoleOutput = errors.join("\n");
+  const datadogOutput = String(calls[0].init.body);
+  for (const value of Object.values(headers)) {
+    assert.ok(!consoleOutput.includes(value), value);
+    assert.ok(!datadogOutput.includes(value), value);
+  }
+  const logged: unknown = JSON.parse(errors.at(-1) ?? "{}");
+  assertBody<LogRecord>(logged);
+  assert.equal(logged.headers, undefined);
 });

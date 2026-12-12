@@ -13,13 +13,35 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from app.api.errors import (
+    BodyLimitMiddleware,
+    RequestIDMiddleware,
+    domain_error_handler,
+    http_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.api.gateway_secret import SharedSecretMiddleware
+from app.api.middleware import ApiMiddleware
+from app.api.routers import (
+    ai,
+    applications,
+    approvals,
+    bots,
+    conversations,
+    documents,
+    evidence,
+    internal,
+    interviews,
+    jobs,
+    me,
+    operations,
+    projects,
+)
+from app.api.routers.evidence import MAX_SOURCE_BYTES
 from app.config import Config, load_config, require_core_notify
 from app.db import DB, NotFoundError, create_pool, migrations_dir, run_migrations
-from app.jobs import runs_local_chat_worker
 from app.domain.errors import DomainError
-from app.infrastructure.openai_client import OpenAIClient
-from app.infrastructure.store_auth import IdempotencyStore, UserStore
-from app.infrastructure.store_evidence import SourceStore
 from app.domain.services.ai import AIGate, AIService
 from app.domain.services.application import ApplicationService
 from app.domain.services.approval import ApprovalService
@@ -28,25 +50,20 @@ from app.domain.services.conversation import ConversationService
 from app.domain.services.document import DocumentService
 from app.domain.services.evidence import EvidenceService
 from app.domain.services.experiment import ExperimentService
-from app.domain.services.resume_workflow import ResumeWorkflowService
 from app.domain.services.interview import InterviewService
 from app.domain.services.job import JobService
 from app.domain.services.operation import OperationService
 from app.domain.services.project import ProjectService
-from app.api.errors import (
-    BodyLimitMiddleware, RequestIDMiddleware, domain_error_handler,
-    http_error_handler, unhandled_error_handler, validation_error_handler,
-)
+from app.domain.services.resume_workflow import ResumeWorkflowService
+from app.infrastructure.openai_client import OpenAIClient
+from app.infrastructure.store_auth import IdempotencyStore, UserStore
+from app.infrastructure.store_evidence import SourceStore
+from app.jobs import runs_local_chat_worker
 from app.observability import (
-    init_observability, instrument_fastapi_app, shutdown_observability,
+    init_observability,
+    instrument_fastapi_app,
+    shutdown_observability,
 )
-from app.api.gateway_secret import SharedSecretMiddleware
-from app.api.middleware import ApiMiddleware
-from app.api.routers import (
-    ai, applications, approvals, bots, conversations, documents, evidence,
-    internal, interviews, jobs, me, operations, projects,
-)
-from app.api.routers.evidence import MAX_SOURCE_BYTES
 
 
 @dataclass(slots=True, frozen=True)
@@ -179,7 +196,9 @@ API_ROUTERS = (
 )
 
 
-def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None) -> FastAPI:
+def create_app(
+    cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None,
+) -> FastAPI:
     """`routers` are the /api/v1 routes this service answers. `audience` is whose chat jobs its
     in-process worker claims ("personal", "company"); None claims every one."""
     init_observability(os.environ.get("OTEL_SERVICE_NAME", "").strip() or "push-be-ai")

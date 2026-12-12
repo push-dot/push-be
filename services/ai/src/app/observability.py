@@ -34,7 +34,9 @@ DEFAULT_DD_SITE: Final = "ap1.datadoghq.com"
 DEFAULT_SAMPLE_RATE: Final = 0.1
 TRACE_ID_MASK: Final = (1 << 64) - 1
 _SENSITIVE_HEADER: Final = re.compile(
-    r"(?i)^(authorization|cookie|proxy-authorization|x-api-key|x-push-ai-secret|x-internal-)"
+    r"(?i)^(authorization|cookie|proxy-authorization|x-api-key|x-push-ai-secret"
+    r"|x-push-.*secret|x-push-internal-|x-hub-signature|cf-connecting-ip"
+    r"|x-forwarded-for|x-real-ip|x-internal-)"
 )
 
 

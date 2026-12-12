@@ -31,13 +31,12 @@ export interface ObservabilityConfig {
 export type CaptureError = (error: unknown, tags: Record<string, string>) => void;
 
 const DEFAULT_DD_SITE = "ap1.datadoghq.com";
-const SENSITIVE_HEADER = /^(authorization|cookie|proxy-authorization|x-api-key|x-push-ai-secret|x-internal-)/i;
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 
 type ErrorDetail = { type: string; message: string; stack: string };
 
-type LogFields = { [key: string]: string | number | ErrorDetail | { [key: string]: string } };
+type LogFields = { [key: string]: string | number | ErrorDetail };
 
 const text = (value: string | undefined): string => (value || "").trim();
 
@@ -96,7 +95,6 @@ export function reportError(
     method: request.method,
     path: pathOf(request),
     error: detail,
-    headers: maskedHeaders(request.headers),
   };
   console.error(JSON.stringify(fields));
   (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service });
@@ -150,14 +148,6 @@ function pathOf(request: Request): string {
   } catch {
     return "";
   }
-}
-
-function maskedHeaders(headers: Headers) {
-  const out: Record<string, string> = {};
-  headers.forEach((value, name) => {
-    out[name] = SENSITIVE_HEADER.test(name) ? "[REDACTED]" : redact(value);
-  });
-  return out;
 }
 
 function shipLogs(
