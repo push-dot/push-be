@@ -15,7 +15,11 @@ const env: CoreEnv = { APP_ENV: "production" };
 
 let pg: LivePg | undefined;
 before(async () => { if (URL_) {pg = await livePg(URL_);} });
-after(async () => { await pg?.close(); });
+after(async () => {
+  // The search routes record every term; retention counts on this schema are table-wide.
+  if (pg) {await pg.query("DELETE FROM search_queries WHERE term IN ('%', '_') OR term LIKE 'backend like%'");}
+  await pg?.close();
+});
 
 const dbFor = (userId: string): Query => async (sql, params = []) => {
   if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
