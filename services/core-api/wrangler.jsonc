@@ -37,7 +37,11 @@
     "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
     "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
     "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
-    "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
+    "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "ap1.datadoghq.com",
+    "SENTRY_ENVIRONMENT": "production",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
   },
   // Test server: push-be-core-staging behind push-be-staging (see the gateway).
   // APP_ENV=development turns on DEV_AUTH_TOKEN. Phone codes go out as real SMS through
@@ -65,7 +69,11 @@
         "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
         "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
         "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
-        "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
+        "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "ap1.datadoghq.com",
+    "SENTRY_ENVIRONMENT": "staging",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
       }
     }
   }

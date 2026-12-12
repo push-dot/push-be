@@ -66,11 +66,11 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
 | `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 
-선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다).
+선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
 
 필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `ap1.datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
 
 CI가 하는 일:
 
@@ -315,14 +315,15 @@ curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
 
 `step`은 `done`, `failed`, `delayed`, `cancelled` 중 하나다. 핸들러가 `ctx.log`에 `docIds`, `promptHash`, `tokensIn`, `tokensOut`을 채우면 그 값이 들어간다.
 
-추적 수집기는 아직 붙이지 않는다. 나중에 OpenTelemetry를 붙일 때 쓸 span 이름은 다음과 같다.
+관측성은 전부 선택이다. `SENTRY_DSN`이 없으면 Sentry를, `DD_API_KEY`와 `OTEL_EXPORTER_OTLP_ENDPOINT`가 모두 없으면 Datadog 전송을 끈다. 값이 없어도 서비스는 뜨고 요청은 정상으로 처리된다.
 
-| span | 범위 |
-| --- | --- |
-| `queue.job/<type>` | 워커가 작업 하나를 처리하는 전체 구간 |
-| `rag.ingest` | 읽기 → 자르기 → 임베딩 → 저장 |
-| `rag.search` | 밀집 검색 + 키워드 검색 + 재정렬 |
-| `llm.call` | 모델 호출 한 번 |
+- **Sentry**: `services/gateway`와 `services/core-api`는 `@sentry/cloudflare`의 `withSentry`로 `fetch`(core는 `scheduled`도)를 감싼다. `services/ai`는 `sentry_sdk`를 쓴다. 세 서비스 모두 `SENTRY_DSN` 하나로 켜고, 프로젝트를 나누려면 배포에서 서비스별 DSN을 넣는다. 요청 본문·헤더·쿠키·쿼리스트링은 수집하지 않고(`data_collection` off, `max_request_body_size="never"`), `before_send`가 URL 자격증명과 `password|secret|token|api_key|database_url=` 값을 마스킹한다. `x-request-id`는 `request_id` 태그로 붙는다.
+- **Datadog**: VPS는 Datadog Agent 없이 OpenTelemetry Python SDK로 `https://otlp.<DD_SITE>/v1/traces`·`/v1/logs`에 직접 보낸다(`dd-api-key` 헤더, traces에는 `compute_stats=true`). FastAPI 요청, httpx 호출, 워커의 `queue.job/<type>` 구간이 span이 된다. Workers는 `DD_API_KEY`가 있을 때만 `ctx.waitUntil`로 `https://http-intake.logs.<DD_SITE>/api/v2/logs`에 구조화 JSON을 비동기 전송한다. 전송이 실패해도 예외를 삼켜 응답에 영향을 주지 않는다.
+- **로그 상관**: 요청 로그와 작업 로그에 `request_id`가 들어가고, 활성 span이 있으면 `dd.trace_id`·`dd.span_id`·`dd.service`·`dd.env`도 함께 들어간다. trace id는 Datadog가 쓰는 64-bit 10진 값으로 자른다.
+- **로컬 Agent로 전환**: `OTEL_EXPORTER_OTLP_ENDPOINT=http://<agent>:4318`을 넣으면 코드를 바꾸지 않고 그 주소의 `/v1/traces`·`/v1/logs`로 보낸다.
+- **소스맵**: `SENTRY_AUTH_TOKEN` 시크릿과 `SENTRY_ORG` 변수가 있으면 배포가 `wrangler deploy --dry-run` 산출물에 `sentry-cli sourcemaps inject`와 `upload`를 실행한다. `SENTRY_PROJECT`가 비면 `push-be`를 쓴다.
+
+지금 span을 여는 곳은 `queue.job/<type>`(워커 작업 한 건), FastAPI 요청, httpx 호출이다. `rag.ingest`, `rag.search`, `llm.call`은 아직 span을 열지 않는다.
 
 ## 게이트웨이와 core
 
