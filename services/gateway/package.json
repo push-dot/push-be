@@ -8,7 +8,8 @@
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {
-    "@neondatabase/serverless": "1.2.1"
+    "@neondatabase/serverless": "1.2.1",
+    "@sentry/cloudflare": "11.27.0"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

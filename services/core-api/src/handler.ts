@@ -44,7 +44,10 @@ import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
+import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
+
+const SERVICE = "core-api";
 
 const PAYMENT_PATHS = new Set([
   "/api/v1/billing/iap/verify",
@@ -169,6 +172,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
+    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }

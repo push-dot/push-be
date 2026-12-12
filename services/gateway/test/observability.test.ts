@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import worker from "../src/index.ts";
+import { handle } from "../src/handler.ts";
+import type { Deps } from "../src/handler.ts";
+
+interface SentryCall {
+  error: unknown;
+  tags: Record<string, string>;
+}
+
+interface FetchCall {
+  url: string;
+  init: RequestInit;
+}
+
+type LogValue = string | number | { [key: string]: string };
+type LogRecord = { [key: string]: LogValue };
+
+function assertBody<T>(_value: unknown): asserts _value is T { /* the test's own assertions check the shape it reads */ }
+
+/** Replaces global fetch so nothing leaves the test, and returns every call made. */
+function stubFetch(t: { after(fn: () => void): void }): Array<FetchCall> {
+  const calls: Array<FetchCall> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    calls.push({ url: String(input), init: init ?? {} });
+    return new Response("{}", { status: 202 });
+  };
+  t.after(() => { globalThis.fetch = original; });
+  return calls;
+}
+
+function jsonBody(call: FetchCall): Array<LogRecord> {
+  const parsed: unknown = JSON.parse(String(call.init.body));
+  assertBody<Array<LogRecord>>(parsed);
+  return parsed;
+}
+
+test("no observability secrets answers normally and sends nothing", async (t) => {
+  const calls = stubFetch(t);
+  const pending: Array<Promise<unknown>> = [];
+  const res = await worker.fetch(
+    new Request("https://push-be.example/healthz"),
+    { APP_ENV: "production" },
+    { waitUntil: (promise) => pending.push(promise) },
+  );
+  await Promise.all(pending);
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 0);
+});
+
+test("DD_API_KEY ships an http_request log with request_id and masked headers", async (t) => {
+  const calls = stubFetch(t);
+  const pending: Array<Promise<unknown>> = [];
+  const res = await worker.fetch(
+    new Request("https://push-be.example/healthz?token=leak", {
+      headers: { "x-request-id": "req_abc", authorization: "Bearer top-secret" },
+    }),
+    { APP_ENV: "production", DD_API_KEY: "dd-key", DD_SITE: "ap1.datadoghq.com" },
+    { waitUntil: (promise) => pending.push(promise) },
+  );
+  await Promise.all(pending);
+
+  assert.equal(res.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://http-intake.logs.ap1.datadoghq.com/api/v2/logs");
+  assert.equal(new Headers(calls[0].init.headers).get("dd-api-key"), "dd-key");
+  const [log] = jsonBody(calls[0]);
+  assert.equal(log.event, "http_request");
+  assert.equal(log.service, "gateway");
+  assert.equal(log.request_id, "req_abc");
+  assert.equal(log.path, "/healthz");
+  assert.equal(log.status, 200);
+  assert.equal(typeof log.duration_ms, "number");
+  assert.ok(!String(calls[0].init.body).includes("leak"), "query strings stay out");
+});
+
+test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry and Datadog", async (t) => {
+  const calls = stubFetch(t);
+  const pending: Array<Promise<unknown>> = [];
+  const captured: Array<SentryCall> = [];
+  const errors: Array<string> = [];
+  t.mock.method(console, "error", (...args: Array<unknown>) => {
+    errors.push(args.map(String).join(" "));
+  });
+  const deps: Deps = {
+    query: async () => [],
+    now: () => {
+      throw new Error("db down password=hunter2");
+    },
+    waitUntil: (promise) => pending.push(promise),
+    capture: (error, tags) => captured.push({ error, tags }),
+  };
+  const res = await handle(new Request("https://push-be.example/api/v1/healthz", {
+    headers: {
+      "x-request-id": "req_err",
+      authorization: "Bearer top-secret",
+      "x-internal-secret": "internal-secret",
+    },
+  }), { APP_ENV: "production", DD_API_KEY: "dd-key", DD_SITE: "eu1.datadoghq.com" }, deps);
+  await Promise.all(pending);
+
+  assert.equal(res.status, 500);
+  const body: unknown = await res.json();
+  assert.deepEqual(body, {
+    error: { code: "INTERNAL", message: "internal error", requestId: "req_err", details: null },
+  });
+
+  assert.equal(captured.length, 1);
+  assert.deepEqual(captured[0].tags, { request_id: "req_err", service: "gateway" });
+
+  const logged: unknown = JSON.parse(errors.at(-1) ?? "{}");
+  assertBody<LogRecord>(logged);
+  assert.equal(logged.event, "request_error");
+  assert.equal(logged.request_id, "req_err");
+  assert.equal(logged.path, "/api/v1/healthz");
+  const headers = logged.headers;
+  assertBody<Record<string, string>>(headers);
+  assert.equal(headers.authorization, "[REDACTED]");
+  assert.equal(headers["x-internal-secret"], "[REDACTED]");
+  const error = logged.error;
+  assertBody<Record<string, string>>(error);
+  assert.ok(!error.message.includes("hunter2"));
+  assert.ok(!JSON.stringify(logged).includes("top-secret"));
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://http-intake.logs.eu1.datadoghq.com/api/v2/logs");
+  const [log] = jsonBody(calls[0]);
+  assert.equal(log.event, "request_error");
+  assert.equal(log.request_id, "req_err");
+  const sentHeaders = log.headers;
+  assertBody<Record<string, string>>(sentHeaders);
+  assert.equal(sentHeaders.authorization, "[REDACTED]");
+});
