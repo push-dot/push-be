@@ -61,7 +61,7 @@ test("DD_API_KEY ships an http_request log with request_id", async (t) => {
 
   assert.equal(res.status, 401);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "https://http-intake.logs.ap1.datadoghq.com/api/v2/logs");
+  assert.equal(calls[0].url, "https://http-intake.logs.datadoghq.com/api/v2/logs");
   assert.equal(new Headers(calls[0].init.headers).get("dd-api-key"), "dd-key");
   const [log] = jsonBody(calls[0]);
   assert.equal(log.event, "http_request");

@@ -30,7 +30,7 @@ export interface ObservabilityConfig {
 
 export type CaptureError = (error: unknown, tags: Record<string, string>) => void;
 
-const DEFAULT_DD_SITE = "ap1.datadoghq.com";
+const DEFAULT_DD_SITE = "datadoghq.com";
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 

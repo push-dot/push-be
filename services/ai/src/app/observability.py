@@ -30,7 +30,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
 
-DEFAULT_DD_SITE: Final = "ap1.datadoghq.com"
+DEFAULT_DD_SITE: Final = "datadoghq.com"
 DEFAULT_SAMPLE_RATE: Final = 0.1
 TRACE_ID_MASK: Final = (1 << 64) - 1
 _SENSITIVE_HEADER: Final = re.compile(

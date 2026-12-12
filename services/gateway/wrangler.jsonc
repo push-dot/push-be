@@ -33,7 +33,7 @@
     "AUTH_CACHE_TTL": "5",
     "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
-    "DD_SITE": "ap1.datadoghq.com",
+    "DD_SITE": "datadoghq.com",
     "SENTRY_ENVIRONMENT": "production",
     "SENTRY_TRACES_SAMPLE_RATE": "0.1"
   },
@@ -58,7 +58,7 @@
         "AUTH_CACHE_TTL": "5",
         "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
-    "DD_SITE": "ap1.datadoghq.com",
+    "DD_SITE": "datadoghq.com",
     "SENTRY_ENVIRONMENT": "staging",
     "SENTRY_TRACES_SAMPLE_RATE": "0.1"
       }
