@@ -2,6 +2,10 @@
 
 import asyncio
 
+from app.observability import init_observability, shutdown_observability
+
+init_observability("push-bot")
+
 QUEUES = ["q:chat:priority", "q:chat", "q:document"]
 
 
@@ -22,8 +26,11 @@ async def main() -> None:
     from app.workers.ai_worker_main import run
     from push_bot.main import app
 
-    await run(app, queues=QUEUES, handlers=handlers, group="ai", consumer="ai-worker",
-              fair_queue="q:document")
+    try:
+        await run(app, queues=QUEUES, handlers=handlers, group="ai", consumer="ai-worker",
+                  fair_queue="q:document")
+    finally:
+        shutdown_observability()
 
 
 if __name__ == "__main__":

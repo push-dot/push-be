@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",
+    "@sentry/cloudflare": "11.27.0",
     "es-hangul": "2.4.0"
   },
   "devDependencies": {

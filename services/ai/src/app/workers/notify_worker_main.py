@@ -13,11 +13,19 @@ async def main() -> None:
 
     from app.db import DB, create_pool
     from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
+    from app.observability import init_observability, shutdown_observability
     from app.queue.streams import StreamQueue
     from app.queue.worker import Worker
+    from app.workers.handlers.notify import (
+        expo_push,
+        make_notify,
+        prune_devices,
+        receipt_loop,
+        remember_tickets,
+    )
     from app.workers.shutdown import stop_on_signals
-    from app.workers.handlers.notify import expo_push, make_notify, prune_devices, receipt_loop, remember_tickets
 
+    init_observability("notify-worker")
     pool = await create_pool(os.environ["DATABASE_URL"])
     db = DB(pool)
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
@@ -42,6 +50,7 @@ async def main() -> None:
         await client.aclose()
         await redis.aclose()
         await pool.close()
+        shutdown_observability()
 
 
 if __name__ == "__main__":

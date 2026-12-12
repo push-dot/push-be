@@ -7,6 +7,7 @@
 
 import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, parseUuid, preflight, requestIdOf, withCors } from "./http.ts";
+import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
 import { health } from "./routes/health.ts";
 import {
@@ -21,6 +22,8 @@ import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./rout
 export type { Deps, FrontEnv, Query } from "./types.ts";
 export { releaseExpired, resetLimits } from "./middleware/ratelimit.ts";
 
+const SERVICE = "gateway";
+
 export async function handle(request: Request, env: FrontEnv, deps: Deps): Promise<Response> {
   const rid = requestIdOf(request);
   let url: URL;
@@ -33,14 +36,16 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
   if (request.method === "OPTIONS") {
     try {
       return withCors(request, env, preflight(request, env));
-    } catch {
+    } catch (error) {
+      reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
       return errorResponse(500, "INTERNAL", "internal error", rid);
     }
   }
   try {
     const response = await route(request, env, deps, url, path, rid);
     return withCors(request, env, response);
-  } catch {
+  } catch (error) {
+    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
     try {
       return withCors(request, env, errorResponse(500, "INTERNAL", "internal error", rid));
     } catch {

@@ -18,6 +18,13 @@ export interface CoreEnv {
   /** Same value as the VPS AI_SHARED_SECRET. Sent on the wake request. */
   AI_SHARED_SECRET?: string;
   APP_ENV?: string;
+  // Optional observability. Empty leaves Sentry and Datadog off.
+  SENTRY_DSN?: string;
+  SENTRY_TRACES_SAMPLE_RATE?: string;
+  SENTRY_ENVIRONMENT?: string;
+  SENTRY_RELEASE?: string;
+  DD_API_KEY?: string;
+  DD_SITE?: string;
   PAYMENTS_ENABLED?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
@@ -103,6 +110,8 @@ export interface Deps {
   cache?: ReadCache<QueryResult>;
   /** Isolate-local access token cache for GET requests. Absent in tests. */
   authCache?: AuthCache;
+  /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
+  capture?: (error: unknown, tags: Record<string, string>) => void;
 }
 
 export interface UserRow {

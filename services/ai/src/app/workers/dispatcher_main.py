@@ -4,6 +4,7 @@ import os
 
 from redis.asyncio import Redis
 
+from app.observability import init_observability, shutdown_observability
 from app.queue.dispatcher import Dispatcher, PgJobs
 from app.queue.streams import StreamQueue
 
@@ -25,6 +26,7 @@ async def main() -> None:
     from app.workers.handlers.notify import expo_push
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    init_observability("dispatcher")
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     client = httpx.AsyncClient(timeout=10)
     expo_token = os.environ.get("EXPO_ACCESS_TOKEN", "").strip()
@@ -40,6 +42,7 @@ async def main() -> None:
     finally:
         await client.aclose()
         await redis.aclose()
+        shutdown_observability()
 
 
 if __name__ == "__main__":

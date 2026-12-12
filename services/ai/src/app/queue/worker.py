@@ -10,12 +10,12 @@ from datetime import timedelta
 
 from app.clock import utcnow
 from app.domain.errors import missing_provider_key
+from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds
 from app.queue.config import TURN_QUEUES, job_deadlines
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.locks import LockBusy, job_lock
 from app.queue.streams import Message, StreamQueue
-
 
 logger = logging.getLogger(__name__)
 
@@ -229,19 +229,23 @@ class Worker:
             return "forwarded"
         started = time.perf_counter()
         log: dict = {}
-        try:
-            async with self._lock(job) as renew_lock:
-                outcome = await self._run(job, msg, log, renew_lock)
-        except LockBusy:
-            await self._delay(job, msg, self.now())
-            outcome = "delayed"
-        logger.info(json.dumps({
-            "jobId": str(job["id"]),
-            "type": job["type"],
-            "step": outcome,
-            **{key: log.get(key) for key in LOG_FIELDS},
-            "latencyMs": int((time.perf_counter() - started) * 1000),
-        }, ensure_ascii=False))
+        with trace_span(f"queue.job/{job['type']}", {
+            "queue.job.id": str(job["id"]), "queue.job.type": job["type"],
+        }):
+            try:
+                async with self._lock(job) as renew_lock:
+                    outcome = await self._run(job, msg, log, renew_lock)
+            except LockBusy:
+                await self._delay(job, msg, self.now())
+                outcome = "delayed"
+            logger.info(json.dumps({
+                "jobId": str(job["id"]),
+                "type": job["type"],
+                "step": outcome,
+                **{key: log.get(key) for key in LOG_FIELDS},
+                "latencyMs": int((time.perf_counter() - started) * 1000),
+                **get_datadog_trace_context(),
+            }, ensure_ascii=False))
         return outcome
 
     def _home(self, job, msg: Message) -> str | None:

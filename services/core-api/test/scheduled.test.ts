@@ -13,7 +13,11 @@ const runScheduled = async (env: Parameters<typeof worker.scheduled>[1]): Promis
   };
   try {
     const pending: Array<Promise<unknown>> = [];
-    await worker.scheduled({}, env, { waitUntil: (promise) => pending.push(promise) });
+    await worker.scheduled(
+      { cron: "15 * * * *", scheduledTime: Date.now() },
+      env,
+      { waitUntil: (promise) => pending.push(promise) },
+    );
     await Promise.all(pending);
   } finally {
     console.error = original;

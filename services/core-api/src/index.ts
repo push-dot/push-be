@@ -1,11 +1,16 @@
 import { Client, neon, types } from "@neondatabase/serverless";
+import { setTag, withSentry } from "@sentry/cloudflare";
 
 import { inTransaction } from './db.ts';
 import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
+import { requestIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import {
+  logRequest, observabilityConfig, reportError, sentryOptions,
+} from "./observability.ts";
 
 types.setTypeParser(1082, (value: string) => value);
 types.setTypeParser(1114, (value: string) => value);
@@ -14,29 +19,44 @@ types.setTypeParser(1184, (value: string) => value);
 const readCache = new ReadCache<QueryResult>();
 const authCache = new AuthCache();
 
+const SERVICE = "core-api";
+
+interface WorkerContext {
+  waitUntil?: (promise: Promise<unknown>) => void;
+  passThroughOnException?: () => void;
+}
+
 const queryOf = (env: CoreEnv) => (env.DATABASE_URL
   ? neonQuery(env.DATABASE_URL)
   : async () => {
     throw new Error("DATABASE_URL is not configured");
   });
 
-export default {
-  async fetch(request: Request, env: CoreEnv, ctx?: { waitUntil?: (promise: Promise<unknown>) => void }): Promise<Response> {
+const worker = {
+  async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
+    const rid = requestIdOf(request);
+    const config = observabilityConfig(env, SERVICE);
+    const startedAt = Date.now();
+    if (config.sentryDsn) {setTag("request_id", rid);}
+    let response: Response;
     try {
       const waitUntil = ctx?.waitUntil;
-      return await handle(request, env, {
+      response = await handle(request, env, {
         query: queryOf(env),
         cache: readCache,
         authCache,
         ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined),
         ...(waitUntil ? { waitUntil: (promise: Promise<unknown>) => waitUntil.call(ctx, promise) } : undefined),
       });
-    } catch {
-      return new Response(
+    } catch (error) {
+      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil });
+      response = new Response(
         '{"error": {"code": "INTERNAL", "message": "internal error", "requestId": "", "details": null}}',
         { status: 500, headers: { "content-type": "application/json; charset=utf-8" } },
       );
     }
+    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
+    return response;
   },
   async scheduled(_event: unknown, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
@@ -57,6 +77,8 @@ export default {
     }
   },
 };
+
+export default withSentry((env: CoreEnv) => sentryOptions(observabilityConfig(env, SERVICE)), worker);
 
 function neonQuery(databaseUrl: string) {
   const sql = neon(databaseUrl);
