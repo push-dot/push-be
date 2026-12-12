@@ -4,7 +4,7 @@ import asyncio
 
 from app.observability import init_observability, shutdown_observability
 
-init_observability("push-agent")
+init_observability("push-agent", fastapi=True)
 
 QUEUES = ["q:agent:priority", "q:agent"]
 

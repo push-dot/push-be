@@ -21,7 +21,6 @@ import sentry_sdk
 from opentelemetry import trace as trace_api
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
@@ -33,6 +32,9 @@ from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
 DEFAULT_DD_SITE: Final = "ap1.datadoghq.com"
 DEFAULT_SAMPLE_RATE: Final = 0.1
 TRACE_ID_MASK: Final = (1 << 64) - 1
+# Small queues keep lightweight workers within their memory limit; excess spans/logs are dropped.
+BATCH_MAX_QUEUE_SIZE: Final = 256
+BATCH_MAX_EXPORT_BATCH_SIZE: Final = 64
 _SENSITIVE_HEADER: Final = re.compile(
     r"(?i)^(authorization|cookie|proxy-authorization|x-api-key|x-push-ai-secret"
     r"|x-push-.*secret|x-push-internal-|x-hub-signature|cf-connecting-ip"
@@ -87,8 +89,12 @@ def settings_from_env(service_name: str) -> ObservabilitySettings:
     )
 
 
-def init_observability(service_name: str) -> ObservabilitySettings:
-    """Initializes Sentry and the Datadog OTLP pipeline once per process."""
+def init_observability(service_name: str, *, fastapi: bool = False) -> ObservabilitySettings:
+    """Initializes Sentry and the Datadog OTLP pipeline once per process.
+
+    ``fastapi`` must be true only in processes that serve a FastAPI app, so the
+    worker entrypoints never import the FastAPI integrations.
+    """
     global _settings
     with _lock:
         if _settings is not None:
@@ -96,17 +102,24 @@ def init_observability(service_name: str) -> ObservabilitySettings:
         settings = settings_from_env(service_name)
         _settings = settings
         if settings.sentry_dsn:
-            _init_sentry(settings)
+            _init_sentry(settings, fastapi=fastapi)
         if settings.datadog_enabled:
             _init_otel(settings)
         return settings
 
 
-def _init_sentry(settings: ObservabilitySettings) -> None:
-    from sentry_sdk.integrations.fastapi import FastApiIntegration
+def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
     from sentry_sdk.integrations.httpx import HttpxIntegration
     from sentry_sdk.integrations.logging import LoggingIntegration
 
+    integrations = [
+        HttpxIntegration(),
+        LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
+    ]
+    if fastapi:
+        from sentry_sdk.integrations.fastapi import FastApiIntegration
+
+        integrations.insert(0, FastApiIntegration())
     sentry_sdk.init(
         dsn=settings.sentry_dsn,
         environment=settings.environment,
@@ -125,11 +138,10 @@ def _init_sentry(settings: ObservabilitySettings) -> None:
             "stack_frame_variables": False,
         },
         before_send=sanitize_event,  # type: ignore[arg-type]
-        integrations=[
-            FastApiIntegration(),
-            HttpxIntegration(),
-            LoggingIntegration(level=logging.INFO, event_level=logging.ERROR),
-        ],
+        integrations=integrations,
+        # Auto-enabling imports every installed integration (including FastAPI),
+        # so leave it off in the lightweight workers.
+        auto_enabling_integrations=fastapi,
     )
 
 
@@ -159,14 +171,18 @@ def _init_otel(settings: ObservabilitySettings) -> None:
     )
     tracer_provider.add_span_processor(
         BatchSpanProcessor(
-            OTLPSpanExporter(endpoint=_signal_endpoint(settings, "traces"), headers=headers)
+            OTLPSpanExporter(endpoint=_signal_endpoint(settings, "traces"), headers=headers),
+            max_queue_size=BATCH_MAX_QUEUE_SIZE,
+            max_export_batch_size=BATCH_MAX_EXPORT_BATCH_SIZE,
         )
     )
 
     logger_provider = LoggerProvider(resource=resource)
     logger_provider.add_log_record_processor(
         BatchLogRecordProcessor(
-            OTLPLogExporter(endpoint=_signal_endpoint(settings, "logs"), headers=headers)
+            OTLPLogExporter(endpoint=_signal_endpoint(settings, "logs"), headers=headers),
+            max_queue_size=BATCH_MAX_QUEUE_SIZE,
+            max_export_batch_size=BATCH_MAX_EXPORT_BATCH_SIZE,
         )
     )
     handler = LoggingHandler(level=logging.INFO, logger_provider=logger_provider)
@@ -185,6 +201,8 @@ def instrument_fastapi_app(app: Any) -> None:
     """Traces FastAPI requests, except the health checks."""
     if _tracer_provider is None or getattr(app.state, "_otel_instrumented", False):
         return
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
     FastAPIInstrumentor.instrument_app(
         app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz"
     )

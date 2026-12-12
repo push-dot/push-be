@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +87,62 @@ def test_unset_settings_are_a_noop_and_init_is_idempotent() -> None:
     assert first.datadog_enabled is False
     assert init_observability("other") is first
     assert get_datadog_trace_context() == {}
+
+
+@pytest.mark.parametrize(
+    ("fastapi", "expected"),
+    [(False, False), (True, True)],
+)
+def test_sentry_fastapi_integration_follows_the_process_role(
+    monkeypatch: pytest.MonkeyPatch, fastapi: bool, expected: bool
+) -> None:
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        "app.observability.sentry_sdk.init", lambda **kwargs: captured.update(kwargs)
+    )
+    monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
+
+    init_observability("svc", fastapi=fastapi)
+
+    integrations = captured["integrations"]
+    assert isinstance(integrations, list)
+    names = [type(integration).__name__ for integration in integrations]
+    assert ("FastApiIntegration" in names) is expected
+    assert captured["auto_enabling_integrations"] is expected
+
+
+def _run_observability_probe(code: str) -> None:
+    root = Path(__file__).resolve().parents[1]
+    env = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join((str(root / "src"), str(root))),
+        "SENTRY_DSN": "https://public@o0.ingest.sentry.io/0",
+        "DD_API_KEY": "test-key",
+    }
+    subprocess.run([sys.executable, "-c", code], cwd=root, env=env, check=True)
+
+
+def test_worker_init_does_not_import_fastapi_instrumentation() -> None:
+    _run_observability_probe(
+        "import sys\n"
+        "from app.observability import init_observability\n"
+        "init_observability('worker')\n"
+        "loaded = {'sentry_sdk.integrations.fastapi',"
+        " 'opentelemetry.instrumentation.fastapi'} & set(sys.modules)\n"
+        "assert not loaded, loaded\n"
+    )
+
+
+def test_fastapi_process_loads_fastapi_instrumentation() -> None:
+    _run_observability_probe(
+        "import sys\n"
+        "from app.observability import init_observability, instrument_fastapi_app\n"
+        "init_observability('api', fastapi=True)\n"
+        "from fastapi import FastAPI\n"
+        "instrument_fastapi_app(FastAPI())\n"
+        "assert 'sentry_sdk.integrations.fastapi' in sys.modules\n"
+        "assert 'opentelemetry.instrumentation.fastapi' in sys.modules\n"
+    )
 
 
 def test_sentry_before_send_masks_headers_body_and_credentials() -> None:

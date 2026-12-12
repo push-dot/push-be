@@ -5,7 +5,7 @@ Employer turns arrive as queue jobs, so there is no employer-only route.
 
 from app.observability import init_observability
 
-init_observability("push-agent")
+init_observability("push-agent", fastapi=True)
 
 from app.api.routers import conversations  # noqa: E402
 from app.main import create_app  # noqa: E402

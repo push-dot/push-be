@@ -201,7 +201,9 @@ def create_app(
 ) -> FastAPI:
     """`routers` are the /api/v1 routes this service answers. `audience` is whose chat jobs its
     in-process worker claims ("personal", "company"); None claims every one."""
-    init_observability(os.environ.get("OTEL_SERVICE_NAME", "").strip() or "push-be-ai")
+    init_observability(
+        os.environ.get("OTEL_SERVICE_NAME", "").strip() or "push-be-ai", fastapi=True
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
