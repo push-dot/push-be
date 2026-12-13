@@ -88,7 +88,7 @@ Set secrets with `wrangler secret put`. Do not commit them. Local values go in `
 
 `CODE_RUNNER`, `APP_ENV` are vars in `wrangler.jsonc`, not secrets.
 
-The gateway and core-api wrangler files bind `CODE`. The deploy job uploads `code-api` (staging: `code-api-staging`) before core and the gateway. Secrets come from the same GitHub environment: `DATABASE_URL`, `INTERNAL_API_SECRET`, `vars.CORE_ORIGIN`, and `CODE_HMAC_SECRET` when that secret exists.
+The gateway and core-api wrangler files bind `CODE`. The deploy job uploads `code-api` (staging: `code-api-staging`) before core and the gateway. Secrets come from the same GitHub environment: `DATABASE_URL`, `INTERNAL_API_SECRET`, `CODE_HMAC_SECRET`, and `vars.CORE_ORIGIN`. The deploy check fails before anything ships if any of those is missing. The same `CODE_HMAC_SECRET` is written to code-api, core-api, and the gateway.
 
 ## Local dev
 

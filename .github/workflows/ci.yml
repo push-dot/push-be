@@ -496,6 +496,7 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD != '' }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET != '' }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET != '' }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET != '' }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN != '' }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET != '' }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN != '' }}
@@ -512,7 +513,7 @@ jobs:
         run: |
           missing=()
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID VPS_HOST VPS_SSH_KEY \
-            DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET INTERNAL_API_SECRET INTERNAL_JOB_TOKEN DISPATCH_SECRET \
+            DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET INTERNAL_API_SECRET CODE_HMAC_SECRET INTERNAL_JOB_TOKEN DISPATCH_SECRET \
             ADMIN_TOKEN TOKEN_ENCRYPTION_KEY OPENROUTER_API_KEY \
             GOOGLE_CLIENT_SECRET GH_OAUTH_CLIENT_SECRET AI_HOST DISPATCH_HOST CORE_ORIGIN GOOGLE_CLIENT_ID \
             GH_OAUTH_CLIENT_ID VPS_SSH_HOST_KEY; do
@@ -699,19 +700,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Same Neon URL and internal secret the staging (or production) environment
-          # already gives core and the gateway. CORE_ORIGIN is that environment's gateway origin.
+          # Same Neon URL, HMAC secret, and internal secret the environment gives
+          # core and the gateway. CORE_ORIGIN is vars.CORE_ORIGIN (that environment's gateway origin).
+          # The check step above already requires all four, so none of these is skipped.
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
-          # Not set on core or the gateway by this workflow. Empty is skipped; code-api then rejects signed calls.
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
         run: |
           set -euo pipefail
           umask 077
-          if [ -z "${CODE_HMAC_SECRET:-}" ]; then
-            echo "::warning title=CODE_HMAC_SECRET unset::GitHub secret CODE_HMAC_SECRET is empty. code-api rejects signed calls until it matches gateway and core-api."
-          fi
           file="$RUNNER_TEMP/secrets-code.json"
           jq -n 'env
                  | {DATABASE_URL, INTERNAL_API_SECRET, CODE_HMAC_SECRET, CORE_ORIGIN}
@@ -752,6 +750,7 @@ jobs:
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
@@ -773,7 +772,7 @@ jobs:
           file="$RUNNER_TEMP/secrets-core.json"
           jq -n 'env
                  | {DATABASE_URL, TOKEN_ENCRYPTION_KEY, AI_SHARED_SECRET, DISPATCH_SECRET, INTERNAL_API_SECRET,
-                    INTERNAL_JOB_TOKEN,
+                    CODE_HMAC_SECRET, INTERNAL_JOB_TOKEN,
                     GOOGLE_CLIENT_SECRET,
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
@@ -811,6 +810,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           # Optional: empty values are skipped below.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -819,7 +819,7 @@ jobs:
           set -euo pipefail
           umask 077
           file="$RUNNER_TEMP/secrets-gateway.json"
-          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, DEV_AUTH_TOKEN, SENTRY_DSN, DD_API_KEY}
+          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npx wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"
