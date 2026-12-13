@@ -55,7 +55,7 @@ async def test_create_bot_session_url_matches_signed_path():
     headers = seen["headers"]
     body = seen["body"]
     assert isinstance(body, bytes)
-    assert headers["x-push-code-sig"] == sign_code_request(
+    expected_sig, _ = sign_code_request(
         SECRET,
         headers["x-push-internal-ts"],
         "POST",
@@ -68,6 +68,7 @@ async def test_create_bot_session_url_matches_signed_path():
         body,
         nonce="",
     )
+    assert headers["x-push-code-sig"] == expected_sig
     assert headers["x-push-body-sha256"] == hashlib.sha256(body).hexdigest()
     payload = json.loads(body.decode())
     assert payload["userId"] == USER
