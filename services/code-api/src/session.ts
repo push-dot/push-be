@@ -213,8 +213,7 @@ export class SessionRuntime {
         await this.store.setStatus(sessionId, "idle", this.now().toISOString());
         return;
       }
-      const message = error instanceof Error ? error.message : "run failed";
-      await this.persist(sessionId, "error", { message: message.slice(0, 500) });
+      await this.persist(sessionId, "error", { code: "RUN_FAILED" });
       await this.store.setStatus(sessionId, "failed", this.now().toISOString());
     } finally {
       this.aborts.delete(sessionId);

@@ -73,13 +73,14 @@ test("a skill is injected only after install, and disable leaves it installed", 
   assert.equal((await listPlugins(store, USER, AT)).find((plugin) => plugin.id === "pstack")?.installed, false);
 });
 
-test("install is idempotent and does not re-enable a plugin the user turned off", async () => {
+test("reinstall updates config and version and does not re-enable a plugin the user turned off", async () => {
   const store = new MemoryStore();
   await installPlugin(store, USER, "superpowers", {}, AT);
   await disablePlugin(store, USER, "superpowers", AT);
   const again = await installPlugin(store, USER, "superpowers", { replaced: true }, AT);
   assert.equal(again.enabled, false);
-  assert.deepEqual(again.config, {});
+  assert.equal(again.installedVersion, "6.1.1");
+  assert.deepEqual(again.config, { replaced: true });
 });
 
 test("unknown plugin ids are not installed", async () => {

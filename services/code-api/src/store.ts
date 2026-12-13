@@ -162,6 +162,15 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(true);
   }
 
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean> {
+    const row = this.installs.get(keyOf(userId, pluginId));
+    if (!row) {return Promise.resolve(false);}
+    row.version = version;
+    row.config = { ...config };
+    row.updatedAt = isoTimestamp(at);
+    return Promise.resolve(true);
+  }
+
   removeInstall(userId: string, pluginId: string): Promise<void> {
     this.installs.delete(keyOf(userId, pluginId));
     return Promise.resolve();

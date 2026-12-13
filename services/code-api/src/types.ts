@@ -83,6 +83,8 @@ export interface SessionStore {
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
   setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean>;
+  /** Updates version and config. Leaves enabled as the user set it. */
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean>;
   removeInstall(userId: string, pluginId: string): Promise<void>;
   listDismissals(userId: string): Promise<Array<string>>;
   dismiss(userId: string, pluginId: string, at: string): Promise<void>;

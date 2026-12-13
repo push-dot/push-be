@@ -7,6 +7,8 @@
  * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, bodySha256.
  */
 
+import { timingSafeEqual } from "node:crypto";
+
 import { HttpError, errorResponse, isJsonObject, parseUuid } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { codePlan } from "./plan.ts";
@@ -55,12 +57,33 @@ async function hmacHex(secret: string, message: string): Promise<string> {
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
 }
 
-/** Compares digests so the time taken does not depend on where the inputs differ. */
-async function macEquals(got: string, want: string): Promise<boolean> {
-  if (!got || !want || got.length !== want.length) {return false;}
-  const a = await sha256Hex(new TextEncoder().encode(got));
-  const b = await sha256Hex(new TextEncoder().encode(want));
-  return a === b;
+const seenSignatures = new Map<string, number>();
+
+/** Test hook. The worker process keeps this map for the signature window. */
+export function resetCodeReplayCache(): void {
+  seenSignatures.clear();
+}
+
+/** Constant-time compare of two MAC strings. A length mismatch still scans one input. */
+export function macEquals(got: string, want: string): boolean {
+  const left = new TextEncoder().encode(got);
+  const right = new TextEncoder().encode(want);
+  if (left.length !== right.length) {
+    timingSafeEqual(left, left);
+    return false;
+  }
+  return timingSafeEqual(left, right);
+}
+
+function acceptOnce(signature: string, nowMs: number): boolean {
+  const limit = nowMs - CODE_SIG_WINDOW_MS;
+  for (const [key, at] of seenSignatures) {
+    if (at < limit) {seenSignatures.delete(key);}
+  }
+  const prior = seenSignatures.get(signature);
+  if (prior !== undefined && nowMs - prior <= CODE_SIG_WINDOW_MS) {return false;}
+  seenSignatures.set(signature, nowMs);
+  return true;
 }
 
 export function canonical(input: CodeSignInput, bodySha256: string): string {
@@ -135,12 +158,19 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
     body: rawBody,
   };
   const signed = await signCodeRequest(secret, input);
-  if (!(await macEquals(claimed, signed.bodySha256)) || !(await macEquals(got, signed.signature))) {
+  if (!macEquals(claimed, signed.bodySha256) || !macEquals(got, signed.signature)) {
     return fail(401, "UNAUTHENTICATED", "unauthenticated");
   }
   const plan = codePlan(planHeader);
   if (!plan) {
     return fail(403, "PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
+  }
+  const idempotentCreate = request.method === "POST"
+    && (url.pathname === "/api/v1/code/sessions" || url.pathname === "/internal/code/sessions")
+    && input.idempotencyKey.length > 0;
+  const mutating = request.method !== "GET" && request.method !== "HEAD";
+  if (mutating && !idempotentCreate && !acceptOnce(got, nowMs)) {
+    return fail(401, "UNAUTHENTICATED", "unauthenticated");
   }
   return { audience, userId, plan, idempotencyKey: input.idempotencyKey, rawBody };
 }
