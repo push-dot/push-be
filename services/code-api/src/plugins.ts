@@ -9,8 +9,11 @@
  * records a dismissal so the default does not come back.
  */
 
+import { PSTACK } from "./bundles/pstack.ts";
+import { SUPERPOWERS } from "./bundles/superpowers.ts";
 import { HttpError, fieldError, isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
+import type { PluginBundle } from "./manifest.ts";
 import { PUSH_APP_TOOLS } from "./push-app.ts";
 import type { PushAppTool } from "./push-app.ts";
 import type { PluginInstall, SessionStore } from "./types.ts";
@@ -26,36 +29,31 @@ export interface CatalogPlugin {
   version: string;
   kind: PluginKind;
   defaultInstalled: boolean;
-  instructions?: string;
   requirements: Array<PluginRequirement>;
+  /** Real skills, hooks, rules, and commands. Absent for tool-only plugins. */
+  bundle?: PluginBundle;
 }
 
 export const CATALOG: ReadonlyArray<CatalogPlugin> = [
   {
     id: "pstack",
     name: "pstack",
-    description: "Skill bundle for choosing models per role before writing code.",
-    version: "1",
+    description: "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence.",
+    version: PSTACK.version,
     kind: "skill",
     defaultInstalled: false,
     requirements: [],
-    instructions: [
-      "pstack is a skill bundle. Before writing code, pick the model for each role and stay inside that role's budget.",
-      "The full bundle text is not vendored in code-api yet. Follow this instruction and the plugin config when one is set.",
-    ].join(" "),
+    bundle: PSTACK,
   },
   {
     id: "superpowers",
     name: "superpowers",
-    description: "Skill bundle for how the agent works: find the skill, plan, change, then check.",
-    version: "1",
+    description: "Core skills library: TDD, debugging, collaboration patterns, and proven techniques",
+    version: SUPERPOWERS.version,
     kind: "skill",
     defaultInstalled: false,
     requirements: [],
-    instructions: [
-      "superpowers is a skill bundle. Before implementing, find the skill that fits the task, plan, make a small change, then check that the change works.",
-      "The full bundle text is not vendored in code-api yet.",
-    ].join(" "),
+    bundle: SUPERPOWERS,
   },
   {
     id: "push-app",
@@ -93,7 +91,8 @@ export interface ResolvedPlugin {
   version: string;
   config: JsonObject;
   requirements: Array<PluginRequirement>;
-  instructions?: string;
+  /** Present only when the plugin is installed and enabled. The runner reads these parts. */
+  bundle?: PluginBundle;
   tools?: ReadonlyArray<PushAppTool>;
 }
 
@@ -146,7 +145,7 @@ function toResolved(plugin: CatalogPlugin, row: PluginInstall): ResolvedPlugin {
     config: row.config,
     requirements: plugin.requirements,
   };
-  if (plugin.kind === "skill") {resolved.instructions = plugin.instructions ?? "";}
+  if (plugin.bundle) {resolved.bundle = plugin.bundle;}
   if (plugin.id === "push-app") {resolved.tools = PUSH_APP_TOOLS;}
   return resolved;
 }

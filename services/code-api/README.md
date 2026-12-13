@@ -47,12 +47,19 @@ Two levels. A row in `code.plugin_installs` means installed (`plugin_id`, `enabl
 | id | kind | default |
 |---|---|---|
 | `push-app` | tools | Installed and enabled for every user. Can be disabled or uninstalled. |
-| `pstack` | skill | In the catalog, not installed. Install enables it and injects its instructions. |
-| `superpowers` | skill | Same as pstack. |
+| `pstack` | skill | In the catalog, not installed. Install enables it and injects the vendored 0.15.51 bundle (commands, rules, agents). |
+| `superpowers` | skill | Same install rule. Injects the vendored v6.1.1 bundle (skills and hooks). |
 
 Push App is `defaultInstalled`. The first list or session inserts the row. Uninstall also writes `code.plugin_dismissals`, so the default does not come back. Install after that deletes the dismissal and inserts a new row. Adding a plugin later is a catalog entry in `src/plugins.ts`, not a migration: `plugin_id` is free text, and `config` plus `requirements` (`config`, `account`, `consent`) cover settings and account linking. A requirement that the config does not satisfy keeps the plugin out of the run.
 
-`pstack` and `superpowers` are skill bundles. The full bundle text is not vendored yet. The runner receives a short instruction and the user's `config`.
+`pstack` and `superpowers` are vendored snapshots, not fetched when a session starts.
+
+| plugin | source | commit | license |
+|---|---|---|---|
+| superpowers | [obra/superpowers](https://github.com/obra/superpowers) v6.1.1 | `d884ae04edebef577e82ff7c4e143debd0bbec99` | MIT, Copyright (c) 2025 Jesse Vincent |
+| pstack | [cursor/plugins](https://github.com/cursor/plugins) `pstack/` 0.15.51 | `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb` | MIT, Copyright (c) 2026 Lauren Tan |
+
+`vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The mock runner keeps that object on `seen`. The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script.
 
 ### Push App tools
 
@@ -100,5 +107,5 @@ cd services/code-api && npx wrangler dev
 - **GitHub.** `repo_full_name` and `pr_url` are columns only. Nothing mints a repo, opens a pull request, or reads `github_installations`.
 - **Agent runner.** Cloudflare Sandbox, an external agent, or something else is undecided. `AgentRunner` plus the mock is the stand-in. Push App tool execution is implemented; the mock does not call it unless a runner does.
 - **A2UI.** `PushCodePlan` (`code_plan`: view, copy, share, `start_code`, dismiss) and `PushCodeSession` (`code_session`: open `/code/:sessionId`) are not in the catalog. Surfaces are built in `services/ai/src/app/domain/a2ui.py`, and the gateway only draws kinds in `CARD_KINDS`. Wiring that changes the bot stream, so it is left as a TODO on `openCodeSession`. The approval response already includes `codeSession`.
-- **Skill text.** pstack and superpowers instructions are short placeholders. The full bundles are not in this repo.
+- **Skill text.** pstack 0.15.51 and superpowers v6.1.1 are vendored. A newer upstream release is a new pin, not a live fetch.
 - **OpenAPI.** Public routes are not in `packages/contracts` yet. `x-owner` is only `gateway`, `core`, or `ai`, and the drift test classifies a proxied response as one of those.

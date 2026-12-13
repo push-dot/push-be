@@ -117,7 +117,10 @@ test("installed skills are injected and a disabled Push App is not", async () =>
   await textOf(res);
   const plugins = mock.seen[0]?.plugins ?? [];
   assert.deepEqual(plugins.map((plugin) => plugin.id), ["pstack"]);
-  assert.match(plugins[0]?.instructions ?? "", /pstack/);
+  const prove = plugins[0]?.bundle?.parts.find((part) => part.name === "principle-prove-it-works");
+  assert.equal(prove?.kind, "rule");
+  assert.match(prove?.body ?? "", /Prove It Works/);
+  assert.equal(plugins.some((plugin) => plugin.id === "push-app"), false);
 });
 
 test("reconnect replays the live run and cancel stops it", async () => {

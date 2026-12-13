@@ -50,12 +50,15 @@ test("a skill is injected only after install, and disable leaves it installed", 
   const installed = await installPlugin(store, USER, "pstack", { model: "small" }, AT);
   assert.equal(installed.installed, true);
   assert.equal(installed.enabled, true);
-  assert.equal(installed.installedVersion, "1");
+  assert.equal(installed.installedVersion, "0.15.51");
   assert.deepEqual(installed.config, { model: "small" });
   const resolved = await resolveEnabled(store, USER, AT);
   const skill = resolved.find((plugin) => plugin.id === "pstack");
   assert.equal(skill?.kind, "skill");
-  assert.match(skill?.instructions ?? "", /pstack/);
+  assert.equal(skill?.bundle?.commit, "aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb");
+  const prove = skill?.bundle?.parts.find((part) => part.name === "principle-prove-it-works");
+  assert.equal(prove?.kind, "rule");
+  assert.match(prove?.body ?? "", /Prove It Works/);
   assert.equal(skill?.config.model, "small");
 
   const off = await disablePlugin(store, USER, "pstack", AT);

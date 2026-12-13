@@ -32,7 +32,9 @@ export interface AgentRunner {
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {
   return plugins.map((plugin) => {
     const item: JsonObject = { id: plugin.id, kind: plugin.kind, version: plugin.version };
-    if (plugin.kind === "skill") {item.instructions = plugin.instructions ?? "";}
+    if (plugin.bundle) {
+      item.parts = plugin.bundle.parts.map((part) => ({ kind: part.kind, name: part.name }));
+    }
     if (plugin.tools) {item.tools = plugin.tools.map((tool) => tool.name);}
     return item;
   });
