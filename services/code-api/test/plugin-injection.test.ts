@@ -24,7 +24,7 @@ async function run(store: MemoryStore): Promise<Array<ResolvedPlugin>> {
   const runtime = new SessionRuntime(store, mock, () => new Date(AT), tools);
   const id = crypto.randomUUID();
   await store.insertSession({
-    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, idempotencyKey: null, at: AT,
+    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, idempotencyKey: null, at: AT,
   });
   const res = await runtime.fetch(new Request("https://code-session/message", {
     method: "POST",
@@ -35,10 +35,20 @@ async function run(store: MemoryStore): Promise<Array<ResolvedPlugin>> {
   return mock.seen[0]?.plugins ?? [];
 }
 
-test("the pstack bundle leaves out test reports", () => {
-  assert.equal(PSTACK.parts.some((part) => part.path.split("/").includes("scripts") && part.path.split("/").includes("test")), false);
-  assert.equal(PSTACK.parts.some((part) => part.path.endsWith("/report.md") || part.path === "report.md"), false);
+function leakedBundlePaths(parts: ReadonlyArray<{ path: string }>): Array<string> {
+  const leaked: Array<string> = [];
+  for (const part of parts) {
+    const segments = part.path.split("/");
+    if (segments.includes("test") || segments.at(-1) === "report.md") {leaked.push(part.path);}
+  }
+  return leaked;
+}
+
+test("pstack and superpowers bundles contain no test directories or report.md files", () => {
+  assert.deepEqual(leakedBundlePaths(PSTACK.parts), []);
+  assert.deepEqual(leakedBundlePaths(SUPERPOWERS.parts), []);
   assert.equal(PSTACK.parts.some((part) => part.path === "skills/tdd/SKILL.md"), true);
+  assert.equal(SUPERPOWERS.parts.some((part) => part.path === "skills/using-superpowers/SKILL.md"), true);
 });
 
 test("the generated superpowers bundle matches the vendored snapshot", () => {

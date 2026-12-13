@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { verifyCodeRequest } from "../../code-api/src/hmac.ts";
+import { signedRequest } from "../../code-api/test/sign.ts";
 import { handle, resetLimits } from "../src/handler.ts";
 import type { Deps, FrontEnv } from "../src/handler.ts";
 
@@ -95,9 +96,46 @@ test("ULTRA can list sessions and an unknown code path stays 404", async () => {
   }), env, deps);
   assert.equal(res.status, 200);
   assert.equal(seen.length, 1);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
+  if (!(verified instanceof Response)) {assert.equal(verified.plan, "ULTRA");}
   resetLimits();
   const missing = await handle(new Request("https://push-be.example/api/v1/code/nope", {
     headers: { authorization: "Bearer dev-token" },
   }), env, deps);
   assert.equal(missing.status, 404);
+});
+
+test("internal bot code session is verified and re-signed for the code worker", async () => {
+  resetLimits();
+  const seen: Array<Request> = [];
+  const env: FrontEnv = {
+    CODE_HMAC_SECRET: SECRET,
+    CODE: {
+      fetch: async (request) => {
+        seen.push(request);
+        return new Response(JSON.stringify({ data: { id: USER, status: "idle", title: "Code", path: `/code/${USER}`, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() } }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  };
+  const body = JSON.stringify({ userId: USER, botId: USER, title: "Code", conversationId: USER });
+  const req = await signedRequest("POST", "/api/v1/internal/code/sessions", body, { audience: "internal", key: "bot-turn:1" });
+  const gatewayReq = new Request("https://push-be.example/api/v1/internal/code/sessions", {
+    method: "POST",
+    headers: req.headers,
+    body,
+  });
+  const res = await handle(gatewayReq, env, { query: async () => [], now: () => NOW, sleep: async () => {} });
+  assert.equal(res.status, 201);
+  assert.equal(seen.length, 1);
+  const worker = seen[0];
+  if (!worker) {throw new Error("missing worker forward");}
+  assert.equal(new URL(worker.url).pathname, "/internal/code/sessions");
+  const verified = await verifyCodeRequest(worker, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
 });

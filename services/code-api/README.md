@@ -12,11 +12,13 @@ app  --Bearer-->  gateway  --HMAC-->  code-api Worker
 core-api  --HMAC-->  POST /internal/code/sessions
 ```
 
-The gateway checks the access token and `users.plan`. FREE and BASIC get `403 PLAN_REQUIRED`. PRO and ULTRA are forwarded with `x-push-act-as`, `x-push-plan`, and an HMAC (`x-push-code-sig`). The worker rejects a missing or invalid signature.
+The gateway checks the access token and `users.plan`. FREE and BASIC get `403 PLAN_REQUIRED`. PRO and ULTRA are forwarded with `x-push-act-as`, `x-push-plan`, and an HMAC (`x-push-code-sig`). The worker rejects a missing or invalid signature, then reads `users.plan` again and returns `403 PLAN_REQUIRED` if the account is no longer PRO or ULTRA.
+
+Every signed request includes `x-code-nonce` (a UUID from `crypto.randomUUID()`) in the HMAC, after the idempotency key and before the body hash. Mutating requests other than an idempotent session create must carry that header. The worker records the nonce in the `CodeNonce` Durable Object for the 60 second signature window. A second use of the same nonce is `409` with code `REPLAYED`. A missing or non-UUID nonce is `401 UNAUTHENTICATED`. `Idempotency-Key` on `POST /api/v1/code/sessions` and `POST /internal/code/sessions` is unchanged: the same key returns the same session and is not replay-tracked.
 
 One Durable Object per session holds the in-flight run and fans the event stream out, so `GET .../stream/active` can reconnect. Events are written to Postgres before they are published. `state.waitUntil` keeps a run alive after `POST /start` has answered.
 
-The agent that actually edits a repo is not chosen yet. `AgentRunner` is the seam. `CODE_RUNNER=mock` (the default) emits a planning line, tokens, a tool call, a diff, and done. A prompt containing `[[wait]]` ends in `waiting_input`. `[[fail]]` ends in `failed`.
+The agent that actually edits a repo is not chosen yet. `AgentRunner` is the seam. `CODE_RUNNER=mock` (the default) emits a planning line, tokens, a tool call, a diff, and done. A prompt containing `[[wait]]` ends in `waiting_input`. `[[fail]]` ends in `failed`. `[[throw]]` (mock runner only) throws inside the run so the session stores `{ "code": "RUN_FAILED" }` and does not include the exception text.
 
 ## Endpoints
 
@@ -25,10 +27,10 @@ All `/api/v1/code/*` routes are signed by the gateway after auth. `POST /interna
 | Method | Path | What |
 |---|---|---|
 | GET, POST | `/api/v1/code/sessions` | List, or create. Body: `title?`, `repoFullName?` (`owner/name`), `text?` or `prompt?` to start a run. `Idempotency-Key` replays the same session. A start that never began does not consume the key. |
-| GET | `/api/v1/code/sessions/:id` | Session, the newest messages, and events. `after` (default 0), `before`, and `limit` (default 50, max 100) page the log. Another user's id is 404. |
+| GET | `/api/v1/code/sessions/:id` | Session plus the newest messages and events. `limit` (default 50, max 100). `after` and `before` page by event seq. Another user's id is 404. |
 | POST | `/api/v1/code/sessions/:id/messages/stream` | `{ "text" }` starts a run and returns `text/event-stream`. 409 `SESSION_BUSY` when one is already running. |
 | GET | `/api/v1/code/sessions/:id/stream/active` | Rejoin the live run. `Last-Event-ID` skips events already seen. 409 `NO_ACTIVE_STREAM` when nothing is running. |
-| POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`, including when this isolate no longer holds the run. |
+| POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`, including when this isolate no longer holds the run. If `done`, `error`, or `waiting_input` is already stored, the response is 409 `NOT_RUNNING` and no `cancelled` event is written. |
 | GET | `/api/v1/code/plugins` | Catalog plus this user's installed and enabled flags. |
 | POST | `/api/v1/code/plugins/:id/install` | Install. New installs are enabled. Optional `{ "config": { ... } }`. |
 | POST | `/api/v1/code/plugins/:id/uninstall` | Remove the install row. |
@@ -88,7 +90,7 @@ Set secrets with `wrangler secret put`. Do not commit them. Local values go in `
 
 `CODE_RUNNER`, `APP_ENV` are vars in `wrangler.jsonc`, not secrets.
 
-The gateway and core-api wrangler files bind `CODE`. Deploying those scripts fails until the `code-api` worker exists on the account. This repo does not deploy code-api yet. Create the worker before the next gateway or core deploy, or drop the binding and set `CODE_ORIGIN`.
+The gateway and core-api wrangler files bind `CODE`. The deploy job uploads `code-api` (staging: `code-api-staging`) before core and the gateway. Secrets come from the same GitHub environment: `DATABASE_URL`, `INTERNAL_API_SECRET`, `CODE_HMAC_SECRET`, and `vars.CORE_ORIGIN`. The deploy check fails before anything ships if any of those is missing. The same `CODE_HMAC_SECRET` is written to code-api, core-api, and the gateway.
 
 ## Local dev
 

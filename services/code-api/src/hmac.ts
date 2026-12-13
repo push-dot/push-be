@@ -4,8 +4,10 @@
  * A request with a missing or wrong signature is rejected.
  *
  * Canonical string, newline-joined:
- * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, bodySha256.
+ * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, nonce, bodySha256.
  */
+
+import { timingSafeEqual } from "node:crypto";
 
 import { HttpError, errorResponse, isJsonObject, parseUuid } from "./http.ts";
 import type { JsonObject } from "./http.ts";
@@ -25,6 +27,8 @@ export interface CodeSignInput {
   actAs: string;
   plan: string;
   idempotencyKey: string;
+  /** Unique per request. Empty only for idempotent creates, which are not replay-tracked. */
+  nonce: string;
   body: string;
 }
 
@@ -33,6 +37,7 @@ export interface VerifiedCodeCall {
   userId: string;
   plan: "PRO" | "ULTRA";
   idempotencyKey: string;
+  nonce: string;
   rawBody: string;
 }
 
@@ -55,12 +60,15 @@ async function hmacHex(secret: string, message: string): Promise<string> {
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
 }
 
-/** Compares digests so the time taken does not depend on where the inputs differ. */
-async function macEquals(got: string, want: string): Promise<boolean> {
-  if (!got || !want || got.length !== want.length) {return false;}
-  const a = await sha256Hex(new TextEncoder().encode(got));
-  const b = await sha256Hex(new TextEncoder().encode(want));
-  return a === b;
+/** Constant-time compare of two MAC strings. A length mismatch still scans one input. */
+export function macEquals(got: string, want: string): boolean {
+  const left = new TextEncoder().encode(got);
+  const right = new TextEncoder().encode(want);
+  if (left.length !== right.length) {
+    timingSafeEqual(left, left);
+    return false;
+  }
+  return timingSafeEqual(left, right);
 }
 
 export function canonical(input: CodeSignInput, bodySha256: string): string {
@@ -73,6 +81,7 @@ export function canonical(input: CodeSignInput, bodySha256: string): string {
     input.actAs,
     input.plan,
     input.idempotencyKey,
+    input.nonce,
     bodySha256,
   ].join("\n");
 }
@@ -90,6 +99,7 @@ export function applyCodeHeaders(headers: Headers, input: CodeSignInput, signed:
   headers.set("x-push-plan", input.plan);
   headers.set("x-push-code-audience", input.audience);
   if (input.idempotencyKey) {headers.set("idempotency-key", input.idempotencyKey);}
+  if (input.nonce) {headers.set("x-code-nonce", input.nonce);}
 }
 
 export async function verifyCodeRequest(request: Request, secret: string, nowMs: number): Promise<VerifiedCodeCall | Response> {
@@ -132,17 +142,18 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
     actAs: userId,
     plan: planHeader,
     idempotencyKey: request.headers.get("idempotency-key") || "",
+    nonce: request.headers.get("x-code-nonce") || "",
     body: rawBody,
   };
   const signed = await signCodeRequest(secret, input);
-  if (!(await macEquals(claimed, signed.bodySha256)) || !(await macEquals(got, signed.signature))) {
+  if (!macEquals(claimed, signed.bodySha256) || !macEquals(got, signed.signature)) {
     return fail(401, "UNAUTHENTICATED", "unauthenticated");
   }
   const plan = codePlan(planHeader);
   if (!plan) {
-    return fail(403, "PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
+    return fail(403, "CODE_PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
   }
-  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, rawBody };
+  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, nonce: input.nonce, rawBody };
 }
 
 export function readJson(raw: string): JsonObject {

@@ -195,6 +195,9 @@ export async function installPlugin(
   const existing = await store.getInstall(userId, pluginId);
   if (!existing) {
     await store.insertInstall({ userId, pluginId, enabled: true, version: plugin.version, config, at });
+  } else {
+    const updated = await store.updateInstall(userId, pluginId, plugin.version, config, at);
+    if (!updated) {throw new HttpError(500, "INTERNAL", "internal error");}
   }
   const row = await store.getInstall(userId, pluginId);
   if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}

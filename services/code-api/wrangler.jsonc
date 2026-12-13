@@ -10,15 +10,20 @@
   "observability": { "enabled": true },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
-  // One Durable Object per Code session. SQLite-backed so the class can
-  // keep the live run alive with waitUntil across the stream.
+  // CodeSession: one object per session. The live run is the in-memory map
+  // plus waitUntil. That class does not read or write Durable Object storage.
+  // CodeNonce: one object named "replay" that records x-code-nonce for the
+  // signature window so a replay is visible on every isolate.
+  // new_sqlite_classes is the migration tag the platform requires for the class.
   "durable_objects": {
     "bindings": [
-      { "name": "CODE_SESSIONS", "class_name": "CodeSession" }
+      { "name": "CODE_SESSIONS", "class_name": "CodeSession" },
+      { "name": "CODE_NONCES", "class_name": "CodeNonce" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["CodeSession"] }
+    { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
+    { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
   ],
   // Secrets, set with `wrangler secret put` (never here):
   // CODE_HMAC_SECRET — shared with the gateway and core-api. Requests without a valid HMAC are rejected.
@@ -35,11 +40,13 @@
       "workers_dev": false,
       "durable_objects": {
         "bindings": [
-          { "name": "CODE_SESSIONS", "class_name": "CodeSession" }
+          { "name": "CODE_SESSIONS", "class_name": "CodeSession" },
+          { "name": "CODE_NONCES", "class_name": "CodeNonce" }
         ]
       },
       "migrations": [
-        { "tag": "v1", "new_sqlite_classes": ["CodeSession"] }
+        { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
+        { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
       ],
       "vars": {
         "APP_ENV": "development",

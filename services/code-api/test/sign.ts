@@ -9,10 +9,10 @@ export async function signedRequest(
   method: string,
   path: string,
   body: string,
-  extra: { plan?: string; audience?: CodeAudience; userId?: string; key?: string; secret?: string; tamper?: boolean } = {},
+  extra: { plan?: string; audience?: CodeAudience; userId?: string; key?: string; secret?: string; nonce?: string; at?: Date; tamper?: boolean } = {},
 ): Promise<Request> {
   const input: CodeSignInput = {
-    ts: String(Math.floor(NOW.getTime() / 1000)),
+    ts: String(Math.floor((extra.at ?? NOW).getTime() / 1000)),
     method,
     path: path.split("?")[0] || path,
     query: path.includes("?") ? path.slice(path.indexOf("?") + 1) : "",
@@ -20,6 +20,7 @@ export async function signedRequest(
     actAs: (extra.userId ?? USER).toLowerCase(),
     plan: extra.plan ?? "PRO",
     idempotencyKey: extra.key ?? "",
+    nonce: extra.nonce === undefined ? crypto.randomUUID() : extra.nonce,
     body,
   };
   const signed = await signCodeRequest(extra.secret ?? SECRET, input);
@@ -32,6 +33,7 @@ export async function signedRequest(
   headers.set("x-push-plan", input.plan);
   headers.set("x-push-code-audience", input.audience);
   if (input.idempotencyKey) {headers.set("idempotency-key", input.idempotencyKey);}
+  if (input.nonce) {headers.set("x-code-nonce", input.nonce);}
   return new Request(`https://code-api.internal${path}`, {
     method,
     headers,

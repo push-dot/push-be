@@ -15,6 +15,7 @@ export interface Session {
   prUrl: string | null;
   conversationId: string | null;
   approvalId: string | null;
+  botId: string | null;
   idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
@@ -27,6 +28,7 @@ export interface NewSession {
   repoFullName: string | null;
   conversationId: string | null;
   approvalId: string | null;
+  botId: string | null;
   idempotencyKey: string | null;
   at: string;
 }
@@ -73,12 +75,18 @@ export interface SessionStore {
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
   /** Without a limit, every message. With a limit, the newest rows, oldest first. */
   listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>>;
+  /** Highest event seq for the session, or 0 when it has none. */
+  maxEventSeq(sessionId: string): Promise<number>;
   addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent>;
   eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>>;
+  /** Newest `limit` events, oldest first. */
+  recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
   setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean>;
+  /** Updates version and config. Leaves enabled as the user set it. */
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean>;
   removeInstall(userId: string, pluginId: string): Promise<void>;
   listDismissals(userId: string): Promise<Array<string>>;
   dismiss(userId: string, pluginId: string, at: string): Promise<void>;
@@ -101,5 +109,7 @@ export interface CodeEnv {
   /** Private binding to core-api. Used only when CORE_ORIGIN is unset. Sends x-push-internal-secret. */
   CORE?: { fetch(input: Request): Promise<Response> };
   CODE_SESSIONS?: SessionNamespace;
+  /** One object, named "replay", holding nonces for the signature window. */
+  CODE_NONCES?: SessionNamespace;
   APP_ENV?: string;
 }

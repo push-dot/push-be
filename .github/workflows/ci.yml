@@ -396,46 +396,6 @@ jobs:
         working-directory: services/code-api
         run: npm exec --no-install -- wrangler deploy --dry-run --outdir /tmp/code-api
 
-  test-code-api:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Test code-api
-        run: |
-          npm ci
-          npm run test:coverage -w code-api
-          npm run typecheck -w code-api
-
-  bundle-code-api:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - name: Install workspace
-        run: npm ci
-      - name: Check code-api bundle
-        working-directory: services/code-api
-        run: npx wrangler deploy --dry-run --outdir /tmp/code-api
-
   # services/sms-api is standard library only, so the runner's python3 runs it with no install.
   test-sms-api:
     needs: changes
@@ -612,6 +572,8 @@ jobs:
           AGENT_HOST: ${{ vars.AGENT_HOST }}
           DISPATCH_HOST: ${{ vars.DISPATCH_HOST }}
           CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+          CODE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           QUEUE_BACKEND: ${{ vars.QUEUE_BACKEND }}
           EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
           EMBEDDING_API_MODEL: ${{ vars.EMBEDDING_API_MODEL }}
@@ -661,7 +623,7 @@ jobs:
                DISPATCH_SECRET, ADMIN_TOKEN, OPENROUTER_API_KEY, EMBEDDING_API_KEY, RESEND_API_KEY,
                DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
-               STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN,
+               STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
                QUEUE_BACKEND, EMBEDDING_PROVIDER, EMBEDDING_API_MODEL,
                RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, ALERT_EMAIL_TO,
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,

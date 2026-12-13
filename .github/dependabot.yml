@@ -27,11 +27,11 @@ updates:
       # 1.46 removes LoggingHandler from opentelemetry.sdk._logs. The AI
       # service still imports it. Stay on 1.45 until that call is migrated.
       - dependency-name: "opentelemetry-api"
-        versions: ["1.46.x"]
+        versions: ["1.46.*"]
       - dependency-name: "opentelemetry-sdk"
-        versions: ["1.46.x"]
+        versions: ["1.46.*"]
       - dependency-name: "opentelemetry-exporter-otlp-proto-http"
-        versions: ["1.46.x"]
+        versions: ["1.46.*"]
       - dependency-name: "opentelemetry-instrumentation-fastapi"
         versions: ["0.67b1"]
       - dependency-name: "opentelemetry-instrumentation-httpx"

@@ -17,7 +17,7 @@ import {
 import { aiModels, jobSites } from "./routes/catalog.ts";
 import { botAccessGate } from "./routes/bot-access.ts";
 import { ownerOf } from "./routes/owner.ts";
-import { isCodeRoute, proxyCode } from "./routes/code.ts";
+import { isCodeRoute, proxyCode, proxyInternalCodeSession } from "./routes/code.ts";
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
 
 export type { Deps, FrontEnv, Query } from "./types.ts";
@@ -119,6 +119,9 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   }
   if (request.method === "GET" && path === "/api/v1/integrations/job-sites") {
     return jobSites(request, env, deps, rid, limits, now);
+  }
+  if (request.method === "POST" && path === "/api/v1/internal/code/sessions") {
+    return proxyInternalCodeSession(request, env, rid, now);
   }
   if (isCodeRoute(request.method, path)) {
     return proxyCode(request, env, deps, rid, limits, now);

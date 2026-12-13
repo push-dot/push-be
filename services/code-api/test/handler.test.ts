@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
+import { MemoryNonceStore } from "../src/nonce.ts";
 import { MockRunner } from "../src/runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
@@ -15,7 +16,13 @@ const tools: ToolEnv = { secret: "", origin: "", fetchImpl: fetch, nowMs: () => 
 function app(runner = new MockRunner()) {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
-  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime() };
+  const deps: CodeDeps = {
+    store,
+    host: localHost(runtime),
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+    nonces: new MemoryNonceStore(),
+  };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
   return {
     store,
@@ -197,4 +204,81 @@ test("reading a session pages messages and events", async () => {
   const body = await read<{ data: { messages: Array<{ body: string }>; events: Array<{ seq: number }> } }>(page);
   assert.deepEqual(body.data.events.map((event) => event.seq), [2, 3]);
   assert.deepEqual(body.data.messages.map((message) => message.body), ["m3", "m4"]);
+
+  const latest = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}?limit=2`, ""));
+  assert.equal(latest.status, 200);
+  const tail = await read<{ data: { events: Array<{ seq: number; payload: { text?: string } }> } }>(latest);
+  assert.deepEqual(tail.data.events.map((event) => event.seq), [4, 5]);
+  assert.deepEqual(tail.data.events.map((event) => event.payload.text), ["3", "4"]);
+});
+
+test("a dot path in repoFullName is rejected and a normal name is kept", async () => {
+  const api = app();
+  const bad = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "owner/.." })));
+  assert.equal(bad.status, 400);
+  const dotted = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "../secret" })));
+  assert.equal(dotted.status, 400);
+  const ok = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "push/app.repo" })));
+  assert.equal(ok.status, 201);
+  assert.equal((await read<{ data: { repoFullName: string } }>(ok)).data.repoFullName, "push/app.repo");
+});
+
+test("a bad percent-encoding in a plugin id is a 404", async () => {
+  const api = app();
+  const res = await api.call(await signedRequest("POST", "/api/v1/code/plugins/%/install", "{}"));
+  assert.equal(res.status, 404);
+});
+
+test("a live BASIC plan is refused when the signature still says PRO", async () => {
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
+  const deps: CodeDeps = {
+    store,
+    host: localHost(runtime),
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+    planOf: () => Promise.resolve("BASIC"),
+    nonces: new MemoryNonceStore(),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const res = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Downgraded" })), env, deps);
+  assert.equal(res.status, 403);
+  const body = await read<{ error: { code: string } }>(res);
+  assert.equal(body.error.code, "PLAN_REQUIRED");
+  assert.equal((await store.listSessions(USER, 10)).length, 0);
+});
+
+test("a missing nonce is 401, a replayed nonce is 409 REPLAYED, and distinct nonces both run", async () => {
+  const api = app();
+  const path = "/api/v1/code/plugins/pstack/install";
+  const body = "{}";
+  const missing = await api.call(await signedRequest("POST", path, body, { nonce: "" }));
+  assert.equal(missing.status, 401);
+  assert.equal((await read<{ error: { code: string } }>(missing)).error.code, "UNAUTHENTICATED");
+
+  const nonce = crypto.randomUUID();
+  const first = await api.call(await signedRequest("POST", path, body, { nonce }));
+  assert.equal(first.status, 200);
+  const replay = await api.call(await signedRequest("POST", path, body, { nonce }));
+  assert.equal(replay.status, 409);
+  assert.equal((await read<{ error: { code: string } }>(replay)).error.code, "REPLAYED");
+
+  const other = await api.call(await signedRequest("POST", path, body, { nonce: crypto.randomUUID() }));
+  assert.equal(other.status, 200);
+});
+
+test("the same message stream cannot be replayed inside the signature window", async () => {
+  const mock = new MockRunner();
+  const api = app(mock);
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Replay" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const body = JSON.stringify({ text: "edit once" });
+  const nonce = crypto.randomUUID();
+  const first = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body, { nonce }));
+  assert.equal(first.status, 200);
+  await text(first);
+  const second = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body, { nonce }));
+  assert.equal(second.status, 409);
+  assert.equal((await read<{ error: { code: string } }>(second)).error.code, "REPLAYED");
+  assert.equal(mock.seen.length, 1);
 });
