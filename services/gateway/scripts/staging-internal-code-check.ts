@@ -35,13 +35,8 @@ if (!userId) {
 const signPath = "/api/v1/internal/code/sessions";
 const url = `${origin}${signPath}`;
 const key = `staging-check:${Date.now()}`;
-const body = JSON.stringify({
-  userId,
-  title: "Staging check",
-  botId: userId,
-  conversationId: userId,
-  prompt: "staging internal code path check",
-});
+// No botId (FK to bots) and no prompt (would start the runner). This only proves gateway → code-api create.
+const body = JSON.stringify({ userId, title: "Staging check" });
 
 const input: CodeSignInput = {
   ts: String(Math.floor(Date.now() / 1000)),
