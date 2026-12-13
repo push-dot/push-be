@@ -197,4 +197,10 @@ test("reading a session pages messages and events", async () => {
   const body = await read<{ data: { messages: Array<{ body: string }>; events: Array<{ seq: number }> } }>(page);
   assert.deepEqual(body.data.events.map((event) => event.seq), [2, 3]);
   assert.deepEqual(body.data.messages.map((message) => message.body), ["m3", "m4"]);
+
+  const latest = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}?limit=2`, ""));
+  assert.equal(latest.status, 200);
+  const tail = await read<{ data: { events: Array<{ seq: number; payload: { text?: string } }> } }>(latest);
+  assert.deepEqual(tail.data.events.map((event) => event.seq), [4, 5]);
+  assert.deepEqual(tail.data.events.map((event) => event.payload.text), ["3", "4"]);
 });

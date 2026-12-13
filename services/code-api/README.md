@@ -25,7 +25,7 @@ All `/api/v1/code/*` routes are signed by the gateway after auth. `POST /interna
 | Method | Path | What |
 |---|---|---|
 | GET, POST | `/api/v1/code/sessions` | List, or create. Body: `title?`, `repoFullName?` (`owner/name`), `text?` or `prompt?` to start a run. `Idempotency-Key` replays the same session. A start that never began does not consume the key. |
-| GET | `/api/v1/code/sessions/:id` | Session, the newest messages, and events. `after` (default 0), `before`, and `limit` (default 50, max 100) page the log. Another user's id is 404. |
+| GET | `/api/v1/code/sessions/:id` | Session plus the newest messages and events. `limit` (default 50, max 100). `after` and `before` page by event seq. Another user's id is 404. |
 | POST | `/api/v1/code/sessions/:id/messages/stream` | `{ "text" }` starts a run and returns `text/event-stream`. 409 `SESSION_BUSY` when one is already running. |
 | GET | `/api/v1/code/sessions/:id/stream/active` | Rejoin the live run. `Last-Event-ID` skips events already seen. 409 `NO_ACTIVE_STREAM` when nothing is running. |
 | POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`, including when this isolate no longer holds the run. |

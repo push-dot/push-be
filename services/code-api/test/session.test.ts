@@ -368,6 +368,23 @@ test("an AbortError is stored as cancelled and the mock stops between emits", as
   assert.equal(kinds.includes("done"), false);
 });
 
+test("a later message stream starts after the previous run", async () => {
+  const store = new MemoryStore();
+  const rt = runtime(store, new MockRunner());
+  const id = await sessionId(store);
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "first run" })));
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "second run" })));
+  const previous = await store.maxEventSeq(id);
+  assert.ok(previous > 0);
+  const third = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "third run" })));
+  const seqs = [...third.matchAll(/^id: (\d+)$/gm)].map((match) => Number(match[1]));
+  assert.ok(seqs.length > 0);
+  assert.ok((seqs[0] ?? 0) > previous);
+  assert.equal(seqs.some((seq) => seq <= previous), false);
+  assert.match(third, /third run/);
+  assert.doesNotMatch(third, /first run/);
+});
+
 test("a risky Push App write is not sent without approval", async () => {
   const store = new MemoryStore();
   let calls = 0;

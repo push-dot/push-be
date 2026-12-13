@@ -183,12 +183,12 @@ async function getSession(store: SessionStore, userId: string, rawId: string, ur
   const session = id ? await store.getSession(id) : null;
   if (!session || session.ownerUserId !== userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   const limit = limitOf(url);
-  const after = seqQuery(url, "after") ?? 0;
+  const after = seqQuery(url, "after");
   const before = seqQuery(url, "before");
-  const [messages, events] = await Promise.all([
-    store.listMessages(session.id, limit),
-    store.eventsAfter(session.id, after, { before: before ?? undefined, limit }),
-  ]);
+  const events = after === null && before === null
+    ? await store.recentEvents(session.id, limit)
+    : await store.eventsAfter(session.id, after ?? 0, { before: before ?? undefined, limit });
+  const messages = await store.listMessages(session.id, limit);
   return data(200, {
     ...present(session),
     messages: messages.map((message) => ({ id: message.id, role: message.role, body: message.body, createdAt: message.createdAt })),
