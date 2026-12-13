@@ -7,9 +7,10 @@ export function liveness(request: Request, env: FrontEnv, rid: string): Response
   if (request.method === "HEAD") {
     return new Response(null, { status: 200, headers: { "x-request-id": rid } });
   }
-  const body: Record<string, string> = { status: "ok", service: "gateway" };
   const version = (env.SENTRY_RELEASE || "").trim();
-  if (version) {body.version = version;}
+  const body = version
+    ? ({ status: "ok", service: "gateway", version } as const)
+    : ({ status: "ok", service: "gateway" } as const);
   return jsonResponse(200, body, rid);
 }
 

@@ -18,8 +18,7 @@ test("health and api health return ok without touching the database", async () =
       query: async () => { queries += 1; return []; },
     });
     assert.equal(get.status, 200, path);
-    const body = await get.json() as { status: string; service: string; version: string };
-    assert.deepEqual(body, { status: "ok", service: "gateway", version: "abc123def" }, path);
+    assert.deepEqual(await get.json(), { status: "ok", service: "gateway", version: "abc123def" }, path);
 
     const head = await handle(new Request(`https://push-be.example${path}`, { method: "HEAD" }), env(), {
       query: async () => { queries += 1; return []; },
