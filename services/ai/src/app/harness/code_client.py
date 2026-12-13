@@ -66,8 +66,8 @@ class CodeClient:
         code_plan = _code_plan(plan)
         if not code_plan:
             raise CodeError(403, "CODE_PLAN_REQUIRED", "code sessions require the PRO plan")
+        # CODE_ORIGIN / CORE_ORIGIN is the gateway host (no /api/v1 suffix); path must match the HMAC.
         sign_path = "/api/v1/internal/code/sessions"
-        url_path = "/internal/code/sessions"
         body_obj = {
             "userId": user_id,
             "title": title,
@@ -95,7 +95,7 @@ class CodeClient:
             "idempotency-key": idempotency_key,
         }
         async with httpx.AsyncClient(transport=self._transport, timeout=30.0) as client:
-            response = await client.post(f"{self.origin}{url_path}", headers=headers, content=body)
+            response = await client.post(f"{self.origin}{sign_path}", headers=headers, content=body)
         payload: object = {}
         if response.content:
             try:
@@ -117,6 +117,7 @@ class CodeClient:
 
 
 def code_from_env() -> CodeClient | None:
+    # VPS compose sets CODE_ORIGIN from vars.CORE_ORIGIN (gateway base URL, no /api/v1 suffix).
     origin = (os.environ.get("CODE_ORIGIN", "") or os.environ.get("CORE_ORIGIN", "")).strip()
     secret = os.environ.get("CODE_HMAC_SECRET", "").strip()
     if not origin or not secret:
