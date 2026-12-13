@@ -141,7 +141,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return createSession(store, host, verified, false, at, rid);
   }
   const one = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)$/);
-  if (one && request.method === "GET") {return getSession(store, verified.userId, one[1] ?? "", rid);}
+  if (one && request.method === "GET") {return getSession(store, verified.userId, one[1] ?? "", url, rid);}
   const stream = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/messages\/stream$/);
   if (stream && request.method === "POST") {
     const id = parseUuid(stream[1] ?? "");
@@ -171,16 +171,35 @@ function limitOf(url: URL): number {
   return Math.min(Number(raw), 100);
 }
 
-async function getSession(store: SessionStore, userId: string, rawId: string, rid: string): Promise<Response> {
+function seqQuery(url: URL, name: string): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null || raw === "") {return null;}
+  if (!/^\d+$/.test(raw)) {throw fieldError(name, "must be a non-negative integer");}
+  return Number(raw);
+}
+
+async function getSession(store: SessionStore, userId: string, rawId: string, url: URL, rid: string): Promise<Response> {
   const id = parseUuid(rawId);
   const session = id ? await store.getSession(id) : null;
   if (!session || session.ownerUserId !== userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const [messages, events] = await Promise.all([store.listMessages(session.id), store.eventsAfter(session.id, 0)]);
+  const limit = limitOf(url);
+  const after = seqQuery(url, "after") ?? 0;
+  const before = seqQuery(url, "before");
+  const [messages, events] = await Promise.all([
+    store.listMessages(session.id, limit),
+    store.eventsAfter(session.id, after, { before: before ?? undefined, limit }),
+  ]);
   return data(200, {
     ...present(session),
     messages: messages.map((message) => ({ id: message.id, role: message.role, body: message.body, createdAt: message.createdAt })),
     events: events.map((event) => ({ seq: event.seq, kind: event.kind, payload: event.payload, createdAt: event.createdAt })),
   }, rid);
+}
+
+async function startStillPending(store: SessionStore, session: Session): Promise<boolean> {
+  if (session.status !== "idle") {return false;}
+  const messages = await store.listMessages(session.id);
+  return messages.length === 0;
 }
 
 async function createSession(
@@ -195,7 +214,7 @@ async function createSession(
   const key = verified.idempotencyKey || null;
   if (key) {
     const existing = await store.findByIdempotency(verified.userId, key);
-    if (existing) {return data(200, present(existing), rid);}
+    if (existing && !await startStillPending(store, existing)) {return data(200, present(existing), rid);}
   }
   const id = crypto.randomUUID();
   const inserted = await store.insertSession({
@@ -211,11 +230,15 @@ async function createSession(
   const session = inserted ?? (key ? await store.findByIdempotency(verified.userId, key) : null);
   if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
   const text = textOf(body);
-  if (text.trim()) {
-    if (session.id !== id) {return data(200, present(session), rid);}
+  if (text.trim() && await startStillPending(store, session)) {
     const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text }));
-    if (!started.ok) {return started;}
+    if (!started.ok) {
+      const current = await store.getSession(session.id);
+      if (inserted && current?.status === "idle") {await store.deleteSession(session.id);}
+      return started;
+    }
   }
   const fresh = await store.getSession(session.id);
-  return data(inserted ? 201 : 200, present(fresh ?? session), rid);
+  if (!fresh) {throw new HttpError(500, "INTERNAL", "internal error");}
+  return data(inserted ? 201 : 200, present(fresh), rid);
 }

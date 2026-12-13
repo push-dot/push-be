@@ -5,7 +5,7 @@
 
 import type { JsonObject } from "./http.ts";
 import type {
-  CodeEvent, CodeMessage, EventKind, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
@@ -59,6 +59,18 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(session ? { ...session } : null);
   }
 
+  deleteSession(id: string): Promise<void> {
+    this.sessions.delete(id);
+    for (let i = this.messages.length - 1; i >= 0; i -= 1) {
+      if (this.messages[i]?.sessionId === id) {this.messages.splice(i, 1);}
+    }
+    for (let i = this.events.length - 1; i >= 0; i -= 1) {
+      if (this.events[i]?.sessionId === id) {this.events.splice(i, 1);}
+    }
+    this.seq.delete(id);
+    return Promise.resolve();
+  }
+
   setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {
@@ -76,8 +88,10 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(message);
   }
 
-  listMessages(sessionId: string): Promise<Array<CodeMessage>> {
-    return Promise.resolve(this.messages.filter((message) => message.sessionId === sessionId));
+  listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>> {
+    const rows = this.messages.filter((message) => message.sessionId === sessionId);
+    if (limit === undefined) {return Promise.resolve(rows);}
+    return Promise.resolve(rows.slice(-limit));
   }
 
   addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent> {
@@ -90,8 +104,13 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(event);
   }
 
-  eventsAfter(sessionId: string, seq: number): Promise<Array<CodeEvent>> {
-    return Promise.resolve(this.events.filter((event) => event.sessionId === sessionId && event.seq > seq));
+  eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>> {
+    let rows = this.events.filter((event) => event.sessionId === sessionId && event.seq > seq);
+    const before = page?.before;
+    const limit = page?.limit;
+    if (before !== undefined) {rows = rows.filter((event) => event.seq < before);}
+    if (limit !== undefined) {rows = rows.slice(0, limit);}
+    return Promise.resolve(rows);
   }
 
   listInstalls(userId: string): Promise<Array<PluginInstall>> {
@@ -109,6 +128,8 @@ export class MemoryStore implements SessionStore {
 
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void> {
     const key = keyOf(row.userId, row.pluginId);
+    // A dismissal read earlier in the request can be stale. Check again at insert time.
+    if (this.dismissals.has(key)) {return Promise.resolve();}
     if (!this.installs.has(key)) {
       this.installs.set(key, {
         userId: row.userId,

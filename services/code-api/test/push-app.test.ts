@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { HttpError } from "../src/http.ts";
 import { buildCoreCall, callPushAppTool, signCoreRequest } from "../src/push-app.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
@@ -71,4 +72,64 @@ test("a private core binding sends the shared secret and a public origin does no
     },
   }, "list_posts", {});
   assert.equal(secretHeader, "internal-secret");
+});
+
+const APPROVAL = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const POSTING = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+test("a write is not sent unless the runner passes an approval id", async () => {
+  let calls = 0;
+  const caller = {
+    secret: "internal-secret",
+    origin: "https://gateway.example",
+    nowMs: NOW,
+    userId: USER,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+  };
+  await assert.rejects(
+    () => callPushAppTool(caller, "follow_user", { user_id: USER }),
+    (error: unknown) => error instanceof HttpError && error.status === 403 && error.code === "APPROVAL_REQUIRED",
+  );
+  await assert.rejects(
+    () => callPushAppTool(caller, "bookmark_posting", { posting_id: POSTING }),
+    (error: unknown) => error instanceof HttpError && error.code === "APPROVAL_REQUIRED",
+  );
+  assert.equal(calls, 0);
+});
+
+test("an approved write repeats a stable key and sends approval and company", async () => {
+  const seen: Array<Request> = [];
+  const caller = {
+    secret: "internal-secret",
+    origin: "https://gateway.example",
+    nowMs: NOW,
+    userId: USER,
+    fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen.push(new Request(input, init));
+      return new Response(JSON.stringify({ data: { ok: true } }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+  };
+  const args = { user_id: USER };
+  const context = { approvalId: APPROVAL, companyId: COMPANY };
+  await callPushAppTool(caller, "follow_user", args, context);
+  await callPushAppTool(caller, "follow_user", args, context);
+  assert.equal(seen.length, 2);
+  const first = seen[0];
+  const second = seen[1];
+  if (!first || !second) {throw new Error("missing request");}
+  assert.equal(first.headers.get("x-push-approval"), APPROVAL);
+  assert.equal(first.headers.get("x-push-company"), COMPANY);
+  const key = first.headers.get("idempotency-key");
+  assert.equal(key, second.headers.get("idempotency-key"));
+  assert.match(key ?? "", /^[0-9a-f]{64}$/);
+  const body = new TextEncoder().encode(await first.clone().text());
+  const ts = String(Math.floor(NOW / 1000));
+  const signed = await signCoreRequest(
+    "internal-secret", ts, "POST", `/api/v1/users/${USER}/follow`, "", USER, COMPANY, APPROVAL, key ?? "", body,
+  );
+  assert.equal(first.headers.get("x-push-internal-sig"), signed.signature);
 });

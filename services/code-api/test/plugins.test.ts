@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { HttpError } from "../src/http.ts";
-import { disablePlugin, enablePlugin, installPlugin, listPlugins, requirementsMet, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
+import { disablePlugin, enablePlugin, ensureDefaults, installPlugin, listPlugins, requirementsMet, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
 import { MemoryStore } from "../src/store.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
@@ -95,6 +95,22 @@ test("requirements keep a plugin out of a session until config satisfies them", 
   assert.equal(requirementsMet(["config"], {}), false);
   assert.equal(requirementsMet(["config"], { theme: "quiet" }), true);
   assert.equal(requirementsMet([], {}), true);
+});
+
+test("a dismissal beats a stale ensureDefaults snapshot", async () => {
+  const store = new MemoryStore();
+  const real = store.listDismissals.bind(store);
+  let first = true;
+  store.listDismissals = (userId: string): Promise<Array<string>> => {
+    if (!first) {return real(userId);}
+    first = false;
+    return real(userId).then(async (rows) => {
+      await store.dismiss(USER, "push-app", AT);
+      return rows;
+    });
+  };
+  await ensureDefaults(store, USER, AT);
+  assert.equal(await store.getInstall(USER, "push-app"), null);
 });
 
 test("the install table does not pin plugin ids in SQL", () => {

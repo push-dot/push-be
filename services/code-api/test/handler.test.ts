@@ -133,3 +133,68 @@ test("a signed message stream runs the mock and an unsigned one does not", async
   }));
   assert.equal(open.status, 401);
 });
+
+test("a failed start is deleted so the same idempotency key runs on retry", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const runtime = new SessionRuntime(store, mock, () => NOW, tools);
+  let fail = true;
+  const deps: CodeDeps = {
+    store,
+    host: {
+      fetch: async (request) => {
+        if (fail && new URL(request.url).pathname === "/start") {
+          fail = false;
+          return new Response("nope", { status: 500 });
+        }
+        return runtime.fetch(request);
+      },
+    },
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const body = JSON.stringify({
+    userId: USER,
+    title: "From card",
+    prompt: "Code 세션에서 진행",
+  });
+  const key = "approval:cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const first = await handle(await signedRequest("POST", "/internal/code/sessions", body, { audience: "internal", key }), env, deps);
+  assert.equal(first.status, 500);
+  assert.equal(await store.findByIdempotency(USER, key), null);
+  assert.equal(mock.seen.length, 0);
+
+  const second = await handle(await signedRequest("POST", "/internal/code/sessions", body, { audience: "internal", key }), env, deps);
+  assert.equal(second.status, 201);
+  for (let i = 0; i < 50 && mock.seen.length < 1; i += 1) {
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+  }
+  assert.equal(mock.seen.length, 1);
+  assert.equal(mock.seen[0]?.prompt, "Code 세션에서 진행");
+  const created = await read<{ data: { id: string; status: string } }>(second);
+  assert.ok(created.data.status === "running" || created.data.status === "completed");
+  const replay = await handle(await signedRequest("POST", "/internal/code/sessions", body, { audience: "internal", key }), env, deps);
+  assert.equal(replay.status, 200);
+  assert.equal((await read<{ data: { id: string } }>(replay)).data.id, created.data.id);
+  assert.equal(mock.seen.length, 1);
+});
+
+test("reading a session pages messages and events", async () => {
+  const api = app();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Log" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  for (let i = 0; i < 5; i += 1) {
+    await api.store.addMessage({
+      id: crypto.randomUUID(), sessionId: id, role: "user", body: `m${i}`, at: "2026-12-12T00:00:00.000Z",
+    });
+    await api.store.addEvent({
+      sessionId: id, kind: "token", payload: { text: String(i) }, at: "2026-12-12T00:00:00.000Z",
+    });
+  }
+  const page = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}?limit=2&after=1&before=4`, ""));
+  assert.equal(page.status, 200);
+  const body = await read<{ data: { messages: Array<{ body: string }>; events: Array<{ seq: number }> } }>(page);
+  assert.deepEqual(body.data.events.map((event) => event.seq), [2, 3]);
+  assert.deepEqual(body.data.messages.map((message) => message.body), ["m3", "m4"]);
+});

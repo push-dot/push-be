@@ -1,13 +1,14 @@
 /**
  * Postgres store for the `code` schema. The worker and the Durable Object
- * each open a Neon client. Events for one session are written by one DO,
- * so the seq subquery does not race with another writer.
+ * each open a Neon client. Event seq is MAX+1 in one statement. Two
+ * overlapping inserts can pick the same seq, so a unique violation is retried.
+ * Default installs also skip a row when a dismissal exists, in the same statement.
  */
 
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type {
-  CodeEvent, CodeMessage, EventKind, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
 
 export interface Sql {
@@ -57,6 +58,11 @@ function roleOf(value: Json): MessageRole {
 function kindOf(value: Json): EventKind {
   if (value === "token" || value === "status" || value === "tool" || value === "diff" || value === "done" || value === "error" || value === "cancelled") {return value;}
   return "error";
+}
+
+function uniqueViolation(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) {return false;}
+  return error.code === "23505";
 }
 
 function objectOf(value: Json | undefined): JsonObject {
@@ -137,6 +143,9 @@ export function postgresStore(sql: Sql): SessionStore {
       );
       return rows[0] ? sessionOf(rows[0]) : null;
     },
+    async deleteSession(id: string): Promise<void> {
+      await q(`DELETE FROM code.code_sessions WHERE id = $1`, [id]);
+    },
     async setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET status = $2, updated_at = $3 WHERE id = $1`, [id, status, at]);
     },
@@ -147,11 +156,19 @@ export function postgresStore(sql: Sql): SessionStore {
       );
       return { id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: row.at };
     },
-    async listMessages(sessionId: string): Promise<Array<CodeMessage>> {
-      const rows = await q(
-        `SELECT id, session_id, role, body, created_at FROM code.code_messages WHERE session_id = $1 ORDER BY created_at, id`,
-        [sessionId],
-      );
+    async listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>> {
+      const rows = limit === undefined
+        ? await q(
+          `SELECT id, session_id, role, body, created_at FROM code.code_messages WHERE session_id = $1 ORDER BY created_at, id`,
+          [sessionId],
+        )
+        : await q(
+          `SELECT id, session_id, role, body, created_at FROM (
+             SELECT id, session_id, role, body, created_at FROM code.code_messages
+             WHERE session_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2
+           ) AS recent ORDER BY created_at, id`,
+          [sessionId, limit],
+        );
       return rows.map((row) => ({
         id: String(row.id),
         sessionId: String(row.session_id),
@@ -161,25 +178,37 @@ export function postgresStore(sql: Sql): SessionStore {
       }));
     },
     async addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent> {
-      const rows = await q(
-        `INSERT INTO code.code_events (session_id, seq, kind, payload, created_at)
+      const statement = `INSERT INTO code.code_events (session_id, seq, kind, payload, created_at)
          VALUES ($1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM code.code_events WHERE session_id = $1), $2, $3::jsonb, $4)
-         RETURNING seq, created_at`,
-        [row.sessionId, row.kind, JSON.stringify(row.payload), row.at],
-      );
-      const saved = rows[0];
-      return {
-        sessionId: row.sessionId,
-        seq: Number(saved?.seq ?? 0),
-        kind: row.kind,
-        payload: row.payload,
-        createdAt: saved ? str(saved, "created_at") : row.at,
-      };
+         RETURNING seq, created_at`;
+      const params = [row.sessionId, row.kind, JSON.stringify(row.payload), row.at];
+      let saved: CodeEvent | null = null;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        try {
+          const rows = await q(statement, params);
+          const rowSaved = rows[0];
+          saved = {
+            sessionId: row.sessionId,
+            seq: Number(rowSaved?.seq ?? 0),
+            kind: row.kind,
+            payload: row.payload,
+            createdAt: rowSaved ? str(rowSaved, "created_at") : row.at,
+          };
+          break;
+        } catch (error) {
+          if (!uniqueViolation(error) || attempt === 4) {throw error;}
+        }
+      }
+      if (!saved) {throw new Error("event seq was not allocated");}
+      return saved;
     },
-    async eventsAfter(sessionId: string, seq: number): Promise<Array<CodeEvent>> {
+    async eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>> {
       const rows = await q(
-        `SELECT seq, kind, payload, created_at FROM code.code_events WHERE session_id = $1 AND seq > $2 ORDER BY seq`,
-        [sessionId, seq],
+        `SELECT seq, kind, payload, created_at FROM code.code_events
+         WHERE session_id = $1 AND seq > $2 AND ($3::bigint IS NULL OR seq < $3)
+         ORDER BY seq
+         LIMIT $4`,
+        [sessionId, seq, page?.before ?? null, page?.limit ?? null],
       );
       return rows.map((row) => ({
         sessionId,
@@ -208,7 +237,10 @@ export function postgresStore(sql: Sql): SessionStore {
     async insertInstall(row): Promise<void> {
       await q(
         `INSERT INTO code.plugin_installs (user_id, plugin_id, enabled, version, config, created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6,$6)
+         SELECT $1, $2, $3, $4, $5::jsonb, $6, $6
+         WHERE NOT EXISTS (
+           SELECT 1 FROM code.plugin_dismissals WHERE user_id = $1 AND plugin_id = $2
+         )
          ON CONFLICT (user_id, plugin_id) DO NOTHING`,
         [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), row.at],
       );

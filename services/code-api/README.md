@@ -24,11 +24,11 @@ All `/api/v1/code/*` routes are signed by the gateway after auth. `POST /interna
 
 | Method | Path | What |
 |---|---|---|
-| GET, POST | `/api/v1/code/sessions` | List, or create. Body: `title?`, `repoFullName?` (`owner/name`), `text?` or `prompt?` to start a run. `Idempotency-Key` replays the same session. |
-| GET | `/api/v1/code/sessions/:id` | Session, messages, and events. Another user's id is 404. |
+| GET, POST | `/api/v1/code/sessions` | List, or create. Body: `title?`, `repoFullName?` (`owner/name`), `text?` or `prompt?` to start a run. `Idempotency-Key` replays the same session. A start that never began does not consume the key. |
+| GET | `/api/v1/code/sessions/:id` | Session, the newest messages, and events. `after` (default 0), `before`, and `limit` (default 50, max 100) page the log. Another user's id is 404. |
 | POST | `/api/v1/code/sessions/:id/messages/stream` | `{ "text" }` starts a run and returns `text/event-stream`. 409 `SESSION_BUSY` when one is already running. |
 | GET | `/api/v1/code/sessions/:id/stream/active` | Rejoin the live run. `Last-Event-ID` skips events already seen. 409 `NO_ACTIVE_STREAM` when nothing is running. |
-| POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`. |
+| POST | `/api/v1/code/sessions/:id/stream/cancel` | Abort the run. Status returns to `idle`, including when this isolate no longer holds the run. |
 | GET | `/api/v1/code/plugins` | Catalog plus this user's installed and enabled flags. |
 | POST | `/api/v1/code/plugins/:id/install` | Install. New installs are enabled. Optional `{ "config": { ... } }`. |
 | POST | `/api/v1/code/plugins/:id/uninstall` | Remove the install row. |
@@ -59,11 +59,11 @@ Push App is `defaultInstalled`. The first list or session inserts the row. Unins
 | superpowers | [obra/superpowers](https://github.com/obra/superpowers) v6.1.1 | `d884ae04edebef577e82ff7c4e143debd0bbec99` | MIT, Copyright (c) 2025 Jesse Vincent |
 | pstack | [cursor/plugins](https://github.com/cursor/plugins) `pstack/` 0.15.51 | `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb` | MIT, Copyright (c) 2026 Lauren Tan |
 
-`vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The mock runner keeps that object on `seen`. The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script.
+`vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. Paths under `scripts/test` and files named `report.md` stay in the snapshot and are left out of the bundle. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The mock runner keeps that object on `seen`. The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script. `BUNDLE_FROM_VENDOR=1` regenerates the bundles from `vendor/` without copying the pin again.
 
 ### Push App tools
 
-The personal harness tools that are already a core-api call (`_core` in `services/ai/src/app/harness/personal/tools.py`, plus `list_bookmarks`) are the tool definitions. The Python functions are LangGraph tools bound to the bot process, so this worker does not import them. It signs the same HMAC as `core_client.sign_core_request` (gateway `signInternal`) and calls `CORE_ORIGIN` as the session user. core-api then applies that user's permissions, including approval cards for `apply_to_posting` and `accept_offer`.
+The personal harness tools that are already a core-api call (`_core` in `services/ai/src/app/harness/personal/tools.py`, plus `list_bookmarks`) are the tool definitions. The Python functions are LangGraph tools bound to the bot process, so this worker does not import them. It signs the same HMAC as `core_client.sign_core_request` (gateway `signInternal`) and calls `CORE_ORIGIN` as the session user. READ tools run immediately. `SAFE_WRITE` and `RISKY_WRITE` return `403 APPROVAL_REQUIRED` unless the runner passes an approval id, which is sent as `x-push-approval`. A company id is sent as `x-push-company`. The write's idempotency key is a hash of the user, tool, arguments, approval, and company, so a retry does not mint a new key.
 
 A private `CORE` binding is the fallback when `CORE_ORIGIN` is unset. That path sends `x-push-internal-secret`, which core-api checks, because the binding skips the gateway.
 

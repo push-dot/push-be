@@ -76,8 +76,17 @@ function frontmatter(body) {
   return fields;
 }
 
+function excluded(rel) {
+  const parts = rel.replaceAll("\\", "/").split("/");
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (parts[i] === "scripts" && parts[i + 1] === "test") {return true;}
+  }
+  return parts.at(-1) === "report.md";
+}
+
 function kindFor(id, rel) {
   const path = rel.replaceAll("\\", "/");
+  if (excluded(path)) {return null;}
   if (path.startsWith("hooks/")) {return "hook";}
   if (path.startsWith("agents/")) {return "agent";}
   const skill = path.match(/^skills\/([^/]+)\//);
@@ -162,9 +171,10 @@ function emit(file, exportName, bundle) {
 }
 
 mkdirSync(join(root, "src", "bundles"), { recursive: true });
+const fromVendor = process.env.BUNDLE_FROM_VENDOR === "1";
 for (const [id, pin] of Object.entries(PINS)) {
   const dest = join(root, "vendor", id);
-  copyTree(pin, dest);
-  const bundle = bundleOf(id, pin);
+  if (!fromVendor) {copyTree(pin, dest);}
+  const bundle = bundleOf(id, fromVendor ? { ...pin, src: dest } : pin);
   emit(join(root, "src", "bundles", `${id}.ts`), pin.exportName, bundle);
 }

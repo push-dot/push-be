@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { HttpError } from "../src/http.ts";
 import type { AgentRunner, RunInput } from "../src/runner.ts";
 import { MockRunner, pluginSnapshot } from "../src/runner.ts";
 import { SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
+import type { CodeEvent, Session } from "../src/types.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
 const OTHER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -201,4 +203,198 @@ test("Push App tools are called as the session user when the plugin is enabled",
   const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "who am I" })));
   assert.deepEqual(seen, [USER]);
   assert.match(body, /Ada/);
+});
+
+class PauseStore extends MemoryStore {
+  paused = 0;
+  private readonly waiting: Array<() => void> = [];
+
+  release(): void {
+    this.waiting.shift()?.();
+  }
+
+  blocked(): number {
+    return this.waiting.length;
+  }
+
+  override async getSession(id: string): Promise<Session | null> {
+    if (this.paused > 0) {
+      this.paused -= 1;
+      await new Promise<void>((resolve) => { this.waiting.push(resolve); });
+    }
+    return super.getSession(id);
+  }
+}
+
+class HoldingStore extends MemoryStore {
+  hold = false;
+  reading = false;
+  private releaseRead: () => void = noop;
+
+  arm(): void {
+    this.hold = true;
+    this.reading = false;
+    this.releaseRead = noop;
+  }
+
+  release(): void {
+    this.releaseRead();
+  }
+
+  override async eventsAfter(sessionId: string, seq: number): Promise<Array<CodeEvent>> {
+    const snap = await super.eventsAfter(sessionId, seq);
+    if (!this.hold) {return snap;}
+    this.hold = false;
+    this.reading = true;
+    await new Promise<void>((resolve) => { this.releaseRead = resolve; });
+    return snap;
+  }
+}
+
+test("two overlapping messages start one run and allocate distinct event seqs", async () => {
+  const store = new PauseStore();
+  store.paused = 1;
+  let runs = 0;
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      runs += 1;
+      await emit({ kind: "token", payload: { text: "once" } });
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const first = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "one" }));
+  const second = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "two" }));
+  for (let i = 0; i < 50 && store.blocked() < 1; i += 1) {await sleep(0);}
+  store.release();
+  const results = await Promise.all([first, second]);
+  assert.deepEqual(results.map((res) => res.status).sort((a, b) => a - b), [200, 409]);
+  for (const res of results) {
+    if (res.status === 200) {await textOf(res);}
+    else {await res.text();}
+  }
+  assert.equal(runs, 1);
+  const seqs = (await store.eventsAfter(id, 0)).map((event) => event.seq);
+  assert.deepEqual(seqs, seqs.map((_seq, index) => index + 1));
+});
+
+test("reconnect keeps events that arrive while the replay read is in flight", async () => {
+  const store = new HoldingStore();
+  let releaseRun: () => void = noop;
+  const gate = new Promise<void>((resolve) => { releaseRun = resolve; });
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      await emit({ kind: "status", payload: { phase: "one" } });
+      await emit({ kind: "token", payload: { text: "two" } });
+      await gate;
+      await emit({ kind: "token", payload: { text: "three" } });
+      await emit({ kind: "done", payload: { summary: "done" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const opened = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "keep going" }));
+  for (let i = 0; i < 50 && (await store.eventsAfter(id, 0)).length < 2; i += 1) {await sleep(5);}
+  store.arm();
+  const active = call(rt, "/active", "GET", USER, id, undefined, "0");
+  const followed = textOf(await active);
+  for (let i = 0; i < 50 && !store.reading; i += 1) {await sleep(5);}
+  assert.equal(store.reading, true);
+  releaseRun();
+  for (let i = 0; i < 50 && (await store.eventsAfter(id, 0)).length < 4; i += 1) {await sleep(5);}
+  store.release();
+  const body = await followed;
+  const one = body.indexOf("id: 1\n");
+  const two = body.indexOf("id: 2\n");
+  const three = body.indexOf("id: 3\n");
+  const four = body.indexOf("id: 4\n");
+  assert.ok(one >= 0 && one < two && two < three && three < four);
+  assert.match(body, /"phase":"one"/);
+  assert.match(body, /"text":"two"/);
+  assert.match(body, /"text":"three"/);
+  assert.match(body, /"summary":"done"/);
+  await textOf(await opened);
+});
+
+test("cancel with no in-memory run leaves the session idle and a later message runs", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = runtime(store, mock);
+  const id = await sessionId(store);
+  await store.setStatus(id, "running", AT);
+  const cancelled = await call(rt, "/cancel", "POST", USER, id);
+  assert.equal(cancelled.status, 200);
+  const body: { data: { status: string } } = await cancelled.json();
+  assert.equal(body.data.status, "idle");
+  assert.equal((await store.eventsAfter(id, 0)).at(-1)?.kind, "cancelled");
+  const next = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "continue" }));
+  assert.equal(next.status, 200);
+  await textOf(next);
+  assert.equal(mock.seen.length, 1);
+  assert.equal((await store.getSession(id))?.status, "completed");
+});
+
+test("an AbortError is stored as cancelled and the mock stops between emits", async () => {
+  const store = new MemoryStore();
+  const runner: AgentRunner = {
+    async run() {
+      throw new DOMException("The operation was aborted", "AbortError");
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "stop" })));
+  assert.match(body, /"type":"cancelled"/);
+  assert.doesNotMatch(body, /"type":"error"/);
+  assert.equal((await store.getSession(id))?.status, "idle");
+
+  const mock = new MockRunner();
+  const ac = new AbortController();
+  const kinds: Array<string> = [];
+  const outcome = await mock.run(
+    { sessionId: id, userId: USER, prompt: "hello", plugins: [] },
+    async (event) => {
+      kinds.push(event.kind);
+      if (event.kind === "token") {ac.abort();}
+    },
+    ac.signal,
+  );
+  assert.equal(outcome, "cancelled");
+  assert.equal(kinds.includes("tool"), false);
+  assert.equal(kinds.includes("diff"), false);
+  assert.equal(kinds.includes("done"), false);
+});
+
+test("a risky Push App write is not sent without approval", async () => {
+  const store = new MemoryStore();
+  let calls = 0;
+  const toolEnv: ToolEnv = {
+    secret: "internal-secret",
+    origin: "https://gateway.example",
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+    nowMs: () => Date.parse(AT),
+  };
+  const runner: AgentRunner = {
+    async run(input, emit) {
+      const code = await input.callTool?.("follow_user", { user_id: USER }).then(
+        () => "",
+        (error: unknown) => (error instanceof HttpError ? error.code : "other"),
+      );
+      await emit({ kind: "tool", payload: { name: "follow_user", code: code ?? "" } });
+      await emit({ kind: "done", payload: { summary: "held" } });
+      return "completed";
+    },
+  };
+  const rt = new SessionRuntime(store, runner, () => new Date(AT), toolEnv);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "follow them" })));
+  assert.equal(calls, 0);
+  assert.match(body, /APPROVAL_REQUIRED/);
+  assert.equal((await store.getSession(id))?.status, "completed");
 });

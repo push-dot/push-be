@@ -88,6 +88,15 @@ export async function signCoreRequest(
   return { signature: await hmacHex(secret, message), bodySha256 };
 }
 
+export interface ToolCallContext {
+  /** Approval card id. Required for SAFE_WRITE and RISKY_WRITE. Sent as x-push-approval. */
+  approvalId?: string;
+  /** Employer company id. Sent as x-push-company when set. */
+  companyId?: string;
+  /** Stable across retries of the same write. A new UUID is not used. */
+  idempotencyKey?: string;
+}
+
 export interface CoreCall {
   method: string;
   path: string;
@@ -137,7 +146,21 @@ export interface PushAppCaller {
   userId: string;
 }
 
-export async function callPushAppTool(caller: PushAppCaller, toolName: string, args: JsonObject): Promise<Json> {
+function stableJson(value: Json): string {
+  if (value === null || typeof value !== "object") {return JSON.stringify(value);}
+  if (Array.isArray(value)) {return `[${value.map((item) => stableJson(item)).join(",")}]`;}
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(value[key] ?? null)}`).join(",")}}`;
+}
+
+async function stableToolKey(userId: string, toolName: string, args: JsonObject, approval: string, company: string): Promise<string> {
+  const message = [userId, toolName, stableJson(args), approval, company].join("\n");
+  return sha256Hex(new TextEncoder().encode(message));
+}
+
+export async function callPushAppTool(caller: PushAppCaller, toolName: string, args: JsonObject, context: ToolCallContext = {}): Promise<Json> {
+  const tool = pushAppTool(toolName);
+  if (!tool) {throw new HttpError(404, "NOT_FOUND", "unknown tool");}
   const secret = caller.secret.trim();
   const origin = (caller.origin || "").trim().replace(/\/$/, "");
   if (!secret || (!origin && !caller.binding)) {
@@ -146,15 +169,30 @@ export async function callPushAppTool(caller: PushAppCaller, toolName: string, a
   if (origin && !origin.startsWith("https://")) {
     throw new HttpError(500, "INTERNAL", "internal error");
   }
-  const idempotencyKey = crypto.randomUUID();
+  const company = (context.companyId ?? "").trim();
+  if (company && !UUID.test(company)) {throw fieldError("companyId", "must be a UUID");}
+  const approval = (context.approvalId ?? "").trim();
+  if (tool.tier !== "READ") {
+    if (!UUID.test(approval)) {throw new HttpError(403, "APPROVAL_REQUIRED", "this tool needs approval");}
+  }
+  const provided = (context.idempotencyKey ?? "").trim();
+  if (provided.length > 200) {throw fieldError("idempotencyKey", "must be at most 200 characters");}
+  const idempotencyKey = tool.method === "GET"
+    ? ""
+    : provided || await stableToolKey(caller.userId, toolName, args, tool.tier === "READ" ? "" : approval, company);
   const call = buildCoreCall(toolName, args, idempotencyKey);
+  const signedApproval = tool.tier === "READ" ? "" : approval;
   const ts = String(Math.floor(caller.nowMs / 1000));
-  const signed = await signCoreRequest(secret, ts, call.method, call.path, call.query, caller.userId, "", "", call.idempotencyKey, call.body);
+  const signed = await signCoreRequest(
+    secret, ts, call.method, call.path, call.query, caller.userId, company, signedApproval, call.idempotencyKey, call.body,
+  );
   const headers = new Headers();
   headers.set("x-push-act-as", caller.userId);
   headers.set("x-push-internal-ts", ts);
   headers.set("x-push-body-sha256", signed.bodySha256);
   headers.set("x-push-internal-sig", signed.signature);
+  if (company) {headers.set("x-push-company", company);}
+  if (signedApproval) {headers.set("x-push-approval", signedApproval);}
   if (call.body.byteLength) {headers.set("content-type", "application/json");}
   if (call.idempotencyKey) {headers.set("idempotency-key", call.idempotencyKey);}
   // The public gateway verifies the HMAC and adds the secret itself. A private binding skips that, so the secret goes with the call.

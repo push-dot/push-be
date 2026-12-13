@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { PSTACK } from "../src/bundles/pstack.ts";
 import { SUPERPOWERS } from "../src/bundles/superpowers.ts";
 import { disablePlugin, enablePlugin, installPlugin, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
 import { MockRunner } from "../src/runner.ts";
@@ -33,6 +34,12 @@ async function run(store: MemoryStore): Promise<Array<ResolvedPlugin>> {
   await res.text();
   return mock.seen[0]?.plugins ?? [];
 }
+
+test("the pstack bundle leaves out test reports", () => {
+  assert.equal(PSTACK.parts.some((part) => part.path.split("/").includes("scripts") && part.path.split("/").includes("test")), false);
+  assert.equal(PSTACK.parts.some((part) => part.path.endsWith("/report.md") || part.path === "report.md"), false);
+  assert.equal(PSTACK.parts.some((part) => part.path === "skills/tdd/SKILL.md"), true);
+});
 
 test("the generated superpowers bundle matches the vendored snapshot", () => {
   const disk = readFileSync(new URL("../vendor/superpowers/skills/using-superpowers/SKILL.md", import.meta.url), "utf8");

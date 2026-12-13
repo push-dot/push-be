@@ -29,6 +29,11 @@ const encoder = new TextEncoder();
 
 function noop(): void {}
 
+function isAbort(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) {return true;}
+  return error instanceof Error && error.name === "AbortError";
+}
+
 function frame(event: CodeEvent): string {
   const body = { ...event.payload, type: event.kind, seq: event.seq, at: event.createdAt };
   return `id: ${event.seq}\ndata: ${JSON.stringify(body)}\n\n`;
@@ -66,6 +71,7 @@ class Hub {
 export class SessionRuntime {
   private readonly aborts = new Map<string, AbortController>();
   private readonly finished = new Map<string, Promise<void>>();
+  private readonly gates = new Map<string, Promise<void>>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
   private readonly runner: AgentRunner;
@@ -126,38 +132,61 @@ export class SessionRuntime {
     return session;
   }
 
+  private async withLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.gates.get(sessionId) ?? Promise.resolve();
+    let release: () => void = noop;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const tail = prev.then(() => gate, () => gate);
+    this.gates.set(sessionId, tail);
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.gates.get(sessionId) === tail) {this.gates.delete(sessionId);}
+    }
+  }
+
   private async begin(sessionId: string, userId: string, text: string, stream: boolean, rid = ""): Promise<Response> {
+    await this.withLock(sessionId, () => this.admit(sessionId, userId, text));
+    if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
+    return this.sse(sessionId, 0, rid);
+  }
+
+  private async admit(sessionId: string, userId: string, text: string): Promise<void> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     const prompt = text.trim();
     if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
     if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
     const at = this.now().toISOString();
-    await this.store.addMessage({ id: crypto.randomUUID(), sessionId, role: "user", body: prompt, at });
-    await this.store.setStatus(sessionId, "running", at);
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
+    try {
+      await this.store.addMessage({ id: crypto.randomUUID(), sessionId, role: "user", body: prompt, at });
+      await this.store.setStatus(sessionId, "running", at);
+    } catch (error) {
+      this.aborts.delete(sessionId);
+      throw error;
+    }
     const task = this.execute(sessionId, userId, prompt, ac);
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
       console.error(`code session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);
     });
-    if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
-    return this.sse(sessionId, 0, rid);
   }
 
   private async execute(sessionId: string, userId: string, prompt: string, ac: AbortController): Promise<void> {
     const tokens: Array<string> = [];
-    let cancelled = false;
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
-      const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, plugins), async (event) => {
+      const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, plugins, ac.signal), async (event) => {
+        if (ac.signal.aborted) {return;}
         if (event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
         await this.persist(sessionId, event.kind, event.payload);
       }, ac.signal);
       if (ac.signal.aborted || outcome === "cancelled") {
-        cancelled = true;
         await this.persist(sessionId, "cancelled", { reason: "client" });
         await this.store.setStatus(sessionId, "idle", this.now().toISOString());
         return;
@@ -177,11 +206,14 @@ export class SessionRuntime {
       }
       await this.store.setStatus(sessionId, "completed", this.now().toISOString());
     } catch (error) {
-      if (!cancelled) {
-        const message = error instanceof Error ? error.message : "run failed";
-        await this.persist(sessionId, "error", { message: message.slice(0, 500) });
-        await this.store.setStatus(sessionId, "failed", this.now().toISOString());
+      if (isAbort(error, ac.signal)) {
+        await this.persist(sessionId, "cancelled", { reason: "client" });
+        await this.store.setStatus(sessionId, "idle", this.now().toISOString());
+        return;
       }
+      const message = error instanceof Error ? error.message : "run failed";
+      await this.persist(sessionId, "error", { message: message.slice(0, 500) });
+      await this.store.setStatus(sessionId, "failed", this.now().toISOString());
     } finally {
       this.aborts.delete(sessionId);
       this.finished.delete(sessionId);
@@ -189,20 +221,23 @@ export class SessionRuntime {
     }
   }
 
-  private runInput(sessionId: string, userId: string, prompt: string, plugins: Array<ResolvedPlugin>): RunInput {
+  private runInput(sessionId: string, userId: string, prompt: string, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
     const input: RunInput = { sessionId, userId, prompt, plugins };
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
     if (pushApp && secret && (origin || this.tools.binding)) {
-      input.callTool = (name, args) => callPushAppTool({
-        secret,
-        origin,
-        binding: this.tools.binding,
-        fetchImpl: this.tools.fetchImpl,
-        nowMs: this.tools.nowMs(),
-        userId,
-      }, name, args);
+      input.callTool = (name, args, context) => {
+        if (signal.aborted) {throw new DOMException("The operation was aborted", "AbortError");}
+        return callPushAppTool({
+          secret,
+          origin,
+          binding: this.tools.binding,
+          fetchImpl: this.tools.fetchImpl,
+          nowMs: this.tools.nowMs(),
+          userId,
+        }, name, args, context);
+      };
     }
     return input;
   }
@@ -212,22 +247,37 @@ export class SessionRuntime {
     this.hub.publish(sessionId, event);
   }
 
+  private async settleLost(sessionId: string): Promise<void> {
+    await this.persist(sessionId, "cancelled", { reason: "lost" });
+    await this.store.setStatus(sessionId, "idle", this.now().toISOString());
+  }
+
   private async active(sessionId: string, userId: string, after: number, rid: string): Promise<Response> {
-    const session = await this.owned(sessionId, userId);
-    if (session.status !== "running") {throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");}
-    if (!this.aborts.has(sessionId)) {
-      await this.persist(sessionId, "error", { message: "run ended" });
-      await this.store.setStatus(sessionId, "failed", this.now().toISOString());
-      throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
-    }
+    await this.withLock(sessionId, async () => {
+      const session = await this.owned(sessionId, userId);
+      if (session.status !== "running") {throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");}
+      if (!this.aborts.has(sessionId)) {
+        await this.settleLost(sessionId);
+        throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
+      }
+    });
     return this.sse(sessionId, after, rid);
   }
 
   private async cancel(sessionId: string, userId: string, rid: string): Promise<Response> {
-    const session = await this.owned(sessionId, userId);
-    if (session.status !== "running") {throw new HttpError(409, "NOT_RUNNING", "session is not running");}
-    this.aborts.get(sessionId)?.abort();
-    await this.finished.get(sessionId)?.catch(() => undefined);
+    let live = false;
+    await this.withLock(sessionId, async () => {
+      const session = await this.owned(sessionId, userId);
+      if (session.status !== "running") {throw new HttpError(409, "NOT_RUNNING", "session is not running");}
+      const ac = this.aborts.get(sessionId);
+      if (!ac) {
+        await this.settleLost(sessionId);
+        return;
+      }
+      ac.abort();
+      live = true;
+    });
+    if (live) {await this.finished.get(sessionId)?.catch(() => undefined);}
     const fresh = await this.store.getSession(sessionId);
     return data(200, { id: sessionId, status: fresh?.status ?? "idle" }, rid);
   }
@@ -239,6 +289,9 @@ export class SessionRuntime {
     let closed = false;
     const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
+        const buffered: Array<CodeEvent> = [];
+        let replaying = true;
+        let idle = false;
         const stop = (): void => {
           if (closed) {return;}
           closed = true;
@@ -249,12 +302,29 @@ export class SessionRuntime {
         const send = (event: CodeEvent): void => {
           if (closed || event.seq <= cursor) {return;}
           cursor = event.seq;
-          controller.enqueue(encoder.encode(frame(event)));
+          try {
+            controller.enqueue(encoder.encode(frame(event)));
+          } catch {
+            stop();
+          }
         };
-        unsub = this.hub.subscribe(sessionId, send);
-        offIdle = this.hub.onIdle(sessionId, stop);
+        unsub = this.hub.subscribe(sessionId, (event) => {
+          if (replaying) {buffered.push(event);}
+          else {send(event);}
+        });
+        offIdle = this.hub.onIdle(sessionId, () => {
+          idle = true;
+          if (!replaying) {stop();}
+        });
         void this.store.eventsAfter(sessionId, cursor).then(async (events) => {
           for (const event of events) {send(event);}
+          replaying = false;
+          for (const event of buffered) {send(event);}
+          buffered.length = 0;
+          if (idle) {
+            stop();
+            return;
+          }
           const session = await this.store.getSession(sessionId);
           if (!session || session.status !== "running") {stop();}
         }).catch((error: unknown) => {
