@@ -12,6 +12,7 @@ const REQUEST_HEADERS = "authorization,content-type,idempotency-key,last-event-i
 const JOB = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 
 const PATHS = [
+  "/health",
   "/api/v1/health",
   "/api/v1/auth/me",
   "/api/v1/code/sessions",
