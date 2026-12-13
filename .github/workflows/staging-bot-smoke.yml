@@ -56,15 +56,15 @@ jobs:
           fi
           if grep -qE '"code"[[:space:]]*:[[:space:]]*"PROVIDER_ERROR"' "$OUT"; then
             echo "::error::PROVIDER_ERROR in stream"
-            grep '"type":"error"' -A2 "$OUT" | head -20 || true
+            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -20 || true
             exit 1
           fi
-          if grep -q '"type":"error"' "$OUT"; then
+          if grep -qE '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT"; then
             echo "::error::error frame in stream"
-            grep '"type":"error"' "$OUT" | head -5
+            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -5
             exit 1
           fi
-          if ! grep -q '"type":"done"' "$OUT"; then
+          if ! grep -qE '"type"[[:space:]]*:[[:space:]]*"done"' "$OUT"; then
             echo "::error::stream ended without done"
             tail -30 "$OUT"
             exit 1
