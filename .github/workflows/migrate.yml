@@ -1,12 +1,25 @@
 name: Migrate database
 
-# Manual only. Pushes to develop/main do not migrate.
-# This job uses the GitHub secret DATABASE_URL of the chosen environment:
-# production (repository secret) or staging (the test server's Neon branch).
+# Manual: workflow_dispatch (any environment).
+# CI: workflow_call from ci.yml — staging apply before deploy; production --check only.
 #
-# Default transport is tcp on port 5432. Choose websocket when 5432 is
-# closed; that path uses Neon wss://<direct-host>/v2.
+# Uses the GitHub environment's DATABASE_URL secret (staging or production).
+# Default transport is tcp on port 5432; websocket uses Neon wss://<direct-host>/v2.
 on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub environment name (staging or production)
+        type: string
+        required: true
+      apply:
+        description: When true, apply pending migrations; when false, --check only (no writes)
+        type: boolean
+        required: true
+      transport:
+        description: tcp or websocket
+        type: string
+        default: tcp
   workflow_dispatch:
     inputs:
       transport:
@@ -42,22 +55,25 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: services/ai/uv.lock
-      # The migrate extra (services/ai/pyproject.toml) adds asyncpg and websockets>=13,<17.
       - name: Install dependencies
         working-directory: services/ai
         run: uv sync --locked --no-dev --extra migrate --python 3.12
-      - name: Apply migrations
+      - name: Apply or verify migrations
         working-directory: services/ai
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PG_TRANSPORT: ${{ inputs.transport }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
-            echo "Repository secret DATABASE_URL is not set."
+            echo "::error::Repository environment secret DATABASE_URL is not set."
             exit 1
           fi
           case "$PG_TRANSPORT" in
             tcp|websocket) ;;
-            *) echo "PG_TRANSPORT must be tcp or websocket." >&2; exit 1 ;;
+            *) echo "::error::PG_TRANSPORT must be tcp or websocket." >&2; exit 1 ;;
           esac
-          uv run --no-sync python scripts/migrate.py
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ inputs.apply }}" = "true" ]; then
+            uv run --no-sync python scripts/migrate.py
+          else
+            uv run --no-sync python scripts/migrate.py --check
+          fi

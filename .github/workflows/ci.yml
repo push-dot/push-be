@@ -236,6 +236,14 @@ jobs:
           PG_TRANSPORT: tcp
           RUN_MIGRATIONS: "1"
         run: uv run --no-sync python scripts/migrate.py
+      - name: Verify no pending migrations (--check)
+        working-directory: services/ai
+        env:
+          DATABASE_URL: postgres://push:push@localhost:5432/push?sslmode=disable
+          DB_DRIVER: asyncpg
+          PG_TRANSPORT: tcp
+          RUN_MIGRATIONS: "1"
+        run: uv run --no-sync python scripts/migrate.py --check
       - name: Check schema invariants
         run: psql postgres://push:push@localhost:5432/push -v ON_ERROR_STOP=1 -f db/tests/schema_checks.sql
       # The core and gateway tests run on in-memory fakes that accept any SQL. Capture every
@@ -451,8 +459,68 @@ jobs:
           fi
           sudo CI=true infra/vps/test/real-logrotate.sh "${old[@]}"
 
-  deploy:
+  # Staging: apply pending migrations before any worker/VPS deploy (idempotent on every develop push).
+  migrate-staging:
     needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, test-code-api, bundle-core, bundle-gateway, bundle-code-api]
+    if: |
+      always() &&
+      needs.changes.outputs.deploy == 'true' &&
+      needs.changes.outputs.stage == 'staging' &&
+      needs.changes.result == 'success' &&
+      (needs.test-ai.result == 'success' || needs.test-ai.result == 'skipped') &&
+      (needs.test-gateway.result == 'success' || needs.test-gateway.result == 'skipped') &&
+      (needs.test-core.result == 'success' || needs.test-core.result == 'skipped') &&
+      (needs.test-db.result == 'success' || needs.test-db.result == 'skipped') &&
+      (needs.test-vps.result == 'success' || needs.test-vps.result == 'skipped') &&
+      (needs.test-sms-api.result == 'success' || needs.test-sms-api.result == 'skipped') &&
+      (needs.test-code-api.result == 'success' || needs.test-code-api.result == 'skipped') &&
+      (needs.bundle-core.result == 'success' || needs.bundle-core.result == 'skipped') &&
+      (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped') &&
+      (needs.bundle-code-api.result == 'success' || needs.bundle-code-api.result == 'skipped')
+    uses: ./.github/workflows/migrate.yml
+    with:
+      environment: staging
+      apply: true
+      transport: tcp
+    secrets: inherit
+
+  migrate-verify-staging:
+    needs: migrate-staging
+    if: needs.migrate-staging.result == 'success'
+    uses: ./.github/workflows/migrate.yml
+    with:
+      environment: staging
+      apply: false
+      transport: tcp
+    secrets: inherit
+
+  # Production: never auto-apply; block deploy until migrate.yml was run manually.
+  migrate-check-production:
+    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, test-code-api, bundle-core, bundle-gateway, bundle-code-api]
+    if: |
+      always() &&
+      needs.changes.outputs.deploy == 'true' &&
+      needs.changes.outputs.stage == 'production' &&
+      needs.changes.result == 'success' &&
+      (needs.test-ai.result == 'success' || needs.test-ai.result == 'skipped') &&
+      (needs.test-gateway.result == 'success' || needs.test-gateway.result == 'skipped') &&
+      (needs.test-core.result == 'success' || needs.test-core.result == 'skipped') &&
+      (needs.test-db.result == 'success' || needs.test-db.result == 'skipped') &&
+      (needs.test-vps.result == 'success' || needs.test-vps.result == 'skipped') &&
+      (needs.test-sms-api.result == 'success' || needs.test-sms-api.result == 'skipped') &&
+      (needs.test-code-api.result == 'success' || needs.test-code-api.result == 'skipped') &&
+      (needs.bundle-core.result == 'success' || needs.bundle-core.result == 'skipped') &&
+      (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped') &&
+      (needs.bundle-code-api.result == 'success' || needs.bundle-code-api.result == 'skipped')
+    uses: ./.github/workflows/migrate.yml
+    with:
+      environment: production
+      apply: false
+      transport: tcp
+    secrets: inherit
+
+  deploy:
+    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, test-code-api, bundle-core, bundle-gateway, bundle-code-api, migrate-staging, migrate-verify-staging, migrate-check-production]
     if: |
       always() &&
       needs.changes.outputs.deploy == 'true' &&
@@ -466,7 +534,10 @@ jobs:
       (needs.test-code-api.result == 'success' || needs.test-code-api.result == 'skipped') &&
       (needs.bundle-core.result == 'success' || needs.bundle-core.result == 'skipped') &&
       (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped') &&
-      (needs.bundle-code-api.result == 'success' || needs.bundle-code-api.result == 'skipped')
+      (needs.bundle-code-api.result == 'success' || needs.bundle-code-api.result == 'skipped') &&
+      (needs.migrate-staging.result == 'success' || needs.migrate-staging.result == 'skipped') &&
+      (needs.migrate-verify-staging.result == 'success' || needs.migrate-verify-staging.result == 'skipped') &&
+      (needs.migrate-check-production.result == 'success' || needs.migrate-check-production.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # staging overrides DATABASE_URL, the shared secrets, DEV_AUTH_TOKEN, AI_HOST, AGENT_HOST,
