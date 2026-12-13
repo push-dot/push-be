@@ -21,7 +21,7 @@ dependencies = [
 # Native extensions and a real browser. Used by uvicorn on a VM or the VPS.
 # Migrate can still use the Neon wire client over TCP or a Python websocket.
 local = [
-    "uvicorn[standard]>=0.55.0",
+    "uvicorn[standard]>=0.56.0",
     "asyncpg>=0.30",
     "cryptography>=51.0.0",
     "langgraph>=1.2.25,<2",
