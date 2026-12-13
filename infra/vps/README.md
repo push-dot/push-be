@@ -108,7 +108,7 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 | core | `push-be-core` | `push-be-core-staging` |
 | AI (VPS) | compose 프로젝트 `push-ai`, `/opt/push-be` | `push-ai-staging`, `/opt/push-be-staging`, `compose.staging.yaml` |
 | DB | Neon 기본 브랜치 | Neon `staging` 브랜치 |
-| 모델 | 요금제별 | 모든 요금제 `anthropic/claude-sonnet-5-5` |
+| 모델 | 요금제별 | 스테이징: 모든 요금제 `deepseek/deepseek-v4.1-flash`, `CHAT_MAX_OUTPUT_TOKENS=4096`. 프로덕션: GitHub 변수 `MODEL_*` (비우면 `app/config.py` 기본값) |
 | 로그인 | OAuth, 전화 | 위에 더해 `DEV_AUTH_TOKEN`. 전화 인증번호는 테스트 `sms-api`가 실제 문자로 보낸다 |
 
 - 테스트 AI는 운영 Traefik과 운영 `embed`를 함께 쓴다. 그래서 운영을 먼저 배포해야 한다. 운영 프로젝트가 만드는 전용 네트워크 `push-ai_staging-edge`(프록시만 연결)와 `push-ai_embed-shared`(`embed`만 연결)로만 이어지고, 운영 `edge`·`push-internal`에는 붙지 않는다. Redis와 워커는 테스트 프로젝트 자체 `internal` 네트워크에 있다.

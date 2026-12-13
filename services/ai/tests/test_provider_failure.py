@@ -77,6 +77,10 @@ def test_real_openai_sdk_exception_shapes():
 
     out = provider_failure(make(402, {"error": {"message": "credits", "code": 402}}), "OPENAI", "m")
     assert out.details == {"cause": "credit", "providerStatus": 402, "provider": "OPENAI", "model": "m"}
+    assert out.message == "AI provider credits are insufficient for this request"
+    afford = provider_failure(
+        ValueError("max_tokens 65536 requested, can only afford 64597"), "OPENAI", "m")
+    assert afford.details["cause"] == "credit"
     assert provider_failure(openai.AuthenticationError(
         "x", response=httpx.Response(401, request=httpx.Request("POST", "https://x")), body=None),
         "OPENAI", "m").details["cause"] == "auth"

@@ -9,7 +9,8 @@
 # project's own internal network; nothing here joins push-ai_edge or push-ai_push-internal,
 # so staging cannot reach production's push-bot, push-agent, dispatcher or Redis. The
 # staging- prefix keeps Traefik's service names distinct.
-# Every plan runs on Sonnet 5.5 here, and APP_ENV=development turns on DEV_AUTH_TOKEN.
+# Staging uses a cheap OpenRouter model for every plan (tool calling + streaming).
+# APP_ENV=development turns on DEV_AUTH_TOKEN.
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -77,10 +78,11 @@ x-ai-env: &ai-env
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
-  MODEL_FREE: anthropic/claude-sonnet-5-5
-  MODEL_PRO: anthropic/claude-sonnet-5-5
-  MODEL_ULTRA: anthropic/claude-sonnet-5-5
-  MODEL_EMPLOYER_ULTRA: anthropic/claude-sonnet-5-5
+  CHAT_MAX_OUTPUT_TOKENS: "4096"
+  MODEL_FREE: deepseek/deepseek-v4.1-flash
+  MODEL_PRO: deepseek/deepseek-v4.1-flash
+  MODEL_ULTRA: deepseek/deepseek-v4.1-flash
+  MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
   EMBEDDING_PROVIDER: tei
@@ -262,8 +264,9 @@ services:
       - /tmp:size=16m,mode=1777
       - /home/app:size=8m,uid=10001,gid=10001,mode=0700
     environment:
-      <<: *queue-env
+      <<: *ai-env
       QUEUE_GROUP: notify
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
     depends_on:
       - staging-redis
     networks:
