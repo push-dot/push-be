@@ -23,6 +23,19 @@ updates:
     groups:
       python:
         update-types: [minor, patch]
+    ignore:
+      # 1.46 removes LoggingHandler from opentelemetry.sdk._logs. The AI
+      # service still imports it. Stay on 1.45 until that call is migrated.
+      - dependency-name: "opentelemetry-api"
+        versions: ["1.46.x"]
+      - dependency-name: "opentelemetry-sdk"
+        versions: ["1.46.x"]
+      - dependency-name: "opentelemetry-exporter-otlp-proto-http"
+        versions: ["1.46.x"]
+      - dependency-name: "opentelemetry-instrumentation-fastapi"
+        versions: ["0.67b1"]
+      - dependency-name: "opentelemetry-instrumentation-httpx"
+        versions: ["0.67b1"]
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -34,3 +47,7 @@ updates:
       # @types/node follows the Node major CI runs (22); bump both together.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # 0.2.0 peer-requires tsrs >=7.1.0-beta.tsrs2. The repo uses
+      # tsrs ^0.25.0-ts7.1.0-beta, and npm ci then fails with ERESOLVE.
+      - dependency-name: "@cloudflare/oxlint-config"
+        versions: ["0.2.x"]
