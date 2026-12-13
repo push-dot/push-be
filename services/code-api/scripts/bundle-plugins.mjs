@@ -11,9 +11,8 @@
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const root = join(import.meta.dirname, "..");
 const superSrc = process.env.SUPERPOWERS_SRC ?? "/tmp/plugin-pins/superpowers";
 const pstackSrc = process.env.PSTACK_SRC ?? "/tmp/plugin-pins/plugins/pstack";
 
@@ -168,5 +167,4 @@ for (const [id, pin] of Object.entries(PINS)) {
   copyTree(pin, dest);
   const bundle = bundleOf(id, pin);
   emit(join(root, "src", "bundles", `${id}.ts`), pin.exportName, bundle);
-  console.log(`${id}: ${bundle.parts.length} parts`);
 }
