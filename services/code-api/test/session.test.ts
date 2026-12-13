@@ -445,3 +445,76 @@ test("a risky Push App write is not sent without approval", async () => {
   assert.match(body, /APPROVAL_REQUIRED/);
   assert.equal((await store.getSession(id))?.status, "completed");
 });
+
+test("cancel after done, failed, or waiting_input is 409 and writes no cancelled event", async () => {
+  const cases: Array<{ event: { kind: "done" | "error" | "status"; payload: { summary?: string; message?: string; phase?: string } }; outcome: "completed" | "failed" | "waiting_input"; status: string }> = [
+    { event: { kind: "done", payload: { summary: "finished" } }, outcome: "completed", status: "completed" },
+    { event: { kind: "error", payload: { message: "mock failure" } }, outcome: "failed", status: "failed" },
+    { event: { kind: "status", payload: { phase: "waiting_input" } }, outcome: "waiting_input", status: "waiting_input" },
+  ];
+  for (const item of cases) {
+    const store = new MemoryStore();
+    let release = noop;
+    let ready = noop;
+    const opened = new Promise<void>((resolve) => { ready = resolve; });
+    const runner: AgentRunner = {
+      async run(_input, emit) {
+        await emit(item.event);
+        ready();
+        await new Promise<void>((resolve) => { release = resolve; });
+        return item.outcome;
+      },
+    };
+    const rt = runtime(store, runner);
+    const id = await sessionId(store);
+    const streamed = textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "finish" })));
+    await opened;
+    const cancelled = await call(rt, "/cancel", "POST", USER, id);
+    assert.equal(cancelled.status, 409);
+    const body: { error: { code: string } } = await cancelled.json();
+    assert.equal(body.error.code, "NOT_RUNNING");
+    assert.equal((await store.eventsAfter(id, 0)).some((event) => event.kind === "cancelled"), false);
+    assert.equal((await store.getSession(id))?.status, "running");
+    release();
+    await streamed;
+    const events = await store.eventsAfter(id, 0);
+    assert.equal(events.some((event) => event.kind === "cancelled"), false);
+    assert.equal(events.at(-1)?.kind, item.event.kind);
+    assert.equal((await store.getSession(id))?.status, item.status);
+  }
+});
+
+test("once cancelled is stored, a later done or token is not appended", async () => {
+  const store = new MemoryStore();
+  let ready = noop;
+  const opened = new Promise<void>((resolve) => { ready = resolve; });
+  const runner: AgentRunner = {
+    async run(_input, emit, signal) {
+      await emit({ kind: "token", payload: { text: "partial" } });
+      ready();
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {resolve();}
+        else {signal.addEventListener("abort", () => { resolve(); }, { once: true });}
+      });
+      await emit({ kind: "token", payload: { text: "after" } });
+      await emit({ kind: "done", payload: { summary: "late" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const streamed = textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "stop late" })));
+  await opened;
+  const cancelled = await call(rt, "/cancel", "POST", USER, id);
+  assert.equal(cancelled.status, 200);
+  const body: { data: { status: string } } = await cancelled.json();
+  assert.equal(body.data.status, "idle");
+  await streamed;
+  const events = await store.eventsAfter(id, 0);
+  const texts = events.filter((event) => event.kind === "token").map((event) => event.payload.text);
+  assert.deepEqual(texts, ["partial"]);
+  assert.equal(events.some((event) => event.kind === "done"), false);
+  assert.equal(events.filter((event) => event.kind === "cancelled").length, 1);
+  assert.equal(events.at(-1)?.kind, "cancelled");
+  assert.equal((await store.getSession(id))?.status, "idle");
+});
