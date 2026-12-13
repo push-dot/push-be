@@ -39,6 +39,7 @@ docker compose -f infra/docker-compose.yml up -d --build
 ```text
 services/gateway/    공개 입구 Worker: 인증, SSE, 라우팅
 services/core-api/   코어 Worker: 계정, 채용, 결제, 자료
+services/code-api/   Code 세션 Worker: PRO/ULTRA 코딩 에이전트, 플러그인
 services/ai/         FastAPI + LangGraph AI
   src/app/           공용 엔진, 도메인, 큐, RAG
   src/push_bot/      개인 커리어 봇과 워커

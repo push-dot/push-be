@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { HttpError } from "../src/http.ts";
+import type { AgentRunner, RunInput } from "../src/runner.ts";
+import { MockRunner, pluginSnapshot } from "../src/runner.ts";
+import { SessionRuntime } from "../src/session.ts";
+import type { ToolEnv } from "../src/session.ts";
+import { MemoryStore } from "../src/store.ts";
+import type { CodeEvent, Session } from "../src/types.ts";
+
+const USER = "12345678-1234-5678-1234-567812345678";
+const OTHER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const AT = "2026-12-12T00:00:00.000Z";
+
+const tools: ToolEnv = { secret: "", origin: "", fetchImpl: fetch, nowMs: () => Date.parse(AT) };
+
+function runtime(store: MemoryStore, runner: AgentRunner): SessionRuntime {
+  return new SessionRuntime(store, runner, () => new Date(AT), tools);
+}
+
+async function sessionId(store: MemoryStore, userId = USER): Promise<string> {
+  const id = crypto.randomUUID();
+  await store.insertSession({
+    id, ownerUserId: userId, title: "Code", repoFullName: null, conversationId: null, approvalId: null, idempotencyKey: null, at: AT,
+  });
+  return id;
+}
+
+function call(rt: SessionRuntime, path: string, method: string, userId: string, session: string, body?: string, lastEventId?: string): Promise<Response> {
+  const headers = new Headers({ "x-push-act-as": userId, "x-code-session": session });
+  if (lastEventId) {headers.set("last-event-id", lastEventId);}
+  return rt.fetch(new Request(`https://code-session${path}`, { method, headers, body }));
+}
+
+function noop(): void {}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+
+async function textOf(res: Response): Promise<string> {
+  return Promise.race([
+    res.text(),
+    new Promise<string>((_, reject) => {
+      setTimeout(() => { reject(new Error("stream timeout")); }, 2000);
+    }),
+  ]);
+}
+
+interface GatedRun {
+  runner: AgentRunner;
+  release: () => void;
+}
+
+function gateRunner(): GatedRun {
+  let release: () => void = noop;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const runner: AgentRunner = {
+    async run(input, emit, signal) {
+      await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });
+      await emit({ kind: "token", payload: { text: "partial" } });
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+        } else {
+          const abort = (): void => { resolve(); };
+          signal.addEventListener("abort", abort, { once: true });
+          void gate.then(() => {
+            signal.removeEventListener("abort", abort);
+            resolve();
+          });
+        }
+      });
+      if (signal.aborted) {return "cancelled";}
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  return { runner, release };
+}
+
+test("a mock run streams plugin input, tool, diff, and done, then can be read back", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = runtime(store, mock);
+  const id = await sessionId(store);
+  const res = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "add a handler" }));
+  assert.equal(res.status, 200);
+  const body = await textOf(res);
+  assert.match(body, /"phase":"plugins"/);
+  assert.match(body, /"id":"push-app"/);
+  assert.match(body, /get_my_profile/);
+  assert.doesNotMatch(body, /"id":"pstack"/);
+  assert.match(body, /edit_file/);
+  assert.match(body, /"type":"diff"/);
+  assert.match(body, /"type":"done"/);
+  const saved = await store.getSession(id);
+  assert.equal(saved?.status, "completed");
+  assert.equal(mock.seen[0]?.plugins.some((plugin) => plugin.id === "push-app"), true);
+  assert.equal(mock.seen[0]?.plugins.some((plugin) => plugin.id === "pstack"), false);
+  const messages = await store.listMessages(id);
+  assert.equal(messages[0]?.role, "user");
+  assert.equal(messages[1]?.role, "assistant");
+});
+
+test("installed skills are injected and a disabled Push App is not", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = runtime(store, mock);
+  const id = await sessionId(store);
+  await store.insertInstall({
+    userId: USER, pluginId: "pstack", enabled: true, version: "1", config: {}, at: AT,
+  });
+  await store.insertInstall({
+    userId: USER, pluginId: "push-app", enabled: false, version: "1", config: {}, at: AT,
+  });
+  const res = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "plan it" }));
+  await textOf(res);
+  const plugins = mock.seen[0]?.plugins ?? [];
+  assert.deepEqual(plugins.map((plugin) => plugin.id), ["pstack"]);
+  const prove = plugins[0]?.bundle?.parts.find((part) => part.name === "principle-prove-it-works");
+  assert.equal(prove?.kind, "rule");
+  assert.match(prove?.body ?? "", /Prove It Works/);
+  assert.equal(plugins.some((plugin) => plugin.id === "push-app"), false);
+});
+
+test("reconnect replays the live run and cancel stops it", async () => {
+  const store = new MemoryStore();
+  const { runner } = gateRunner();
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const first = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "keep going" }));
+  const opened = textOf(first);
+  for (let i = 0; i < 50 && (await store.eventsAfter(id, 0)).length < 2; i += 1) {
+    await sleep(10);
+  }
+  const active = await call(rt, "/active", "GET", USER, id, undefined, "1");
+  assert.equal(active.status, 200);
+  const followed = textOf(active);
+  const cancelled = await call(rt, "/cancel", "POST", USER, id);
+  assert.equal(cancelled.status, 200);
+  const cancelBody: { data: { status: string } } = await cancelled.json();
+  assert.equal(cancelBody.data.status, "idle");
+  const replay = await followed;
+  assert.match(replay, /"type":"token"/);
+  assert.match(replay, /"type":"cancelled"/);
+  assert.match(await opened, /cancelled/);
+  const again = await call(rt, "/active", "GET", USER, id);
+  assert.equal(again.status, 409);
+});
+
+test("a second message while running is busy, and another user cannot see the session", async () => {
+  const store = new MemoryStore();
+  const { runner, release } = gateRunner();
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const first = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "hold" }));
+  for (let i = 0; i < 50 && (await store.getSession(id))?.status !== "running"; i += 1) {
+    await sleep(10);
+  }
+  const busy = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "again" }));
+  assert.equal(busy.status, 409);
+  const hidden = await call(rt, "/message", "POST", OTHER, id, JSON.stringify({ text: "nope" }));
+  assert.equal(hidden.status, 404);
+  release();
+  await textOf(await first);
+});
+
+test("[[wait]] leaves the session waiting for input and [[fail]] marks it failed", async () => {
+  const store = new MemoryStore();
+  const rt = runtime(store, new MockRunner());
+  const waiting = await sessionId(store);
+  await textOf(await call(rt, "/message", "POST", USER, waiting, JSON.stringify({ text: "[[wait]]" })));
+  assert.equal((await store.getSession(waiting))?.status, "waiting_input");
+  const failed = await sessionId(store);
+  await textOf(await call(rt, "/message", "POST", USER, failed, JSON.stringify({ text: "[[fail]]" })));
+  assert.equal((await store.getSession(failed))?.status, "failed");
+});
+
+test("Push App tools are called as the session user when the plugin is enabled", async () => {
+  const store = new MemoryStore();
+  const seen: Array<string> = [];
+  const toolEnv: ToolEnv = {
+    secret: "internal-secret",
+    origin: "https://gateway.example",
+    fetchImpl: async (input, init) => {
+      seen.push(new Request(input, init).headers.get("x-push-act-as") || "");
+      return new Response(JSON.stringify({ data: { displayName: "Ada" } }), { status: 200, headers: { "content-type": "application/json" } });
+    },
+    nowMs: () => Date.parse(AT),
+  };
+  const runner: AgentRunner = {
+    async run(input: RunInput, emit) {
+      const profile = await input.callTool?.("get_my_profile", {}) ?? null;
+      await emit({ kind: "tool", payload: { name: "get_my_profile", result: profile } });
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = new SessionRuntime(store, runner, () => new Date(AT), toolEnv);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "who am I" })));
+  assert.deepEqual(seen, [USER]);
+  assert.match(body, /Ada/);
+});
+
+class PauseStore extends MemoryStore {
+  paused = 0;
+  private readonly waiting: Array<() => void> = [];
+
+  release(): void {
+    this.waiting.shift()?.();
+  }
+
+  blocked(): number {
+    return this.waiting.length;
+  }
+
+  override async getSession(id: string): Promise<Session | null> {
+    if (this.paused > 0) {
+      this.paused -= 1;
+      await new Promise<void>((resolve) => { this.waiting.push(resolve); });
+    }
+    return super.getSession(id);
+  }
+}
+
+class HoldingStore extends MemoryStore {
+  hold = false;
+  reading = false;
+  private releaseRead: () => void = noop;
+
+  arm(): void {
+    this.hold = true;
+    this.reading = false;
+    this.releaseRead = noop;
+  }
+
+  release(): void {
+    this.releaseRead();
+  }
+
+  override async eventsAfter(sessionId: string, seq: number): Promise<Array<CodeEvent>> {
+    const snap = await super.eventsAfter(sessionId, seq);
+    if (!this.hold) {return snap;}
+    this.hold = false;
+    this.reading = true;
+    await new Promise<void>((resolve) => { this.releaseRead = resolve; });
+    return snap;
+  }
+}
+
+test("two overlapping messages start one run and allocate distinct event seqs", async () => {
+  const store = new PauseStore();
+  store.paused = 1;
+  let runs = 0;
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      runs += 1;
+      await emit({ kind: "token", payload: { text: "once" } });
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const first = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "one" }));
+  const second = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "two" }));
+  for (let i = 0; i < 50 && store.blocked() < 1; i += 1) {await sleep(0);}
+  store.release();
+  const results = await Promise.all([first, second]);
+  assert.deepEqual(results.map((res) => res.status).sort((a, b) => a - b), [200, 409]);
+  for (const res of results) {
+    if (res.status === 200) {await textOf(res);}
+    else {await res.text();}
+  }
+  assert.equal(runs, 1);
+  const seqs = (await store.eventsAfter(id, 0)).map((event) => event.seq);
+  assert.deepEqual(seqs, seqs.map((_seq, index) => index + 1));
+});
+
+test("reconnect keeps events that arrive while the replay read is in flight", async () => {
+  const store = new HoldingStore();
+  let releaseRun: () => void = noop;
+  const gate = new Promise<void>((resolve) => { releaseRun = resolve; });
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      await emit({ kind: "status", payload: { phase: "one" } });
+      await emit({ kind: "token", payload: { text: "two" } });
+      await gate;
+      await emit({ kind: "token", payload: { text: "three" } });
+      await emit({ kind: "done", payload: { summary: "done" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const opened = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "keep going" }));
+  for (let i = 0; i < 50 && (await store.eventsAfter(id, 0)).length < 2; i += 1) {await sleep(5);}
+  store.arm();
+  const active = call(rt, "/active", "GET", USER, id, undefined, "0");
+  const followed = textOf(await active);
+  for (let i = 0; i < 50 && !store.reading; i += 1) {await sleep(5);}
+  assert.equal(store.reading, true);
+  releaseRun();
+  for (let i = 0; i < 50 && (await store.eventsAfter(id, 0)).length < 4; i += 1) {await sleep(5);}
+  store.release();
+  const body = await followed;
+  const one = body.indexOf("id: 1\n");
+  const two = body.indexOf("id: 2\n");
+  const three = body.indexOf("id: 3\n");
+  const four = body.indexOf("id: 4\n");
+  assert.ok(one >= 0 && one < two && two < three && three < four);
+  assert.match(body, /"phase":"one"/);
+  assert.match(body, /"text":"two"/);
+  assert.match(body, /"text":"three"/);
+  assert.match(body, /"summary":"done"/);
+  await textOf(await opened);
+});
+
+test("cancel with no in-memory run leaves the session idle and a later message runs", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = runtime(store, mock);
+  const id = await sessionId(store);
+  await store.setStatus(id, "running", AT);
+  const cancelled = await call(rt, "/cancel", "POST", USER, id);
+  assert.equal(cancelled.status, 200);
+  const body: { data: { status: string } } = await cancelled.json();
+  assert.equal(body.data.status, "idle");
+  assert.equal((await store.eventsAfter(id, 0)).at(-1)?.kind, "cancelled");
+  const next = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "continue" }));
+  assert.equal(next.status, 200);
+  await textOf(next);
+  assert.equal(mock.seen.length, 1);
+  assert.equal((await store.getSession(id))?.status, "completed");
+});
+
+test("an AbortError is stored as cancelled and the mock stops between emits", async () => {
+  const store = new MemoryStore();
+  const runner: AgentRunner = {
+    async run() {
+      throw new DOMException("The operation was aborted", "AbortError");
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "stop" })));
+  assert.match(body, /"type":"cancelled"/);
+  assert.doesNotMatch(body, /"type":"error"/);
+  assert.equal((await store.getSession(id))?.status, "idle");
+
+  const mock = new MockRunner();
+  const ac = new AbortController();
+  const kinds: Array<string> = [];
+  const outcome = await mock.run(
+    { sessionId: id, userId: USER, prompt: "hello", plugins: [] },
+    async (event) => {
+      kinds.push(event.kind);
+      if (event.kind === "token") {ac.abort();}
+    },
+    ac.signal,
+  );
+  assert.equal(outcome, "cancelled");
+  assert.equal(kinds.includes("tool"), false);
+  assert.equal(kinds.includes("diff"), false);
+  assert.equal(kinds.includes("done"), false);
+});
+
+test("a risky Push App write is not sent without approval", async () => {
+  const store = new MemoryStore();
+  let calls = 0;
+  const toolEnv: ToolEnv = {
+    secret: "internal-secret",
+    origin: "https://gateway.example",
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+    nowMs: () => Date.parse(AT),
+  };
+  const runner: AgentRunner = {
+    async run(input, emit) {
+      const code = await input.callTool?.("follow_user", { user_id: USER }).then(
+        () => "",
+        (error: unknown) => (error instanceof HttpError ? error.code : "other"),
+      );
+      await emit({ kind: "tool", payload: { name: "follow_user", code: code ?? "" } });
+      await emit({ kind: "done", payload: { summary: "held" } });
+      return "completed";
+    },
+  };
+  const rt = new SessionRuntime(store, runner, () => new Date(AT), toolEnv);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "follow them" })));
+  assert.equal(calls, 0);
+  assert.match(body, /APPROVAL_REQUIRED/);
+  assert.equal((await store.getSession(id))?.status, "completed");
+});

@@ -26,4 +26,8 @@ test("plan gates match the python behavior", () => {
   assert.equal(outcome("ultra", "employer_interview"), "ok");
   assert.equal(outcome("PRO", "pdf_attachment"), "ULTRA");
   assert.equal(outcome("ULTRA", "pdf_attachment"), "ok");
+  assert.equal(outcome("FREE", "code_session"), "PRO");
+  assert.equal(outcome("BASIC", "code_session"), "PRO");
+  assert.equal(outcome("PRO", "code_session"), "ok");
+  assert.equal(outcome("ULTRA", "code_session"), "ok");
 });

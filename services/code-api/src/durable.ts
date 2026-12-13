@@ -1,0 +1,74 @@
+/**
+ * One Durable Object per Code session. The object owns the live run and
+ * fans events out to every connected stream. waitUntil keeps the run going
+ * after POST /start has already answered.
+ */
+
+import { neon } from "@neondatabase/serverless";
+
+import { errorResponse, requestIdOf } from "./http.ts";
+import { postgresStore, rowsOf } from "./postgres.ts";
+import type { Sql } from "./postgres.ts";
+import { runnerFrom } from "./runner.ts";
+import { SessionRuntime } from "./session.ts";
+import type { SessionHost, ToolEnv } from "./session.ts";
+import type { CodeEnv, SessionNamespace } from "./types.ts";
+
+interface DoState {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+export function toolEnv(env: CodeEnv, fetchImpl: typeof fetch, nowMs: () => number): ToolEnv {
+  return {
+    secret: env.INTERNAL_API_SECRET || "",
+    origin: env.CORE_ORIGIN || "",
+    binding: env.CORE,
+    fetchImpl,
+    nowMs,
+  };
+}
+
+export class CodeSession {
+  private runtime: SessionRuntime | null = null;
+  private readonly state: DoState;
+  private readonly env: CodeEnv;
+
+  constructor(state: DoState, env: CodeEnv) {
+    this.state = state;
+    this.env = env;
+  }
+
+  fetch(request: Request): Promise<Response> {
+    const rid = requestIdOf(request);
+    if (!this.env.DATABASE_URL) {return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid));}
+    try {
+      this.runtime ??= new SessionRuntime(
+        postgresStore(neonQuery(this.env.DATABASE_URL)),
+        runnerFrom(this.env.CODE_RUNNER),
+        () => new Date(),
+        toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now()),
+        (promise) => this.state.waitUntil(promise),
+      );
+    } catch (error) {
+      console.error(`code session runner: ${error instanceof Error ? error.message : String(error)}`);
+      return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "code runner is not configured", rid));
+    }
+    return this.runtime.fetch(request);
+  }
+}
+
+function neonQuery(databaseUrl: string): Sql {
+  const sql = neon(databaseUrl);
+  return {
+    query: async (text, params) => rowsOf(await sql.query(text, params ?? [])),
+  };
+}
+
+export function durableHost(namespace: SessionNamespace): SessionHost {
+  return {
+    fetch(request: Request): Promise<Response> {
+      const sessionId = request.headers.get("x-code-session") || "";
+      return namespace.get(namespace.idFromName(sessionId)).fetch(request);
+    },
+  };
+}

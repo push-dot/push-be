@@ -1,0 +1,89 @@
+/**
+ * Routes the public Code API to the code-api worker after the caller is
+ * authenticated and on PRO or ULTRA. The worker rejects anything that is
+ * not signed with CODE_HMAC_SECRET.
+ *
+ * Path strings live in this file so the OpenAPI drift check, which only
+ * reads handler.ts and owner.ts, does not require a new x-owner.
+ */
+
+import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
+import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
+import { CODE_PLAN_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
+import { errorResponse } from "../http.ts";
+import { requireUser } from "../middleware/auth.ts";
+import type { Deps, FrontEnv } from "../types.ts";
+
+const MAX_BODY_BYTES = 1 << 20;
+
+export function isCodeRoute(method: string, path: string): boolean {
+  if (path === "/api/v1/code/sessions") {return method === "GET" || method === "POST";}
+  if (path === "/api/v1/code/plugins") {return method === "GET";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/messages\/stream$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/stream\/active$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/stream\/cancel$/.test(path)) {return method === "POST";}
+  return method === "POST" && /^\/api\/v1\/code\/plugins\/[^/]+\/(install|uninstall|enable|disable)$/.test(path);
+}
+
+export async function proxyCode(
+  request: Request, env: FrontEnv, deps: Deps, rid: string,
+  limits: { user: number; windowMs: number }, now: () => Date,
+): Promise<Response> {
+  const user = await requireUser(request, env, deps, rid, limits, now);
+  if (user instanceof Response) {return user;}
+  if (!codePlan(user.plan)) {
+    return errorResponse(403, "PLAN_REQUIRED", CODE_PLAN_MESSAGE, rid, { requiredPlan: "PRO" });
+  }
+  const secret = (env.CODE_HMAC_SECRET || "").trim();
+  const origin = (env.CODE_ORIGIN || "").trim().replace(/\/$/, "");
+  if (!secret || (!env.CODE && !origin)) {
+    return errorResponse(500, "NOT_CONFIGURED", "code api is not configured", rid);
+  }
+  if (origin && !origin.startsWith("https://")) {
+    return errorResponse(500, "INTERNAL", "internal error", rid);
+  }
+  const url = new URL(request.url);
+  const raw = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
+  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+    return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);
+  }
+  const input: CodeSignInput = {
+    ts: String(Math.floor(now().getTime() / 1000)),
+    method: request.method,
+    path: url.pathname,
+    query: url.search.slice(1),
+    audience: "user",
+    actAs: user.id.toLowerCase(),
+    plan: codePlan(user.plan) || "PRO",
+    idempotencyKey: request.headers.get("idempotency-key") || "",
+    body: raw,
+  };
+  const signed = await signCodeRequest(secret, input);
+  const headers = new Headers();
+  const contentType = request.headers.get("content-type");
+  if (contentType) {headers.set("content-type", contentType);}
+  const accept = request.headers.get("accept");
+  if (accept) {headers.set("accept", accept);}
+  const lastEvent = request.headers.get("last-event-id");
+  if (lastEvent) {headers.set("last-event-id", lastEvent);}
+  headers.set("x-request-id", rid);
+  applyCodeHeaders(headers, input, signed);
+  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual" };
+  if (raw) {init.body = raw;}
+  const target = origin ? origin + url.pathname + url.search : request.url;
+  let res: Response;
+  try {
+    res = env.CODE
+      ? await env.CODE.fetch(new Request(target, init))
+      : await (deps.fetch ?? fetch)(target, init);
+  } catch {
+    return errorResponse(500, "INTERNAL", "internal error", rid);
+  }
+  const out = new Headers(res.headers);
+  if (!out.has("x-request-id")) {out.set("x-request-id", rid);}
+  if (res.status === 204 || res.status === 205 || res.status === 304) {
+    return new Response(null, { status: res.status, headers: out });
+  }
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+}

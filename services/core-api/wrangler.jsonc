@@ -11,6 +11,11 @@
   "observability": { "enabled": true },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  // start_code calls code-api over this binding. The worker must exist
+  // before this script is deployed, or the deploy fails.
+  "services": [
+    { "binding": "CODE", "service": "code-api" }
+  ],
   "vars": {
     "APP_ENV": "production",
     // "1" opens Toss checkout, top-up and IAP verify. 사업자 정보가 약관 4조에 표시돼 있어 켬 (약관 11조7항).
@@ -50,6 +55,9 @@
     "staging": {
       "name": "push-be-core-staging",
       "triggers": { "crons": ["15 * * * *"] },
+      "services": [
+        { "binding": "CODE", "service": "code-api-staging" }
+      ],
       "vars": {
         "APP_ENV": "development",
         "PAYMENTS_ENABLED": "1",

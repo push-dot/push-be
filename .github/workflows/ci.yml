@@ -34,6 +34,7 @@ jobs:
       stage: ${{ steps.filter.outputs.stage }}
       vps: ${{ steps.filter.outputs.vps }}
       sms_api: ${{ steps.filter.outputs.sms_api }}
+      code: ${{ steps.filter.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,12 +64,14 @@ jobs:
           db=false
           vps=false
           sms_api=false
+          code=false
           if match '^(services/ai/|packages/contracts/|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
           if match '^(services/core-api/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
           if match '^(services/ai/|infra/vps/|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
+          if match '^(services/code-api/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
           deploy=false
           stage=production
           if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "develop" ] && [ "$DEPLOY_BRANCH" != "develop" ]; then
@@ -80,10 +83,11 @@ jobs:
             core=true
             db=true
             sms_api=true
+            code=true
             deploy=true
           fi
           printf '%s\n' "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
-            "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" >> "$GITHUB_OUTPUT"
+            "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
 
   # 3.12 is the floor (requires-python, Workers); 3.15 is the VPS image (services/ai/Dockerfile).
   test-ai:
@@ -352,6 +356,46 @@ jobs:
         working-directory: services/gateway
         run: npx wrangler deploy --dry-run --outdir /tmp/push-be-front
 
+  test-code-api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Test code-api
+        run: |
+          npm ci
+          npm run test:coverage -w code-api
+          npm run typecheck -w code-api
+
+  bundle-code-api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install workspace
+        run: npm ci
+      - name: Check code-api bundle
+        working-directory: services/code-api
+        run: npx wrangler deploy --dry-run --outdir /tmp/code-api
+
   # services/sms-api is standard library only, so the runner's python3 runs it with no install.
   test-sms-api:
     needs: changes
@@ -408,7 +452,7 @@ jobs:
           sudo CI=true infra/vps/test/real-logrotate.sh "${old[@]}"
 
   deploy:
-    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, bundle-core, bundle-gateway]
+    needs: [changes, test-ai, test-gateway, test-core, test-db, test-vps, test-sms-api, test-code-api, bundle-core, bundle-gateway, bundle-code-api]
     if: |
       always() &&
       needs.changes.outputs.deploy == 'true' &&
@@ -419,8 +463,10 @@ jobs:
       (needs.test-db.result == 'success' || needs.test-db.result == 'skipped') &&
       (needs.test-vps.result == 'success' || needs.test-vps.result == 'skipped') &&
       (needs.test-sms-api.result == 'success' || needs.test-sms-api.result == 'skipped') &&
+      (needs.test-code-api.result == 'success' || needs.test-code-api.result == 'skipped') &&
       (needs.bundle-core.result == 'success' || needs.bundle-core.result == 'skipped') &&
-      (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped')
+      (needs.bundle-gateway.result == 'success' || needs.bundle-gateway.result == 'skipped') &&
+      (needs.bundle-code-api.result == 'success' || needs.bundle-code-api.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # staging overrides DATABASE_URL, the shared secrets, DEV_AUTH_TOKEN, AI_HOST, AGENT_HOST,

@@ -1,0 +1,105 @@
+import type { JsonObject } from "./http.ts";
+
+export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
+
+export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled";
+
+export type MessageRole = "user" | "assistant" | "system";
+
+export interface Session {
+  id: string;
+  ownerUserId: string;
+  title: string;
+  status: SessionStatus;
+  repoFullName: string | null;
+  prUrl: string | null;
+  conversationId: string | null;
+  approvalId: string | null;
+  idempotencyKey: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NewSession {
+  id: string;
+  ownerUserId: string;
+  title: string;
+  repoFullName: string | null;
+  conversationId: string | null;
+  approvalId: string | null;
+  idempotencyKey: string | null;
+  at: string;
+}
+
+export interface CodeMessage {
+  id: string;
+  sessionId: string;
+  role: MessageRole;
+  body: string;
+  createdAt: string;
+}
+
+export interface CodeEvent {
+  sessionId: string;
+  seq: number;
+  kind: EventKind;
+  payload: JsonObject;
+  createdAt: string;
+}
+
+export interface PluginInstall {
+  userId: string;
+  pluginId: string;
+  enabled: boolean;
+  version: string;
+  config: JsonObject;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventPage {
+  before?: number;
+  limit?: number;
+}
+
+export interface SessionStore {
+  insertSession(row: NewSession): Promise<Session | null>;
+  findByIdempotency(userId: string, key: string): Promise<Session | null>;
+  listSessions(userId: string, limit: number): Promise<Array<Session>>;
+  getSession(id: string): Promise<Session | null>;
+  /** Removes the session. Messages and events go with it. Used when a start never begins. */
+  deleteSession(id: string): Promise<void>;
+  setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
+  addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
+  /** Without a limit, every message. With a limit, the newest rows, oldest first. */
+  listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>>;
+  addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent>;
+  eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>>;
+  listInstalls(userId: string): Promise<Array<PluginInstall>>;
+  getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean>;
+  removeInstall(userId: string, pluginId: string): Promise<void>;
+  listDismissals(userId: string): Promise<Array<string>>;
+  dismiss(userId: string, pluginId: string, at: string): Promise<void>;
+  undismiss(userId: string, pluginId: string): Promise<void>;
+}
+
+export interface SessionNamespace {
+  idFromName(name: string): { toString(): string };
+  get(id: { toString(): string }): { fetch(input: Request): Promise<Response> };
+}
+
+export interface CodeEnv {
+  DATABASE_URL?: string;
+  CODE_HMAC_SECRET?: string;
+  CODE_RUNNER?: string;
+  /** Same secret the AI worker uses to sign act-as calls to the gateway. */
+  INTERNAL_API_SECRET?: string;
+  /** Gateway origin. Push App tools are HMAC-signed to it, the same path core_client.py uses. */
+  CORE_ORIGIN?: string;
+  /** Private binding to core-api. Used only when CORE_ORIGIN is unset. Sends x-push-internal-secret. */
+  CORE?: { fetch(input: Request): Promise<Response> };
+  CODE_SESSIONS?: SessionNamespace;
+  APP_ENV?: string;
+}
