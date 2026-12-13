@@ -105,6 +105,7 @@ function sessionOf(row: JsonObject): Session {
     prUrl: strOrNull(row, "pr_url"),
     conversationId: strOrNull(row, "conversation_id"),
     approvalId: strOrNull(row, "approval_id"),
+    botId: strOrNull(row, "bot_id"),
     idempotencyKey: strOrNull(row, "idempotency_key"),
     createdAt: time(row, "created_at"),
     updatedAt: time(row, "updated_at"),
@@ -130,17 +131,17 @@ export function postgresStore(sql: Sql): SessionStore {
     async insertSession(row: NewSession): Promise<Session | null> {
       const rows = await q(
         `INSERT INTO code.code_sessions
-           (id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, idempotency_key, created_at, updated_at)
-         VALUES ($1,$2,$3,'idle',$4,NULL,$5,$6,$7,$8,$8)
+           (id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, idempotency_key, created_at, updated_at)
+         VALUES ($1,$2,$3,'idle',$4,NULL,$5,$6,$7,$8,$9,$9)
          ON CONFLICT (owner_user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-         RETURNING id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, idempotency_key, created_at, updated_at`,
-        [row.id, row.ownerUserId, row.title, row.repoFullName, row.conversationId, row.approvalId, row.idempotencyKey, row.at],
+         RETURNING id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, idempotency_key, created_at, updated_at`,
+        [row.id, row.ownerUserId, row.title, row.repoFullName, row.conversationId, row.approvalId, row.botId, row.idempotencyKey, row.at],
       );
       return rows[0] ? sessionOf(rows[0]) : null;
     },
     async findByIdempotency(userId: string, idempotencyKey: string): Promise<Session | null> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, idempotency_key, created_at, updated_at
          FROM code.code_sessions WHERE owner_user_id = $1 AND idempotency_key = $2`,
         [userId, idempotencyKey],
       );
@@ -148,7 +149,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async listSessions(userId: string, limit: number): Promise<Array<Session>> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, idempotency_key, created_at, updated_at
          FROM code.code_sessions WHERE owner_user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
         [userId, limit],
       );
@@ -156,7 +157,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async getSession(id: string): Promise<Session | null> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, idempotency_key, created_at, updated_at
          FROM code.code_sessions WHERE id = $1`,
         [id],
       );

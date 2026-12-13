@@ -272,6 +272,7 @@ async function createSession(
     repoFullName: repoOf(body.repoFullName),
     conversationId: internal ? optionalUuid(body.conversationId, "conversationId") : null,
     approvalId: internal ? optionalUuid(body.approvalId, "approvalId") : null,
+    botId: internal ? optionalUuid(body.botId, "botId") : null,
     idempotencyKey: key,
     at,
   });

@@ -42,6 +42,7 @@ _LIVE_EVENT_TYPES = frozenset(
         "paper",
         "status",
         "notice",
+        "codeSession",
     }
 )
 

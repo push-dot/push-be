@@ -15,6 +15,7 @@ export interface Session {
   prUrl: string | null;
   conversationId: string | null;
   approvalId: string | null;
+  botId: string | null;
   idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
@@ -27,6 +28,7 @@ export interface NewSession {
   repoFullName: string | null;
   conversationId: string | null;
   approvalId: string | null;
+  botId: string | null;
   idempotencyKey: string | null;
   at: string;
 }

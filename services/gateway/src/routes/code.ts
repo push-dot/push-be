@@ -7,7 +7,7 @@
  * reads handler.ts and owner.ts, does not require a new x-owner.
  */
 
-import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
+import { applyCodeHeaders, signCodeRequest, verifyCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
 import { errorResponse } from "../http.ts";
@@ -15,6 +15,57 @@ import { requireUser } from "../middleware/auth.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 
 const MAX_BODY_BYTES = 1 << 20;
+
+/** VPS push-bot (and core via binding) opens bot Code sessions with an internal HMAC. */
+export async function proxyInternalCodeSession(
+  request: Request, env: FrontEnv, rid: string, now: () => Date,
+): Promise<Response> {
+  const secret = (env.CODE_HMAC_SECRET || "").trim();
+  const origin = (env.CODE_ORIGIN || "").trim().replace(/\/$/, "");
+  if (!secret || (!env.CODE && !origin)) {
+    return errorResponse(500, "NOT_CONFIGURED", "code api is not configured", rid);
+  }
+  if (origin && !origin.startsWith("https://")) {
+    return errorResponse(500, "INTERNAL", "internal error", rid);
+  }
+  const verified = await verifyCodeRequest(request, secret, now().getTime());
+  if (verified instanceof Response) {return verified;}
+  if (verified.audience !== "internal") {
+    return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);
+  }
+  const workerPath = "/internal/code/sessions";
+  const input: CodeSignInput = {
+    ts: String(Math.floor(now().getTime() / 1000)),
+    method: "POST",
+    path: workerPath,
+    query: "",
+    audience: "internal",
+    actAs: verified.userId.toLowerCase(),
+    plan: verified.plan,
+    idempotencyKey: verified.idempotencyKey,
+    nonce: verified.nonce,
+    body: verified.rawBody,
+  };
+  const signed = await signCodeRequest(secret, input);
+  const headers = new Headers({ "content-type": "application/json" });
+  applyCodeHeaders(headers, input, signed);
+  headers.set("x-request-id", rid);
+  const init: RequestInit = { method: "POST", headers, body: verified.rawBody };
+  const target = origin ? `${origin}${workerPath}` : `https://code-api.internal${workerPath}`;
+  try {
+    const res = env.CODE
+      ? await env.CODE.fetch(new Request(target, init))
+      : await fetch(target, init);
+    const out = new Headers(res.headers);
+    if (!out.has("x-request-id")) {out.set("x-request-id", rid);}
+    if (res.status === 204 || res.status === 205 || res.status === 304) {
+      return new Response(null, { status: res.status, headers: out });
+    }
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+  } catch {
+    return errorResponse(500, "INTERNAL", "internal error", rid);
+  }
+}
 
 export function isCodeRoute(method: string, path: string): boolean {
   if (path === "/api/v1/code/sessions") {return method === "GET" || method === "POST";}
