@@ -29,7 +29,9 @@ def test_category_by_status(status, cause):
     err = ProviderHttpError(status, "nope") if status else RuntimeError("socket closed")
     out = provider_failure(err, "OPENAI", "gpt-x")
     assert (out.status, out.code) == (502, "PROVIDER_ERROR")
-    assert out.message == "AI provider request failed"
+    expected = ("AI provider credits are insufficient for this request"
+                if cause == "credit" else "AI provider request failed")
+    assert out.message == expected
     assert out.details == {"cause": cause, "providerStatus": status,
                            "provider": "OPENAI", "model": "gpt-x"}
 
