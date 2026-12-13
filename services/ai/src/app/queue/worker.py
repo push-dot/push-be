@@ -9,7 +9,8 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from app.clock import utcnow
-from app.domain.errors import missing_provider_key
+from app.domain.errors import DomainError, missing_provider_key
+from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
 from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds
 from app.queue.config import TURN_QUEUES, job_deadlines
@@ -294,6 +295,15 @@ class Worker:
                 await notify_turn_done(self._core(), job, None, "failed")
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
+            except DomainError as err:
+                error = {"code": err.code, "message": err.message, "details": err.details}
+                with contextlib.suppress(Exception):
+                    await self.db.emit(job["id"], "error", {"error": error})
+                await self.db.fail_final(job["id"], error, self.now())
+                await self.release(self.db, job["id"])
+                await notify_turn_done(self._core(), job, None, "failed")
+                await self.queue.ack(msg.queue, self.group, msg.id)
+                return "failed"
             finally:
                 beat.cancel()
             await self.db.finish(job["id"], result, self.now())
@@ -307,6 +317,18 @@ class Worker:
                 await self.db.release_claim(job["id"], self.now())
             raise
         except Exception as err:
+            if provider_error_should_not_retry(err):
+                ai = (job.get("payload") or {}).get("ai") or {}
+                dom = provider_failure(
+                    err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
+                error = {"code": dom.code, "message": dom.message, "details": dom.details}
+                with contextlib.suppress(Exception):
+                    await self.db.emit(job["id"], "error", {"error": error})
+                await self.db.fail_final(job["id"], error, self.now())
+                await self.release(self.db, job["id"])
+                await notify_turn_done(self._core(), job, None, "failed")
+                await self.queue.ack(msg.queue, self.group, msg.id)
+                return "failed"
             if missing_provider_key(err):
                 error = {
                     "code": "NOT_CONFIGURED",

@@ -111,14 +111,25 @@ test("existing consent returns the stored choice", async () => {
 test("turning reference data on upserts and keeps samples", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(put({ referenceData: true }), env(), deps(authed(seen, async () => empty)));
+  const res = await handle(put({ referenceData: true }), env(), deps(authed(seen, async (sql) => {
+    if (sql.startsWith("SELECT reference_data")) {
+      return { rows: [{ reference_data: true, updated_at: NOW, ai_transfer_version: "1.0", ai_transfer_at: NOW }], rowCount: 1 };
+    }
+    return empty;
+  })));
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms", "aiTransfer", "conversationMemory"]);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
+  assert.deepEqual(body.data, {
+    referenceData: true,
+    updatedAt: "2026-10-21T00:00:00Z",
+    terms: EMPTY_TERMS,
+    aiTransfer: { version: "1.0", at: "2026-10-21T00:00:00Z" },
+    conversationMemory: NO_MEMORY,
+  });
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upsert?.sql.includes("ON CONFLICT (user_id)"), true);
-  assert.deepEqual(upsert?.params, [USER, true, NOW, null]);
+  assert.deepEqual(upsert?.params, [USER, true, NOW, "1.0"]);
   assert.equal(seen.some((call) => call.sql.includes("reference_samples")), false);
 });
 

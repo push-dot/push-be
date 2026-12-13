@@ -334,7 +334,7 @@ jobs:
         run: npm ci
       - name: Check core bundle
         working-directory: services/core-api
-        run: npx wrangler deploy --dry-run --outdir /tmp/push-be-core
+        run: npm exec --no-install -- wrangler deploy --dry-run --outdir /tmp/push-be-core
 
   bundle-gateway:
     needs: changes
@@ -354,7 +354,47 @@ jobs:
         run: npm ci
       - name: Check gateway bundle
         working-directory: services/gateway
-        run: npx wrangler deploy --dry-run --outdir /tmp/push-be-front
+        run: npm exec --no-install -- wrangler deploy --dry-run --outdir /tmp/push-be-front
+
+  test-code-api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Test code-api
+        run: |
+          npm ci
+          npm run test:coverage -w code-api
+          npm run typecheck -w code-api
+
+  bundle-code-api:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install workspace
+        run: npm ci
+      - name: Check code-api bundle
+        working-directory: services/code-api
+        run: npm exec --no-install -- wrangler deploy --dry-run --outdir /tmp/code-api
 
   test-code-api:
     needs: changes
@@ -496,6 +536,7 @@ jobs:
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD != '' }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET != '' }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET != '' }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET != '' }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN != '' }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET != '' }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN != '' }}
@@ -512,7 +553,7 @@ jobs:
         run: |
           missing=()
           for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID VPS_HOST VPS_SSH_KEY \
-            DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET INTERNAL_API_SECRET INTERNAL_JOB_TOKEN DISPATCH_SECRET \
+            DATABASE_URL REDIS_PASSWORD AI_SHARED_SECRET INTERNAL_API_SECRET CODE_HMAC_SECRET INTERNAL_JOB_TOKEN DISPATCH_SECRET \
             ADMIN_TOKEN TOKEN_ENCRYPTION_KEY OPENROUTER_API_KEY \
             GOOGLE_CLIENT_SECRET GH_OAUTH_CLIENT_SECRET AI_HOST DISPATCH_HOST CORE_ORIGIN GOOGLE_CLIENT_ID \
             GH_OAUTH_CLIENT_ID VPS_SSH_HOST_KEY; do
@@ -536,8 +577,9 @@ jobs:
       # Uploads the script and wrangler vars. Each "Set ... secrets" step
       # writes its Worker's secrets from GitHub with `wrangler secret bulk`
       # (empty optional values are skipped; other existing secrets persist).
-      # The VPS image deploys on every push to DEPLOY_BRANCH, then core,
-      # then the gateway. The public workers.dev name stays `push-be`.
+      # The VPS image deploys on every push to DEPLOY_BRANCH, then code-api,
+      # then core, then the gateway. code-api goes first because core and the
+      # gateway bind CODE to that script. The public workers.dev name stays `push-be`.
       - name: Deploy AI service to VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -685,13 +727,42 @@ jobs:
               exit 1
             fi
           done
+      # The CODE service binding on core and the gateway points at this script.
+      # Deploy it before those workers or their deploy fails with a missing service.
+      - name: Deploy code-api worker
+        working-directory: services/code-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npm exec --no-install -- wrangler deploy $WRANGLER_ENV
+      - name: Set code-api secrets
+        working-directory: services/code-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Same Neon URL, HMAC secret, and internal secret the environment gives
+          # core and the gateway. CORE_ORIGIN is vars.CORE_ORIGIN (that environment's gateway origin).
+          # The check step above already requires all four, so none of these is skipped.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          file="$RUNNER_TEMP/secrets-code.json"
+          jq -n 'env
+                 | {DATABASE_URL, INTERNAL_API_SECRET, CODE_HMAC_SECRET, CORE_ORIGIN}
+                 | with_entries(select((.value // "") != ""))' >"$file"
+          npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
+          rm -f "$file"
       - name: Deploy core worker
         working-directory: services/core-api
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
-        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
+        run: npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload core sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'
@@ -703,7 +774,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/sentry-core-api"
-          npx wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
           npx --yes @sentry/cli@2 sourcemaps upload --org "$SENTRY_ORG" \
             --project "$SENTRY_PROJECT" --release "$GITHUB_SHA" "$out"
       # OAuth client IDs are not secret, but they are
@@ -719,6 +790,7 @@ jobs:
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
@@ -740,14 +812,14 @@ jobs:
           file="$RUNNER_TEMP/secrets-core.json"
           jq -n 'env
                  | {DATABASE_URL, TOKEN_ENCRYPTION_KEY, AI_SHARED_SECRET, DISPATCH_SECRET, INTERNAL_API_SECRET,
-                    INTERNAL_JOB_TOKEN,
+                    CODE_HMAC_SECRET, INTERNAL_JOB_TOKEN,
                     GOOGLE_CLIENT_SECRET,
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
                     DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, BOT_STAFF_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
                     SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
-          npx wrangler secret bulk "$file" $WRANGLER_ENV
+          npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"
       - name: Deploy gateway worker
         working-directory: services/gateway
@@ -755,7 +827,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
-        run: npx wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
+        run: npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload gateway sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'
@@ -767,7 +839,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/sentry-gateway"
-          npx wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --dry-run --outdir "$out"
           npx --yes @sentry/cli@2 sourcemaps upload --org "$SENTRY_ORG" \
             --project "$SENTRY_PROJECT" --release "$GITHUB_SHA" "$out"
       - name: Set gateway secrets
@@ -778,6 +850,7 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           # Optional: empty values are skipped below.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
@@ -786,7 +859,7 @@ jobs:
           set -euo pipefail
           umask 077
           file="$RUNNER_TEMP/secrets-gateway.json"
-          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, DEV_AUTH_TOKEN, SENTRY_DSN, DD_API_KEY}
+          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
-          npx wrangler secret bulk "$file" $WRANGLER_ENV
+          npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

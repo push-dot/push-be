@@ -15,6 +15,13 @@ def test_app_env_development_is_explicit(monkeypatch):
     assert load_config().app_env == "development"
 
 
+def test_chat_max_output_tokens_default_and_override(monkeypatch):
+    monkeypatch.delenv("CHAT_MAX_OUTPUT_TOKENS", raising=False)
+    assert load_config().chat_max_output_tokens == 8192
+    monkeypatch.setenv("CHAT_MAX_OUTPUT_TOKENS", "4096")
+    assert load_config().chat_max_output_tokens == 4096
+
+
 def test_managed_key_comes_from_openrouter_only(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "router-key")
     assert load_config().managed_ai_key == "router-key"

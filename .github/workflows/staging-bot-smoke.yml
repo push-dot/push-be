@@ -1,0 +1,73 @@
+# Manual check: one Push Bot message on staging after deploy (OpenRouter / 402 regressions).
+name: Staging bot smoke
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'develop')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: staging
+    steps:
+      - name: One bot message (no credit / 402 provider failure)
+        env:
+          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          BASE="https://push-be-staging.youngjoon568.workers.dev/api/v1"
+          HDR=(
+            -H "User-Agent: curl/8.5.0"
+            -H "Authorization: Bearer ${DEV_AUTH_TOKEN}"
+            -H "X-Client-App: push-bot"
+            -H "Content-Type: application/json"
+          )
+          curl -sf "${HDR[@]}" -X PUT "${BASE}/me/consents" \
+            -d '{"referenceData":true,"aiTransferVersion":"1.0"}' \
+            >/dev/null || true
+          KEY="$(uuidgen)"
+          OUT="$(mktemp)"
+          CODE="$(curl -sS -N -w "%{http_code}" -o "$OUT" "${HDR[@]}" \
+            -H "Idempotency-Key: ${KEY}" \
+            -X POST "${BASE}/bots/push/messages/stream" \
+            -d '{"text":"staging smoke: reply with one short word."}' \
+            --max-time 180 || true)"
+          if [ "$CODE" != "200" ]; then
+            echo "::error::POST /bots/push/messages/stream HTTP $CODE"
+            tail -40 "$OUT"
+            exit 1
+          fi
+          if grep -qE '"cause"[[:space:]]*:[[:space:]]*"credit"' "$OUT"; then
+            echo "::error::stream reported provider credit failure"
+            grep -E 'credit|PROVIDER_ERROR|402' "$OUT" | head -20 || true
+            exit 1
+          fi
+          if grep -qE '"code"[[:space:]]*:[[:space:]]*"PROVIDER_ERROR"' "$OUT"; then
+            echo "::error::PROVIDER_ERROR in stream"
+            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -20 || true
+            exit 1
+          fi
+          if grep -qE '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT"; then
+            echo "::error::error frame in stream"
+            grep -E '"type"[[:space:]]*:[[:space:]]*"error"' "$OUT" | head -5
+            exit 1
+          fi
+          if ! grep -qE '"type"[[:space:]]*:[[:space:]]*"done"' "$OUT"; then
+            echo "::error::stream ended without done"
+            tail -30 "$OUT"
+            exit 1
+          fi
+          echo "ok: received done without credit/provider failure"
+          tail -8 "$OUT"

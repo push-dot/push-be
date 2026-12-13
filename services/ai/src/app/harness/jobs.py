@@ -101,8 +101,17 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         raise JobFailed(error) from None
     except JobCancelled:
         raise
-    except Exception:
+    except Exception as err:
         await flush()
+        from app.framework.provider_failure import ProviderHttpError, provider_failure
+
+        if isinstance(err, ProviderHttpError):
+            ai = state.get("ai") or {}
+            dom = provider_failure(
+                err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
+            error = {"code": dom.code, "message": dom.message, "details": dom.details}
+            await emit("error", {"error": error})
+            raise JobFailed(error) from None
         raise
     finally:
         # Waits out a batch the ticker is writing, so cancelling it never drops that batch.
