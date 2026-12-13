@@ -95,6 +95,11 @@ test("ULTRA can list sessions and an unknown code path stays 404", async () => {
   }), env, deps);
   assert.equal(res.status, 200);
   assert.equal(seen.length, 1);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  assert.ok(!(verified instanceof Response));
+  if (!(verified instanceof Response)) {assert.equal(verified.plan, "ULTRA");}
   resetLimits();
   const missing = await handle(new Request("https://push-be.example/api/v1/code/nope", {
     headers: { authorization: "Bearer dev-token" },

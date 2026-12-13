@@ -10,8 +10,9 @@
   "observability": { "enabled": true },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
-  // One Durable Object per Code session. SQLite-backed so the class can
-  // keep the live run alive with waitUntil across the stream.
+  // One Durable Object per Code session. The live run is the in-memory map
+  // plus waitUntil. This class does not read or write Durable Object storage.
+  // new_sqlite_classes is the migration tag the platform requires for the class.
   "durable_objects": {
     "bindings": [
       { "name": "CODE_SESSIONS", "class_name": "CodeSession" }

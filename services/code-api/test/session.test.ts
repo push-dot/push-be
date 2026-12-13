@@ -368,6 +368,23 @@ test("an AbortError is stored as cancelled and the mock stops between emits", as
   assert.equal(kinds.includes("done"), false);
 });
 
+test("a thrown run stores a fixed error code and not the exception text", async () => {
+  const store = new MemoryStore();
+  const runner: AgentRunner = {
+    async run() {
+      throw new Error("SELECT secret FROM users WHERE token = 'abc'");
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "boom" })));
+  assert.match(body, /RUN_FAILED/);
+  assert.doesNotMatch(body, /secret/);
+  const events = await store.eventsAfter(id, 0);
+  assert.deepEqual(events.at(-1)?.payload, { code: "RUN_FAILED" });
+  assert.equal((await store.getSession(id))?.status, "failed");
+});
+
 test("a later message stream starts after the previous run", async () => {
   const store = new MemoryStore();
   const rt = runtime(store, new MockRunner());

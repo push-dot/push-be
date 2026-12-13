@@ -9,6 +9,7 @@ import { readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
+import { CODE_PLAN_MESSAGE, codePlan } from "./plan.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost } from "./session.ts";
 import type { CodeEnv, Session, SessionStore } from "./types.ts";
@@ -18,9 +19,11 @@ export interface CodeDeps {
   host: SessionHost;
   now: () => Date;
   nowMs: () => number;
+  /** Live `users.plan`. When set, a downgrade beats the signed plan header. */
+  planOf?: (userId: string) => Promise<string | null>;
 }
 
-const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
 
 interface SessionBody {
   id: string;
@@ -60,7 +63,16 @@ function titleOf(value: unknown): string {
 
 function repoOf(value: unknown): string | null {
   if (value === undefined || value === null || value === "") {return null;}
-  if (typeof value !== "string" || !REPO.test(value)) {throw fieldError("repoFullName", "must be owner/name");}
+  if (typeof value !== "string") {throw fieldError("repoFullName", "must be owner/name");}
+  const parts = value.split("/");
+  const owner = parts[0] ?? "";
+  const name = parts[1] ?? "";
+  if (parts.length !== 2 || !REPO_SEGMENT.test(owner) || !REPO_SEGMENT.test(name)) {
+    throw fieldError("repoFullName", "must be owner/name");
+  }
+  if (owner === "." || owner === ".." || name === "." || name === "..") {
+    throw fieldError("repoFullName", "must be owner/name");
+  }
   return value;
 }
 
@@ -98,8 +110,15 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
   }
   try {
     const secret = (env.CODE_HMAC_SECRET || "").trim();
-    const verified = await verifyCodeRequest(request, secret, deps.nowMs());
+    let verified = await verifyCodeRequest(request, secret, deps.nowMs());
     if (verified instanceof Response) {return verified;}
+    if (deps.planOf) {
+      const live = codePlan(await deps.planOf(verified.userId));
+      if (!live) {
+        return errorResponse(403, "PLAN_REQUIRED", CODE_PLAN_MESSAGE, rid, { requiredPlan: "PRO" });
+      }
+      verified = { ...verified, plan: live };
+    }
     const internal = path === "/internal/code/sessions";
     if (internal && verified.audience !== "internal") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
     if (!internal && verified.audience !== "user") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
@@ -122,7 +141,13 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   }
   const plugin = path.match(/^\/api\/v1\/code\/plugins\/([^/]+)\/(install|uninstall|enable|disable)$/);
   if (plugin && request.method === "POST") {
-    const id = decodeURIComponent(plugin[1] ?? "");
+    let id = plugin[1] ?? "";
+    try {
+      id = decodeURIComponent(id);
+    } catch (error) {
+      if (error instanceof URIError) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+      throw error;
+    }
     const action = plugin[2];
     if (action === "install") {
       const config = parseConfig(readJson(verified.rawBody).config);

@@ -38,6 +38,10 @@ const worker = {
       return data(200, { status: "ok" }, rid);
     }
     if (!env.DATABASE_URL) {return errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid);}
+    const production = (env.APP_ENV || "production") !== "development";
+    if (production && !env.CODE_SESSIONS) {
+      return errorResponse(500, "NOT_CONFIGURED", "code sessions are not configured", rid);
+    }
     let runner;
     try {
       runner = runnerFrom(env.CODE_RUNNER);
@@ -45,11 +49,17 @@ const worker = {
       console.error(`code-api runner: ${error instanceof Error ? error.message : String(error)}`);
       return errorResponse(500, "NOT_CONFIGURED", "code runner is not configured", rid);
     }
-    const store = postgresStore(neonQuery(env.DATABASE_URL));
+    const sql = neonQuery(env.DATABASE_URL);
+    const store = postgresStore(sql);
+    const planOf = async (userId: string): Promise<string | null> => {
+      const rows = await sql.query(`SELECT plan FROM users WHERE id = $1`, [userId]);
+      const plan = rows[0]?.plan;
+      return typeof plan === "string" ? plan : null;
+    };
     const host = env.CODE_SESSIONS
       ? durableHost(env.CODE_SESSIONS)
       : localHost(new SessionRuntime(store, runner, now, toolEnv(env, globalThis.fetch.bind(globalThis), nowMs), ctx?.waitUntil));
-    return handle(request, env, { store, host, now, nowMs });
+    return handle(request, env, { store, host, now, nowMs, planOf });
   },
 };
 

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
-import { verifyCodeRequest } from "../src/hmac.ts";
+import { macEquals, resetCodeReplayCache, verifyCodeRequest } from "../src/hmac.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
+
+beforeEach(() => { resetCodeReplayCache(); });
 
 const nowMs = NOW.getTime();
 
@@ -39,6 +41,23 @@ test("the wrong secret, a stale timestamp, a missing signature, and a FREE plan 
   const body: { error: { code: string; details: { requiredPlan: string } } } = await free.json();
   assert.equal(body.error.code, "PLAN_REQUIRED");
   assert.equal(body.error.details.requiredPlan, "PRO");
+});
+
+test("mac comparison accepts an equal digest and rejects a one-character difference", () => {
+  assert.equal(macEquals("ab", "ab"), true);
+  assert.equal(macEquals("ab", "ac"), false);
+  assert.equal(macEquals("ab", "abc"), false);
+});
+
+test("a repeated mutating request without an idempotency key is rejected", async () => {
+  const first = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}"), SECRET, nowMs);
+  assert.ok(!(first instanceof Response));
+  const second = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}"), SECRET, nowMs);
+  assert.ok(second instanceof Response && second.status === 401);
+  const again = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}", { key: "create-replay" }), SECRET, nowMs);
+  assert.ok(!(again instanceof Response));
+  const retry = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}", { key: "create-replay" }), SECRET, nowMs);
+  assert.ok(!(retry instanceof Response));
 });
 
 test("an empty secret is not treated as open", async () => {

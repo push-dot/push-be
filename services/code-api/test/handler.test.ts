@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
+import { resetCodeReplayCache } from "../src/hmac.ts";
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
 import { MockRunner } from "../src/runner.ts";
@@ -11,6 +12,8 @@ import type { CodeEnv } from "../src/types.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
 
 const tools: ToolEnv = { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() };
+
+beforeEach(() => { resetCodeReplayCache(); });
 
 function app(runner = new MockRunner()) {
   const store = new MemoryStore();
@@ -203,4 +206,53 @@ test("reading a session pages messages and events", async () => {
   const tail = await read<{ data: { events: Array<{ seq: number; payload: { text?: string } }> } }>(latest);
   assert.deepEqual(tail.data.events.map((event) => event.seq), [4, 5]);
   assert.deepEqual(tail.data.events.map((event) => event.payload.text), ["3", "4"]);
+});
+
+test("a dot path in repoFullName is rejected and a normal name is kept", async () => {
+  const api = app();
+  const bad = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "owner/.." })));
+  assert.equal(bad.status, 400);
+  const dotted = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "../secret" })));
+  assert.equal(dotted.status, 400);
+  const ok = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Repo", repoFullName: "push/app.repo" })));
+  assert.equal(ok.status, 201);
+  assert.equal((await read<{ data: { repoFullName: string } }>(ok)).data.repoFullName, "push/app.repo");
+});
+
+test("a bad percent-encoding in a plugin id is a 404", async () => {
+  const api = app();
+  const res = await api.call(await signedRequest("POST", "/api/v1/code/plugins/%/install", "{}"));
+  assert.equal(res.status, 404);
+});
+
+test("a live BASIC plan is refused when the signature still says PRO", async () => {
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
+  const deps: CodeDeps = {
+    store,
+    host: localHost(runtime),
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+    planOf: () => Promise.resolve("BASIC"),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const res = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Downgraded" })), env, deps);
+  assert.equal(res.status, 403);
+  const body = await read<{ error: { code: string } }>(res);
+  assert.equal(body.error.code, "PLAN_REQUIRED");
+  assert.equal((await store.listSessions(USER, 10)).length, 0);
+});
+
+test("the same message stream cannot be replayed inside the signature window", async () => {
+  const mock = new MockRunner();
+  const api = app(mock);
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Replay" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const body = JSON.stringify({ text: "edit once" });
+  const first = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body));
+  assert.equal(first.status, 200);
+  await text(first);
+  const second = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body));
+  assert.equal(second.status, 401);
+  assert.equal(mock.seen.length, 1);
 });

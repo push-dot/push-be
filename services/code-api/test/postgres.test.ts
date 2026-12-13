@@ -58,6 +58,20 @@ test("a default install skips a plugin that has been dismissed", async () => {
   assert.match(queries[0] ?? "", /plugin_dismissals/);
 });
 
+test("reinstall updates version and config and leaves enabled alone", async () => {
+  const queries: Array<string> = [];
+  const sql: Sql = {
+    async query(text) {
+      queries.push(text);
+      return [{ plugin_id: "superpowers" }];
+    },
+  };
+  const updated = await postgresStore(sql).updateInstall(USER, "superpowers", "6.1.1", { replaced: true }, AT);
+  assert.equal(updated, true);
+  assert.match(queries[0] ?? "", /SET version = \$3, config = \$4::jsonb/);
+  assert.doesNotMatch(queries[0] ?? "", /enabled/);
+});
+
 const RAW = "2026-12-13 11:08:35.577+00";
 const ISO = "2026-12-13T11:08:35.577Z";
 

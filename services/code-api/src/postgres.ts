@@ -287,6 +287,14 @@ export function postgresStore(sql: Sql): SessionStore {
         [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), row.at],
       );
     },
+    async updateInstall(userId, pluginId, version, config, at): Promise<boolean> {
+      const rows = await q(
+        `UPDATE code.plugin_installs SET version = $3, config = $4::jsonb, updated_at = $5
+         WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
+        [userId, pluginId, version, JSON.stringify(config), at],
+      );
+      return rows.length > 0;
+    },
     async setEnabled(userId, pluginId, enabled, at): Promise<boolean> {
       const rows = await q(
         `UPDATE code.plugin_installs SET enabled = $3, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,

@@ -32,7 +32,8 @@ export async function proxyCode(
 ): Promise<Response> {
   const user = await requireUser(request, env, deps, rid, limits, now);
   if (user instanceof Response) {return user;}
-  if (!codePlan(user.plan)) {
+  const plan = codePlan(user.plan);
+  if (!plan) {
     return errorResponse(403, "PLAN_REQUIRED", CODE_PLAN_MESSAGE, rid, { requiredPlan: "PRO" });
   }
   const secret = (env.CODE_HMAC_SECRET || "").trim();
@@ -55,7 +56,7 @@ export async function proxyCode(
     query: url.search.slice(1),
     audience: "user",
     actAs: user.id.toLowerCase(),
-    plan: codePlan(user.plan) || "PRO",
+    plan,
     idempotencyKey: request.headers.get("idempotency-key") || "",
     body: raw,
   };
