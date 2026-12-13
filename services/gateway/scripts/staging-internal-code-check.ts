@@ -3,8 +3,8 @@
  * Env: CODE_HMAC_SECRET, STAGING_GATEWAY_ORIGIN (vars.CORE_ORIGIN), DEV_USER_ID (uuid, PRO plan on staging).
  */
 
-import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
-import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
+import { applyCodeHeaders, signCodeRequest } from "../../code-api/src/hmac.ts";
+import type { CodeSignInput } from "../../code-api/src/hmac.ts";
 
 const secret = (process.env.CODE_HMAC_SECRET || "").trim();
 const origin = (process.env.STAGING_GATEWAY_ORIGIN || "").trim().replace(/\/$/, "");
