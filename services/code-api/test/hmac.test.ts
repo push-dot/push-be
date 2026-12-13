@@ -37,7 +37,7 @@ test("the wrong secret, a stale timestamp, a missing signature, and a FREE plan 
   assert.ok(free instanceof Response && free.status === 403);
   if (!(free instanceof Response)) {return;}
   const body: { error: { code: string; details: { requiredPlan: string } } } = await free.json();
-  assert.equal(body.error.code, "PLAN_REQUIRED");
+  assert.equal(body.error.code, "CODE_PLAN_REQUIRED");
   assert.equal(body.error.details.requiredPlan, "PRO");
 });
 

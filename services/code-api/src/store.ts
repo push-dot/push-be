@@ -34,6 +34,7 @@ export class MemoryStore implements SessionStore {
       prUrl: null,
       conversationId: row.conversationId,
       approvalId: row.approvalId,
+      botId: row.botId,
       idempotencyKey: row.idempotencyKey,
       createdAt: isoTimestamp(row.at),
       updatedAt: isoTimestamp(row.at),

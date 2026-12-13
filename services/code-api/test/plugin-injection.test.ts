@@ -24,7 +24,7 @@ async function run(store: MemoryStore): Promise<Array<ResolvedPlugin>> {
   const runtime = new SessionRuntime(store, mock, () => new Date(AT), tools);
   const id = crypto.randomUUID();
   await store.insertSession({
-    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, idempotencyKey: null, at: AT,
+    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, idempotencyKey: null, at: AT,
   });
   const res = await runtime.fetch(new Request("https://code-session/message", {
     method: "POST",

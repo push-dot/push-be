@@ -151,7 +151,7 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
   }
   const plan = codePlan(planHeader);
   if (!plan) {
-    return fail(403, "PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
+    return fail(403, "CODE_PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
   }
   return { audience, userId, plan, idempotencyKey: input.idempotencyKey, nonce: input.nonce, rawBody };
 }

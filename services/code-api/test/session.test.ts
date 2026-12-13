@@ -22,7 +22,7 @@ function runtime(store: MemoryStore, runner: AgentRunner): SessionRuntime {
 async function sessionId(store: MemoryStore, userId = USER): Promise<string> {
   const id = crypto.randomUUID();
   await store.insertSession({
-    id, ownerUserId: userId, title: "Code", repoFullName: null, conversationId: null, approvalId: null, idempotencyKey: null, at: AT,
+    id, ownerUserId: userId, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, idempotencyKey: null, at: AT,
   });
   return id;
 }
