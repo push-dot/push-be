@@ -13,6 +13,8 @@ const TERMS_PATH = "/api/v1/me/consents/terms";
 export const TERMS_VERSION = "1.1";
 // The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
 export const CONVERSATION_MEMORY_VERSION = "1.0";
+/** Matches push-bot `AI_TRANSFER_VERSION` when the client omits `aiTransferVersion`. */
+export const AI_TRANSFER_VERSION = "1.0";
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
@@ -97,7 +99,9 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (aiVersion !== undefined && body.referenceData !== true) {throw fieldError("aiTransferVersion", "send it only with referenceData true");}
   const now = ctx.now.toISOString();
   if (typeof body.referenceData === "boolean") {
-    const grantedVersion = body.referenceData ? (aiVersion ?? null) : null;
+    const grantedVersion = body.referenceData
+      ? (typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION)
+      : null;
     await query(ctx.deps.query,
       "INSERT INTO user_consents (user_id, reference_data, updated_at, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3,$4::text,CASE WHEN $4::text IS NULL THEN NULL ELSE $3::timestamptz END) "
       + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at, "

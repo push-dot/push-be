@@ -19,10 +19,11 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const ALLOWED_HEADERS = new Set([
   "origin", "content-type", "accept", "authorization",
-  "idempotency-key", "last-event-id", "x-request-id", "x-csrf", "a2ui-version",
+  "idempotency-key", "last-event-id", "x-request-id", "x-csrf", "a2ui-version", "x-client-app",
 ]);
 const PREFLIGHT_HEADERS = [
   "authorization", "content-type", "idempotency-key", "last-event-id", "x-request-id",
+  "x-client-app", "a2ui-version",
 ];
 
 export const USER_CACHE_CONTROL = "private, no-cache";

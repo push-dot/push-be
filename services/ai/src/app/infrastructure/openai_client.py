@@ -6,6 +6,7 @@ import httpx
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route, provider_for
+from app.framework.provider_failure import ProviderHttpError
 
 
 def completion_body(model: str, messages: list, reasoning: str = "") -> dict:
@@ -15,11 +16,11 @@ def completion_body(model: str, messages: list, reasoning: str = "") -> dict:
     return body
 
 
-def stream_body(model: str, messages: list, reasoning: str) -> dict:
+def stream_body(model: str, messages: list, reasoning: str, max_tokens: int = 8192) -> dict:
     body = completion_body(model, messages, reasoning)
     body["stream"] = True
     body["stream_options"] = {"include_usage": True}
-    body["max_tokens"] = 65536
+    body["max_tokens"] = max_tokens
     return body
 
 
@@ -45,7 +46,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"openai status {resp.status_code}"
-            raise ValueError(msg)
+            raise ProviderHttpError(resp.status_code, msg)
         if not body.get("choices"):
             raise ValueError("openai returned no choices")
         return ent.AICompletion(
@@ -66,14 +67,16 @@ class OpenAIClient:
         headers.update(extra_headers or {})
         async with self._client.stream(
                 "POST", self.base_url + "/chat/completions",
-                json=stream_body(model, messages, reasoning),
+                json=stream_body(
+                    model, messages, reasoning,
+                    getattr(self.config, "chat_max_output_tokens", 8192) if self.config else 8192),
                 headers=headers) as resp:
             if resp.status_code != 200:
                 await resp.aread()
                 body = resp.json()
                 msg = (body.get("error") or {}).get("message") or \
                     f"openai status {resp.status_code}"
-                raise ValueError(msg)
+                raise ProviderHttpError(resp.status_code, msg)
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -102,7 +105,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"embeddings status {resp.status_code}"
-            raise ValueError(msg)
+            raise ProviderHttpError(resp.status_code, msg)
         data = sorted(body.get("data") or [], key=lambda d: d["index"])
         return [d["embedding"] for d in data]
 

@@ -20,7 +20,8 @@ _MAX_RETRIES: Final = 1
 
 def chat_model(*, api_key: str, model: str, base_url: str,
                reasoning: str = "", headers: dict | None = None,
-               cls=None, streaming: bool = True, temperature: float | None = None):
+               cls=None, streaming: bool = True, temperature: float | None = None,
+               max_tokens: int = 8192):
     """OpenAI-compatible chat model. Tools are not bound to this call."""
     if cls is None and not (api_key or "").strip():
         from app.domain.errors import not_configured
@@ -34,7 +35,7 @@ def chat_model(*, api_key: str, model: str, base_url: str,
         "base_url": base_url,
         "streaming": streaming,
         "stream_usage": True,
-        "max_tokens": 65536,
+        "max_tokens": max_tokens,
         "timeout": _TIMEOUT_SECONDS,
         "max_retries": _MAX_RETRIES,
     }

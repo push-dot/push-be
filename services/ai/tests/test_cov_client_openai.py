@@ -50,11 +50,11 @@ def test_completion_body_pins_providers_and_adds_reasoning_only_when_set():
         "model": FREE, "messages": msgs, "reasoning": {"effort": "high"}, "provider": provider}
 
 
-def test_stream_body_requests_usage_and_large_budget():
-    b = stream_body(FREE, [], "")
+def test_stream_body_requests_usage_and_respects_output_budget():
+    b = stream_body(FREE, [], "", max_tokens=4096)
     assert b["stream"] is True
     assert b["stream_options"] == {"include_usage": True}
-    assert b["max_tokens"] == 65536
+    assert b["max_tokens"] == 4096
     assert "reasoning" not in b
 
 
