@@ -16,6 +16,9 @@ import type { Deps, FrontEnv } from "../types.ts";
 
 const MAX_BODY_BYTES = 1 << 20;
 
+/** Host/path used for service-binding fetches. The worker routes on `/internal/*`, not `/api/v1/*`. */
+const CODE_WORKER_URL = (workerPath: string): string => `https://code-api.internal${workerPath}`;
+
 /** VPS push-bot (and core via binding) opens bot Code sessions with an internal HMAC. */
 export async function proxyInternalCodeSession(
   request: Request, env: FrontEnv, rid: string, now: () => Date,
@@ -51,11 +54,11 @@ export async function proxyInternalCodeSession(
   applyCodeHeaders(headers, input, signed);
   headers.set("x-request-id", rid);
   const init: RequestInit = { method: "POST", headers, body: verified.rawBody };
-  const target = origin ? `${origin}${workerPath}` : `https://code-api.internal${workerPath}`;
+  const gatewayPath = "/api/v1/internal/code/sessions";
   try {
     const res = env.CODE
-      ? await env.CODE.fetch(new Request(target, init))
-      : await fetch(target, init);
+      ? await env.CODE.fetch(new Request(CODE_WORKER_URL(workerPath), init))
+      : await fetch(origin ? `${origin}${gatewayPath}` : CODE_WORKER_URL(workerPath), init);
     const out = new Headers(res.headers);
     if (!out.has("x-request-id")) {out.set("x-request-id", rid);}
     if (res.status === 204 || res.status === 205 || res.status === 304) {
