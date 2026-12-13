@@ -23398,6 +23398,68 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getApiHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ok"
+                      ],
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "Present when SENTRY_RELEASE is configured at deploy time.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "service"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Unauthenticated liveness check (no rate limit or database)",
+        "tags": [
+          "health"
+        ],
+        "x-owner": "gateway"
+      },
+      "head": {
+        "operationId": "headApiHealth",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Unauthenticated liveness check (no body)",
+        "tags": [
+          "health"
+        ],
+        "x-owner": "gateway"
+      }
+    },
     "/api/v1/healthz": {
       "get": {
         "description": "429 RATE_LIMITED when the public per-IP bucket is full (default 60 per minute).",
@@ -34013,6 +34075,68 @@
           "social"
         ],
         "x-owner": "core"
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "getRootHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "ok"
+                      ],
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "Present when SENTRY_RELEASE is configured at deploy time.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "service"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Unauthenticated liveness check (no rate limit or database)",
+        "tags": [
+          "health"
+        ],
+        "x-owner": "gateway"
+      },
+      "head": {
+        "operationId": "headRootHealth",
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Unauthenticated liveness check (no body)",
+        "tags": [
+          "health"
+        ],
+        "x-owner": "gateway"
       }
     },
     "/healthz": {

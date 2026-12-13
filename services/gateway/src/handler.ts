@@ -9,7 +9,7 @@ import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, parseUuid, preflight, requestIdOf, withCors } from "./http.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
-import { health } from "./routes/health.ts";
+import { health, liveness } from "./routes/health.ts";
 import {
   aiOriginFor, getConversation, isBotThread, listConversations, listMessages, streamActive, streamBotActive, streamBotCancel,
   streamCancel, streamMessage,
@@ -58,6 +58,10 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
 async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
   const now = deps.now ?? (() => new Date());
   const limits = deps.limits ?? { user: 600, public: 60, windowMs: 60_000 };
+  if ((request.method === "GET" || request.method === "HEAD")
+    && (path === "/health" || path === "/api/v1/health")) {
+    return liveness(request, env, rid);
+  }
   if (request.method === "GET" && (path === "/healthz" || path === "/api/v1/healthz")) {
     return health(request, deps, path, rid, limits, now);
   }

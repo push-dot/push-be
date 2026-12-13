@@ -30,7 +30,7 @@ const DEPS: Deps = {
 
 const ownerOfRoute = async (method: string, path: string): Promise<Owner> => {
   resetLimits();
-  const body = method === "GET" || method === "DELETE" ? undefined : "{}";
+  const body = method === "GET" || method === "HEAD" || method === "DELETE" ? undefined : "{}";
   const res = await handle(new Request("https://push-be.example" + path, { method, body }), ENV, DEPS);
   const text = await res.text();
   if (text.includes('"probe":"core"')) {return "core";}
