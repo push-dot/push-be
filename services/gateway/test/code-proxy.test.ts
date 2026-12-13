@@ -166,5 +166,7 @@ test("internal code session binding ignores CODE_ORIGIN pathname on the worker",
   const res = await handle(gatewayReq, env, { query: async () => [], now: () => NOW, sleep: async () => {} });
   assert.equal(res.status, 201);
   assert.equal(seen.length, 1);
-  assert.equal(new URL(seen[0]!.url).pathname, "/internal/code/sessions");
+  const worker = seen[0];
+  if (!worker) {throw new Error("missing worker forward");}
+  assert.equal(new URL(worker.url).pathname, "/internal/code/sessions");
 });
