@@ -1,9 +1,13 @@
-# Staging checks after develop deploy: signed internal code path (no AI) and optional bot smoke (OpenRouter).
-# Auto-run only when services/ai or compose*.yaml change; always available via workflow_dispatch.
+# Staging checks: signed gateway → code-api (no AI), optional OpenRouter bot smoke.
 name: Staging bot smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      bot_message:
+        description: Run one OpenRouter bot message after the signed internal code check
+        type: boolean
+        default: false
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -29,51 +33,67 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Skip unless AI stack or compose files changed
+      - name: Decide internal signed check vs bot smoke
         id: gate
         run: |
           set -euo pipefail
+          run_internal=false
+          run_bot=false
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
+            run_internal=true
+            if [ "${{ inputs.bot_message }}" = "true" ]; then
+              run_bot=true
+            fi
+          else
+            SHA="${{ github.event.workflow_run.head_sha }}"
+            PARENT="$(git rev-parse "${SHA}^")"
+            CHANGED="$(git diff --name-only "$PARENT" "$SHA")"
+            echo "$CHANGED"
+            if echo "$CHANGED" | grep -qE '^services/gateway/'; then
+              run_internal=true
+            fi
+            if echo "$CHANGED" | grep -qE '^services/core-api/'; then
+              run_internal=true
+            fi
+            if echo "$CHANGED" | grep -qE '^services/code-api/'; then
+              run_internal=true
+            fi
+            if echo "$CHANGED" | grep -qE '^services/ai/'; then
+              run_bot=true
+            fi
+            if echo "$CHANGED" | grep -qE 'compose[^/]*\.yaml$'; then
+              run_bot=true
+            fi
           fi
-          SHA="${{ github.event.workflow_run.head_sha }}"
-          PARENT="$(git rev-parse "${SHA}^")"
-          CHANGED="$(git diff --name-only "$PARENT" "$SHA")"
-          if echo "$CHANGED" | grep -qE '^services/ai/'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
+          echo "run_internal=$run_internal" >> "$GITHUB_OUTPUT"
+          echo "run_bot=$run_bot" >> "$GITHUB_OUTPUT"
+          if [ "$run_internal" = false ] && [ "$run_bot" = false ]; then
+            echo "skipped: no matching path changes for internal check or bot smoke"
           fi
-          if echo "$CHANGED" | grep -qE 'compose[^/]*\.yaml$'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "run=false" >> "$GITHUB_OUTPUT"
-          echo "skipped: develop push did not touch services/ai or compose*.yaml"
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run_internal == 'true' || steps.gate.outputs.run_bot == 'true'
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: package-lock.json
 
       - name: Install workspace (sign internal code request)
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run_internal == 'true'
         run: npm ci
 
       - name: Signed POST /api/v1/internal/code/sessions (no AI)
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run_internal == 'true'
         env:
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN }}
-          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+          DEV_USER_ID: "00000000-0000-4000-8000-000000000001"
         run: |
           set -euo pipefail
           node --experimental-strip-types services/gateway/scripts/staging-internal-code-check.ts
 
       - name: One bot message (no credit / 402 provider failure)
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run_bot == 'true'
         env:
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
         run: |

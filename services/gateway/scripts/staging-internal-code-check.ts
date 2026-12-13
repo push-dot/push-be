@@ -8,7 +8,8 @@ import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 
 const secret = (process.env.CODE_HMAC_SECRET || "").trim();
 const origin = (process.env.STAGING_GATEWAY_ORIGIN || "").trim().replace(/\/$/, "");
-let userId = (process.env.DEV_USER_ID || "").trim().toLowerCase();
+const defaultDevUser = "00000000-0000-4000-8000-000000000001";
+let userId = (process.env.DEV_USER_ID || defaultDevUser).trim().toLowerCase();
 const devToken = (process.env.DEV_AUTH_TOKEN || "").trim();
 
 if (!secret || !origin) {
@@ -16,8 +17,8 @@ if (!secret || !origin) {
   process.exit(1);
 }
 
-if (!userId && devToken) {
-  const me = await fetch(`${origin}/auth/me`, { headers: { authorization: `Bearer ${devToken}` } });
+if (!(process.env.DEV_USER_ID || "").trim() && devToken) {
+  const me = await fetch(`${origin}/api/v1/auth/me`, { headers: { authorization: `Bearer ${devToken}` } });
   if (!me.ok) {
     console.error(`GET /auth/me failed: HTTP ${me.status}`);
     process.exit(1);
@@ -27,7 +28,7 @@ if (!userId && devToken) {
 }
 
 if (!userId) {
-  console.error("missing DEV_USER_ID and could not resolve from DEV_AUTH_TOKEN");
+  console.error("missing DEV_USER_ID");
   process.exit(1);
 }
 
