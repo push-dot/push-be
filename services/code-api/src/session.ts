@@ -10,7 +10,7 @@ import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
-import type { AgentRunner, RunInput } from "./runner.ts";
+import type { AgentRunner, RunInput, RunOutcome } from "./runner.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
 export interface ToolEnv {
@@ -32,6 +32,15 @@ function noop(): void {}
 function isAbort(error: unknown, signal: AbortSignal): boolean {
   if (signal.aborted) {return true;}
   return error instanceof Error && error.name === "AbortError";
+}
+
+type RunEnd = "done" | "failed" | "waiting_input" | "cancelled";
+
+function terminalEnd(kind: EventKind, payload: JsonObject): RunEnd | null {
+  if (kind === "done") {return "done";}
+  if (kind === "error") {return "failed";}
+  if (kind === "status" && payload.phase === "waiting_input") {return "waiting_input";}
+  return null;
 }
 
 function frame(event: CodeEvent): string {
@@ -71,6 +80,8 @@ class Hub {
 export class SessionRuntime {
   private readonly aborts = new Map<string, AbortController>();
   private readonly finished = new Map<string, Promise<void>>();
+  /** Set under the session lock. `cancelled` blocks later events; the others block cancel. */
+  private readonly ended = new Map<string, RunEnd>();
   private readonly gates = new Map<string, Promise<void>>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
@@ -156,6 +167,7 @@ export class SessionRuntime {
   private async admit(sessionId: string, userId: string, text: string): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
+    this.ended.delete(sessionId);
     const prompt = text.trim();
     if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
     if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
@@ -184,21 +196,45 @@ export class SessionRuntime {
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
       const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, plugins, ac.signal), async (event) => {
-        if (ac.signal.aborted) {return;}
-        if (event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
-        await this.persist(sessionId, event.kind, event.payload);
+        const kept = await this.record(sessionId, event.kind, event.payload);
+        if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
       }, ac.signal);
-      if (ac.signal.aborted || outcome === "cancelled") {
-        await this.persist(sessionId, "cancelled", { reason: "client" });
-        await this.store.setStatus(sessionId, "idle", this.now().toISOString());
-        return;
-      }
-      if (outcome === "waiting_input") {
+      await this.finish(sessionId, ac, outcome, tokens);
+    } catch (error) {
+      await this.fail(sessionId, ac, error);
+    } finally {
+      this.aborts.delete(sessionId);
+      this.finished.delete(sessionId);
+      this.ended.delete(sessionId);
+      this.hub.markIdle(sessionId);
+    }
+  }
+
+  /** Persist one runner event. A `cancelled` end drops done and token events that arrive later. */
+  private async record(sessionId: string, kind: EventKind, payload: JsonObject): Promise<boolean> {
+    return this.withLock(sessionId, async () => {
+      if (this.ended.get(sessionId) === "cancelled") {return false;}
+      await this.persist(sessionId, kind, payload);
+      const end = terminalEnd(kind, payload);
+      if (end) {this.ended.set(sessionId, end);}
+      return true;
+    });
+  }
+
+  private async finish(sessionId: string, ac: AbortController, outcome: RunOutcome, tokens: Array<string>): Promise<void> {
+    await this.withLock(sessionId, async () => {
+      const end = this.ended.get(sessionId);
+      if (end === "cancelled") {return;}
+      if (end === "waiting_input" || outcome === "waiting_input") {
         await this.store.setStatus(sessionId, "waiting_input", this.now().toISOString());
         return;
       }
-      if (outcome === "failed") {
+      if (end === "failed" || outcome === "failed") {
         await this.store.setStatus(sessionId, "failed", this.now().toISOString());
+        return;
+      }
+      if ((ac.signal.aborted || outcome === "cancelled") && end !== "done") {
+        await this.markCancelled(sessionId, "client");
         return;
       }
       if (tokens.length) {
@@ -207,19 +243,27 @@ export class SessionRuntime {
         });
       }
       await this.store.setStatus(sessionId, "completed", this.now().toISOString());
-    } catch (error) {
+    });
+  }
+
+  private async fail(sessionId: string, ac: AbortController, error: unknown): Promise<void> {
+    await this.withLock(sessionId, async () => {
+      const end = this.ended.get(sessionId);
+      if (end === "cancelled" || end === "done" || end === "failed" || end === "waiting_input") {return;}
       if (isAbort(error, ac.signal)) {
-        await this.persist(sessionId, "cancelled", { reason: "client" });
-        await this.store.setStatus(sessionId, "idle", this.now().toISOString());
+        await this.markCancelled(sessionId, "client");
         return;
       }
       await this.persist(sessionId, "error", { code: "RUN_FAILED" });
+      this.ended.set(sessionId, "failed");
       await this.store.setStatus(sessionId, "failed", this.now().toISOString());
-    } finally {
-      this.aborts.delete(sessionId);
-      this.finished.delete(sessionId);
-      this.hub.markIdle(sessionId);
-    }
+    });
+  }
+
+  private async markCancelled(sessionId: string, reason: "client" | "lost"): Promise<void> {
+    await this.persist(sessionId, "cancelled", { reason });
+    this.ended.set(sessionId, "cancelled");
+    await this.store.setStatus(sessionId, "idle", this.now().toISOString());
   }
 
   private runInput(sessionId: string, userId: string, prompt: string, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
@@ -249,8 +293,7 @@ export class SessionRuntime {
   }
 
   private async settleLost(sessionId: string): Promise<void> {
-    await this.persist(sessionId, "cancelled", { reason: "lost" });
-    await this.store.setStatus(sessionId, "idle", this.now().toISOString());
+    await this.markCancelled(sessionId, "lost");
   }
 
   private async active(sessionId: string, userId: string, after: number, rid: string): Promise<Response> {
@@ -270,12 +313,18 @@ export class SessionRuntime {
     await this.withLock(sessionId, async () => {
       const session = await this.owned(sessionId, userId);
       if (session.status !== "running") {throw new HttpError(409, "NOT_RUNNING", "session is not running");}
+      const end = this.ended.get(sessionId);
+      if (end === "done" || end === "failed" || end === "waiting_input") {
+        throw new HttpError(409, "NOT_RUNNING", "session is not running");
+      }
       const ac = this.aborts.get(sessionId);
       if (!ac) {
         await this.settleLost(sessionId);
         return;
       }
+      if (this.ended.get(sessionId) === "cancelled") {return;}
       ac.abort();
+      await this.markCancelled(sessionId, "client");
       live = true;
     });
     if (live) {await this.finished.get(sessionId)?.catch(() => undefined);}
