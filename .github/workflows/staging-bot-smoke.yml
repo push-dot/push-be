@@ -1,4 +1,5 @@
-# Manual check: one Push Bot message on staging after deploy (OpenRouter / 402 regressions).
+# Staging checks after develop deploy: signed internal code path (no AI) and optional bot smoke (OpenRouter).
+# Auto-run only when services/ai or compose*.yaml change; always available via workflow_dispatch.
 name: Staging bot smoke
 
 on:
@@ -22,7 +23,57 @@ jobs:
     timeout-minutes: 8
     environment: staging
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip unless AI stack or compose files changed
+        id: gate
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SHA="${{ github.event.workflow_run.head_sha }}"
+          PARENT="$(git rev-parse "${SHA}^")"
+          CHANGED="$(git diff --name-only "$PARENT" "$SHA")"
+          if echo "$CHANGED" | grep -qE '^services/ai/'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if echo "$CHANGED" | grep -qE 'compose[^/]*\.yaml$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "run=false" >> "$GITHUB_OUTPUT"
+          echo "skipped: develop push did not touch services/ai or compose*.yaml"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install workspace (sign internal code request)
+        if: steps.gate.outputs.run == 'true'
+        run: npm ci
+
+      - name: Signed POST /api/v1/internal/code/sessions (no AI)
+        if: steps.gate.outputs.run == 'true'
+        env:
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          STAGING_GATEWAY_ORIGIN: ${{ vars.CORE_ORIGIN }}
+          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types services/gateway/scripts/staging-internal-code-check.ts
+
       - name: One bot message (no credit / 402 provider failure)
+        if: steps.gate.outputs.run == 'true'
         env:
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
         run: |

@@ -50,11 +50,14 @@ export async function openCodeSession(ctx: Ctx, conversationId: string, approval
   const signed = await signCodeRequest(secret, input);
   const headers = new Headers({ "content-type": "application/json" });
   applyCodeHeaders(headers, input, signed);
-  const url = `${origin || "https://code-api.internal"}${path}`;
-  const request = new Request(url, { method: "POST", headers, body });
+  const workerUrl = `https://code-api.internal${path}`;
+  const request = new Request(workerUrl, { method: "POST", headers, body });
   const res = ctx.env.CODE
     ? await ctx.env.CODE.fetch(request)
-    : await (ctx.deps.fetch ?? fetch)(request);
+    : await (ctx.deps.fetch ?? fetch)(new Request(
+      origin ? `${origin}/api/v1/internal/code/sessions` : workerUrl,
+      { method: "POST", headers, body },
+    ));
   const payload: unknown = await res.json().catch(() => null);
   const session = readSession(payload);
   if (!res.ok || !session) {
