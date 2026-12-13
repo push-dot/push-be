@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from app.domain import entities as ent
+from app.framework.provider_failure import ProviderHttpError
 from app.infrastructure.openai_client import (
     OpenAIClient, completion_body, stream_body,
 )
@@ -115,9 +116,9 @@ async def test_chat_refuses_a_model_without_pinned_providers_before_sending():
     (429, {"error": {}}, "openai status 429"),
     (500, {}, "openai status 500"),
 ])
-async def test_chat_maps_error_status_to_value_error(status, body, msg):
+async def test_chat_maps_error_status_to_provider_http_error(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await _client(handler).chat(KEY, FREE, "", "hi")
 
 
@@ -192,7 +193,7 @@ async def test_chat_stream_records_length_cutoff():
 async def test_chat_stream_error_status_raises_before_yielding(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
     gen = _client(handler).chat_stream(KEY, FREE, "", "u", {})
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await gen.__anext__()
 
 
@@ -223,5 +224,5 @@ async def test_embed_empty_data_returns_empty_list():
 ])
 async def test_embed_error_status(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await _client(handler).embed(KEY, EMBED, ["a"])

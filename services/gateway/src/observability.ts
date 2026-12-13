@@ -111,7 +111,7 @@ export function logRequest(
   waitUntil?: (promise: Promise<unknown>) => void,
 ): void {
   const path = pathOf(request);
-  let fields = {
+  const fields: LogFields = {
     event: "http_request",
     service: config.service,
     env: config.environment,
@@ -120,9 +120,9 @@ export function logRequest(
     path,
     status: response.status,
     duration_ms: Date.now() - startedAt,
-  } satisfies LogFields;
+  };
   if (response.status === 409 && path.startsWith("/api/v1/code/")) {
-    fields = { ...fields, expected_client_error: 1 };
+    fields.expected_client_error = 1;
   }
   console.info(JSON.stringify(fields));
   shipLogs(config, fields, waitUntil);
