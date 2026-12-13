@@ -536,8 +536,9 @@ jobs:
       # Uploads the script and wrangler vars. Each "Set ... secrets" step
       # writes its Worker's secrets from GitHub with `wrangler secret bulk`
       # (empty optional values are skipped; other existing secrets persist).
-      # The VPS image deploys on every push to DEPLOY_BRANCH, then core,
-      # then the gateway. The public workers.dev name stays `push-be`.
+      # The VPS image deploys on every push to DEPLOY_BRANCH, then code-api,
+      # then core, then the gateway. code-api goes first because core and the
+      # gateway bind CODE to that script. The public workers.dev name stays `push-be`.
       - name: Deploy AI service to VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -685,6 +686,38 @@ jobs:
               exit 1
             fi
           done
+      # The CODE service binding on core and the gateway points at this script.
+      # Deploy it before those workers or their deploy fails with a missing service.
+      - name: Deploy code-api worker
+        working-directory: services/code-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy $WRANGLER_ENV
+      - name: Set code-api secrets
+        working-directory: services/code-api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Same Neon URL and internal secret the staging (or production) environment
+          # already gives core and the gateway. CORE_ORIGIN is that environment's gateway origin.
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          # Not set on core or the gateway by this workflow. Empty is skipped; code-api then rejects signed calls.
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${CODE_HMAC_SECRET:-}" ]; then
+            echo "::warning title=CODE_HMAC_SECRET unset::GitHub secret CODE_HMAC_SECRET is empty. code-api rejects signed calls until it matches gateway and core-api."
+          fi
+          file="$RUNNER_TEMP/secrets-code.json"
+          jq -n 'env
+                 | {DATABASE_URL, INTERNAL_API_SECRET, CODE_HMAC_SECRET, CORE_ORIGIN}
+                 | with_entries(select((.value // "") != ""))' >"$file"
+          npx wrangler secret bulk "$file" $WRANGLER_ENV
+          rm -f "$file"
       - name: Deploy core worker
         working-directory: services/core-api
         env:
