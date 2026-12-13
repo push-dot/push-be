@@ -28,8 +28,12 @@ async def test_migrate_check_exits_when_pending(monkeypatch, tmp_path):
     async def fake_pending(_pool, _dir):
         return ["0099_pending.sql"]
 
+    class _Pool:
+        async def close(self):
+            pass
+
     async def fake_pool(_url):
-        return object()
+        return _Pool()
 
     monkeypatch.setattr("app.db.pending_migration_names", fake_pending)
     monkeypatch.setattr("app.db.create_pool", fake_pool)
