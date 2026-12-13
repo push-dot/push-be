@@ -107,5 +107,7 @@ export interface CodeEnv {
   /** Private binding to core-api. Used only when CORE_ORIGIN is unset. Sends x-push-internal-secret. */
   CORE?: { fetch(input: Request): Promise<Response> };
   CODE_SESSIONS?: SessionNamespace;
+  /** One object, named "replay", holding nonces for the signature window. */
+  CODE_NONCES?: SessionNamespace;
   APP_ENV?: string;
 }

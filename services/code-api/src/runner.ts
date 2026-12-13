@@ -2,7 +2,7 @@
  * The coding-agent backend is not chosen yet. Runners implement this
  * interface. The mock emits a realistic stream so the API and the app can
  * be built against it. `[[wait]]` in the prompt ends in waiting_input.
- * `[[fail]]` ends in failed.
+ * `[[fail]]` ends in failed. `[[throw]]` throws inside the run.
  */
 
 import type { Json, JsonObject } from "./http.ts";
@@ -70,6 +70,9 @@ export class MockRunner implements AgentRunner {
     if (input.prompt.includes("[[fail]]")) {
       if (!await step({ kind: "error", payload: { message: "mock failure" } })) {return "cancelled";}
       return "failed";
+    }
+    if (input.prompt.includes("[[throw]]")) {
+      throw new Error("mock runner exploded: SELECT secret FROM users");
     }
     if (!await step({ kind: "status", payload: { phase: "planning", text: "계획을 세우는 중" } })) {return "cancelled";}
     if (!await step({ kind: "token", payload: { text: `요청을 반영할게요: ${input.prompt.slice(0, 80)}` } })) {return "cancelled";}

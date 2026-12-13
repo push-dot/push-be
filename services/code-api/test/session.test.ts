@@ -385,6 +385,19 @@ test("a thrown run stores a fixed error code and not the exception text", async 
   assert.equal((await store.getSession(id))?.status, "failed");
 });
 
+test("the mock [[throw]] trigger stores RUN_FAILED without the exception text", async () => {
+  const store = new MemoryStore();
+  const rt = runtime(store, new MockRunner());
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "please [[throw]]" })));
+  assert.match(body, /RUN_FAILED/);
+  assert.doesNotMatch(body, /SELECT secret/);
+  assert.doesNotMatch(body, /exploded/);
+  const events = await store.eventsAfter(id, 0);
+  assert.deepEqual(events.at(-1)?.payload, { code: "RUN_FAILED" });
+  assert.equal((await store.getSession(id))?.status, "failed");
+});
+
 test("a later message stream starts after the previous run", async () => {
   const store = new MemoryStore();
   const rt = runtime(store, new MockRunner());

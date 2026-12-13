@@ -4,7 +4,7 @@
  * A request with a missing or wrong signature is rejected.
  *
  * Canonical string, newline-joined:
- * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, bodySha256.
+ * ts, METHOD, path, query, audience, actAs, plan, idempotencyKey, nonce, bodySha256.
  */
 
 import { timingSafeEqual } from "node:crypto";
@@ -27,6 +27,8 @@ export interface CodeSignInput {
   actAs: string;
   plan: string;
   idempotencyKey: string;
+  /** Unique per request. Empty only for idempotent creates, which are not replay-tracked. */
+  nonce: string;
   body: string;
 }
 
@@ -35,6 +37,7 @@ export interface VerifiedCodeCall {
   userId: string;
   plan: "PRO" | "ULTRA";
   idempotencyKey: string;
+  nonce: string;
   rawBody: string;
 }
 
@@ -57,13 +60,6 @@ async function hmacHex(secret: string, message: string): Promise<string> {
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
 }
 
-const seenSignatures = new Map<string, number>();
-
-/** Test hook. The worker process keeps this map for the signature window. */
-export function resetCodeReplayCache(): void {
-  seenSignatures.clear();
-}
-
 /** Constant-time compare of two MAC strings. A length mismatch still scans one input. */
 export function macEquals(got: string, want: string): boolean {
   const left = new TextEncoder().encode(got);
@@ -73,17 +69,6 @@ export function macEquals(got: string, want: string): boolean {
     return false;
   }
   return timingSafeEqual(left, right);
-}
-
-function acceptOnce(signature: string, nowMs: number): boolean {
-  const limit = nowMs - CODE_SIG_WINDOW_MS;
-  for (const [key, at] of seenSignatures) {
-    if (at < limit) {seenSignatures.delete(key);}
-  }
-  const prior = seenSignatures.get(signature);
-  if (prior !== undefined && nowMs - prior <= CODE_SIG_WINDOW_MS) {return false;}
-  seenSignatures.set(signature, nowMs);
-  return true;
 }
 
 export function canonical(input: CodeSignInput, bodySha256: string): string {
@@ -96,6 +81,7 @@ export function canonical(input: CodeSignInput, bodySha256: string): string {
     input.actAs,
     input.plan,
     input.idempotencyKey,
+    input.nonce,
     bodySha256,
   ].join("\n");
 }
@@ -113,6 +99,7 @@ export function applyCodeHeaders(headers: Headers, input: CodeSignInput, signed:
   headers.set("x-push-plan", input.plan);
   headers.set("x-push-code-audience", input.audience);
   if (input.idempotencyKey) {headers.set("idempotency-key", input.idempotencyKey);}
+  if (input.nonce) {headers.set("x-code-nonce", input.nonce);}
 }
 
 export async function verifyCodeRequest(request: Request, secret: string, nowMs: number): Promise<VerifiedCodeCall | Response> {
@@ -155,6 +142,7 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
     actAs: userId,
     plan: planHeader,
     idempotencyKey: request.headers.get("idempotency-key") || "",
+    nonce: request.headers.get("x-code-nonce") || "",
     body: rawBody,
   };
   const signed = await signCodeRequest(secret, input);
@@ -165,14 +153,7 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
   if (!plan) {
     return fail(403, "PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
   }
-  const idempotentCreate = request.method === "POST"
-    && (url.pathname === "/api/v1/code/sessions" || url.pathname === "/internal/code/sessions")
-    && input.idempotencyKey.length > 0;
-  const mutating = request.method !== "GET" && request.method !== "HEAD";
-  if (mutating && !idempotentCreate && !acceptOnce(got, nowMs)) {
-    return fail(401, "UNAUTHENTICATED", "unauthenticated");
-  }
-  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, rawBody };
+  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, nonce: input.nonce, rawBody };
 }
 
 export function readJson(raw: string): JsonObject {
