@@ -767,7 +767,7 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/posts"),
     _spec("get_fit_score", Tier.READ, FitArgs, _get_fit_score, "공고와 얼마나 맞는지 봐요"),
     _spec("search_career_context", Tier.READ, CareerQuery, _search_career, "내 경력 자료를 찾아요"),
-    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, "Code 세션을 열어요"),
+    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _core("bookmark_posting", Tier.SAFE_WRITE, PostingId, "공고를 저장해요", "POST",

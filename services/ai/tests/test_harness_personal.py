@@ -34,6 +34,7 @@ _TIERS = {
     "list_posts": Tier.READ,
     "get_fit_score": Tier.READ,
     "search_career_context": Tier.READ,
+    "open_code_session": Tier.READ,
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
     "bookmark_posting": Tier.SAFE_WRITE,
@@ -69,6 +70,7 @@ _PYTHON = {
     "search_career_context",
     "start_document",
     "find_matching_postings",
+    "open_code_session",
 }
 
 P = "11111111-1111-4111-8111-111111111111"
