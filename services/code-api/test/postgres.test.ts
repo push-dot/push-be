@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { postgresStore } from "../src/postgres.ts";
+import type { JsonObject } from "../src/http.ts";
+import { isoTimestamp, postgresStore } from "../src/postgres.ts";
 import type { Sql } from "../src/postgres.ts";
+import { MemoryStore } from "../src/store.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
 const AT = "2026-12-12T00:00:00.000Z";
@@ -54,4 +56,51 @@ test("a default install skips a plugin that has been dismissed", async () => {
   });
   assert.match(queries[0] ?? "", /NOT EXISTS/);
   assert.match(queries[0] ?? "", /plugin_dismissals/);
+});
+
+const RAW = "2026-12-13 11:08:35.577+00";
+const ISO = "2026-12-13T11:08:35.577Z";
+
+test("postgres timestamps are returned as ISO 8601 UTC", async () => {
+  assert.equal(isoTimestamp(RAW), ISO);
+  assert.equal(isoTimestamp(ISO), ISO);
+  const sessionRow: JsonObject = {
+    id: "s",
+    owner_user_id: USER,
+    title: "Code",
+    status: "idle",
+    repo_full_name: null,
+    pr_url: null,
+    conversation_id: null,
+    approval_id: null,
+    idempotency_key: null,
+    created_at: RAW,
+    updated_at: RAW,
+  };
+  const eventRows: Array<JsonObject> = [
+    { seq: 4, kind: "token", payload: { text: "3" }, created_at: RAW },
+    { seq: 5, kind: "done", payload: { summary: "ok" }, created_at: "2026-12-13 11:08:36.1+00" },
+  ];
+  const sql: Sql = {
+    async query(text) {
+      if (text.includes("code.code_sessions")) {return [sessionRow];}
+      if (text.includes("ORDER BY seq DESC")) {return eventRows;}
+      return [];
+    },
+  };
+  const store = postgresStore(sql);
+  const session = await store.getSession("s");
+  assert.equal(session?.createdAt, ISO);
+  assert.equal(session?.updatedAt, ISO);
+  const events = await store.recentEvents("s", 2);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events.map((event) => event.seq), [4, 5]);
+  assert.equal(events[0]?.createdAt, ISO);
+  assert.equal(events[1]?.createdAt, "2026-12-13T11:08:36.100Z");
+
+  const memory = new MemoryStore();
+  await memory.insertSession({
+    id: "s", ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, idempotencyKey: null, at: RAW,
+  });
+  assert.equal((await memory.getSession("s"))?.createdAt, ISO);
 });

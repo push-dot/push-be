@@ -4,6 +4,7 @@
  */
 
 import type { JsonObject } from "./http.ts";
+import { isoTimestamp } from "./postgres.ts";
 import type {
   CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
@@ -34,8 +35,8 @@ export class MemoryStore implements SessionStore {
       conversationId: row.conversationId,
       approvalId: row.approvalId,
       idempotencyKey: row.idempotencyKey,
-      createdAt: row.at,
-      updatedAt: row.at,
+      createdAt: isoTimestamp(row.at),
+      updatedAt: isoTimestamp(row.at),
     };
     this.sessions.set(session.id, session);
     return Promise.resolve(session);
@@ -82,7 +83,7 @@ export class MemoryStore implements SessionStore {
 
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage> {
     const message: CodeMessage = {
-      id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: row.at,
+      id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: isoTimestamp(row.at),
     };
     this.messages.push(message);
     return Promise.resolve(message);
@@ -94,11 +95,15 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(rows.slice(-limit));
   }
 
+  maxEventSeq(sessionId: string): Promise<number> {
+    return Promise.resolve(this.seq.get(sessionId) ?? 0);
+  }
+
   addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent> {
     const seq = (this.seq.get(row.sessionId) ?? 0) + 1;
     this.seq.set(row.sessionId, seq);
     const event: CodeEvent = {
-      sessionId: row.sessionId, seq, kind: row.kind, payload: row.payload, createdAt: row.at,
+      sessionId: row.sessionId, seq, kind: row.kind, payload: row.payload, createdAt: isoTimestamp(row.at),
     };
     this.events.push(event);
     return Promise.resolve(event);
@@ -111,6 +116,11 @@ export class MemoryStore implements SessionStore {
     if (before !== undefined) {rows = rows.filter((event) => event.seq < before);}
     if (limit !== undefined) {rows = rows.slice(0, limit);}
     return Promise.resolve(rows);
+  }
+
+  recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>> {
+    const rows = this.events.filter((event) => event.sessionId === sessionId);
+    return Promise.resolve(rows.slice(-limit));
   }
 
   listInstalls(userId: string): Promise<Array<PluginInstall>> {
@@ -137,8 +147,8 @@ export class MemoryStore implements SessionStore {
         enabled: row.enabled,
         version: row.version,
         config: { ...row.config },
-        createdAt: row.at,
-        updatedAt: row.at,
+        createdAt: isoTimestamp(row.at),
+        updatedAt: isoTimestamp(row.at),
       });
     }
     return Promise.resolve();
@@ -148,7 +158,7 @@ export class MemoryStore implements SessionStore {
     const row = this.installs.get(keyOf(userId, pluginId));
     if (!row) {return Promise.resolve(false);}
     row.enabled = enabled;
-    row.updatedAt = at;
+    row.updatedAt = isoTimestamp(at);
     return Promise.resolve(true);
   }
 

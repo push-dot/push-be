@@ -73,8 +73,12 @@ export interface SessionStore {
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
   /** Without a limit, every message. With a limit, the newest rows, oldest first. */
   listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>>;
+  /** Highest event seq for the session, or 0 when it has none. */
+  maxEventSeq(sessionId: string): Promise<number>;
   addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent>;
   eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>>;
+  /** Newest `limit` events, oldest first. */
+  recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;

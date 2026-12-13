@@ -148,17 +148,18 @@ export class SessionRuntime {
   }
 
   private async begin(sessionId: string, userId: string, text: string, stream: boolean, rid = ""): Promise<Response> {
-    await this.withLock(sessionId, () => this.admit(sessionId, userId, text));
+    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
-    return this.sse(sessionId, 0, rid);
+    return this.sse(sessionId, startSeq, rid);
   }
 
-  private async admit(sessionId: string, userId: string, text: string): Promise<void> {
+  private async admit(sessionId: string, userId: string, text: string): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     const prompt = text.trim();
     if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
     if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
+    const startSeq = await this.store.maxEventSeq(sessionId);
     const at = this.now().toISOString();
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
@@ -175,6 +176,7 @@ export class SessionRuntime {
     void task.catch((error: unknown) => {
       console.error(`code session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);
     });
+    return startSeq;
   }
 
   private async execute(sessionId: string, userId: string, prompt: string, ac: AbortController): Promise<void> {

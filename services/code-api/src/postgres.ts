@@ -39,6 +39,25 @@ function toJson(value: unknown): Json {
 
 const str = (row: JsonObject, key: string): string => (typeof row[key] === "string" ? row[key] : "");
 
+/** Neon HTTP timestamps look like `2026-12-13 11:08:35.577+00`. Callers get ISO 8601 UTC. */
+export function isoTimestamp(value: string): string {
+  const trimmed = value.trim();
+  const match = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)?$/i.exec(trimmed);
+  if (!match) {return trimmed;}
+  const date = match[1] ?? "";
+  const time = match[2] ?? "";
+  const fraction = match[3] ?? "";
+  let zone = match[4] ?? "Z";
+  if (zone.toUpperCase() === "Z") {zone = "Z";}
+  else if (/^[+-]\d{2}$/.test(zone)) {zone = `${zone}:00`;}
+  else if (/^[+-]\d{4}$/.test(zone)) {zone = `${zone.slice(0, 3)}:${zone.slice(3)}`;}
+  const parsed = Date.parse(`${date}T${time}${fraction}${zone}`);
+  if (Number.isNaN(parsed)) {return trimmed;}
+  return new Date(parsed).toISOString();
+}
+
+const time = (row: JsonObject, key: string): string => isoTimestamp(str(row, key));
+
 const strOrNull = (row: JsonObject, key: string): string | null => {
   const value = row[key];
   if (value === null || value === undefined || value === "") {return null;}
@@ -87,8 +106,8 @@ function sessionOf(row: JsonObject): Session {
     conversationId: strOrNull(row, "conversation_id"),
     approvalId: strOrNull(row, "approval_id"),
     idempotencyKey: strOrNull(row, "idempotency_key"),
-    createdAt: str(row, "created_at"),
-    updatedAt: str(row, "updated_at"),
+    createdAt: time(row, "created_at"),
+    updatedAt: time(row, "updated_at"),
   };
 }
 
@@ -99,8 +118,8 @@ function installOf(row: JsonObject): PluginInstall {
     enabled: row.enabled === true || row.enabled === "t" || row.enabled === "true",
     version: str(row, "version"),
     config: objectOf(row.config),
-    createdAt: str(row, "created_at"),
-    updatedAt: str(row, "updated_at"),
+    createdAt: time(row, "created_at"),
+    updatedAt: time(row, "updated_at"),
   };
 }
 
@@ -154,7 +173,7 @@ export function postgresStore(sql: Sql): SessionStore {
         `INSERT INTO code.code_messages (id, session_id, role, body, created_at) VALUES ($1,$2,$3,$4,$5)`,
         [row.id, row.sessionId, row.role, row.body, row.at],
       );
-      return { id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: row.at };
+      return { id: row.id, sessionId: row.sessionId, role: row.role, body: row.body, createdAt: isoTimestamp(row.at) };
     },
     async listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>> {
       const rows = limit === undefined
@@ -174,8 +193,15 @@ export function postgresStore(sql: Sql): SessionStore {
         sessionId: String(row.session_id),
         role: roleOf(row.role ?? null),
         body: String(row.body),
-        createdAt: str(row, "created_at"),
+        createdAt: time(row, "created_at"),
       }));
+    },
+    async maxEventSeq(sessionId: string): Promise<number> {
+      const rows = await q(
+        `SELECT COALESCE(MAX(seq), 0) AS seq FROM code.code_events WHERE session_id = $1`,
+        [sessionId],
+      );
+      return Number(rows[0]?.seq ?? 0);
     },
     async addEvent(row: { sessionId: string; kind: EventKind; payload: JsonObject; at: string }): Promise<CodeEvent> {
       const statement = `INSERT INTO code.code_events (session_id, seq, kind, payload, created_at)
@@ -192,7 +218,7 @@ export function postgresStore(sql: Sql): SessionStore {
             seq: Number(rowSaved?.seq ?? 0),
             kind: row.kind,
             payload: row.payload,
-            createdAt: rowSaved ? str(rowSaved, "created_at") : row.at,
+            createdAt: rowSaved ? time(rowSaved, "created_at") : isoTimestamp(row.at),
           };
           break;
         } catch (error) {
@@ -215,7 +241,23 @@ export function postgresStore(sql: Sql): SessionStore {
         seq: Number(row.seq),
         kind: kindOf(row.kind ?? null),
         payload: objectOf(row.payload),
-        createdAt: str(row, "created_at"),
+        createdAt: time(row, "created_at"),
+      }));
+    },
+    async recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>> {
+      const rows = await q(
+        `SELECT seq, kind, payload, created_at FROM (
+           SELECT seq, kind, payload, created_at FROM code.code_events
+           WHERE session_id = $1 ORDER BY seq DESC LIMIT $2
+         ) AS recent ORDER BY seq`,
+        [sessionId, limit],
+      );
+      return rows.map((row) => ({
+        sessionId,
+        seq: Number(row.seq),
+        kind: kindOf(row.kind ?? null),
+        payload: objectOf(row.payload),
+        createdAt: time(row, "created_at"),
       }));
     },
     async listInstalls(userId: string): Promise<Array<PluginInstall>> {
