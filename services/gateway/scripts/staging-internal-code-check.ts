@@ -3,12 +3,13 @@
  * Env: CODE_HMAC_SECRET, STAGING_GATEWAY_ORIGIN (vars.CORE_ORIGIN), DEV_USER_ID (uuid, PRO plan on staging).
  */
 
-import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
-import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
+import { applyCodeHeaders, signCodeRequest } from "../../code-api/src/hmac.ts";
+import type { CodeSignInput } from "../../code-api/src/hmac.ts";
 
 const secret = (process.env.CODE_HMAC_SECRET || "").trim();
 const origin = (process.env.STAGING_GATEWAY_ORIGIN || "").trim().replace(/\/$/, "");
-let userId = (process.env.DEV_USER_ID || "").trim().toLowerCase();
+const defaultDevUser = "00000000-0000-4000-8000-000000000001";
+let userId = (process.env.DEV_USER_ID || defaultDevUser).trim().toLowerCase();
 const devToken = (process.env.DEV_AUTH_TOKEN || "").trim();
 
 if (!secret || !origin) {
@@ -16,8 +17,8 @@ if (!secret || !origin) {
   process.exit(1);
 }
 
-if (!userId && devToken) {
-  const me = await fetch(`${origin}/auth/me`, { headers: { authorization: `Bearer ${devToken}` } });
+if (!(process.env.DEV_USER_ID || "").trim() && devToken) {
+  const me = await fetch(`${origin}/api/v1/auth/me`, { headers: { authorization: `Bearer ${devToken}` } });
   if (!me.ok) {
     console.error(`GET /auth/me failed: HTTP ${me.status}`);
     process.exit(1);
@@ -27,20 +28,15 @@ if (!userId && devToken) {
 }
 
 if (!userId) {
-  console.error("missing DEV_USER_ID and could not resolve from DEV_AUTH_TOKEN");
+  console.error("missing DEV_USER_ID");
   process.exit(1);
 }
 
 const signPath = "/api/v1/internal/code/sessions";
 const url = `${origin}${signPath}`;
 const key = `staging-check:${Date.now()}`;
-const body = JSON.stringify({
-  userId,
-  title: "Staging check",
-  botId: userId,
-  conversationId: userId,
-  prompt: "staging internal code path check",
-});
+// No botId (FK to bots) and no prompt (would start the runner). This only proves gateway → code-api create.
+const body = JSON.stringify({ userId, title: "Staging check" });
 
 const input: CodeSignInput = {
   ts: String(Math.floor(Date.now() / 1000)),
