@@ -19,11 +19,18 @@ interface WorkerContext {
   waitUntil?: (promise: Promise<unknown>) => void;
 }
 
+/** `ExecutionContext.waitUntil` throws if it is called without its receiver. */
+function schedule(ctx?: WorkerContext): ((promise: Promise<unknown>) => void) | undefined {
+  if (!ctx?.waitUntil) {return undefined;}
+  return (promise) => { ctx.waitUntil?.call(ctx, promise); };
+}
+
 const worker = {
   async fetch(request: Request, env: FrontEnv, ctx?: WorkerContext): Promise<Response> {
     const rid = requestIdOf(request);
     const config = observabilityConfig(env, SERVICE);
     const startedAt = Date.now();
+    const later = schedule(ctx);
     if (config.sentryDsn) {setTag("request_id", rid);}
     let response: Response;
     try {
@@ -32,18 +39,15 @@ const worker = {
         : async () => {
           throw new Error("DATABASE_URL is not configured");
         };
-      response = await handle(request, env, {
-        query,
-        waitUntil: ctx?.waitUntil ? (promise) => ctx.waitUntil?.(promise) : undefined,
-      });
+      response = await handle(request, env, { query, waitUntil: later });
     } catch (error) {
-      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil });
+      reportError(error, config, request, rid, { waitUntil: later });
       response = new Response(
         '{"error": {"code": "INTERNAL", "message": "internal error", "requestId": "", "details": null}}',
         { status: 500, headers: { "content-type": "application/json; charset=utf-8" } },
       );
     }
-    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
+    logRequest(config, request, response, rid, startedAt, later);
     return response;
   },
 };

@@ -1076,7 +1076,7 @@ test("CORS preflight is answered without calling Python", async () => {
     method: "OPTIONS",
     headers: { origin: "http://localhost:5173", "access-control-request-method": "GET", "access-control-request-headers": "authorization, x-request-id" },
   }), { ...env({ async fetch() { proxied += 1; return new Response(""); } }), APP_ENV: "development" }, deps(async () => []));
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 204);
   assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:5173");
   assert.match(res.headers.get("access-control-allow-headers") || "", /authorization/);
   assert.equal(proxied, 0);
