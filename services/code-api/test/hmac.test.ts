@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "node:test";
+import { test } from "node:test";
 
-import { macEquals, resetCodeReplayCache, verifyCodeRequest } from "../src/hmac.ts";
+import { macEquals, verifyCodeRequest } from "../src/hmac.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
-
-beforeEach(() => { resetCodeReplayCache(); });
 
 const nowMs = NOW.getTime();
 
@@ -49,15 +47,16 @@ test("mac comparison accepts an equal digest and rejects a one-character differe
   assert.equal(macEquals("ab", "abc"), false);
 });
 
-test("a repeated mutating request without an idempotency key is rejected", async () => {
-  const first = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}"), SECRET, nowMs);
-  assert.ok(!(first instanceof Response));
-  const second = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}"), SECRET, nowMs);
-  assert.ok(second instanceof Response && second.status === 401);
-  const again = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}", { key: "create-replay" }), SECRET, nowMs);
-  assert.ok(!(again instanceof Response));
-  const retry = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/sessions", "{\"title\":\"replay\"}", { key: "create-replay" }), SECRET, nowMs);
-  assert.ok(!(retry instanceof Response));
+test("the signature covers x-code-nonce", async () => {
+  const nonce = crypto.randomUUID();
+  const ok = await verifyCodeRequest(await signedRequest("POST", "/api/v1/code/plugins/pstack/install", "{}", { nonce }), SECRET, nowMs);
+  assert.ok(!(ok instanceof Response));
+  if (ok instanceof Response) {return;}
+  assert.equal(ok.nonce, nonce);
+  const stripped = await signedRequest("POST", "/api/v1/code/plugins/pstack/install", "{}", { nonce });
+  stripped.headers.delete("x-code-nonce");
+  const bad = await verifyCodeRequest(stripped, SECRET, nowMs);
+  assert.ok(bad instanceof Response && bad.status === 401);
 });
 
 test("an empty secret is not treated as open", async () => {

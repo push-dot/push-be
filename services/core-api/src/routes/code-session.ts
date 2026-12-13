@@ -44,6 +44,7 @@ export async function openCodeSession(ctx: Ctx, conversationId: string, approval
     actAs: ctx.user.id.toLowerCase(),
     plan,
     idempotencyKey: `approval:${approvalId}`,
+    nonce: "",
     body,
   };
   const signed = await signCodeRequest(secret, input);

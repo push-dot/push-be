@@ -9,6 +9,7 @@ import { readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
+import type { NonceStore } from "./nonce.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "./plan.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost } from "./session.ts";
@@ -21,6 +22,8 @@ export interface CodeDeps {
   nowMs: () => number;
   /** Live `users.plan`. When set, a downgrade beats the signed plan header. */
   planOf?: (userId: string) => Promise<string | null>;
+  /** Shared replay store. Required for mutating requests that are not idempotent creates. */
+  nonces?: NonceStore;
 }
 
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
@@ -51,6 +54,15 @@ function present(session: Session): SessionBody {
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
   };
+}
+
+/** Session creates with an Idempotency-Key retry the same session. Everything else is single use. */
+function tracksNonce(method: string, path: string, idempotencyKey: string): boolean {
+  if (method === "GET" || method === "HEAD") {return false;}
+  const idempotentCreate = method === "POST"
+    && (path === "/api/v1/code/sessions" || path === "/internal/code/sessions")
+    && idempotencyKey.length > 0;
+  return !idempotentCreate;
 }
 
 function titleOf(value: unknown): string {
@@ -112,6 +124,17 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const secret = (env.CODE_HMAC_SECRET || "").trim();
     let verified = await verifyCodeRequest(request, secret, deps.nowMs());
     if (verified instanceof Response) {return verified;}
+    if (tracksNonce(request.method, path, verified.idempotencyKey)) {
+      if (!parseUuid(verified.nonce)) {
+        return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);
+      }
+      if (!deps.nonces) {
+        return errorResponse(500, "NOT_CONFIGURED", "code replay store is not configured", rid);
+      }
+      if (await deps.nonces.claim(verified.nonce, deps.nowMs()) === "replay") {
+        return errorResponse(409, "REPLAYED", "request was already used", rid);
+      }
+    }
     if (deps.planOf) {
       const live = codePlan(await deps.planOf(verified.userId));
       if (!live) {

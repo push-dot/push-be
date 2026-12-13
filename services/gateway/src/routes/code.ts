@@ -58,6 +58,7 @@ export async function proxyCode(
     actAs: user.id.toLowerCase(),
     plan,
     idempotencyKey: request.headers.get("idempotency-key") || "",
+    nonce: crypto.randomUUID(),
     body: raw,
   };
   const signed = await signCodeRequest(secret, input);

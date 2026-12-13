@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { beforeEach, test } from "node:test";
+import { test } from "node:test";
 
-import { resetCodeReplayCache } from "../src/hmac.ts";
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
+import { MemoryNonceStore } from "../src/nonce.ts";
 import { MockRunner } from "../src/runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
@@ -13,12 +13,16 @@ import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
 
 const tools: ToolEnv = { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() };
 
-beforeEach(() => { resetCodeReplayCache(); });
-
 function app(runner = new MockRunner()) {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
-  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime() };
+  const deps: CodeDeps = {
+    store,
+    host: localHost(runtime),
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+    nonces: new MemoryNonceStore(),
+  };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
   return {
     store,
@@ -234,6 +238,7 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
     now: () => NOW,
     nowMs: () => NOW.getTime(),
     planOf: () => Promise.resolve("BASIC"),
+    nonces: new MemoryNonceStore(),
   };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
   const res = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Downgraded" })), env, deps);
@@ -243,16 +248,37 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
   assert.equal((await store.listSessions(USER, 10)).length, 0);
 });
 
+test("a missing nonce is 401, a replayed nonce is 409 REPLAYED, and distinct nonces both run", async () => {
+  const api = app();
+  const path = "/api/v1/code/plugins/pstack/install";
+  const body = "{}";
+  const missing = await api.call(await signedRequest("POST", path, body, { nonce: "" }));
+  assert.equal(missing.status, 401);
+  assert.equal((await read<{ error: { code: string } }>(missing)).error.code, "UNAUTHENTICATED");
+
+  const nonce = crypto.randomUUID();
+  const first = await api.call(await signedRequest("POST", path, body, { nonce }));
+  assert.equal(first.status, 200);
+  const replay = await api.call(await signedRequest("POST", path, body, { nonce }));
+  assert.equal(replay.status, 409);
+  assert.equal((await read<{ error: { code: string } }>(replay)).error.code, "REPLAYED");
+
+  const other = await api.call(await signedRequest("POST", path, body, { nonce: crypto.randomUUID() }));
+  assert.equal(other.status, 200);
+});
+
 test("the same message stream cannot be replayed inside the signature window", async () => {
   const mock = new MockRunner();
   const api = app(mock);
   const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Replay" })));
   const id = (await read<{ data: { id: string } }>(created)).data.id;
   const body = JSON.stringify({ text: "edit once" });
-  const first = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body));
+  const nonce = crypto.randomUUID();
+  const first = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body, { nonce }));
   assert.equal(first.status, 200);
   await text(first);
-  const second = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body));
-  assert.equal(second.status, 401);
+  const second = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, body, { nonce }));
+  assert.equal(second.status, 409);
+  assert.equal((await read<{ error: { code: string } }>(second)).error.code, "REPLAYED");
   assert.equal(mock.seen.length, 1);
 });
