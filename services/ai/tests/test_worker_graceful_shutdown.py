@@ -81,7 +81,7 @@ async def test_shutdown_completing_job_settles_before_run_forever_exits():
 @pytest.mark.asyncio
 async def test_ai_worker_closes_pool_after_worker_exits(monkeypatch):
     import app.workers.ai_worker_main as main
-    import push_bot.worker as bot_worker
+    import push_bot.main as bot_main
 
     order: list[str] = []
 
@@ -133,7 +133,7 @@ async def test_ai_worker_closes_pool_after_worker_exits(monkeypatch):
     async def build_chat(_svc):
         order.append("build_chat")
 
-    monkeypatch.setattr(bot_worker, "app", fake_app)
+    monkeypatch.setattr(bot_main, "app", fake_app)
     monkeypatch.setattr(main, "ensure_ready", ensure_ready)
     monkeypatch.setattr(main, "build_chat", build_chat)
     import app.queue.worker as worker_mod
@@ -157,11 +157,10 @@ async def test_ai_worker_closes_pool_after_worker_exits(monkeypatch):
     monkeypatch.setenv("REDIS_URL", "redis://fake/0")
     monkeypatch.delenv("SERVE_API", raising=False)
 
-    handlers = lambda deps, q: {"chat": object()}
     await main.run(
         fake_app,
         queues=["q:chat"],
-        handlers=handlers,
+        handlers=lambda deps, q: {"chat": object()},
         group="ai",
         consumer="worker",
     )

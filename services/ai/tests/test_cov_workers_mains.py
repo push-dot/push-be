@@ -325,7 +325,12 @@ def ai_env(env, monkeypatch):
 
     svc = Svc()
     conn = object()
-    pool = SimpleNamespace(acquire=lambda: contextlib.nullcontext(conn))
+    pool = FakePool()
+
+    def acquire():
+        return contextlib.nullcontext(conn)
+
+    pool.acquire = acquire
     state = SimpleNamespace(deps=SimpleNamespace(conversations=svc, documents=object()),
                             db=SimpleNamespace(pool=pool, q=lambda: None))
     class ExitStack:
