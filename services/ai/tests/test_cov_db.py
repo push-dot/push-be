@@ -14,8 +14,8 @@ from app import db as dbmod
 from app.claimctx import LostClaim
 from app.db import (
     DB, ConflictError, NotFoundError, _init_conn, create_pool, database_driver,
-    migrations_dir, open_chat_checkpointer, pg_transport, run_migrations,
-    unique_violation,
+    migration_file_names, migrations_dir, open_chat_checkpointer, pending_migration_names,
+    pg_transport, run_migrations, unique_violation,
 )
 from app.domain.errors import DomainError, internal
 from tests.cov_fakes import USER, FakeConn
@@ -179,6 +179,12 @@ class _MigConn(FakeConn):
         self.calls.append(("fetchval", sql, args))
         return args[0] in self.applied
 
+    async def fetch(self, sql, *args):
+        self.calls.append(("fetch", sql, args))
+        if "FROM schema_migrations" in sql:
+            return [{"name": name} for name in sorted(self.applied)]
+        return []
+
 
 @pytest.mark.parametrize("simple", [True, False])
 async def test_run_migrations_applies_pending_in_order_under_lock(tmp_path, simple):
@@ -196,6 +202,26 @@ async def test_run_migrations_applies_pending_in_order_under_lock(tmp_path, simp
     assert sqls[-1] == "SELECT pg_advisory_unlock($1)"
     inserted = [c[2] for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
     assert inserted == [("0002_b.sql",), ("0003_c.sql",)]
+
+
+async def test_pending_migration_names_lists_only_missing(tmp_path):
+    (tmp_path / "0001_a.sql").write_text("A;")
+    (tmp_path / "0002_b.sql").write_text("B;")
+    conn = _MigConn({"0001_a.sql"})
+    pending = await pending_migration_names(conn, str(tmp_path))
+    assert pending == ["0002_b.sql"]
+
+
+async def test_pending_migration_names_empty_when_all_applied(tmp_path):
+    (tmp_path / "0001_a.sql").write_text("A;")
+    conn = _MigConn({"0001_a.sql"})
+    assert await pending_migration_names(conn, str(tmp_path)) == []
+
+
+def test_migration_file_names_sorted(tmp_path):
+    (tmp_path / "0002_b.sql").write_text("")
+    (tmp_path / "0001_a.sql").write_text("")
+    assert migration_file_names(str(tmp_path)) == ["0001_a.sql", "0002_b.sql"]
 
 
 async def test_run_migrations_unlocks_on_failure(tmp_path):

@@ -11,10 +11,14 @@ The manual GitHub Action defaults to tcp and can be switched to websocket.
     PG_TRANSPORT=websocket \\
     DATABASE_URL='postgresql://...neon.tech/neondb?sslmode=require' \\
         python services/ai/scripts/migrate.py
+
+``--check`` lists pending migrations and exits 1 without writing (production
+deploy gate and post-apply verification on staging).
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
 import sys
@@ -29,7 +33,15 @@ os.environ.setdefault("RUN_MIGRATIONS", "1")
 
 async def main() -> None:
     from app.config import load_config
-    from app.db import create_pool, migrations_dir, run_migrations
+    from app.db import create_pool, migrations_dir, pending_migration_names, run_migrations
+
+    parser = argparse.ArgumentParser(description="Apply or verify database migrations")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Exit 1 when migrations on disk are missing from schema_migrations (no writes)",
+    )
+    args = parser.parse_args()
 
     cfg = load_config()
     if not cfg.database_url:
@@ -37,6 +49,14 @@ async def main() -> None:
     pool = await create_pool(cfg.database_url)
     try:
         migrations = migrations_dir()
+        if args.check:
+            pending = await pending_migration_names(pool, str(migrations))
+            if pending:
+                for name in pending:
+                    print(f"::error::Pending migration not applied: {name}", file=sys.stderr)
+                raise SystemExit(1)
+            print("no pending migrations")
+            return
         await run_migrations(pool, str(migrations))
         print("migrations applied")
     finally:

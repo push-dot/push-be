@@ -13,7 +13,9 @@ def test_migrate_workflow_defaults_to_tcp_and_keeps_websocket():
     text = WORKFLOW.read_text()
     steps = "\n".join(
         line for line in text.splitlines() if not line.strip().startswith("#"))
+    assert "workflow_call:" in text
     assert "workflow_dispatch:" in text
+    assert "migrate.py --check" in text
     assert "default: tcp" in text
     assert "\n          - websocket\n" in text
     assert "\n          - tcp\n" in text
