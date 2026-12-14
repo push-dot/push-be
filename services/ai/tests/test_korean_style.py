@@ -28,6 +28,7 @@ from app.harness.personal.resume import graph as resume_graph
 from app.harness.personal.resume import progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
+from app.korean_style import chat_issues, plan_issues
 from push_agent.harness import flows as employer_flows
 from push_agent.harness import nodes as employer_nodes
 from push_agent.harness import tools as employer_tools
@@ -334,8 +335,15 @@ def test_prompt_sections_carry_the_style_rules():
         assert "~에 대해" in prompt
         assert "다양한" in prompt
         assert "버튼" in prompt
+        assert "~죠" in prompt
+        assert "~네요" in prompt
+        assert "명사형" in prompt
     assert "사용자에게 보이는 한국어는 해요체로 짧게" in phase_prompt_for_harness("craft")
     assert "한 줄에 하나만" in code_session.PLAN_NOTE
+    assert "명사형 조각" in code_session.PLAN_NOTE
+    assert "한 섹션 4개" in code_session.PLAN_NOTE
+    assert "전체 15개" in code_session.PLAN_NOTE
+    assert "60자" in code_session.PLAN_NOTE
 
 
 def test_button_labels_are_short_actions():
@@ -363,30 +371,73 @@ def test_card_titles_are_questions_or_short_phrases():
     assert all(not title.endswith(".") for title in titles)
 
 
-def _plan_issues(text: str) -> list[str]:
-    issues = []
-    headings = [line for line in text.splitlines() if line.startswith("#")]
-    if any(line.startswith("###") for line in headings):
-        issues.append("3단계 제목")
-    if len([line for line in headings if line.startswith("## ")]) > 5:
-        issues.append("섹션 5개 초과")
-    if any(re.match(r"^\s+[-*•]", line) for line in text.splitlines()):
-        issues.append("중첩 목록")
-    return issues
-
-
 def test_plan_template_has_five_flat_sections():
     assert code_session.PLAN_NOTE.count("## ") == 5
     assert "###" not in code_session.PLAN_NOTE
     sample = next(item for item in _samples() if item["id"] == "plan_card")["after"]
-    assert not _plan_issues(sample)
+    assert not plan_issues(sample)
+
+
+def test_plan_bullets_are_noun_fragments_within_the_caps():
+    sample = next(item for item in _samples() if item["id"] == "plan_staging")
+    before = plan_issues(sample["before"])
+    assert "문장형 불릿" in before
+    assert any("긴 불릿" in issue for issue in before)
+    assert any("섹션 불릿 4개 초과" in issue for issue in before)
+    assert any("전체 불릿 15개 초과" in issue for issue in before)
+    assert not plan_issues(sample["after"])
+
+
+def test_plan_bullet_caps_allow_the_boundary():
+    four = "\n".join("- 첫 화면: 실험" for _ in range(4))
+    assert not plan_issues("## 페이지 구성\n" + four)
+    assert [
+        issue
+        for issue in plan_issues("## 페이지 구성\n" + four + "\n- 프로젝트: 결제")
+        if "섹션 불릿" in issue
+    ]
+
+    fifteen = "\n\n".join(
+        f"## 섹션 {number}\n" + "\n".join("- 첫 화면: 실험" for _ in range(count))
+        for number, count in enumerate((4, 4, 4, 3), 1)
+    )
+    assert not [issue for issue in plan_issues(fifteen) if "전체 불릿" in issue]
+    sixteen = "\n\n".join(
+        f"## 섹션 {number}\n" + "\n".join("- 첫 화면: 실험" for _ in range(4))
+        for number in range(1, 5)
+    )
+    assert [issue for issue in plan_issues(sixteen) if "전체 불릿" in issue]
+
+    assert not [issue for issue in plan_issues("- " + "가" * 60) if "긴 불릿" in issue]
+    assert [issue for issue in plan_issues("- " + "가" * 61) if "긴 불릿" in issue]
+
+
+def test_chat_ending_variety_flags_only_repeated_haeyo():
+    sample = next(item for item in _samples() if item["id"] == "chat_ending")
+    assert chat_issues(sample["before"])
+    assert not chat_issues(sample["after"])
+    assert not chat_issues("공고 요건을 정리했어요. 경력도 정리했어요. 다음도 정리했어요.")
+    assert chat_issues(
+        "공고 요건을 정리했어요. 경력도 정리했어요. 이력서도 봤어요. 다음: 포트폴리오"
+    )
+    mixed = "공고 요건을 정리했어요. 경력은 React죠. 결제 경험은 없네요. 다음: 포트폴리오"
+    assert not chat_issues(mixed)
 
 
 def _samples() -> list[dict]:
     return json.loads((FIXTURES / "korean_style_samples.json").read_text())
 
 
+def _sample_issues(sample: dict, side: str) -> list[str]:
+    found = violations(sample[side])
+    if sample["id"].startswith("plan"):
+        found += plan_issues(sample[side])
+    if sample["id"].startswith("chat"):
+        found += chat_issues(sample[side])
+    return found
+
+
 @pytest.mark.parametrize("sample", _samples(), ids=lambda item: item["id"])
 def test_before_samples_show_the_tells_and_after_samples_do_not(sample):
-    assert violations(sample["before"]), sample["id"]
-    assert not violations(sample["after"]), (sample["id"], violations(sample["after"]))
+    assert _sample_issues(sample, "before"), sample["id"]
+    assert not _sample_issues(sample, "after"), (sample["id"], _sample_issues(sample, "after"))
