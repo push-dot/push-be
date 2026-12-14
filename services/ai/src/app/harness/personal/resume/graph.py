@@ -1716,8 +1716,34 @@ _BOTTLENECK_STEPS = (
 )
 
 
+_POSTING_PROVIDED_NOTE = "공고는 이미 제공됐다. 공고 자료나 공고 URL을 다시 묻지 않는다."
+
+
+def _readable_posting_page(inputs: dict) -> bool:
+    """Whether inputs.pages holds a posting page that was actually read.
+
+    The reader signal behind posting_unreadable is that requirements came out of the page.
+    Apply the same test to the prefetched text: an empty fetch or a JS shell yields none, so
+    intake must still ask for the posting.
+    """
+    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    text = "\n".join(
+        body
+        for url, body in pages.items()
+        if "github.com" not in str(url).lower() and isinstance(body, str) and body.strip()
+    )
+    if not text:
+        return False
+    terms = posting_terms(text)
+    return bool(terms["required"] or terms["preferred"])
+
+
 def phase_instructions(phase: str, state: dict) -> str:
     text = phase_prompt_for_harness(phase)
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    steps, _added = analyze_steps(inputs)
+    if any(key == "posting" for key, _label in steps) and _readable_posting_page(inputs):
+        text = f"{text}\n{_POSTING_PROVIDED_NOTE}"
     if phase == "strategy":
         if (state.get("strategy") or {}).get("focus") == "bottleneck":
             text = f"{text}\n{_BOTTLENECK_STEPS}"
