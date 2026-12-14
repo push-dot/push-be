@@ -5491,6 +5491,27 @@ export interface components {
                  * @description When the event was stored. A joined token has the time of its last row.
                  */
                 at: string;
+                /** Format: date-time */
+                createdAt: string;
+                repo?: {
+                    name: string;
+                    owner: string;
+                    ref: string;
+                };
+                /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
+                seq: number;
+                sessionId: string;
+                /** @enum {string} */
+                status: "creating" | "ready" | "active" | "failed" | "archived";
+                title: string;
+                /** @enum {string} */
+                type: "codeSession";
+            } | {
+                /**
+                 * Format: date-time
+                 * @description When the event was stored. A joined token has the time of its last row.
+                 */
+                at: string;
                 error: {
                     /**
                      * @description NOT_CONFIGURED: OPENROUTER_API_KEY is missing (message is "managed AI is not configured"); the job fails once and is not retried. PROVIDER_ERROR: the model call failed or the answer was unreadable; the job fails once and is not retried. details.cause says why a failed call failed: auth (provider 401/403, a key problem), credit (402, provider balance), not_found (404, unknown model), rate_limit (429), upstream (anything else, including timeouts and 5xx); details.providerStatus is the provider HTTP status or null, with details.provider and details.model. No key, token or request text is in details. INTERNAL: the tool loop hit its step limit (stored, not retried) or the gateway poll failed (that frame has no seq). JOB_FAILED: the job ended without writing its own terminal event, for example its worker died; the database wrote this one.
@@ -6072,6 +6093,22 @@ export interface components {
                 seq: number;
                 /** @enum {string} */
                 type: "file";
+            } | {
+                /** Format: date-time */
+                createdAt: string;
+                repo?: {
+                    name: string;
+                    owner: string;
+                    ref: string;
+                };
+                /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
+                seq: number;
+                sessionId: string;
+                /** @enum {string} */
+                status: "creating" | "ready" | "active" | "failed" | "archived";
+                title: string;
+                /** @enum {string} */
+                type: "codeSession";
             } | {
                 error: {
                     /**
@@ -7287,6 +7324,29 @@ export interface components {
             turn: string;
             /** @enum {string} */
             type: "file";
+        } | {
+            /**
+             * Format: date-time
+             * @description When the event was stored
+             */
+            at: string;
+            /** Format: date-time */
+            createdAt: string;
+            repo?: {
+                name: string;
+                owner: string;
+                ref: string;
+            };
+            /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
+            seq: number;
+            sessionId: string;
+            /** @enum {string} */
+            status: "creating" | "ready" | "active" | "failed" | "archived";
+            title: string;
+            /** @description Opaque. Every frame of one run has the same value. */
+            turn: string;
+            /** @enum {string} */
+            type: "codeSession";
         } | {
             /**
              * Format: date-time
@@ -9307,7 +9367,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Bot reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled. */
+            /** @description Bot reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -9415,7 +9475,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Bot reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled. */
+            /** @description Bot reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10762,7 +10822,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Chat reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled. */
+            /** @description Chat reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -10792,7 +10852,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Chat reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled. */
+            /** @description Chat reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled. */
             200: {
                 headers: {
                     [name: string]: unknown;

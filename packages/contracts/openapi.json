@@ -2784,6 +2784,74 @@
                       "format": "date-time",
                       "type": "string"
                     },
+                    "createdAt": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "repo": {
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "owner": {
+                          "type": "string"
+                        },
+                        "ref": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "owner",
+                        "name",
+                        "ref"
+                      ],
+                      "type": "object"
+                    },
+                    "seq": {
+                      "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                      "type": "integer"
+                    },
+                    "sessionId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "creating",
+                        "ready",
+                        "active",
+                        "failed",
+                        "archived"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "codeSession"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sessionId",
+                    "title",
+                    "status",
+                    "createdAt",
+                    "seq",
+                    "at"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "at": {
+                      "description": "When the event was stored. A joined token has the time of its last row.",
+                      "format": "date-time",
+                      "type": "string"
+                    },
                     "error": {
                       "properties": {
                         "code": {
@@ -5013,6 +5081,68 @@
                     "fileId",
                     "documentId",
                     "downloadUrl",
+                    "seq"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "properties": {
+                    "createdAt": {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "repo": {
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "owner": {
+                          "type": "string"
+                        },
+                        "ref": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "owner",
+                        "name",
+                        "ref"
+                      ],
+                      "type": "object"
+                    },
+                    "seq": {
+                      "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                      "type": "integer"
+                    },
+                    "sessionId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "creating",
+                        "ready",
+                        "active",
+                        "failed",
+                        "archived"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "codeSession"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "sessionId",
+                    "title",
+                    "status",
+                    "createdAt",
                     "seq"
                   ],
                   "type": "object"
@@ -10170,6 +10300,79 @@
                 "format": "date-time",
                 "type": "string"
               },
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "repo": {
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "owner": {
+                    "type": "string"
+                  },
+                  "ref": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "owner",
+                  "name",
+                  "ref"
+                ],
+                "type": "object"
+              },
+              "seq": {
+                "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                "type": "integer"
+              },
+              "sessionId": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "creating",
+                  "ready",
+                  "active",
+                  "failed",
+                  "archived"
+                ],
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "turn": {
+                "description": "Opaque. Every frame of one run has the same value.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "codeSession"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "sessionId",
+              "title",
+              "status",
+              "createdAt",
+              "seq",
+              "at",
+              "turn"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "at": {
+                "description": "When the event was stored",
+                "format": "date-time",
+                "type": "string"
+              },
               "awaiting": {
                 "enum": [
                   "approval",
@@ -14606,7 +14809,7 @@
                 }
               }
             },
-            "description": "Bot reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled.",
+            "description": "Bot reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled.",
             "x-sse-events": {
               "a2ui": {
                 "properties": {
@@ -14698,6 +14901,79 @@
                   "type",
                   "seq",
                   "resumable",
+                  "at",
+                  "turn"
+                ],
+                "type": "object"
+              },
+              "codeSession": {
+                "properties": {
+                  "at": {
+                    "description": "When the event was stored",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "repo": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "name",
+                      "ref"
+                    ],
+                    "type": "object"
+                  },
+                  "seq": {
+                    "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                    "type": "integer"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "creating",
+                      "ready",
+                      "active",
+                      "failed",
+                      "archived"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "turn": {
+                    "description": "Opaque. Every frame of one run has the same value.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "codeSession"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sessionId",
+                  "title",
+                  "status",
+                  "createdAt",
+                  "seq",
                   "at",
                   "turn"
                 ],
@@ -15466,7 +15742,7 @@
                 }
               }
             },
-            "description": "Bot reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled.",
+            "description": "Bot reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled.",
             "x-sse-events": {
               "a2ui": {
                 "properties": {
@@ -15558,6 +15834,79 @@
                   "type",
                   "seq",
                   "resumable",
+                  "at",
+                  "turn"
+                ],
+                "type": "object"
+              },
+              "codeSession": {
+                "properties": {
+                  "at": {
+                    "description": "When the event was stored",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "repo": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "name",
+                      "ref"
+                    ],
+                    "type": "object"
+                  },
+                  "seq": {
+                    "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                    "type": "integer"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "creating",
+                      "ready",
+                      "active",
+                      "failed",
+                      "archived"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "turn": {
+                    "description": "Opaque. Every frame of one run has the same value.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "codeSession"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sessionId",
+                  "title",
+                  "status",
+                  "createdAt",
+                  "seq",
                   "at",
                   "turn"
                 ],
@@ -19212,7 +19561,7 @@
                 }
               }
             },
-            "description": "Chat reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled.",
+            "description": "Chat reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled.",
             "x-sse-events": {
               "a2ui": {
                 "properties": {
@@ -19302,6 +19651,79 @@
                 },
                 "required": [
                   "type",
+                  "seq",
+                  "at",
+                  "turn"
+                ],
+                "type": "object"
+              },
+              "codeSession": {
+                "properties": {
+                  "at": {
+                    "description": "When the event was stored",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "repo": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "name",
+                      "ref"
+                    ],
+                    "type": "object"
+                  },
+                  "seq": {
+                    "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                    "type": "integer"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "creating",
+                      "ready",
+                      "active",
+                      "failed",
+                      "archived"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "turn": {
+                    "description": "Opaque. Every frame of one run has the same value.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "codeSession"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sessionId",
+                  "title",
+                  "status",
+                  "createdAt",
                   "seq",
                   "at",
                   "turn"
@@ -19959,7 +20381,7 @@
                 }
               }
             },
-            "description": "Chat reply stream. Events: status, token, think, tool, a2ui, file, done, error, notice, cancelled.",
+            "description": "Chat reply stream. Events: status, token, think, tool, a2ui, file, codeSession, done, error, notice, cancelled.",
             "x-sse-events": {
               "a2ui": {
                 "properties": {
@@ -20049,6 +20471,79 @@
                 },
                 "required": [
                   "type",
+                  "seq",
+                  "at",
+                  "turn"
+                ],
+                "type": "object"
+              },
+              "codeSession": {
+                "properties": {
+                  "at": {
+                    "description": "When the event was stored",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "repo": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "owner": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "name",
+                      "ref"
+                    ],
+                    "type": "object"
+                  },
+                  "seq": {
+                    "description": "chat_events id; send back as ?after= or Last-Event-ID to resume",
+                    "type": "integer"
+                  },
+                  "sessionId": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "creating",
+                      "ready",
+                      "active",
+                      "failed",
+                      "archived"
+                    ],
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "turn": {
+                    "description": "Opaque. Every frame of one run has the same value.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "codeSession"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "sessionId",
+                  "title",
+                  "status",
+                  "createdAt",
                   "seq",
                   "at",
                   "turn"

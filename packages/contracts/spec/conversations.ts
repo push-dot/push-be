@@ -99,6 +99,15 @@ export const chatEvents = {
     downloadUrl: { type: "string", description: "Relative to /api/v1, e.g. /conversations/{id}/artifacts/{name}" },
     seq,
   }),
+  codeSession: obj({
+    type: enumOf("codeSession"),
+    sessionId: str,
+    title: str,
+    status: enumOf("creating", "ready", "active", "failed", "archived"),
+    repo: obj({ owner: str, name: str, ref: str }),
+    createdAt: dateTime,
+    seq,
+  }, ["type", "sessionId", "title", "status", "createdAt", "seq"]),
   done: obj({
     type: enumOf("done"),
     operation: nullable(ref("Operation")),
