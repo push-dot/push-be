@@ -292,7 +292,7 @@ class AIGate:
             "levers": PlanLevers(ai.model, ai.effort, "", "", "", 0),
             "web_search": web,
             "app_config": self._factory_config(chat),
-            "callback": AiUsageCallback(self.usage, user_id, job_id, usage_id, generation),
+            "callback": AiUsageCallback(self.usage, user_id, job_id, usage_id, generation, model=ai.model),
         }
 
     async def _langchain_text(self, model_name: str, system: str, user: str, *,
@@ -308,7 +308,7 @@ class AIGate:
                 levers=PlanLevers(model_name, "LOW", "", "", "", 0),
                 web_search=web_search,
                 app_config=self._factory_config(self.chat),
-                callback=AiUsageCallback(self.usage, user_id, job_id, None))
+                callback=AiUsageCallback(self.usage, user_id, job_id, None, model=model_name))
         except ImportError:
             return None
 
