@@ -69,10 +69,16 @@ BUILD_KIND_TEXT = {"code": "코드로 만들어 줘", "plan": "기획서만 만�
 _BUILD_KIND_LINE = "웹사이트는 코드로도, 기획서로도 만들 수 있어요."
 
 
+_ASK_MAX_CHARS = 120
+
+
 def code_build_ambiguous(text: str) -> bool:
-    """A website/app build that does not say whether to write code or only a plan."""
+    """A website/app build that does not say whether to write code or only a plan.
+
+    Only a short request: a pasted resume mentions "웹앱 개발" without asking for one.
+    """
     said = (text or "").strip()
-    if not code_session_request(said):
+    if len(said) > _ASK_MAX_CHARS or not code_session_request(said):
         return False
     return not (_CODE_SESSION.search(said) or _CODE_WORD.search(said) or _EXPLICIT_CODE.search(said))
 

@@ -296,6 +296,12 @@ def test_explicit_or_document_requests_are_not_asked(text):
     assert not code_build_ambiguous(text)
 
 
+def test_a_pasted_resume_that_mentions_a_web_app_is_not_asked():
+    pasted = "이력서입니다. 그린리프에서 React로 커머스 웹앱을 개발했고 번들 크기를 30% 줄였어요. " * 3
+    assert code_session_request(pasted)
+    assert not code_build_ambiguous(pasted)
+
+
 async def test_ambiguous_request_asks_with_a_choice_card_and_opens_nothing(monkeypatch):
     items, _ = await _code_turn(monkeypatch, None, _AMBIGUOUS)
     (card,) = _choices(items)
