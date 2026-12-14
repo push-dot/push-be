@@ -13,9 +13,7 @@ node_modules
 pylock.toml
 *.egg-info/
 
-# Graphify local cache and machine-specific build state (committed: graph.json, graph.html, GRAPH_REPORT.md)
-graphify-out/cache/
-graphify-out/.graphify_*
-graphify-out/manifest.json
+# Graphify knowledge graph outputs (local build artifacts)
+graphify-out/
 
 .claude/settings.local.json
