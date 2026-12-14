@@ -679,19 +679,63 @@ test("a full page of events is read again at once, from the last id", async () =
   assert.deepEqual(sleeps, []);
 });
 
-test("a failing event read ends the stream with an INTERNAL error frame", async () => {
+test("a transient event read failure is retried and the stream continues", async (t) => {
+  resetLimits();
+  const e = env({ SSE_MAX_POLLS: "3" });
+  await warm(USER_A, e);
+  const errors: Array<string> = [];
+  t.mock.method(console, "error", (...args: Array<unknown>) => { errors.push(args.map(String).join(" ")); });
+  const captured: Array<{ error: unknown; tags: Record<string, string> }> = [];
+  const sleeps: Array<number> = [];
+  let reads = 0;
+  const res = await handle(active(CONV_A, USER_A), e, {
+    ...deps(fake([], {
+      user: userRow(USER_A),
+      data: withJob(() => {
+        reads += 1;
+        if (reads === 1) {throw new Error("transient");}
+        return reads === 2 ? [{ id: 1, type: "token", payload: { text: "a" } }] : [{ id: 2, type: "done", payload: {} }];
+      }),
+    }), async (ms) => { sleeps.push(ms); }),
+    capture: (error, tags) => captured.push({ error, tags }),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(framesOf(await res.text()).map((frame) => frame.type), ["token", "done"]);
+  assert.equal(reads, 3);
+  assert.deepEqual(sleeps, [100, 250]);
+  assert.deepEqual(captured, []);
+  assert.deepEqual(errors, []);
+});
+
+test("a failing event read is retried, reported, then ends the stream with an INTERNAL error frame", async (t) => {
   resetLimits();
   const e = env();
   await warm(USER_A, e);
-  const res = await handle(active(CONV_A, USER_A), e, deps(fake([], {
-    user: userRow(USER_A),
-    data: (sql) => {
-      if (sql.includes("chat_events")) {throw new Error("db down");}
-      return sql.includes("FROM chat_jobs") ? [{ id: JOB }] : [];
-    },
-  })));
+  const errors: Array<string> = [];
+  t.mock.method(console, "error", (...args: Array<unknown>) => { errors.push(args.map(String).join(" ")); });
+  const captured: Array<{ error: unknown; tags: Record<string, string> }> = [];
+  const sleeps: Array<number> = [];
+  let reads = 0;
+  const res = await handle(active(CONV_A, USER_A), e, {
+    ...deps(fake([], {
+      user: userRow(USER_A),
+      data: (sql) => {
+        if (sql.includes("chat_events")) { reads += 1; throw new Error("db down"); }
+        return sql.includes("FROM chat_jobs") ? [{ id: JOB }] : [];
+      },
+    }), async (ms) => { sleeps.push(ms); }),
+    capture: (error, tags) => captured.push({ error, tags }),
+  });
   assert.equal(res.status, 200);
   assert.deepEqual(framesOf(await res.text()), [{ type: "error", error: { code: "INTERNAL", message: "internal error", details: null } }]);
+  assert.equal(reads, 3);
+  assert.deepEqual(sleeps, [100, 200]);
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0]?.tags.job_id, JOB);
+  assert.equal(captured[0]?.tags.conversation_id, CONV_A);
+  assert.equal(captured[0]?.tags.poll_iteration, "0");
+  assert.match(String(captured[0]?.error), /db down/);
+  assert.equal(errors.length, 1);
 });
 
 test("a client that hangs up stops polling", async () => {
