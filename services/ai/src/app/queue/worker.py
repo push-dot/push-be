@@ -168,7 +168,11 @@ class Worker:
                 await self.reclaim()
                 for msg in await self.next_messages():
                     await self.process(msg)
+            except asyncio.CancelledError:
+                raise
             except Exception:
+                if self._stop.is_set():
+                    return
                 # A Redis or DB blip must not end the loop for the life of the process.
                 logger.exception("worker loop iteration failed")
                 await asyncio.sleep(1)
@@ -313,8 +317,7 @@ class Worker:
             return "done"
         except asyncio.CancelledError:
             # Shutdown: hand the job back; the un-acked message is reclaimed later.
-            with contextlib.suppress(Exception):
-                await self.db.release_claim(job["id"], self.now())
+            await _shield_bookkeeping(self.db.release_claim(job["id"], self.now()))
             raise
         except Exception as err:
             if provider_error_should_not_retry(err):
@@ -397,3 +400,13 @@ class Worker:
 
 async def _noop(*_args, **_kwargs):
     return None
+
+
+async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
+    """Let claim release / settle finish even when the job task is cancelled."""
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise

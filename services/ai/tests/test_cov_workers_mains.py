@@ -328,6 +328,14 @@ def ai_env(env, monkeypatch):
     pool = SimpleNamespace(acquire=lambda: contextlib.nullcontext(conn))
     state = SimpleNamespace(deps=SimpleNamespace(conversations=svc, documents=object()),
                             db=SimpleNamespace(pool=pool, q=lambda: None))
+    class ExitStack:
+        def __init__(self, pool_):
+            self._pool = pool_
+
+        async def aclose(self):
+            await self._pool.close()
+
+    state.exit_stack = ExitStack(pool)
     fake_app = SimpleNamespace(state=state)
     calls = []
 
@@ -378,6 +386,7 @@ async def test_bot_worker_boots_app_then_runs_chat_and_document_queues(ai_env):
     await w.kwargs["release"](w.db, JOB)
     assert calls[-2:] == [("settle", ai_env["db_conn"], JOB, NOW), ("release", ai_env["db_conn"], JOB, NOW)]
     assert ai_env["redis"].closed
+    assert ai_env["pool"].closed
 
 
 async def test_agent_worker_runs_only_employer_turns_on_its_own_queues(ai_env):
@@ -393,6 +402,7 @@ async def test_agent_worker_runs_only_employer_turns_on_its_own_queues(ai_env):
     assert not set(w.queues) & set(__import__("push_bot.worker").worker.QUEUES)
     assert isinstance(w.db, QueueJobs) and w.db.store is ai_env["svc"].jobs
     assert ai_env["redis"].closed
+    assert ai_env["pool"].closed
 
 
 async def test_worker_group_and_consumer_come_from_the_environment(ai_env, monkeypatch):
