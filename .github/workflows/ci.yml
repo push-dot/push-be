@@ -91,6 +91,16 @@ jobs:
             db=true
             sms_api=true
             code=true
+          elif [ "$EVENT_NAME" = "push" ]; then
+            # A branch push that does not deploy runs no service jobs, as when
+            # only develop and main were under on.push.branches. PRs test it.
+            ai=false
+            gateway=false
+            core=false
+            db=false
+            vps=false
+            sms_api=false
+            code=false
           fi
           printf '%s\n' "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
             "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
