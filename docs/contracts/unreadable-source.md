@@ -1,6 +1,6 @@
 # Contracts proposal: unreadable source handling
 
-Status: Phase 1 proposal. No implementation code. Branch `fix/resume-extract-unreadable` from `origin/develop` @ 38c513b4.
+Status: Implemented in PR1 on branch `fix/resume-extract-unreadable` (based on `origin/develop` @ 38c513b4).
 
 ## Verified problem
 
@@ -217,8 +217,10 @@ AI (`services/ai`)
 - Tests:
   - `tests/test_text_quality.py` (new) — threshold boundary (19 vs 20 non-whitespace chars), control
     ratio, U+FFFD ratio, whitespace normalization.
-  - `tests/test_cov_ingest_pdf_text.py` — pdfplumber extraction; add the QA PDF as a fixture and assert
-    `한서윤` is extracted and no `\x01`; update the non-PDF exception type (pdfminer `PDFSyntaxError`).
+  - `tests/test_cov_ingest_pdf_text.py` — pdfplumber extraction; the non-PDF exception is pdfplumber's
+    `PdfminerException` (it wraps pdfminer's `PDFSyntaxError`).
+  - `tests/test_pdf_text_extraction.py` — add the QA PDF as a fixture and assert `한서윤` is extracted
+    and no `\x01` (no reportlab dependency, so it runs in the test-only CI job).
   - `tests/test_profile_draft.py` — blank PDF now 422 `UNREADABLE_SOURCE`; garbled text source 422;
     short text 422; readable unlabeled PDF still 200 blank (PR2 fixes parsing); import empty PDF still
     `NEEDS_INPUT`.

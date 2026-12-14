@@ -19,6 +19,7 @@ class Query:
     def __init__(self, sources=None, postings=None):
         self.sources = sources or {}
         self.postings = postings or {}
+        self.quality_updates = []
 
     async def fetchrow(self, sql, *args):
         if "FROM sources" in sql:
@@ -31,6 +32,12 @@ class Query:
                 return None
             return {
                 "id": args[0], "company_id": self.postings[args[0]], "title": "Backend", "description": "APIs", "requirements": ["Go"]}
+        raise AssertionError(sql)
+
+    async def execute(self, sql, *args):
+        if "UPDATE sources SET text_quality" in sql:
+            self.quality_updates.append(args)
+            return "UPDATE 1"
         raise AssertionError(sql)
 
 
@@ -93,20 +100,38 @@ class _ProfileQuery(Query):
 
     async def execute(self, sql, *args):
         self.writes.append((sql, args))
+        if "UPDATE sources SET text_quality" in sql:
+            self.quality_updates.append(args)
+            return "UPDATE 1"
+        return "INSERT 0 1"
 
 
 async def test_profile_document_payload_writes_a_hub_version_from_the_source_text():
-    query = _ProfileQuery({SOURCE: (USER, "# 경력\n백엔드")})
+    text = "# 경력\n결제 서버 장애를 줄인 백엔드 엔지니어입니다."
+    query = _ProfileQuery({SOURCE: (USER, text)})
     ingest, ingestor = handler(query)
     document_id = UUID("88888888-8888-4888-8888-888888888888")
     out = await ingest(ctx({"sourceId": str(SOURCE), "profileDocumentId": str(document_id)}))
     assert out["documentId"] == str(document_id)
     assert ingestor.calls == []
-    assert query.writes
-    sql, args = query.writes[0]
-    assert "document_versions" in sql
-    assert document_id in args
-    assert "백엔드" in json.dumps(args, ensure_ascii=False, default=str)
+    version = next((sql, args) for sql, args in query.writes if "document_versions" in sql)
+    assert document_id in version[1]
+    assert "백엔드" in json.dumps(version[1], ensure_ascii=False, default=str)
+    assert query.quality_updates == [(SOURCE, USER, "READABLE")]
+
+
+async def test_profile_document_payload_fails_unreadable_without_writing_a_version():
+    query = _ProfileQuery({SOURCE: (USER, "짧음")})
+    ingest, _ingestor = handler(query)
+    with pytest.raises(JobFailed) as err:
+        await ingest(ctx({
+            "sourceId": str(SOURCE),
+            "profileDocumentId": "88888888-8888-4888-8888-888888888888",
+        }))
+    assert err.value.error == {
+        "code": "UNREADABLE_SOURCE", "message": "the source has no readable text"}
+    assert query.quality_updates == [(SOURCE, USER, "UNREADABLE")]
+    assert not any("document_versions" in sql for sql, _args in query.writes)
 
 
 async def test_profile_document_payload_hides_another_users_source():
@@ -120,10 +145,18 @@ async def test_profile_document_payload_hides_another_users_source():
 
 
 async def test_source_payload_indexes_owned_source_under_user_and_company():
-    ingest, ingestor = handler(Query(sources={SOURCE: (USER, "이력서 본문")}))
+    text = "이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    ingest, ingestor = handler(Query(sources={SOURCE: (USER, text)}))
     out = await ingest(ctx({"sourceId": str(SOURCE)}, company_id=COMPANY))
     assert out == {"nodes": 3}
-    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, "이력서 본문")]
+    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, text)]
+
+
+async def test_source_payload_unreadable_clears_nodes_and_reports_quality():
+    ingest, ingestor = handler(Query(sources={SOURCE: (USER, "짧음")}))
+    out = await ingest(ctx({"sourceId": str(SOURCE)}, company_id=COMPANY))
+    assert out == {"nodes": 0, "textQuality": "UNREADABLE"}
+    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, "")]
 
 
 @pytest.mark.parametrize("sources", [{}, {SOURCE: (OTHER, "secret")}])

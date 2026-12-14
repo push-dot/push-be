@@ -1983,7 +1983,7 @@ export interface paths {
         put?: never;
         /**
          * Save a hub profile document or an uploaded file as an application profile
-         * @description target defaults to application. A HUB_PROFILE document id keeps the old behavior: application with no applicationId does not write the hub profile; application with applicationId requires expectedRevision and links that document; a revision mismatch is 409 REVISION_CONFLICT; target hub uses the same write as POST /documents/{id}/base-profile. sections is only valid with target hub. Omitted sections copies every present heading. Present sections replaces only those keys and does not clear a key whose heading is absent. An empty list writes nothing. applied lists the keys that were written. An uploaded source id the caller owns creates a new HUB_PROFILE application profile and does not write the base profile. text/plain and text/markdown return 200. pdf, docx, and octet-stream return 202 with jobId; the version stays empty until that ingest job finishes. A missing id and another user's source are both 404. An archived document is 409 INVALID_TRANSITION.
+         * @description target defaults to application. A HUB_PROFILE document id keeps the old behavior: application with no applicationId does not write the hub profile; application with applicationId requires expectedRevision and links that document; a revision mismatch is 409 REVISION_CONFLICT; target hub uses the same write as POST /documents/{id}/base-profile. sections is only valid with target hub. Omitted sections copies every present heading. Present sections replaces only those keys and does not clear a key whose heading is absent. An empty list writes nothing. applied lists the keys that were written. An uploaded source id the caller owns creates a new HUB_PROFILE application profile and does not write the base profile. text/plain and text/markdown return 200. pdf, docx, and octet-stream return 202 with jobId; the version stays empty until that ingest job finishes. An uploaded source whose textQuality is UNREADABLE is 422 UNREADABLE_SOURCE with details {field: sourceId, textQuality: UNREADABLE} and creates no document. UNKNOWN is allowed because the ingest job assesses pdf/docx. A missing id and another user's source are both 404. An archived document is 409 INVALID_TRANSITION.
          */
         post: operations["postDocumentsByIdProfile"];
         delete?: never;
@@ -4661,7 +4661,7 @@ export interface paths {
         };
         /**
          * Parse a profile draft from a source
-         * @description 422 VALIDATION_ERROR (details.field sourceId) when the source has no stored file or its PDF cannot be read. 400 when the file is neither a PDF nor text.
+         * @description 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.
          */
         get: operations["getSourcesByIdProfileDraft"];
         put?: never;
@@ -6344,6 +6344,8 @@ export interface components {
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
             size: number;
+            /** @enum {string} */
+            textQuality: "UNKNOWN" | "READABLE" | "UNREADABLE";
         };
         DocumentsProfileDraft: {
             careers: {
@@ -6383,6 +6385,8 @@ export interface components {
             size: number;
             /** @enum {string} */
             status: "STORED";
+            /** @enum {string} */
+            textQuality: "UNKNOWN";
         };
         Error: {
             error: {
@@ -7064,6 +7068,8 @@ export interface components {
             sha256: string;
             size: number;
             status: string;
+            /** @enum {string} */
+            textQuality: "UNKNOWN" | "READABLE" | "UNREADABLE";
         };
         /** @description A frame of a bot stream */
         StreamEvent: ({

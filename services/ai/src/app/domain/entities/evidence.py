@@ -58,4 +58,5 @@ class Source(BaseModel):
     sha256: str
     path: str
     status: str = "STORED"
+    text_quality: str = "UNKNOWN"
     created_at: datetime

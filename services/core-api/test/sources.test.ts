@@ -59,7 +59,8 @@ test("source upload stores the bytes in postgres and enqueues an ingest job", as
   assert.equal(res.status, 201);
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "jobId"]);
+  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "jobId"]);
+  assert.equal(body.data.textQuality, "UNKNOWN");
   assert.equal(body.data.fileName, "cv.txt");
   assert.equal(body.data.mimeType, "text/plain");
   assert.equal(body.data.size, bytes.length);
@@ -182,9 +183,10 @@ test("the source library reads one bounded page from each side and merges them",
     return null;
   });
   const res = await handle(new Request("https://core.example/api/v1/sources?limit=2", { headers: { authorization: "Bearer t" } }), ENV, { query, now: () => NOW });
-  const body = await readJson<{ data: Array<{ id: string; kind: string | null }>; page: { hasMore: boolean } }>(res);
+  const body = await readJson<{ data: Array<{ id: string; kind: string | null; textQuality: string }>; page: { hasMore: boolean } }>(res);
   assert.deepEqual(body.data.map((item) => item.id), [E2, E1]);
   assert.deepEqual(body.data.map((item) => item.kind), ["HUB_PROFILE", "PORTFOLIO"]);
+  assert.deepEqual(body.data.map((item) => item.textQuality), ["READABLE", "UNKNOWN"]);
   assert.equal(body.page.hasMore, true);
   for (const c of calls.filter((x) => x.sql.includes("FROM sources") || x.sql.includes("FROM documents"))) {assert.match(c.sql, /LIMIT \$2$/);}
 });
@@ -255,12 +257,28 @@ test("renaming a source trims the name, updates only the caller's upload and ret
   const res = await handle(patchSource(E1, { fileName: "  김서준_이력서.pdf  " }), ENV, { query, now: () => NOW });
   assert.equal(res.status, 200);
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, {
-    id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2, createdAt: "2026-10-04T00:00:00Z",
+    id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2,
+    textQuality: "UNKNOWN", createdAt: "2026-10-04T00:00:00Z",
     origin: "UPLOAD", kind: "RESUME", company: null, postingTitle: null,
   });
   const update = calls.find((c) => c.sql.startsWith("UPDATE sources SET file_name"))!;
   assert.match(update.sql, /WHERE id = \$1::uuid AND user_id = \$2 RETURNING/);
   assert.deepEqual(update.params, [E1, RECORDER_USER, "김서준_이력서.pdf"]);
+});
+
+test("get source returns the stored text quality", async () => {
+  resetLimits();
+  const { handle } = await import("../src/handler.ts");
+  const { query } = recorder((sql) => sql.includes("FROM sources WHERE id") ? [{
+    id: E1, file_name: "cv.pdf", mime_type: "application/pdf", size: 9, sha256: "abc",
+    status: "STORED", created_at: "2026-10-04T00:00:00Z", text_quality: "READABLE",
+  }] : null);
+  const res = await handle(new Request(`https://core.example/api/v1/sources/${E1}`, {
+    headers: { authorization: "Bearer t" },
+  }), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: { textQuality: string } }>(res);
+  assert.equal(body.data.textQuality, "READABLE");
 });
 
 test("renaming is 404 for an id that is not the caller's upload, including an AI document", async () => {

@@ -19,6 +19,7 @@ from app.harness.policy import Tier
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
 from app.infrastructure.posting_fit_cache import read_plan
 from app.ingest.pdf_text import read_pdf_text
+from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.web_page import (
     GithubRateLimited,
     LeftSite,
@@ -87,12 +88,38 @@ class ArtifactArgs(BaseModel):
     content: str = ""
 
 
+async def _source_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict | None:
+    source = await ctx.db.q().fetchrow(
+        "SELECT file_name, mime_type, content FROM sources WHERE id = $1 AND user_id = $2",
+        args.attachment_id, UUID(ctx.user_id))
+    if source is None:
+        return None
+    name = source["file_name"] or ""
+    mime = source["mime_type"] or ""
+    content = bytes(source["content"] or b"")
+    if mime == "application/pdf":
+        try:
+            text = await read_pdf_text(content)
+        except Exception:
+            return {"error": "UNREADABLE_SOURCE"}
+    elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):
+        text = content.decode("utf-8", errors="replace")
+    else:
+        return {"error": "UNSUPPORTED_TYPE"}
+    if assess_text_quality(text) == UNREADABLE:
+        return {"error": "UNREADABLE_SOURCE"}
+    return {"title": name, "text": text[:_TEXT_LIMIT]}
+
+
 async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
     evidence = await ctx.db.q().fetchrow(
         "SELECT title, source_text FROM career_evidence WHERE id = $1 AND user_id = $2",
         args.attachment_id, UUID(ctx.user_id))
     if evidence is not None:
         return {"title": evidence["title"], "text": evidence["source_text"][:_TEXT_LIMIT]}
+    source = await _source_attachment(ctx, args)
+    if source is not None:
+        return source
     attachment = await ctx.db.q().fetchrow(
         "SELECT file_name, mime_type, content FROM conversation_attachments "
         "WHERE id = $1 AND conversation_id = $2",

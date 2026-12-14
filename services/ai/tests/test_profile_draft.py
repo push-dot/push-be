@@ -99,6 +99,7 @@ class _AsUser:
 class _Sources:
     def __init__(self, rows):
         self.rows = rows
+        self.qualities = {}
 
     async def get(self, user_id, id_):
         row = self.rows.get((user_id, id_))
@@ -111,6 +112,9 @@ class _Sources:
         if row is None:
             raise NotFoundError()
         return row[1]
+
+    async def set_text_quality(self, user_id, id_, quality):
+        self.qualities[(user_id, id_)] = quality
 
 
 def _source(user_id, body: bytes, mime="text/plain", name="profile.txt") -> ent.Source:
@@ -161,31 +165,42 @@ def _draft(client: TestClient):
 def test_a_seeded_pdf_source_without_its_file_is_422_not_500():
     res = _draft(_pdf(b""))
     assert res.status_code == 422
-    assert res.json()["error"]["code"] == "VALIDATION_ERROR"
-    assert res.json()["error"]["details"] == {"field": "sourceId"}
+    assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
+    assert res.json()["error"]["details"] == {"field": "sourceId", "textQuality": "UNREADABLE"}
 
 
-def test_a_pdf_pypdf_cannot_read_is_422_not_500():
+def test_a_pdf_pdfplumber_cannot_read_is_422_not_500():
     for body in (b"%PDF-1.4\n%%EOF\n", b"%PDF-1.4\n1 0 obj\n<<", b"not a pdf at all"):
         res = _draft(_pdf(body))
         assert res.status_code == 422, body
-        assert res.json()["error"]["details"] == {"field": "sourceId"}
+        assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
+        assert res.json()["error"]["details"] == {"field": "sourceId", "textQuality": "UNREADABLE"}
 
 
-def test_a_readable_pdf_without_text_is_a_blank_draft():
+def test_a_readable_pdf_without_text_is_unreadable_not_a_blank_draft():
     from app.infrastructure.doc_render import render_pdf
 
     res = _draft(_pdf(render_pdf([""])))
-    assert res.status_code == 200
-    assert res.json() == {"data": BLANK}
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
 
 
 def test_a_readable_pdf_with_text_is_parsed():
     from app.infrastructure.doc_render import render_pdf
 
-    res = _draft(_pdf(render_pdf(["Name: Ada"])))
+    res = _draft(_pdf(render_pdf(["Name: Ada Lovelace, backend engineer"])))
     assert res.status_code == 200
     assert res.json()["data"]["intro"] == ""
+
+
+def test_short_or_garbled_text_sources_are_unreadable():
+    for body in ("짧은 이력서".encode(), ("가" * 30 + "\x00" * 10).encode()):
+        res = _client({(USER_ID, SOURCE_ID): (_source(USER_ID, body), body)}).get(
+            f"/api/v1/sources/{SOURCE_ID}/profile-draft")
+        assert res.status_code == 422
+        assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
+        assert res.json()["error"]["details"] == {
+            "field": "sourceId", "textQuality": "UNREADABLE"}
 
 
 def test_a_text_source_without_its_file_is_422():

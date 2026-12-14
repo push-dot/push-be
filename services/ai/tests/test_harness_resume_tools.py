@@ -20,10 +20,11 @@ CONV = str(uuid4())
 
 
 class _Rows:
-    def __init__(self, evidence=None, attachment=None, links=()):
+    def __init__(self, evidence=None, attachment=None, links=(), source=None):
         self.evidence = evidence
         self.attachment = attachment
         self.links = list(links)
+        self.source = source
         self.files = {}
 
     def q(self):
@@ -32,6 +33,8 @@ class _Rows:
     async def fetchrow(self, sql, *args):
         if "FROM career_evidence" in sql:
             return self.evidence
+        if "FROM sources" in sql:
+            return self.source
         if "FROM conversation_attachments" in sql:
             return self.attachment
         return None
@@ -77,6 +80,24 @@ async def test_parse_attachment_reads_evidence_then_conversation_pdfs():
     result = await _call("parse_attachment", _ctx(_Rows(attachment=pdf)), {"attachment_id": str(uuid4())})
     assert "Kotlin backend" in result["text"]
     assert await _call("parse_attachment", _ctx(_Rows()), {"attachment_id": str(uuid4())}) == {"error": "NOT_FOUND"}
+
+
+async def test_parse_attachment_reads_uploaded_sources_and_rejects_unreadable_ones():
+    pytest.importorskip("reportlab")
+    pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf",
+           "content": _pdf("Kotlin backend engineer with Spring")}
+    result = await _call("parse_attachment", _ctx(_Rows(source=pdf)), {"attachment_id": str(uuid4())})
+    assert result["title"] == "cv.pdf"
+    assert "Kotlin backend" in result["text"]
+    text = {"file_name": "cv.txt", "mime_type": "text/plain", "content": ("가" * 20).encode()}
+    assert await _call("parse_attachment", _ctx(_Rows(source=text)), {"attachment_id": str(uuid4())}) == {
+        "title": "cv.txt", "text": "가" * 20}
+    short = {"file_name": "cv.pdf", "mime_type": "application/pdf", "content": _pdf("short")}
+    assert await _call("parse_attachment", _ctx(_Rows(source=short)), {"attachment_id": str(uuid4())}) == {
+        "error": "UNREADABLE_SOURCE"}
+    image = {"file_name": "a.png", "mime_type": "image/png", "content": b"x"}
+    assert await _call("parse_attachment", _ctx(_Rows(source=image)), {"attachment_id": str(uuid4())}) == {
+        "error": "UNSUPPORTED_TYPE"}
 
 
 async def test_fetch_url_only_returns_prefetched_pages():

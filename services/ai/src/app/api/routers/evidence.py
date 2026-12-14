@@ -5,8 +5,9 @@ from fastapi import APIRouter, Request
 from app.api import schemas as s
 from app.api.deps import bind_json, current_user, data, deps, param_id
 from app.db import NotFoundError
-from app.domain.errors import not_found
+from app.domain.errors import not_found, unreadable_source
 from app.domain.profile_draft import parse_profile_draft
+from app.ingest.text_quality import UNREADABLE, assess_text_quality
 
 router = APIRouter()
 
@@ -37,4 +38,8 @@ async def get_source_profile_draft(id: str, request: Request):
     except NotFoundError:
         raise not_found()
     text = await d.evidence._source_text(user_id, sid)
+    quality = assess_text_quality(text)
+    await d.sources.set_text_quality(user_id, sid, quality)
+    if quality == UNREADABLE:
+        raise unreadable_source()
     return data(200, parse_profile_draft(text))

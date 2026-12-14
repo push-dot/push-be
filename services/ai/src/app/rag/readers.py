@@ -7,6 +7,7 @@ from uuid import UUID
 from xml.etree import ElementTree
 
 from app.ingest.pdf_text import read_pdf_text
+from app.ingest.text_quality import assess_text_quality
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -32,13 +33,17 @@ async def read_source(query, source_id: UUID) -> dict | None:
         return None
     mime = row["mime_type"]
     data = bytes(row["content"] or b"")
-    if mime == "application/pdf":
-        text = await read_pdf_text(data)
-    elif mime == DOCX:
-        text = await asyncio.to_thread(docx_text, data)
-    else:
-        text = data.decode("utf-8", errors="replace")
-    return {"user_id": row["user_id"], "text": text}
+    try:
+        if mime == "application/pdf":
+            text = await read_pdf_text(data)
+        elif mime == DOCX:
+            text = await asyncio.to_thread(docx_text, data)
+        else:
+            text = data.decode("utf-8", errors="replace")
+    except Exception:
+        text = ""
+    return {"user_id": row["user_id"], "text": text,
+            "text_quality": assess_text_quality(text)}
 
 
 async def read_posting(query, posting_id: UUID) -> dict | None:

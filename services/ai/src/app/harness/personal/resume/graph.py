@@ -2257,7 +2257,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         text = chosen_document_text(inputs) or await load_document_markdown(db, state)
         if not text and not inputs.get("documentId") and _fit_user(state) is not None:
             text = await _fit_document(_context(db, state), FitArgs())
-        return text or json.dumps(analysis.get("resume") or {}, ensure_ascii=False)
+        resume = analysis.get("resume")
+        return text or (json.dumps(resume, ensure_ascii=False) if resume else "")
 
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
@@ -2266,6 +2267,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             return None
         working(SCORE_FIT)
         text = await resume_text(state)
+        if not text.strip():
+            return None
         try:
             view = await score_text(state, text)
         except Exception:

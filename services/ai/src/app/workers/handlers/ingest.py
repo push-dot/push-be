@@ -2,11 +2,25 @@ import json
 from uuid import UUID, uuid4
 
 from app.infrastructure.resume_workspace import md_to_doc
+from app.infrastructure.store_evidence import SourceStore
+from app.ingest.text_quality import UNREADABLE
 from app.queue.worker import JobFailed
 from app.rag.readers import (
     read_document, read_evidence, read_job, read_posting, read_source,
 )
 from app.rag.tenant import Tenant
+
+
+class _QueryDB:
+    def __init__(self, query):
+        self._query = query
+
+    def q(self):
+        return self._query()
+
+
+def _sources(query) -> SourceStore:
+    return SourceStore(_QueryDB(query))
 
 
 def _uuid(value) -> UUID | None:
@@ -33,12 +47,16 @@ async def _each(missing, heartbeat, step) -> int:
 
 async def reindex_all(query, store, ingestor, heartbeat) -> int:
     model = ingestor.embedder.model
+    source_store = _sources(query)
 
     async def sources(after):
         return await store.sources_missing(model, after)
 
     async def one_source(row):
         source = await read_source(query(), row["id"])
+        if source is not None:
+            await source_store.set_text_quality(
+                _uuid(row["user_id"]), row["id"], source["text_quality"])
         await ingestor.ingest_text(
             Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], source["text"] if source else "")
 
@@ -89,6 +107,9 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
     source = await read_source(conn, source_id)
     if source is None or _uuid(source["user_id"]) != user_id:
         raise _missing()
+    await _sources(query).set_text_quality(user_id, source_id, source["text_quality"])
+    if source["text_quality"] == UNREADABLE:
+        raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
     content, blocks = md_to_doc(source["text"])
     rows = [
         {"id": block.id, "text": block.text, "evidenceRefs": [], "claimStatus": "UNSUPPORTED"}
@@ -112,6 +133,8 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
 
 
 def make_ingest(query, store, ingestor):
+    sources = _sources(query)
+
     async def ingest(ctx) -> dict:
         job = ctx.job
         payload = job["payload"]
@@ -129,6 +152,12 @@ def make_ingest(query, store, ingestor):
             source = await read_source(query(), source_id)
             if source is None or _uuid(source["user_id"]) != user_id:
                 raise _missing()
+            quality = source["text_quality"]
+            await sources.set_text_quality(user_id, source_id, quality)
+            if quality == UNREADABLE:
+                await ingestor.ingest_text(
+                    Tenant(user_id=user_id, company_id=company_id), "source", source_id, "")
+                return {"nodes": 0, "textQuality": UNREADABLE}
             nodes = await ingestor.ingest_text(
                 Tenant(user_id=user_id, company_id=company_id), "source", source_id, source["text"])
             return {"nodes": nodes}

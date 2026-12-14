@@ -287,6 +287,20 @@ async def test_analyze_reports_each_step_then_the_fit_card(judged):
     assert snap.values["fit_from"] == 6.9
 
 
+async def test_analyze_without_any_resume_text_skips_fit(judged):
+    analysis = {**_ANALYSIS, "resume": {}}
+    graph = _graph(_Approvals(), model=_PhaseModel({"analyze": analysis}))
+    state = _base(
+        phase="analyze",
+        work_mode="resume_based",
+        inputs={"pages": {"https://moapay.kr/jobs/1": "공고"}},
+    )
+    snap, events = await _pull(graph, state, _config())
+    assert judged == []
+    assert "fit" not in _kinds(events)
+    assert snap.values.get("fit_from") is None
+
+
 async def test_analyze_without_an_ai_gate_skips_the_fit_card():
     graph = _graph(_Approvals(), model=_PhaseModel({"analyze": _ANALYSIS}))
     state = _base(
