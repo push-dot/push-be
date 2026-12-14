@@ -41,6 +41,7 @@ DRAFT = {
         "start": "2020-01",
         "end": "2024-03",
     }],
+    "projects": [],
     "skills": ["Kotlin", "Spring"],
 }
 
@@ -50,6 +51,7 @@ BLANK = {
     "tenureYears": None,
     "intro": "",
     "careers": [],
+    "projects": [],
     "skills": [],
 }
 
@@ -124,7 +126,7 @@ def _source(user_id, body: bytes, mime="text/plain", name="profile.txt") -> ent.
         path=f"db://sources/{SOURCE_ID}", status="STORED", created_at=NOW)
 
 
-def _client(rows) -> TestClient:
+def _client(rows, config=None) -> TestClient:
     sources = _Sources(rows)
     evidence = EvidenceService.__new__(EvidenceService)
     evidence.sources = sources
@@ -133,7 +135,8 @@ def _client(rows) -> TestClient:
     app.include_router(router, prefix="/api/v1")
     app.add_middleware(_AsUser, user=ent.User(
         id=USER_ID, display_name="Ada", created_at=NOW))
-    app.state.deps = SimpleNamespace(sources=sources, evidence=evidence)
+    app.state.deps = SimpleNamespace(
+        sources=sources, evidence=evidence, config=config)
     return TestClient(app)
 
 
@@ -143,6 +146,32 @@ def test_profile_draft_route_returns_the_parsed_source():
         f"/api/v1/sources/{SOURCE_ID}/profile-draft")
     assert res.status_code == 200
     assert res.json() == {"data": DRAFT}
+
+
+def test_profile_draft_route_uses_the_llm_parser_when_configured(monkeypatch):
+    calls = {}
+
+    async def fake(text, *, plan, config):
+        calls["text"] = text
+        calls["plan"] = plan
+        calls["config"] = config
+        return {**DRAFT, "displayName": "한서윤", "projects": [{
+            "name": "카트메이트", "description": "장보기 추천",
+            "start": "2025", "end": "2025",
+        }]}
+
+    monkeypatch.setattr(
+        "app.api.routers.evidence.parse_profile_draft_llm", fake)
+    body = FIXTURE.encode()
+    config = object()
+    res = _client(
+        {(USER_ID, SOURCE_ID): (_source(USER_ID, body), body)}, config).get(
+        f"/api/v1/sources/{SOURCE_ID}/profile-draft")
+    assert res.status_code == 200
+    assert res.json()["data"]["displayName"] == "한서윤"
+    assert res.json()["data"]["projects"][0]["name"] == "카트메이트"
+    assert calls["plan"] == "FREE"
+    assert calls["config"] is config
 
 
 def test_other_users_source_is_404():

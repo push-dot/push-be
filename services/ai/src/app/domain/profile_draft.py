@@ -10,6 +10,7 @@ def parse_profile_draft(text: str) -> dict:
         "tenureYears": None,
         "intro": "",
         "careers": [],
+        "projects": [],
         "skills": [],
     }
     if not text or not text.strip():

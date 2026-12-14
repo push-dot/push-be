@@ -6187,6 +6187,32 @@
                 "type": "null"
               }
             ]
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string"
+                },
+                "end": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "description",
+                "start",
+                "end"
+              ]
+            }
           }
         },
         "required": [
@@ -33837,7 +33863,7 @@
     },
     "/api/v1/sources/{id}/profile-draft": {
       "get": {
-        "description": "422 VALIDATION_ERROR (details.field sourceId) when the source has no stored file or its PDF cannot be read. 400 when the file is neither a PDF nor text.",
+        "description": "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
         "operationId": "getSourcesByIdProfileDraft",
         "parameters": [
           {

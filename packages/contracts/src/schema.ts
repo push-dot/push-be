@@ -4661,7 +4661,7 @@ export interface paths {
         };
         /**
          * Parse a profile draft from a source
-         * @description 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.
+         * @description Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.
          */
         get: operations["getSourcesByIdProfileDraft"];
         put?: never;
@@ -6357,6 +6357,12 @@ export interface components {
             displayName: string;
             headline: string;
             intro: string;
+            projects?: {
+                description: string;
+                end: string;
+                name: string;
+                start: string;
+            }[];
             skills: string[];
             tenureYears: number | null;
         };

@@ -230,12 +230,26 @@ AI (`services/ai`)
   - `tests/test_harness_resume_tools.py` — `parse_attachment` finds a `sources` PDF; unreadable source
     returns `{"error": "UNREADABLE_SOURCE"}`; unknown id still `NOT_FOUND`.
 
-## PR2 forward note (not implemented now)
+## PR2: LLM profile draft (implemented on this branch)
 
-PR2's LLM parser must add `projects` to `DocumentsProfileDraft` (the PR2 field list is name,
-headline, intro, careers, projects, skills). That is additive: existing fields stay, and the app should
-ignore unknown fields until PR2 ships. Exact `projects` item shape will be finalized in the PR2
-proposal.
+`GET /api/v1/sources/{id}/profile-draft` parses readable text with the managed model instead of only
+the label parser.
+
+- `services/ai/src/app/framework/profile_draft_llm.py`: `levers_for("PERSONAL", user.plan, config)`
+  -> `chat_model_for` (text only, no web search, no reasoning, temperature 0) ->
+  `astructured_reply` with a pydantic schema. Staging sets `MODEL_FREE/PRO/ULTRA` to
+  `deepseek/deepseek-v4.1-flash`, so every plan uses that default there.
+- Fields: `displayName` (the model may answer `name`), `headline`, `tenureYears`, `intro`,
+  `careers` (`company`, `title`, `start`, `end`), `projects` (`name`, `description`, `start`, `end`),
+  `skills`.
+- `DocumentsProfileDraft.projects` is additive and optional (`documents.ts`); existing fields stay
+  required. Gateway/core need no change: the gateway already proxies this route to the AI service
+  and passes the JSON through.
+- Guardrails: 20s timeout; any failure, timeout or invalid JSON falls back to the label parser, never
+  a 500. Output is stripped, length-capped, unknown keys dropped, empty career/project entries and
+  duplicate skills removed. The prompt forbids inventing facts, and resume text is passed through
+  `as_data`.
+- PR1 `UNREADABLE_SOURCE` behavior is unchanged.
 
 ## Verification (after PR1 merges to develop)
 
