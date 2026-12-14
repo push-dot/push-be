@@ -3,21 +3,24 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [develop, main]
+    # on.push.branches cannot read a repository variable, so every branch push
+    # starts the workflow. The changes job decides which pushes deploy.
+    branches: ['**']
 
 permissions:
   contents: read
 
-# Tests run on pull requests and on pushes to develop and main.
-# Path filters skip a service when the diff does not touch it.
+# Tests run on pull requests and on pushes. Path filters skip a service when
+# the diff does not touch it.
 # A push to DEPLOY_BRANCH (default main) still runs every service
 # before deploy. Deploys run only for that branch.
 # The VPS image deploys on every push to that branch, before core
 # and the gateway.
-# Set the repository variable DEPLOY_BRANCH to retarget CD. If the new
-# branch is not develop or main, add it under on.push.branches as well.
+# Set the repository variable DEPLOY_BRANCH to retarget CD.
 # A push to develop deploys the test server instead (GitHub environment
 # "staging": push-be-staging Workers, compose.staging.yaml on the VPS).
+# A push to STAGING_PREVIEW_REF also deploys the test server, unless that
+# branch is DEPLOY_BRANCH: the production rule wins.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -47,6 +50,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           REF_NAME: ${{ github.ref_name }}
           DEPLOY_BRANCH: ${{ vars.DEPLOY_BRANCH || 'main' }}
+          STAGING_PREVIEW_REF: ${{ vars.STAGING_PREVIEW_REF }}
         run: |
           set -eu
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -74,17 +78,19 @@ jobs:
           if match '^(services/code-api/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
           deploy=false
           stage=production
-          if [ "$EVENT_NAME" = "push" ] && [ "$REF_NAME" = "develop" ] && [ "$DEPLOY_BRANCH" != "develop" ]; then
-            stage=staging
-          fi
-          if [ "$EVENT_NAME" = "push" ] && { [ "$REF_NAME" = "$DEPLOY_BRANCH" ] || [ "$stage" = "staging" ]; }; then
+          while IFS='=' read -r key value; do
+            case "$key" in
+              stage) stage=$value ;;
+              deploy) deploy=$value ;;
+            esac
+          done < <(bash "$GITHUB_WORKSPACE/.github/scripts/ci-stage.sh")
+          if [ "$deploy" = true ]; then
             ai=true
             gateway=true
             core=true
             db=true
             sms_api=true
             code=true
-            deploy=true
           fi
           printf '%s\n' "ai=$ai" "gateway=$gateway" "core=$core" "db=$db" \
             "deploy=$deploy" "stage=$stage" "vps=$vps" "sms_api=$sms_api" "code=$code" >> "$GITHUB_OUTPUT"
