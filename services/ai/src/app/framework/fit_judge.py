@@ -100,7 +100,7 @@ async def judge_fit(
     # No reasoning so temperature 0 is accepted; the same inputs should give the same score.
     model = chat_model_for(
         replace(levers, effort=""), streaming=False, config=app_config, cls=cls,
-        temperature=0)
+        temperature=0, reasoning_off=True)
     required, extra = requirement_items(requirements, keywords, description, preferred)
     posting, document = fit_inputs(requirements, keywords, description, content, preferred)
     messages = [

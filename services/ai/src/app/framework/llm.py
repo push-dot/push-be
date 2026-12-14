@@ -14,6 +14,7 @@ def chat_model_for(
     cls=None,
     temperature: float | None = None,
     vision: bool = False,
+    reasoning_off: bool = False,
 ):
     from app.framework.models import chat_model
 
@@ -30,6 +31,7 @@ def chat_model_for(
         temperature=temperature,
         max_tokens=config.chat_max_output_tokens,
         vision=vision,
+        reasoning_off=reasoning_off,
     )
     extra = getattr(chat, "extra_body", None)
     if model.startswith("anthropic/") and isinstance(extra, dict):

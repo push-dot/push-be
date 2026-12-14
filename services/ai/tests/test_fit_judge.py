@@ -110,14 +110,14 @@ async def test_judge_weights_five_dimensions_from_structured_output():
     }
 
 
-async def test_judge_runs_without_reasoning_at_temperature_zero():
+async def test_judge_switches_reasoning_off_so_the_tool_call_fits_the_output_cap():
     from app.framework.fit_judge import judge_fit
 
     await judge_fit(
         ["Python"], [], "", "Python", "PRO", config=Config(), cls=_Scripted)
     kwargs = _Scripted.last["kwargs"]
     assert kwargs["temperature"] == 0
-    assert "reasoning" not in kwargs["extra_body"]
+    assert kwargs["extra_body"]["reasoning"] == {"enabled": False}
 
 
 async def test_judge_aligns_flags_to_numbered_required_and_preferred_items():
