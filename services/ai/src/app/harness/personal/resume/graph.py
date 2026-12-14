@@ -469,12 +469,14 @@ def normalize_analysis(inputs: dict, output: dict) -> dict:
 
 def posting_unreadable(inputs: dict, analysis: dict | None) -> bool:
     found = analysis if isinstance(analysis, dict) else {}
-    if _read_error(found) and not _job_terms(found):
-        return True
     bag = inputs if isinstance(inputs, dict) else {}
     steps, _added = analyze_steps(bag, found)
     if not any(key == "posting" for key, _label in steps):
         return False
+    if found.get("posting_read") is False:
+        return True
+    if _read_error(found) and not _job_terms(found):
+        return True
     return not _job_terms(found)
 
 

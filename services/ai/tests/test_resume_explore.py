@@ -406,6 +406,29 @@ async def test_a_rerun_reads_the_saved_stage_results_instead_of_running_the_stag
     assert out["company"]["name"] == "예시물류" and out["jobs"]["required"] == ["Kotlin"]
 
 
+async def test_posting_read_flag_is_false_when_the_reader_found_no_requirements(monkeypatch):
+    _notes(monkeypatch)
+
+    async def unreadable(documents, only):
+        return {"posting": {"company": "그룹바이", "title": "QA",
+                            "required": [], "preferred": [], "keywords": [], "summary": "요건 없음"},
+                "resume": {}, "company": {}, "findings": [], "late": [], "failed": []}
+
+    _model, out = await _explore_with(unreadable)
+    assert out["posting_read"] is False
+
+
+async def test_posting_read_flag_is_true_when_the_reader_found_requirements(monkeypatch):
+    _notes(monkeypatch)
+
+    async def readable(documents, only):
+        return {"posting": {"company": "예시랩", "required": ["Kotlin"], "preferred": []},
+                "resume": {}, "company": {}, "findings": [], "late": [], "failed": []}
+
+    _model, out = await _explore_with(readable)
+    assert out["posting_read"] is True
+
+
 async def test_a_failed_stage_reader_is_reported_and_read_again_next_run(monkeypatch):
     _notes(monkeypatch)
     _stage_files(monkeypatch)

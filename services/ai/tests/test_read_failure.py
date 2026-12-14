@@ -171,6 +171,15 @@ class _RereadLC(ScriptedLC):
                     "jobs": {"read_error": "로그인이 필요한 영역"},
                     "message": "못 읽었어요",
                 }
+        elif isinstance(payload.get("pages"), dict):
+            text = "\n".join(str(value) for value in payload["pages"].values())
+            if "자격 요건" in text:
+                body = {"company": "모아페이", "title": "백엔드",
+                        "required": [{"text": "Kotlin", "quote": "Kotlin"}],
+                        "preferred": [], "keywords": [], "summary": ""}
+            else:
+                body = {"company": "", "title": "", "required": [], "preferred": [],
+                        "keywords": [], "summary": "요건 없음"}
         elif "phase" in payload:
             body = {"summary": payload["phase"]}
         else:
