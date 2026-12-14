@@ -226,7 +226,9 @@ async def _turn_inputs(payload: dict) -> dict:
     for url, body in zip(urls, bodies):
         if isinstance(body, BaseException):
             logging.getLogger(__name__).warning("page prefetch failed", exc_info=body)
-        elif body:
+            # Keep the link so the resume flow knows a posting was given but could not be read.
+            pages[url] = ""
+        else:
             pages[url] = body
     incoming = {"pages": pages, "attachments": [str(item) for item in context.get("evidenceIds") or []]}
     document_id = context.get("documentId")

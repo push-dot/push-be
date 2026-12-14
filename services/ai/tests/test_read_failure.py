@@ -6,12 +6,27 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
-from app.harness.personal.resume.graph import build_resume_graph
+from app.harness.personal.resume.graph import (
+    _PASTED_POSTING,
+    _READ_FAILED_ASK,
+    build_resume_graph,
+    merge_inputs,
+    resume_source_for,
+)
+from app.harness.runtime import HarnessRuntime
 from tests.fakes import data_json
+from tests.harness_fakes import CONV, Rows, ScriptedLC, managed_ai, run, service
 from tests.test_harness_resume import _Approvals, _base, _config, _PhaseModel
 from tests.test_resume_flow_decisions import _events
 
-_POSTING = "12345678-1234-5678-1234-567812345678"
+_VALID_POSTING = """주요 업무
+- 결제 주문 API를 개발하고 운영해요
+- 대용량 트래픽을 처리하는 서비스를 만들어요
+자격 요건
+- Kotlin, Spring 경험이 있어요
+- RDBMS를 다뤄 봤어요
+우대 사항
+- Kafka 경험이 있으면 좋아요"""
 
 
 class _Reread(_PhaseModel):
@@ -67,50 +82,36 @@ def _marks(events):
     return found
 
 
-async def test_missing_requirements_routes_to_read_failed_gate_and_skips_fit():
+async def test_unreadable_posting_asks_in_plain_message_without_card():
     graph, _model, state = _open()
-    events = await _events(graph, state, _config())
+    config = _config()
+    events = await _events(graph, state, config)
     marks = _marks(events)
     assert "fit" not in marks
     tool = next(item for item in marks if item[0] == "tool")
-    token = next(item for item in marks if item[0] == "token" and "자격 요건이 빠지면" in item[1])
-    choice = next(item for item in marks if item[0] == "choice")
-    assert marks.index(tool) < marks.index(token) < marks.index(choice)
     assert tool[1] == "err"
     assert tool[2] == "“자격 요건”은 로그인이 필요한 영역이라 읽지 못했어요."
-    assert choice[1] == "read_failed"
+    assert ("token", _READ_FAILED_ASK) in marks
+    assert not any(event.get("type") == "choice" for event in events)
+    assert not any("proceed" in str(event) for event in events)
     assert [event["text"] for event in events if event.get("type") == "notice"] == [tool[2]]
-
-
-async def test_proceed_continues_to_analyze_gate():
-    graph, _model, state = _open()
-    config = _config()
-    await _events(graph, state, config)
-    events = await _events(graph, Command(resume={"option_id": "proceed"}), config)
-    assert any(event.get("type") == "choice" and event.get("gate") == "analyze" for event in events)
     snap = await graph.aget_state(config)
-    assert snap.values.get("fit_from") is None
+    assert snap.values["reply"] == _READ_FAILED_ASK
+    assert snap.next
 
 
-async def test_paste_answer_reruns_analyze_with_pasted_page():
+async def test_pasted_posting_reruns_analyze_with_pasted_page():
     graph, model, state = _open()
     config = _config()
-    opened = await _events(graph, state, config)
-    first = next(event["id"] for event in opened if event.get("gate") == "read_failed")
-    stayed = await _events(graph, Command(resume={"option_id": "paste"}), config)
-    snap = await graph.aget_state(config)
-    assert snap.next
-    again = next(event for event in stayed if event.get("gate") == "read_failed")
-    assert again["id"] != first
-    assert any(event.get("token") == "공고 내용을 붙여 넣어 주세요." for event in stayed)
-    text = "자격 요건: Kotlin, Spring"
-    await _events(graph, Command(resume={"text": text}), config)
+    await _events(graph, state, config)
+    await _events(graph, Command(resume={"text": _VALID_POSTING}), config)
     saved = await graph.aget_state(config)
-    assert saved.values["inputs"]["pages"]["붙여넣은 공고"] == text
+    assert saved.values["inputs"]["pages"][_PASTED_POSTING] == _VALID_POSTING
+    assert "text" not in saved.values["inputs"]
     assert saved.next == ()
     followed = await _events(graph, {}, config)
     assert any(
-        item.get("inputs", {}).get("pages", {}).get("붙여넣은 공고") == text
+        item.get("inputs", {}).get("pages", {}).get(_PASTED_POSTING) == _VALID_POSTING
         for item in model.payloads
     )
     assert any(
@@ -118,24 +119,104 @@ async def test_paste_answer_reruns_analyze_with_pasted_page():
     )
 
 
-async def test_typed_answer_counts_as_paste():
+async def test_short_reply_re_asks_the_same_message():
     graph, _model, state = _open()
     config = _config()
     await _events(graph, state, config)
-    text = "자격 요건: Kotlin"
-    await _events(graph, Command(resume={"text": text}), config)
+    again = await _events(graph, Command(resume={"text": "네"}), config)
+    assert ("token", _READ_FAILED_ASK) in _marks(again)
     snap = await graph.aget_state(config)
-    assert snap.values["inputs"]["pages"]["붙여넣은 공고"] == text
-    assert snap.values["phase"] == "analyze"
-    assert snap.next == ()
+    assert _PASTED_POSTING not in (snap.values["inputs"].get("pages") or {})
+    assert snap.next
+    await _events(graph, Command(resume={"text": _VALID_POSTING}), config)
+    saved = await graph.aget_state(config)
+    assert saved.values["inputs"]["pages"][_PASTED_POSTING] == _VALID_POSTING
 
 
-async def test_pick_answer_stores_a_posting_id_from_the_next_message():
+async def test_pasted_posting_is_not_resume_evidence():
     graph, _model, state = _open()
     config = _config()
     await _events(graph, state, config)
-    await _events(graph, Command(resume={"option_id": "pick"}), config)
-    await _events(graph, Command(resume={"text": f"@{_POSTING} 이 공고로"}), config)
-    snap = await graph.aget_state(config)
-    assert snap.values["inputs"]["postingId"] == _POSTING
-    assert "붙여넣은 공고" not in (snap.values["inputs"].get("pages") or {})
+    await _events(graph, Command(resume={"text": _VALID_POSTING}), config)
+    saved = await graph.aget_state(config)
+    assert await resume_source_for(None, {"inputs": saved.values["inputs"]}) == ("", "")
+    pasted_resume = "김서준\n경력: 결제 API 개발"
+    merged = merge_inputs({}, {"text": pasted_resume})
+    assert await resume_source_for(None, {"inputs": merged}) == ("conversation", pasted_resume)
+
+
+class _RereadLC(ScriptedLC):
+    analyze_calls = 0
+
+    async def ainvoke(self, messages, **kwargs):
+        try:
+            payload = data_json(messages[-1].content)
+        except Exception:
+            payload = {}
+        if payload.get("phase") == "analyze":
+            type(self).analyze_calls += 1
+            if type(self).analyze_calls > 1:
+                body = {
+                    "jobs": {
+                        "company": "모아페이",
+                        "title": "백엔드",
+                        "required": ["Kotlin"],
+                        "preferred": [],
+                        "keywords": [],
+                    },
+                    "message": "다시 읽었어요",
+                }
+            else:
+                body = {
+                    "jobs": {"read_error": "로그인이 필요한 영역"},
+                    "message": "못 읽었어요",
+                }
+        elif "phase" in payload:
+            body = {"summary": payload["phase"]}
+        else:
+            body = {}
+        return AIMessage(
+            content=json.dumps(body, ensure_ascii=False),
+            usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+        )
+
+
+async def test_runtime_saves_the_plain_ask_and_continues_from_the_next_message():
+    _RereadLC.analyze_calls = 0
+    rows = Rows({"company_id": None, "resume_state": {
+        "status": "active",
+        "phase": "analyze",
+        "inputs": {"pages": {"https://groupby.kr/positions/10761": "blocked"}},
+    }})
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=_RereadLC)
+    base = {
+        "user_id": "88888888-8888-4888-8888-888888888888",
+        "conversation_id": str(CONV),
+        "access_mode": "ALWAYS_ASK",
+        "ai": managed_ai(),
+        "context": {},
+    }
+    first = await run(runtime, {
+        **base,
+        "text": "이 공고로 이력서 써줘 https://groupby.kr/positions/10761",
+        "job_id": "99999999-9999-4999-8999-999999999999",
+    })
+    first_events = [chunk for mode, chunk in first if mode == "custom"]
+    assert not any(event.get("type") == "choice" for event in first_events)
+    assert any(event.get("token") == _READ_FAILED_ASK for event in first_events)
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [_READ_FAILED_ASK]
+
+    second = await run(runtime, {
+        **base,
+        "text": _VALID_POSTING,
+        "job_id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    })
+    second_events = [chunk for mode, chunk in second if mode == "custom"]
+    assert any(
+        event.get("type") == "choice" and event.get("gate") == "analyze"
+        for event in second_events
+    )
+    saved = json.loads(rows.conversation["resume_state"])
+    assert saved["inputs"]["pages"][_PASTED_POSTING] == _VALID_POSTING
+    assert "text" not in saved["inputs"]

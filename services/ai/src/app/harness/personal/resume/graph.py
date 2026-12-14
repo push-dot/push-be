@@ -272,15 +272,6 @@ _GATES = {
             },
         ],
     },
-    "read_failed": {
-        "title": "어떻게 할까요?",
-        "recommended": "paste",
-        "options": [
-            {"id": "paste", "label": "공고 내용을 붙여넣을게요"},
-            {"id": "proceed", "label": "이대로 진행해 주세요"},
-            {"id": "pick", "label": "Push 공고에서 고를게요"},
-        ],
-    },
     "ask": {
         "title": "하나만 확인할게요",
         "recommended": "",
@@ -448,7 +439,7 @@ def _posting_page_text(inputs: dict) -> str:
 
 def normalize_analysis(inputs: dict, output: dict) -> dict:
     """One canonical `jobs` dict, filled from the posting we already hold when the model left
-    the terms out, so a readable page never lands on the read_failed gate."""
+    the terms out, so a readable page never asks for the posting again."""
     bag = inputs if isinstance(inputs, dict) else {}
     nodes = _job_nodes(output)
     required = _gathered(nodes, "requirements", "required")
@@ -485,16 +476,6 @@ def posting_unreadable(inputs: dict, analysis: dict | None) -> bool:
     if not any(key == "posting" for key, _label in steps):
         return False
     return not _job_terms(found)
-
-
-_POSTING_ID = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
-
-
-def _posting_id_in(text: str) -> str:
-    found = _POSTING_ID.search(text or "")
-    return found.group(0) if found else ""
 
 
 def _page_text(inputs) -> str:
@@ -651,7 +632,7 @@ def _chosen_project(state: dict) -> dict:
 # recommended pick and said in the chat, as a Claude Code run would just go on.
 _DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
 _ACCESS_PATHS = {"credit": "CREDIT", "byok": "BYOK"}
-_BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "read_failed", "ask"})
+_BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "ask"})
 
 
 def _must_stop(state: dict, phase: str) -> bool:
@@ -950,12 +931,13 @@ _TEMPLATE_MAKE = {
     "COMPACT": "컴팩트로 만들기",
     "ATS": "ATS로 만들기",
 }
-_READ_FAILED_WARN = (
-    "나머지 내용으로 진행할 수 있지만, 자격 요건이 빠지면 적합도가 정확하지 않을 수 있어요."
+_READ_FAILED_ASK = (
+    "공고 내용을 읽지 못했어요. 공고 페이지에서 주요 업무와 자격 요건을 복사해서 "
+    "여기에 붙여 넣어 주세요."
 )
-_READ_FAILED_PASTE = "공고 내용을 붙여 넣어 주세요."
-_READ_FAILED_PICK = "공고를 골라 주세요. @로 북마크 공고를 부를 수 있어요."
 _PASTED_POSTING = "붙여넣은 공고"
+# A reply shorter than this is not a posting; the same request goes out again.
+_POSTING_MIN_CHARS = 20
 
 
 def _choice_id(state: dict, phase: str, *, cycle: int | None = None) -> str:
@@ -1817,6 +1799,7 @@ _EXITS = {
     "g4a": "g4a",
     "g1": "g1",
     "g_read_failed": "g_read_failed",
+    "g_read_failed_notice": "g_read_failed_notice",
     "g_path": "g_path",
 }
 
@@ -2630,29 +2613,15 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             "goto": "g4a",
         }
 
-    def _read_failed_event(current: dict) -> dict:
-        gate = _GATES["read_failed"]
-        return {
-            "type": "choice",
-            "id": _choice_id(current, "read_failed"),
-            "kind": "RESUME_GATE",
-            "title": gate["title"],
-            "gate": "read_failed",
-            "recommended": gate["recommended"],
-            "options": [dict(item) for item in gate["options"]],
-        }
+    async def read_failed_notice(state: ResumeGraphState) -> dict:
+        emit({"token": _READ_FAILED_ASK})
+        return {"reply": _READ_FAILED_ASK, "reply_job": running_job(), "phase": "analyze"}
 
     async def read_failed_gate(state: ResumeGraphState) -> dict:
         current = current_of(state)
-        intent = (current.get("inputs") or {}).get("read_intent")
-        if intent not in {"paste", "pick"}:
-            emit({"token": _READ_FAILED_WARN})
-        event = _read_failed_event(current)
-        await _ask(db, current, event)
         answer = (
             interrupt(
                 {
-                    "approval_id": event["id"],
                     "awaiting": "choice",
                     "kind": "RESUME_GATE",
                     "gate": "read_failed",
@@ -2662,44 +2631,23 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         )
         if _cancelled(answer):
             return {"status": "cancelled", "phase": "analyze", "goto": "end"}
-        option = str(answer.get("option_id") or "")
         text = str(answer.get("text") or "").strip()
-        if option == "proceed":
-            return {"status": "active", "phase": "analyze", "goto": "g1"}
-        if option in {"paste", "pick"}:
-            inputs = dict(current.get("inputs") or {})
-            inputs["read_intent"] = option
-            emit({"token": _READ_FAILED_PASTE if option == "paste" else _READ_FAILED_PICK})
-            return {
-                "inputs": inputs,
-                "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
-                "status": "active",
-                "phase": "analyze",
-                "goto": "g_read_failed",
-            }
-        if text and not option and not _option_ids(answer):
-            # This gate's text is the job posting, never resume material.
-            material = {key: value for key, value in answer.items() if key != "text"}
-            inputs = merge_inputs(current.get("inputs") or {}, material)
-            pages = dict(inputs.get("pages") or {})
-            if inputs.get("read_intent") == "pick":
-                posting_id = _posting_id_in(text)
-                if posting_id:
-                    inputs["postingId"] = posting_id
-                else:
-                    pages[_PASTED_POSTING] = text
-            else:
-                pages[_PASTED_POSTING] = text
-            inputs["pages"] = pages
-            inputs.pop("read_intent", None)
-            return {
-                "inputs": inputs,
-                "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
-                "status": "active",
-                "phase": "analyze",
-                "goto": "end",
-            }
-        return {"status": "active", "phase": "analyze", "goto": "g1"}
+        if len(text) < _POSTING_MIN_CHARS:
+            return {"goto": "g_read_failed_notice"}
+        # This gate's text is the job posting, never resume material.
+        material = {key: value for key, value in answer.items() if key != "text"}
+        inputs = merge_inputs(current.get("inputs") or {}, material)
+        pages = dict(inputs.get("pages") or {})
+        pages[_PASTED_POSTING] = text
+        inputs["pages"] = pages
+        inputs.pop("read_intent", None)
+        return {
+            "inputs": inputs,
+            "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
+            "status": "active",
+            "phase": "analyze",
+            "goto": "end",
+        }
 
     async def design_node(state: ResumeGraphState) -> dict:
         reply = "검증을 마쳤어요. 디자인을 골라 주세요."
@@ -2896,6 +2844,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     add("p4a_review", work_node("review"))
     add("g_quality", quality_gate)
     add("g4a", gate_node("review"))
+    add("g_read_failed_notice", read_failed_notice)
     add("g_read_failed", read_failed_gate)
     add("g_ask", gate_node("ask"))
     add("p5_publish", work_node("publish"))
@@ -2945,8 +2894,11 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     graph.add_edge("explore_github", "classify_scenario")
     graph.add_edge("analyze_job", "classify_scenario")
     graph.add_conditional_edges(
-        "classify_scenario", after_classify, {"g1": "g1", "g_read_failed": "g_read_failed", "g_ask": "g_ask"}
+        "classify_scenario",
+        after_classify,
+        {"g1": "g1", "g_read_failed": "g_read_failed_notice", "g_ask": "g_ask"},
     )
+    graph.add_edge("g_read_failed_notice", "g_read_failed")
     graph.add_edge("p2b_feedback", "g_feedback")
     graph.add_edge("p4b_design", "g4a")
     graph.add_edge("p2x_approach", "g_approach")

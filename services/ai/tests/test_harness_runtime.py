@@ -369,7 +369,7 @@ async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypa
     monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
     async with asyncio.timeout(1):
         inputs = await runtime_module._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
-    assert inputs["pages"] == {"https://a.example/1": "첫 공고"}
+    assert inputs["pages"] == {"https://a.example/1": "첫 공고", "https://b.example/2": ""}
     assert "page prefetch failed" in caplog.text
 
 

@@ -165,6 +165,7 @@ NODE_STATUS: dict[str, str | Callable[[dict[str, Any]], str] | None] = {
     "p3c_cycle": None,
     "g_quality": None,
     "g4a": None,
+    "g_read_failed_notice": None,
     "g_read_failed": None,
     "g_ask": None,
     "g6": None,
