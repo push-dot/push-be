@@ -10,7 +10,7 @@ from dataclasses import replace
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 from pydantic import ValidationError
@@ -1356,17 +1356,35 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     return merged
 
 
-def _parsed(reply) -> dict:
+def _looks_json(text: str) -> bool:
+    return text.startswith("{") or text.startswith("[")
+
+
+def _parsed(reply) -> dict | None:
+    """A phase answer is one JSON object. Anything else is rejected, never shown as text."""
     if isinstance(reply, dict):
         return reply
-    text = _content(reply).strip()
+    if isinstance(reply, (list, tuple)):
+        return None
+    text = (reply if isinstance(reply, str) else _content(reply)).strip()
     if text.startswith("```"):
         text = text.strip("`").removeprefix("json").strip()
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        return {"text": text}
-    return parsed if isinstance(parsed, dict) else {"text": text}
+        return None if _looks_json(text) else {"text": text}
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _as_ai(reply) -> AIMessage:
+    if isinstance(reply, AIMessage):
+        return reply
+    if isinstance(reply, str):
+        return AIMessage(content=reply)
+    return AIMessage(content=json.dumps(reply, ensure_ascii=False))
+
+
+_OBJECT_ONLY = "JSON 객체 하나로만 다시 답해 주세요. 배열이나 목록은 받지 않아요."
 
 
 async def _attached_source_text(db, state: dict) -> str:
@@ -1508,15 +1526,27 @@ async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
             content=as_data(json.dumps(context, ensure_ascii=False), "resume_state", None)),
     ]
     used = 0
+    retried = False
     while True:
         if used >= _CAP or not hasattr(model, "bind_tools"):
-            return _parsed(await model.ainvoke(messages))
+            reply = await model.ainvoke(messages)
+            parsed = _parsed(reply)
+            if parsed is None and not retried:
+                retried = True
+                messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
+                continue
+            return parsed if parsed is not None else {"summary": phase}
         reply = await model.bind_tools(
             [to_structured_tool(tool) for tool in _READ_TOOLS.values()],
         ).ainvoke(messages)
         calls = getattr(reply, "tool_calls", None) or []
         if not calls:
-            return _parsed(reply)
+            parsed = _parsed(reply)
+            if parsed is None and not retried:
+                retried = True
+                messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
+                continue
+            return parsed if parsed is not None else {"summary": phase}
         messages.append(reply)
         for call in calls:
             result = await _read_tool(call, ctx) if used < _CAP else {"error": "도구 호출 한도"}
@@ -1531,8 +1561,11 @@ async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
 def _reply(phase: str, output: dict) -> str:
     for key in ("message", "summary", "text"):
         value = output.get(key)
-        if isinstance(value, str) and value.strip() and value != phase:
-            return value.strip()
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if text and text != phase and not _looks_json(text):
+            return text
     return _PHASE_DONE[phase]
 
 
@@ -2710,6 +2743,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 ),
             ]
             output = _parsed(await chat.ainvoke(messages))
+            if output is None:
+                output = {"valid": False}
         if _invalid(output):
             return _failed_check(state, "approach", "방향 검증을 통과하지 못했어요.")
         return {
@@ -2746,6 +2781,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 ),
             ]
             output = _parsed(await chat.ainvoke(messages))
+            if output is None:
+                output = {"valid": False}
         artifacts = dict(state.get("artifacts") or {})
         artifacts["04_validation_report.json"] = await save_named(
             state, "04_validation_report.json", output
