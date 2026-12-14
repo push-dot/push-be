@@ -133,8 +133,10 @@ async def test_ai_worker_closes_pool_after_worker_exits(monkeypatch):
     async def build_chat(_svc):
         order.append("build_chat")
 
+    import app.main as app_main
+
     monkeypatch.setattr(bot_main, "app", fake_app)
-    monkeypatch.setattr(main, "ensure_ready", ensure_ready)
+    monkeypatch.setattr(app_main, "ensure_ready", ensure_ready)
     monkeypatch.setattr(main, "build_chat", build_chat)
     import app.queue.worker as worker_mod
 
