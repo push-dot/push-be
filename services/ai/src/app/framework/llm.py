@@ -164,7 +164,16 @@ def _callback_type():
                 # Released here because the fit judge never settles after the call; gate paths still raise from their own settle.
                 await self._release()
                 return
-            except Exception:
+            except Exception as exc:
+                from app.db import is_pool_closed_error
+
+                if is_pool_closed_error(exc):
+                    logging.getLogger(__name__).warning(
+                        "usage settle skipped: database pool closed id=%s "
+                        "(reservation remains for reconciliation)",
+                        self.reservation_id,
+                    )
+                    return
                 logging.getLogger(__name__).exception(
                     "usage settle failed id=%s", self.reservation_id
                 )

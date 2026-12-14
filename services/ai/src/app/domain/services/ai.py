@@ -222,7 +222,16 @@ class AIGate:
         except LostClaim:
             await self._release(usage_id, generation)
             raise
-        except Exception:
+        except Exception as exc:
+            from app.db import is_pool_closed_error
+
+            if is_pool_closed_error(exc):
+                logging.getLogger(__name__).warning(
+                    "usage settle skipped: database pool closed id=%s "
+                    "(reservation remains for reconciliation)",
+                    usage_id,
+                )
+                return
             logging.getLogger(__name__).exception(
                 "usage settle failed id=%s", usage_id)
 
