@@ -525,7 +525,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     async def stale_release():
         await holding.wait()
         started.set()
-        await gate._release(first.id, first.generation, model=ai.model)
+        await gate._release(first.id, first.generation)
 
     second, _ = await asyncio.gather(retry(), stale_release())
     row = await pool.fetchrow(
@@ -547,7 +547,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     )
     assert billed["status"] == "SETTLED"
     assert billed["cost_micro_credits"] > 0
-    await gate._release(first.id, first.generation, model=ai.model)
+    await gate._release(first.id, first.generation)
     left = await pool.fetchval(
         "SELECT cost_micro_credits FROM ai_usage WHERE id = $1", first.id,
     )
@@ -586,7 +586,7 @@ async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, mo
     assert held["cost_micro_credits"] > 0
 
     with pytest.raises(LostClaim):
-        await store.settle(first.id, 9, 8, 150, first.generation, model=ai.model)
+        await store.settle(first.id, 9, 8, 150, first.generation)
     await store.settle(second.id, 3, 4, 220, second.generation)
     billed = await pool.fetchrow(
         "SELECT status, reservation_gen, input_tokens, output_tokens FROM ai_usage WHERE id = $1",
