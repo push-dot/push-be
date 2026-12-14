@@ -896,3 +896,39 @@ async def test_fit_posting_is_frozen_once_and_feeds_every_score(monkeypatch):
     await _run(graph, {}, config)
     assert calls
     assert all(call == (["React"], ["FE"]) for call in calls)
+
+
+async def test_fit_scoring_receives_every_required_and_preferred_item(monkeypatch):
+    calls = []
+
+    async def fake(requirements, keywords, *_args, **kwargs):
+        calls.append((list(requirements), list(kwargs.get("preferred") or [])))
+        return {"fitScore": 5.0, "parts": {}, "topGap": "도메인", "plan": "FREE"}
+
+    monkeypatch.setattr("app.framework.fit_judge.judge_fit", fake)
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    job = {"company": "랠릿", "required": required, "preferred": preferred, "keywords": ["백엔드"]}
+    graph = _graph(_Approvals(), model=_PhaseModel({"analyze": {"scenario": "E", "jobs": job}}))
+    config = _config()
+    await _run(graph, _base(phase="analyze", scenario="E", inputs={"document": "본문"}), config)
+    await _run(graph, {}, config)
+    assert calls
+    assert all(call == (required, preferred) for call in calls)
+
+
+def test_analysis_keeps_every_requirement_for_fit_and_strategy():
+    from app.harness.personal.resume.graph import _fit_posting, normalize_analysis
+
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    analysis = normalize_analysis(
+        {}, {"jobs": {"company": "랠릿", "required": required, "preferred": preferred}}
+    )
+    assert analysis["jobs"]["required"] == required
+    assert analysis["jobs"]["preferred"] == preferred
+    assert _fit_posting({"analysis": analysis, "inputs": {}}) == {
+        "required": required,
+        "preferred": preferred,
+        "keywords": [],
+    }
