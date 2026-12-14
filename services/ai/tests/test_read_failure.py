@@ -190,6 +190,157 @@ class _RereadLC(ScriptedLC):
         )
 
 
+class _WorkspaceDB(_Approvals):
+    """The shared fake keeps workspace files out of fetchrow, so notes never survive a run."""
+
+    async def fetchrow(self, sql, *args):
+        if "workspace_files" in sql:
+            body = self.files.get(args[1])
+            return {"body": body} if body is not None else None
+        return await super().fetchrow(sql, *args)
+
+
+class _StaleReader(_Reread):
+    """The reader names the company but finds no requirements, so run 1 stores posting_read False.
+
+    Run 2 reuses that saved reader result and answers from the pasted page, exactly like the
+    staging flow that kept the stale flag.
+    """
+
+    async def ainvoke(self, messages, **kwargs):
+        payload = data_json(messages[-1].content)
+        self.payloads.append(payload)
+        phase = payload.get("phase")
+        analyze_calls = [item for item in self.payloads if item.get("phase") == "analyze"]
+        if phase == "analyze" and len(analyze_calls) > 1:
+            pasted = (payload.get("inputs", {}).get("pages") or {}).get(_PASTED_POSTING, "")
+            body = {
+                "jobs": {
+                    "company": "모아페이",
+                    "title": "백엔드",
+                    "required": ["Kotlin", "Spring"] if "Kotlin" in pasted else [],
+                    "preferred": ["Kafka"] if "Kafka" in pasted else [],
+                    "keywords": [],
+                },
+                "message": "다시 읽었어요",
+            }
+        elif phase == "analyze":
+            body = {
+                "jobs": {
+                    "company": "모아페이",
+                    "title": "백엔드",
+                    "read_error": "로그인이 필요한 영역이에요",
+                },
+                "message": "못 읽었어요",
+            }
+        elif isinstance(payload.get("pages"), dict):
+            body = {
+                "company": "모아페이",
+                "title": "백엔드",
+                "required": [],
+                "preferred": [],
+                "keywords": [],
+                "summary": "요건 없음",
+            }
+        else:
+            body = {"summary": phase or "done"}
+        return AIMessage(content=json.dumps(body, ensure_ascii=False))
+
+
+class _ReadableFlow(_StaleReader):
+    async def ainvoke(self, messages, **kwargs):
+        payload = data_json(messages[-1].content)
+        if isinstance(payload.get("pages"), dict):
+            self.payloads.append(payload)
+            body = {
+                "company": "모아페이",
+                "title": "백엔드",
+                "required": [{"text": "Kotlin", "quote": "Kotlin"}],
+                "preferred": [],
+                "keywords": [],
+                "summary": "",
+            }
+            return AIMessage(content=json.dumps(body, ensure_ascii=False))
+        if payload.get("phase") == "analyze":
+            self.payloads.append(payload)
+            body = {
+                "jobs": {
+                    "company": "모아페이",
+                    "title": "백엔드",
+                    "required": ["Kotlin"],
+                    "preferred": [],
+                    "keywords": [],
+                },
+                "message": "읽었어요",
+            }
+            return AIMessage(content=json.dumps(body, ensure_ascii=False))
+        return await super().ainvoke(messages, **kwargs)
+
+
+async def test_pasted_posting_after_an_unreadable_link_continues(monkeypatch):
+    model = _StaleReader()
+    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
+    config = _config()
+    state = _base(
+        phase="analyze",
+        inputs={"pages": {"https://groupby.kr/positions/10761": "blocked"}},
+    )
+    first = await _events(graph, state, config)
+    assert ("token", _READ_FAILED_ASK) in _marks(first)
+    assert (await graph.aget_state(config)).values["analysis"]["posting_read"] is False
+
+    await _events(graph, Command(resume={"text": _VALID_POSTING}), config)
+    followed = await _events(graph, {}, config)
+
+    assert not any(event.get("token") == _READ_FAILED_ASK for event in followed)
+    assert any(
+        event.get("type") == "choice" and event.get("gate") == "analyze" for event in followed
+    )
+    saved = await graph.aget_state(config)
+    assert "posting_read" not in saved.values["analysis"]
+    assert saved.values["analysis"]["jobs"]["required"] == ["Kotlin", "Spring"]
+    assert saved.values["analysis"]["jobs"]["preferred"] == ["Kafka"]
+
+
+async def test_a_readable_link_keeps_working_after_another_message(monkeypatch):
+    model = _ReadableFlow()
+    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
+    config = _config()
+    state = _base(
+        phase="analyze",
+        inputs={"pages": {"https://groupby.kr/positions/10761": _VALID_POSTING}},
+    )
+    first = await _events(graph, state, config)
+    assert not any(event.get("token") == _READ_FAILED_ASK for event in first)
+    snap = await graph.aget_state(config)
+    assert snap.values["analysis"]["posting_read"] is True
+
+    followed = await _events(graph, Command(resume={"option_id": "continue"}), config)
+    assert not any(event.get("token") == _READ_FAILED_ASK for event in followed)
+    assert (await graph.aget_state(config)).values["phase"] == "strategy"
+
+
+async def test_short_pasted_text_re_asks_once_before_the_real_posting(monkeypatch):
+    model = _StaleReader()
+    monkeypatch.setattr("app.harness.personal.resume.graph.light_model", lambda _chat: model)
+    graph = build_resume_graph(MemorySaver(), model=model, db=_WorkspaceDB())
+    config = _config()
+    state = _base(
+        phase="analyze",
+        inputs={"pages": {"https://groupby.kr/positions/10761": "blocked"}},
+    )
+    await _events(graph, state, config)
+
+    again = await _events(graph, Command(resume={"text": "네"}), config)
+
+    assert [event.get("token") for event in again].count(_READ_FAILED_ASK) == 1
+    snap = await graph.aget_state(config)
+    assert snap.next
+    assert _PASTED_POSTING not in (snap.values["inputs"].get("pages") or {})
+
+
 async def test_runtime_saves_the_plain_ask_and_continues_from_the_next_message():
     _RereadLC.analyze_calls = 0
     rows = Rows({"company_id": None, "resume_state": {

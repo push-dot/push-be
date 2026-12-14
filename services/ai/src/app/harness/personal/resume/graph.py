@@ -1166,6 +1166,20 @@ async def _store_output(db, state: dict, phase: str, output: dict) -> dict:
     if bucket:
         prior = dict(state.get(bucket) or {})
         merged = {**prior, **output}
+        if phase == "analyze":
+            # run_explore writes posting_read only when the reader ran this run. A rerun reuses
+            # the saved reader result, so a False from the earlier posting input is stale once the
+            # fresh analysis has requirements. The ask and stage markers are per-run too:
+            # run_explore leaves them out when they do not apply.
+            if (
+                "posting_read" not in output
+                and merged.get("posting_read") is False
+                and _job_terms(merged)
+            ):
+                merged.pop("posting_read", None)
+            for key in ("ask", "stage_late", "stage_failed"):
+                if key not in output:
+                    merged.pop(key, None)
         if phase == "strategy":
             for key in ("focus", "steps"):
                 if key in prior:
