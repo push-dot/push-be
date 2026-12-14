@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from app.clock import utcnow
+from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
 from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
 from app.observability import get_datadog_trace_context, trace_span
@@ -168,7 +169,11 @@ class Worker:
                 await self.reclaim()
                 for msg in await self.next_messages():
                     await self.process(msg)
+            except asyncio.CancelledError:
+                raise
             except Exception:
+                if self._stop.is_set():
+                    return
                 # A Redis or DB blip must not end the loop for the life of the process.
                 logger.exception("worker loop iteration failed")
                 await asyncio.sleep(1)
@@ -307,14 +312,22 @@ class Worker:
             finally:
                 beat.cancel()
             await self.db.finish(job["id"], result, self.now())
-            await self.settle(self.db, job["id"])
+            try:
+                await self.settle(self.db, job["id"])
+            except Exception as settle_err:
+                if not is_pool_closed_error(settle_err):
+                    raise
+                # Shutdown closed the pool first; the open reservation is reconciled later.
+                logger.warning(
+                    "job %s finished but the database pool closed before settlement",
+                    job["id"],
+                )
             await notify_turn_done(self._core(), job, result)
             await self.queue.ack(msg.queue, self.group, msg.id)
             return "done"
         except asyncio.CancelledError:
             # Shutdown: hand the job back; the un-acked message is reclaimed later.
-            with contextlib.suppress(Exception):
-                await self.db.release_claim(job["id"], self.now())
+            await _shield_bookkeeping(self.db.release_claim(job["id"], self.now()))
             raise
         except Exception as err:
             if provider_error_should_not_retry(err):
@@ -342,7 +355,17 @@ class Worker:
                 await notify_turn_done(self._core(), job, None, "failed")
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
-            info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            try:
+                info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            except Exception as fail_err:
+                if not is_pool_closed_error(fail_err):
+                    raise
+                # Shutdown closed the pool first; keep the job's original failure.
+                logger.error(
+                    "job %s failed but the database pool is closed; original error: %r",
+                    job["id"], err,
+                )
+                return "failed"
             if info is None:
                 # Not RUNNING any more (cancelled, finished or requeued elsewhere).
                 await self.queue.ack(msg.queue, self.group, msg.id)
@@ -397,3 +420,13 @@ class Worker:
 
 async def _noop(*_args, **_kwargs):
     return None
+
+
+async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
+    """Let claim release / settle finish even when the job task is cancelled."""
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise

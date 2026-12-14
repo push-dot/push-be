@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 _tx: contextvars.ContextVar[Any | None] = contextvars.ContextVar("tx", default=None)
 
 
+def is_pool_closed_error(exc: BaseException) -> bool:
+    if type(exc).__name__ != "InterfaceError":
+        return False
+    return "pool is closed" in str(exc).lower()
+
+
 class NotFoundError(Exception):
     pass
 

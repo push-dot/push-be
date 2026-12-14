@@ -64,6 +64,16 @@ def _column(row: Any, key: str) -> Any:
         return None
 
 
+async def _shield_settle_turn(coro) -> None:
+    """Finish usage settle/release when the stream generator is torn down on shutdown."""
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
+
+
 def _job_uuid(job_id: object) -> UUID | None:
     try:
         return UUID(str(job_id)) if job_id else None
@@ -474,7 +484,7 @@ class HarnessRuntime:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
             gate = getattr(self.svc, "ai", None)
             if gate is not None:
-                await settle_turn(gate, turn, ok)
+                await _shield_settle_turn(settle_turn(gate, turn, ok))
             if plan_token is not None:
                 reset_employer_plan(plan_token)
             for var, token in reversed(tokens):

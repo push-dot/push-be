@@ -745,7 +745,8 @@ def test_prompt_caching_is_asked_only_for_anthropic_models(model, cached):
     pytest.importorskip("langchain_openai")
     from app.framework.llm import chat_model_for
 
-    config = SimpleNamespace(managed_ai_key="k", ai_base_url="https://openrouter.ai/api/v1")
+    config = SimpleNamespace(
+        managed_ai_key="k", ai_base_url="https://openrouter.ai/api/v1", chat_max_output_tokens=8192)
     chat = chat_model_for(SimpleNamespace(model=model, effort=""), config=config)
     assert ("cache_control" in chat.extra_body) is cached
     if cached:
