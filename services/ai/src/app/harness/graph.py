@@ -95,6 +95,9 @@ class PersonalState(HarnessState, ThreadMemory, total=False):
     # The code request does not say Code or plan: the route asks with a card and the turn ends.
     # runtime sets it on every new text turn, so it never outlives the turn that asked.
     code_ask: bool
+    # The user's tap on the Code-or-plan card ("code" | "plan"), set every turn: "code" opens the
+    # session in the route with no model call; "plan" lets the agent use only the document tools.
+    build_kind: str | None
     # Text the user sent while the flow ran with no gate open; resume_flow hands it over once.
     steer: str | None
 
@@ -314,7 +317,23 @@ async def _resume_from_attachment(db, state: dict) -> dict | None:
     return quick_start_resume("match_posting", {"inputs": found})
 
 
+PLAN_TOOLS: Final = frozenset(
+    {"start_document", "get_document", "search_career_context", "read_sources", "read_page"})
+PLAN_NOTE: Final = (
+    "사용자가 코드 없이 기획서만 원해요. 서류 도구만 쓰고, Code 세션도 프로필·일정·글 같은 다른 변경도 하지 않아요.")
+_TAP_CODE_DONE: Final = "Code 세션을 열었어요."
+_TAP_CODE_FAILED: Final = {
+    "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
+    "ALREADY_OPENED": "이 대화에서 이미 Code 세션을 열었어요.",
+    "": "Code 세션을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.",
+}
+
+
 def _route_resume(state: PersonalState) -> str:
+    if state.get("build_kind") == "code":
+        return "end"
+    if state.get("build_kind") == "plan":
+        return "agent"
     if state.get("code_ask"):
         return "end"
     if state.get("code_request"):
@@ -555,7 +574,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         over = int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
             messages = [*messages, SystemMessage(content=_OVER_NOTE)]
-        target = chat if over else chat.bind_tools(list(structured.values()))
+        plan_only = state.get("build_kind") == "plan"
+        offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_TOOLS]
+        if plan_only:
+            messages = [*messages, SystemMessage(content=PLAN_NOTE)]
+        target = chat if over else chat.bind_tools(offered)
         thinking()
         reply = await _complete(target, messages, text_only=over)
         if not over and _asks_in_text(state, reply):
@@ -564,7 +587,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             if getattr(retry, "tool_calls", None):
                 reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
         update = (
-            {"others_in_prompt": bool(lines), "code_request": False}
+            {"others_in_prompt": bool(lines), "code_request": False, "build_kind": None}
             if spec.id == "personal" else {}
         )
         return {"messages": [reply], **update} if reply is not None else update
@@ -773,6 +796,25 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
         subgraph = build_resume_graph(None, model=None, db=db)
 
+        async def open_code_for_tap(state: PersonalState) -> dict:
+            """The Code tap runs open_code_session itself: no model call, so no other tool can run."""
+            from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+
+            humans = [_content(m) for m in state.get("messages") or [] if isinstance(m, HumanMessage)]
+            request = humans[-2] if len(humans) > 1 else ""
+            args = OpenCodeSessionArgs(title="Code", prompt=request)
+            tool = tools_by_name["open_code_session"]
+            summary = structured[tool.name].metadata["summary"](args)
+            working(tool_status(tool.name))
+            emit(_tool_event(tool.name, "run", summary, tool.tier.value))
+            result = await tool.run(
+                _context(state, f"build-kind:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
+            ok = "error" not in result
+            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result))
+            said = _TAP_CODE_DONE if ok else _TAP_CODE_FAILED.get(result.get("error"), _TAP_CODE_FAILED[""])
+            emit({"token": said})
+            return {"messages": [AIMessage(content=said)], "code_request": False}
+
         async def route(state: PersonalState) -> dict | Command:
             memory = await memory_update(
                 list(state.get("messages") or []),
@@ -783,6 +825,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             def finish(result):
                 return merge_memory(memory, result)
 
+            if state.get("build_kind") == "code":
+                return finish(Command(update=await open_code_for_tap(state), goto=END))
             if state.get("code_ask"):
                 from app.harness.personal.code_session import _bot_id, ask_build_kind
 

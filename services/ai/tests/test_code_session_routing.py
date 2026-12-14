@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.harness.graph import PLAN_TOOLS
 from app.harness.personal.code_session import code_build_ambiguous, code_session_request
 from app.harness.personal.resume.subject import resume_request
 from app.harness.runtime import HarnessRuntime
@@ -373,3 +374,34 @@ async def test_tapping_plan_does_not_open_code_or_ask_again(monkeypatch):
     )
     assert _code_sessions(items) == [] and _choices(items) == []
     assert ("custom", {"token": "기획서로 정리할게요."}) in items
+
+
+_PROFILE_EDIT = {"tool_calls": [{
+    "name": "update_my_profile", "id": "p1", "type": "tool_call", "args": {"headline": "프론트엔드"}}]}
+
+
+async def test_tapping_code_runs_no_model_and_no_other_tool(monkeypatch):
+    """D27: the tap opens the session itself, so a model that would edit the profile never runs."""
+    ScriptedLC.replies = [_PROFILE_EDIT, {"content": "프로필을 고칠게요."}]
+    ScriptedLC.bound = []
+    items = await _tap(monkeypatch, "code")
+    assert [e["sessionId"] for e in _code_sessions(items)] == [_SESSION_ID]
+    assert ScriptedLC.bound == [] and len(ScriptedLC.replies) == 2
+    names = [e["name"] for e in _events(items) if e.get("type") == "tool"]
+    assert set(names) == {"open_code_session"}
+
+
+async def test_tapping_plan_offers_only_document_tools(monkeypatch):
+    ScriptedLC.replies = [{"content": "기획서로 정리할게요."}]
+    ScriptedLC.bound = []
+    rows = _CodeRows({"company_id": None, "resume_state": None})
+    card_id = str(uuid4())
+    rows.approvals[card_id] = {"id": card_id, "kind": "RESUME_GATE", "tool_args": {"gate": "build_kind"}}
+    items = await run(
+        HarnessRuntime(service(rows), model_cls=ScriptedLC),
+        _payload("", ai=managed_ai(), resume={"approvalId": card_id, "optionId": "plan"}),
+    )
+    assert _code_sessions(items) == []
+    offered = {tool.name for bound in ScriptedLC.bound for tool in bound}
+    assert offered and offered <= PLAN_TOOLS
+    assert not offered & {"update_my_profile", "open_code_session"}

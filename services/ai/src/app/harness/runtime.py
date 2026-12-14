@@ -485,6 +485,7 @@ class HarnessRuntime:
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
         text = payload.get("text") or ""
+        build_kind = None
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -502,6 +503,7 @@ class HarnessRuntime:
             if not text:
                 return
             payload = {**payload, "text": text, "resume": {}}
+            build_kind = str(resume.get("optionId"))
             resume = {}
         # A new message while a decision card waits closes the card; it is not an answer to it.
         closing = (
@@ -546,7 +548,9 @@ class HarnessRuntime:
             )
             # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
             state["code_request"] = code_request
-            state["code_ask"] = code_request and code_build_ambiguous(text)
+            state["code_ask"] = code_request and code_build_ambiguous(text) and not build_kind
+            # A card tap is decided here, not by the model: the route opens Code or limits the tools.
+            state["build_kind"] = build_kind
             if (spec.id == "personal" and flowing and waiting is None and text.strip()
                     and not code_request):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
