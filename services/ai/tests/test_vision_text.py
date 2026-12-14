@@ -12,6 +12,7 @@ from uuid import UUID
 import pytest
 from langchain_core.messages import AIMessage
 
+from app.domain.entities import ai_cost_micro_credits
 from app.ingest import vision_text
 from app.ingest.text_quality import READABLE
 from app.ingest.vision_text import (
@@ -383,7 +384,9 @@ async def test_ocr_call_records_a_settled_usage_row_with_the_real_model(monkeypa
     assert (user_id, provider, model, managed) == (
         USER, "OPENAI", "deepseek/deepseek-v4.1-flash-1017", True)
     assert (tokens_in, tokens_out, status) == (1200, 300, "SETTLED")
-    assert cost == (1200 * 2_000_000 + 300 * 8_000_000) // 1_000_000
+    assert cost == ai_cost_micro_credits(
+        "OPENAI", "deepseek/deepseek-v4.1-flash-1017", 1200, 300
+    )
     # A retry for the same source targets the same row, and it differs from chat/meter ids.
     from app.domain.services.ai import usage_row_id
     assert usage_id != usage_row_id(SOURCE, "chat")
