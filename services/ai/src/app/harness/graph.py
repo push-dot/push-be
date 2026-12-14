@@ -32,7 +32,6 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.memory import memory_update, merge_memory
-from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
 from app.harness.policy import FLOW_STARTS, TRUSTED_READS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
@@ -578,6 +577,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         over = int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
             messages = [*messages, SystemMessage(content=_OVER_NOTE)]
+        from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
+
         plan_only = bool(state.get("plan_write"))
         offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
         if plan_only:
@@ -614,6 +615,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
     def _callable(state: dict, name: str):
         """The tool a call may run: the plan turn offers read tools only, so no other name runs."""
+        from app.harness.personal.code_session import PLAN_READ_TOOLS
+
         if state.get("plan_write") and name not in PLAN_READ_TOOLS:
             return None
         return tools_by_name.get(name)
