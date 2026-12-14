@@ -784,9 +784,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 return merge_memory(memory, result)
 
             if state.get("code_ask"):
-                from app.harness.personal.code_session import ask_build_kind
+                from app.harness.personal.code_session import _bot_id, ask_build_kind
 
-                return finish(Command(update=await ask_build_kind(db, state), goto=END))
+                # Code can open only from a bot thread (open_code_session's NOT_BOT_THREAD check).
+                if await _bot_id(db, str(state.get("conversation_id"))) is not None:
+                    return finish(Command(update=await ask_build_kind(db, state), goto=END))
             if state.get("code_request"):
                 # The agent's open_code_session builds this; the resume flow must not capture it.
                 # _route_resume sends it to the agent, which clears the per-turn flag.

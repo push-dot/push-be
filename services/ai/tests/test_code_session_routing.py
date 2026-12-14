@@ -311,6 +311,23 @@ async def test_ambiguous_request_asks_with_a_choice_card_and_opens_nothing(monke
     assert _code_sessions(items) == []
 
 
+async def test_ambiguous_request_in_a_non_bot_thread_shows_no_card(monkeypatch):
+    class _NoBot(_CodeRows):
+        async def fetchrow(self, sql, *args):
+            if "SELECT bot_id FROM conversations" in sql:
+                return {"bot_id": None}
+            return await super().fetchrow(sql, *args)
+
+    monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
+    _script_code_session()
+    rows = _NoBot({"company_id": None, "resume_state": None})
+    items = await run(
+        HarnessRuntime(service(rows), model_cls=ScriptedLC),
+        _payload(_AMBIGUOUS, ai=managed_ai(), context={"evidenceIds": ["src-1"]}),
+    )
+    assert _choices(items) == []
+
+
 async def test_ambiguous_request_asks_even_in_auto_mode_mid_flow(monkeypatch):
     items, saved = await _code_turn(monkeypatch, _drafted("active", "publish"), _AMBIGUOUS)
     assert [c["gate"] for c in _choices(items)] == ["build_kind"]
