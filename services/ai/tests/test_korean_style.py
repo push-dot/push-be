@@ -388,6 +388,48 @@ def test_plan_bullets_are_noun_fragments_within_the_caps():
     assert not plan_issues(sample["after"])
 
 
+@pytest.mark.parametrize("word", ["필요", "중요", "개요", "수요", "가요", "바다"])
+def test_plan_nouns_ending_in_yo_are_not_sentences(word):
+    assert not plan_issues(f"- {word}")
+
+
+def test_plan_bullets_with_필요_endings_pass():
+    text = "## 확인이 필요한 점\n- 노출 범위 결정 필요\n- 실제 주소 교체 필요"
+    assert not plan_issues(text)
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "예요",
+        "이에요",
+        "어요",
+        "아요",
+        "해요",
+        "필요해요",
+        "돼요",
+        "네요",
+        "죠",
+        "까요",
+        "습니다",
+        "ㅂ니다",
+        "합니다",
+        "입니다",
+        "됩니다",
+        "습니까",
+        "합니까",
+        "하십시오",
+    ],
+)
+def test_plan_sentence_endings_are_still_flagged(ending):
+    assert "문장형 불릿" in plan_issues(f"- 확인 {ending}")
+
+
+def test_staging_live_plan_fixture_passes():
+    sample = next(item for item in _samples() if item["id"] == "plan_staging_live")
+    assert not plan_issues(sample["after"])
+
+
 def test_plan_bullet_caps_allow_the_boundary():
     four = "\n".join("- 첫 화면: 실험" for _ in range(4))
     assert not plan_issues("## 페이지 구성\n" + four)

@@ -20,6 +20,11 @@
     "after": "# 미리캔버스 결제 퍼널 포트폴리오\n\n## 공고 요건\n- 필수: React 실무 3년, TypeScript\n- 결제: 결제 전환율 개선 경험\n- 우대: Next.js, 실험 설계, 협업\n\n## 내 근거\n- 근거 없음: 결제 퍼널 실험, 완료율 개선\n- 보유: React, TypeScript 프로젝트\n- 확인: 실제 담당 범위와 수치\n\n## 페이지 구성\n- 첫 화면: 결제 퍼널 실험, 완료율 6.5%p 상승\n- 프로젝트: 문제, 실험, 성과\n- 기술 스택·연락처: React, Next.js, 이메일, GitHub 링크\n\n## 기술 스택\n- 프런트: React, Next.js, TypeScript\n- 상태·데이터: Zustand, React Query\n- 테스트: Vitest, Testing Library, Playwright\n\n## 확인이 필요한 점\n- 공개 가능: 프로젝트 범위, 성과 수치, 회사 이름\n- 배포: Vercel 주소, GitHub 저장소 링크\n- 연락처: 공개용 이메일"
   },
   {
+    "id": "plan_staging_live",
+    "before": "# 토스트랩 백엔드 지원 포트폴리오 사이트\n\n## 공고 요건\n- 필수: Kotlin/Spring 실무 3년 이상\n- 필수: 대용량 트래픽 경험\n- 우대: 금융 도메인 경험\n- 업무: 결제·송금 핵심 API 설계와 운영, 서울 강남, 경력 3~7년\n\n## 내 근거\n- 결제: 퍼널 A/B 테스트 3회, 결제 완료율 6.5%p 상승\n- 운영: PostgreSQL, SQL, Metabase 주간 지표 대시보드\n- 개발: Next.js·TypeScript 프론트엔드와 Node.js API, 2023.03~현재\n\n## 페이지 구성\n- 첫 화면: 이름, 지원 직무 한 줄, 지표 3개\n- 사례 1: 결제 퍼널, A/B 3회, 완료율 6.5%p 상승\n- 사례 2: 문의 자동 태깅, OpenAI API, 처리 시간 18% 단축\n- 말미: 이메일, GitHub, 포트폴리오 링크\n\n## 기술 스택\n- 구현: Next.js, TypeScript, 정적 페이지, Vercel 배포\n- 데이터: 서버·DB 없이 JSON 상수, 외부 UI 라이브러리 없음\n\n## 확인이 필요한 점\n- Kotlin·Spring·금융·대용량 트래픽: 서류 근거 없음, 노출 범위 결정 필요해요\n- 링크: 이력서의 example.com 예시 주소, 실제 주소 교체 필요해요",
+    "after": "# 토스트랩 백엔드 지원 포트폴리오 사이트\n\n## 공고 요건\n- 필수: Kotlin/Spring 실무 3년 이상\n- 필수: 대용량 트래픽 경험\n- 우대: 금융 도메인 경험\n- 업무: 결제·송금 핵심 API 설계와 운영, 서울 강남, 경력 3~7년\n\n## 내 근거\n- 결제: 퍼널 A/B 테스트 3회, 결제 완료율 6.5%p 상승\n- 운영: PostgreSQL, SQL, Metabase 주간 지표 대시보드\n- 개발: Next.js·TypeScript 프론트엔드와 Node.js API, 2023.03~현재\n\n## 페이지 구성\n- 첫 화면: 이름, 지원 직무 한 줄, 지표 3개\n- 사례 1: 결제 퍼널, A/B 3회, 완료율 6.5%p 상승\n- 사례 2: 문의 자동 태깅, OpenAI API, 처리 시간 18% 단축\n- 말미: 이메일, GitHub, 포트폴리오 링크\n\n## 기술 스택\n- 구현: Next.js, TypeScript, 정적 페이지, Vercel 배포\n- 데이터: 서버·DB 없이 JSON 상수, 외부 UI 라이브러리 없음\n\n## 확인이 필요한 점\n- Kotlin·Spring·금융·대용량 트래픽: 서류 근거 없음, 노출 범위 결정 필요\n- 링크: 이력서의 example.com 예시 주소, 실제 주소 교체 필요"
+  },
+  {
     "id": "code_session",
     "before": "Code 세션이 성공적으로 열렸습니다. 기획서가 작업 지시로서 반영되었습니다.",
     "after": "Code 세션을 열었어요.\n\n만든 것\n- \"포트폴리오\" 세션에 기획서를 넘겼어요."
