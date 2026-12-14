@@ -857,6 +857,14 @@ async def test_craft_body_is_what_gets_saved_and_linked(monkeypatch):
     assert any("/docs/push/doc-1" in t for t in tokens)
 
 
+def test_merge_inputs_keeps_pasted_resume_text():
+    from app.harness.personal.resume.graph import merge_inputs
+
+    merged = merge_inputs({"pages": {"https://a.kr/1": "공고"}}, {"text": "이력서 본문"})
+    assert merged["text"] == "이력서 본문"
+    assert merged["pages"] == {"https://a.kr/1": "공고"}
+
+
 def test_merge_inputs_keeps_github_and_drops_stale_fit_terms():
     from app.harness.personal.resume.graph import merge_inputs
 

@@ -35,6 +35,7 @@ from app.harness.personal.resume.explore import budget_for, prefetch, run_explor
 from app.harness.personal.resume.github_agent import github_agent
 from app.harness.personal.resume.profile_document import (
     load_document_markdown,
+    load_profile_resume,
     profile_card_names,
     resolve_uploaded_source,
     save_edited_file,
@@ -89,6 +90,7 @@ from app.harness.personal.resume.tools import (
 )
 from app.harness.personal.resume.verify import verify_draft
 from app.harness.personal.resume.workspace import ledger_text, load_notes, save_notes
+from app.harness.source_text import read_source_text
 from app.harness.policy import Tier
 from app.harness.status import (
     SAVE_DOCUMENT,
@@ -1305,11 +1307,23 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
         update["strategy"] = {**(state.get("strategy") or {}), "branch": "2-B"}
     text = answer.get("text")
     if text or answer.get("pages") or answer.get("attachments"):
-        inputs = merge_inputs(state.get("inputs") or {}, answer)
+        extra = answer
+        if text and not _pasted_material(phase, str(text)):
+            # A short gate answer steers the flow; it is not the resume material.
+            extra = {key: value for key, value in answer.items() if key != "text"}
+        inputs = merge_inputs(state.get("inputs") or {}, extra)
         if text:
             inputs["gate_text"] = text
         update["inputs"] = inputs
     return update
+
+
+_PASTED_MIN_CHARS = 80
+
+
+def _pasted_material(phase: str, text: str) -> bool:
+    """The intake gate collects material; elsewhere a long or multi-line answer is a paste."""
+    return phase == "intake" or "\n" in text or len(text) >= _PASTED_MIN_CHARS
 
 
 def merge_inputs(inputs: dict, extra: dict) -> dict:
@@ -1329,6 +1343,11 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     for key in ("documentId", "postingId"):
         if extra.get(key):
             merged[key] = str(extra[key])
+    # Material the user pasted in the conversation is a resume source, not a job page.
+    for key in ("document", "markdown", "text"):
+        value = extra.get(key)
+        if isinstance(value, str) and value.strip():
+            merged[key] = value
     if isinstance(extra.get("posting"), dict):
         merged["posting"] = extra["posting"]
     # A new posting or page re-freezes the fit terms on the next analyze.
@@ -1348,6 +1367,59 @@ def _parsed(reply) -> dict:
     except json.JSONDecodeError:
         return {"text": text}
     return parsed if isinstance(parsed, dict) else {"text": text}
+
+
+async def _attached_source_text(db, state: dict) -> str:
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    parts = []
+    for item in inputs.get("attachments") or []:
+        try:
+            found = await read_source_text(db, state.get("user_id"), item)
+        except Exception:
+            continue
+        if not found or found.get("error"):
+            continue
+        text = str(found.get("text") or "").strip()
+        if text:
+            parts.append(text)
+    return "\n\n".join(parts)
+
+
+async def resume_source_for(
+    db, state: dict, *, ctx: ToolContext | None = None
+) -> tuple[str, str]:
+    """(label, text) of the resume source, by priority. Job posting pages are never one."""
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    pasted = chosen_document_text(inputs)
+    if pasted:
+        return "conversation", pasted
+    draft = draft_text(state.get("drafts"))
+    if draft:
+        return "draft", draft
+    attached = await _attached_source_text(db, state)
+    if attached:
+        return "conversation", attached
+    document = await load_document_markdown(db, state)
+    if document:
+        return "conversation", document
+    _name, profile = await load_profile_resume(db, state.get("user_id"))
+    if profile.strip():
+        return "profile", profile
+    try:
+        evidence = await _fit_document(ctx or _context(db, state), FitArgs())
+    except Exception:
+        evidence = ""
+    if evidence.strip():
+        return "library", evidence
+    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    resume = analysis.get("resume")
+    if resume:
+        return "analysis", json.dumps(resume, ensure_ascii=False)
+    return "", ""
+
+
+async def resume_text_for(db, state: dict, *, ctx: ToolContext | None = None) -> str:
+    return (await resume_source_for(db, state, ctx=ctx))[1]
 
 
 _READ_TOOLS = {tool.name: tool for tool in RESUME_TOOLS if tool.tier is Tier.READ}
@@ -1404,9 +1476,17 @@ async def _phase_context(phase: str, state: dict, ctx: ToolContext) -> dict:
             "review_objections",
         )
     }
-    resume_text = await load_document_markdown(ctx.db, state)
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    if phase == "analyze":
+        # The analyze phase reads the posting page only to extract job requirements.
+        context["inputs"] = dict(inputs)
+    else:
+        # Every other phase gets the requirements from analysis.jobs, never the raw page.
+        context["inputs"] = {key: value for key, value in inputs.items() if key != "pages"}
+    source, resume_text = await resume_source_for(ctx.db, state, ctx=ctx)
     if resume_text:
         cut = len(resume_text) > _RESUME_TEXT_LIMIT
+        context["resume_source"] = source
         context["resume_text"] = resume_text[:_RESUME_TEXT_LIMIT] + ("\n…(이하 생략)" if cut else "")
     if phase in _LEDGER_PHASES:
         context["evidence_ledger"] = ledger_text(await load_notes(ctx))
@@ -1460,6 +1540,8 @@ _IMPROVEMENTS_NOTE = (
     "공고 분석은 jobs 객체 하나에 {company, title, required: [필수 요건], preferred: [우대 사항], "
     "keywords: [핵심어]}로 넣는다. GitHub 분석은 github 객체에 넣는다. "
     "inputs.pages에 공고 본문이 있으면 그 본문으로 jobs를 채우고 read_error를 넣지 않는다. "
+    "inputs.pages는 공고 요건일 뿐 이력서·경력 근거가 아니다. 이력서 근거는 resume_text에서만 가져온다. "
+    "공고에만 있는 숫자·성과를 이력서에 쓰지 않는다. "
     "공고에 맞추려면 고칠 점을 짧은 문장 3개로 improvements 배열에 넣는다. "
     "같은 내용을 feedback 배열({tag: 키워드|도메인|성과|기술|경력, problem, fix})로도 넣는다. "
     "페이지를 읽지 못하면 jobs.read_error에 이유를 '로그인이 필요한 영역'처럼 짧은 명사구로 넣는다. "
@@ -1986,14 +2068,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return read
 
     async def user_sources(current: dict, ctx: ToolContext, notes) -> str:
-        """Everything the user gave this flow: the document, every attachment, every page, what
-        they typed. A true fact from any of them must not read as made up."""
-        inputs = current.get("inputs") if isinstance(current.get("inputs"), dict) else {}
+        """Everything the user gave this flow: the resume source, every attachment, what they
+        typed. The job posting page is not resume evidence, so a true fact from it reads as made up."""
         early = await prefetch(current, read=attachment_reader(ctx))
         parts = [
             await resume_text(current),
             *(item["text"] for item in early["attachments"]),
-            *(str(text) for text in (inputs.get("pages") or {}).values()),
             *_user_words(current, notes),
         ]
         return "\n\n".join(part for part in parts if part.strip())
@@ -2252,13 +2332,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return await score_text(state, draft_text(state.get("drafts")))
 
     async def resume_text(state: dict) -> str:
-        analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-        inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-        text = chosen_document_text(inputs) or await load_document_markdown(db, state)
-        if not text and not inputs.get("documentId") and _fit_user(state) is not None:
-            text = await _fit_document(_context(db, state), FitArgs())
-        resume = analysis.get("resume")
-        return text or (json.dumps(resume, ensure_ascii=False) if resume else "")
+        return await resume_text_for(db, state, ctx=_context(db, state))
 
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
@@ -2311,9 +2385,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     async def boost(state: ResumeGraphState) -> dict:
         drafts = dict(state.get("drafts") or {})
         if not draft_text(drafts):
-            body = chosen_document_text(state.get("inputs")) or await load_document_markdown(
-                db, state
-            )
+            body = await resume_text_for(db, state)
             if body:
                 drafts = {"markdown": body}
         view_state = {**state, "drafts": drafts}
@@ -2573,7 +2645,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 "goto": "g_read_failed",
             }
         if text and not option and not _option_ids(answer):
-            inputs = merge_inputs(current.get("inputs") or {}, answer)
+            # This gate's text is the job posting, never resume material.
+            material = {key: value for key, value in answer.items() if key != "text"}
+            inputs = merge_inputs(current.get("inputs") or {}, material)
             pages = dict(inputs.get("pages") or {})
             if inputs.get("read_intent") == "pick":
                 posting_id = _posting_id_in(text)
