@@ -102,6 +102,18 @@ test("a mock run streams plugin input, tool, diff, and done, then can be read ba
   const messages = await store.listMessages(id);
   assert.equal(messages[0]?.role, "user");
   assert.equal(messages[1]?.role, "assistant");
+  // Two sentences, each on its own paragraph: no "요청 텍스트반영했어요." run-on.
+  assert.equal(messages[1]?.body, '"add a handler" 요청을 반영할게요.\n\n반영했어요.');
+});
+
+test("the mock quotes only the first line of a long brief", async () => {
+  const store = new MemoryStore();
+  const rt = runtime(store, new MockRunner());
+  const id = await sessionId(store);
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "# 미리캔버스 포트폴리오\n\n## 공고 요건\n- React" })));
+  const answer = (await store.listMessages(id))[1]?.body ?? "";
+  assert.ok(answer.startsWith('"미리캔버스 포트폴리오" 요청을 반영할게요.'), answer);
+  assert.doesNotMatch(answer, /공고 요건/);
 });
 
 test("installed skills are injected and a disabled Push App is not", async () => {

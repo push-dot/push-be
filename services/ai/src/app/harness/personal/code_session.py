@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 from uuid import UUID, uuid5, NAMESPACE_URL
 
-from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from app.clock import utcnow
@@ -55,55 +54,98 @@ def code_session_request(text: str) -> bool:
     return bool(_BUILD.search(said) and (_WEB_APP.search(said) or _CODE_WORD.search(said)))
 
 
-# Said outright: a repo, a deploy, a Code session. Only the rest is worth asking about.
-_EXPLICIT_CODE = re.compile(r"레포|저장소|\brepo\b|\bgithub\b|깃허브|배포|호스팅|\bdeploy|도메인", re.I)
+# Short website/app build requests are written up as a plan first, then the user picks Code or closes.
+# A long message is not one: a pasted resume mentions "웹앱 개발" without asking for a build.
+_PLAN_MAX_CHARS = 120
 
-BUILD_KIND_GATE = "build_kind"
-BUILD_KIND_TITLE = "어떻게 만들까요?"
-BUILD_KIND_OPTIONS = (
+OPEN_CODE_GATE = "open_code"
+OPEN_CODE_TITLE = "이 기획서로 Code에서 만들까요?"
+OPEN_CODE_OPTIONS = (
     {"id": "code", "label": "Code로 만들기"},
-    {"id": "plan", "label": "기획서만 만들기"},
+    {"id": "close", "label": "닫기"},
 )
-# What the user's tap says to the agent: the Korean "코드" keeps the Code route, "기획서" the document one.
-BUILD_KIND_TEXT = {"code": "코드로 만들어 줘", "plan": "기획서만 만들어 줘"}
-_BUILD_KIND_LINE = "웹사이트는 코드로도, 기획서로도 만들 수 있어요."
+
+# Read-only tools the plan step may use. No write tool, so a profile edit cannot run in this turn.
+PLAN_READ_TOOLS = frozenset({
+    "get_my_profile", "search_career_context", "get_posting", "get_fit_score",
+    "list_documents", "get_document", "read_sources", "read_page"})
+PLAN_NOTE = (
+    "사용자가 웹사이트·앱을 만들어 달라고 했어요. 코드는 아직 만들지 않고, 읽기 도구로 공고·프로필·이력서를 "
+    "확인한 뒤 Code가 그대로 따를 기획서를 답으로 써요. 프로필·일정·글·서류 같은 어떤 변경도 하지 않아요. "
+    "첫 줄은 `# `로 시작하는 짧은 제목(예: 회사·직무가 들어간 사이트 이름)이고, 이어서 `## 공고 요건`, "
+    "`## 내 근거`(프로필·이력서에서 찾은 것만), `## 페이지 구성`, `## 기술 스택`, `## 확인이 필요한 점` 순서로 "
+    "항목을 `- `로 써요. 자료에 없는 내용은 지어내지 않고 확인이 필요한 점에 적어요. 끝에 다른 말은 붙이지 않아요.")
+
+_TAP_FAILED = {
+    "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
+    "ALREADY_OPENED": "이 대화에서 이미 Code 세션을 열었어요.",
+    "": "Code 세션을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.",
+}
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+)$")
 
 
-_ASK_MAX_CHARS = 120
-
-
-def code_build_ambiguous(text: str) -> bool:
-    """A website/app build that does not say whether to write code or only a plan.
-
-    Only a short request: a pasted resume mentions "웹앱 개발" without asking for one.
-    """
+def code_build_card_request(text: str) -> bool:
+    """A short website/app build request: write the plan, then ask whether Code builds it."""
     said = (text or "").strip()
-    if len(said) > _ASK_MAX_CHARS or not code_session_request(said):
-        return False
-    return not (_CODE_SESSION.search(said) or _CODE_WORD.search(said) or _EXPLICIT_CODE.search(said))
+    return len(said) <= _PLAN_MAX_CHARS and code_session_request(said)
 
 
-def build_kind_choice_id(conversation_id: str, job_id: str) -> str:
-    return str(uuid5(NAMESPACE_URL, "push:build-kind:" + conversation_id + ":" + job_id))
+def open_code_choice_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:open-code:" + conversation_id + ":" + job_id))
 
 
-async def ask_build_kind(db, state: dict) -> dict:
-    """Asks Code or plan with a card, outside the resume graph so no access mode answers it."""
+def plan_title(plan: str) -> str:
+    """The plan's first `# ` heading; "" when it has none (then the reply is not a plan)."""
+    for line in (plan or "").splitlines():
+        found = re.match(r"^#\s+(.+?)\s*#*\s*$", line.strip())
+        if found:
+            return found.group(1).strip()[:200]
+    return ""
+
+
+def _section(plan: str, word: str) -> list[str]:
+    lines: list[str] = []
+    inside = False
+    for line in (plan or "").splitlines():
+        if line.lstrip().startswith("#"):
+            inside = word in line
+            continue
+        found = _BULLET.match(line) if inside else None
+        if found:
+            lines.append(found.group(1).strip())
+    return lines[:3]
+
+
+def tap_summary(title: str, plan: str) -> str:
+    """The reply after Code opens: what was made, decided and left open, taken from the plan."""
+    parts = [f"Code 세션을 열었어요.\n\n만든 것\n- \"{title}\" 세션에 기획서를 작업 지시로 넘겼어요."]
+    for label, word in (("대신 정한 것", "기술 스택"), ("확인이 필요한 점", "확인")):
+        items = _section(plan, word)
+        if items:
+            parts.append(label + "\n" + "\n".join(f"- {item}" for item in items))
+    return "\n\n".join(parts)
+
+
+def tap_failure(error: str) -> str:
+    return _TAP_FAILED.get(error, _TAP_FAILED[""])
+
+
+async def ask_open_code(db, state: dict, plan: str) -> None:
+    """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
+    gate answers it, so the user's tap is the only way a Code session opens."""
     choice = {
         "type": "choice",
-        "id": build_kind_choice_id(str(state.get("conversation_id")), str(state.get("job_id"))),
+        "id": open_code_choice_id(str(state.get("conversation_id")), str(state.get("job_id"))),
         "kind": "RESUME_GATE",
-        "gate": BUILD_KIND_GATE,
-        "title": BUILD_KIND_TITLE,
-        "options": [dict(item) for item in BUILD_KIND_OPTIONS],
+        "gate": OPEN_CODE_GATE,
+        "title": OPEN_CODE_TITLE,
+        "options": [dict(item) for item in OPEN_CODE_OPTIONS],
     }
     await insert_chat_approval(
         db, state.get("user_id"), state.get("conversation_id"), choice, None,
-        {"gate": BUILD_KIND_GATE})
-    emit({"token": _BUILD_KIND_LINE})
+        {"gate": OPEN_CODE_GATE, "title": plan_title(plan), "brief": plan})
     waiting(choice["id"], "answer")
     emit(choice)
-    return {"messages": [AIMessage(content=_BUILD_KIND_LINE)], "code_request": False}
 
 
 def _event_status(session_status: str) -> str:

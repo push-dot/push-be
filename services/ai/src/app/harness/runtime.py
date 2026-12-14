@@ -28,7 +28,7 @@ from app.harness.kstyle import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
 from app.harness.personal.code_session import (
-    BUILD_KIND_GATE, BUILD_KIND_TEXT, code_build_ambiguous, code_session_request)
+    OPEN_CODE_GATE, code_build_card_request, code_session_request)
 from app.harness.personal.resume.graph import DECISION_GATES, merge_inputs
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.subject import (
@@ -485,7 +485,7 @@ class HarnessRuntime:
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
         text = payload.get("text") or ""
-        build_kind = None
+        code_tap = None
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -497,13 +497,14 @@ class HarnessRuntime:
                 )
                 return
             resume["optionId"] = "cancel"
-        if await self._stored_gate(resume.get("approvalId")) == BUILD_KIND_GATE:
-            # The tap is the user's next message: Code opens a session, plan stays a document.
-            text = BUILD_KIND_TEXT.get(str(resume.get("optionId")), "")
-            if not text:
+        if await self._stored_gate(resume.get("approvalId")) == OPEN_CODE_GATE:
+            # The card answer is enough: no user message is made for the tap. "닫기" keeps the plan
+            # and ends here; "Code로 만들기" opens the session from the plan on the card.
+            if resume.get("optionId") != "code":
                 return
-            payload = {**payload, "text": text, "resume": {}}
-            build_kind = str(resume.get("optionId"))
+            code_tap = str(resume["approvalId"])
+            text = ""
+            payload = {**payload, "text": "", "resume": {}}
             resume = {}
         # A new message while a decision card waits closes the card; it is not an answer to it.
         closing = (
@@ -548,9 +549,12 @@ class HarnessRuntime:
             )
             # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
             state["code_request"] = code_request
-            state["code_ask"] = code_request and code_build_ambiguous(text) and not build_kind
-            # A card tap is decided here, not by the model: the route opens Code or limits the tools.
-            state["build_kind"] = build_kind
+            state["plan_ask"] = code_request and code_build_card_request(text)
+            state["plan_write"] = False
+            # A card tap is decided here, not by the model: the route opens Code from the plan.
+            state["code_tap"] = code_tap
+            if text.strip():
+                await self._close_code_cards(payload["conversation_id"])
             if (spec.id == "personal" and flowing and waiting is None and text.strip()
                     and not code_request):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
@@ -664,6 +668,13 @@ class HarnessRuntime:
         if isinstance(raw, dict):
             return str(raw.get("gate") or "")
         return ""
+
+    async def _close_code_cards(self, conversation_id) -> None:
+        """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
+        await self.svc.db.q().execute(
+            "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+            "WHERE conversation_id = $1 AND status = 'PENDING' AND tool_args->>'gate' = $2",
+            UUID(str(conversation_id)), OPEN_CODE_GATE)
 
     async def _close_card(self, approval_id, conversation_id) -> None:
         """The card the user left unanswered, and the flow it belonged to, end here."""

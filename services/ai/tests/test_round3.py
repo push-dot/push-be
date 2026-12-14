@@ -111,7 +111,10 @@ class _ConsentingDB(FakeDB):
                 raise NotImplementedError
             return {"given": True}
 
-        return SimpleNamespace(fetchrow=fetchrow)
+        async def execute(*_args):
+            return "UPDATE 0"
+
+        return SimpleNamespace(fetchrow=fetchrow, execute=execute)
 
 
 class _JobRunner:

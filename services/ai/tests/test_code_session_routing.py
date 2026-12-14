@@ -11,8 +11,8 @@ from uuid import uuid4
 
 import pytest
 
-from app.harness.graph import PLAN_TOOLS
-from app.harness.personal.code_session import code_build_ambiguous, code_session_request
+from app.harness.personal.code_session import (
+    PLAN_READ_TOOLS, code_build_card_request, code_session_request, plan_title, tap_summary)
 from app.harness.personal.resume.subject import resume_request
 from app.harness.runtime import HarnessRuntime
 from tests.harness_fakes import Rows, ScriptedLC, managed_ai, run, service
@@ -41,7 +41,10 @@ class _CodeRows(Rows):
 
 
 class _FakeCode:
+    opened: list = []
+
     async def create_bot_session(self, **kwargs):
+        _FakeCode.opened.append(kwargs)
         return {
             "id": _SESSION_ID,
             "title": kwargs.get("title") or "Code",
@@ -269,139 +272,155 @@ async def test_plain_chat_document_request_without_material_stays_with_the_agent
     assert _choices(items) == []
     assert _saved(rows).get("status") != "active"
 
-# ---- ambiguous website/app requests ask Code or plan -------------------------------------------
+# ---- a short build request writes the plan first, then asks Code or close ----------------------
 _AMBIGUOUS = "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘"
+_PLAN = (
+    "# 미리캔버스 프론트엔드 지원 포트폴리오 사이트\n\n"
+    "## 공고 요건\n- React와 TypeScript 경력 3년\n\n"
+    "## 내 근거\n- 그린리프 커머스 웹앱 개발\n\n"
+    "## 페이지 구성\n- 소개\n- 프로젝트\n\n"
+    "## 기술 스택\n- Next.js\n- TypeScript\n\n"
+    "## 확인이 필요한 점\n- 공개해도 되는 프로젝트가 어느 것인지\n")
+_TITLE = "미리캔버스 프론트엔드 지원 포트폴리오 사이트"
 
 
 @pytest.mark.parametrize(
     "text",
-    [_AMBIGUOUS, "포트폴리오 사이트 만들어줘", "앱으로 만들어줘", "build a portfolio website"],
+    [_AMBIGUOUS, "포트폴리오 웹사이트를 코드로 만들어 줘", "코드 세션 열어줘", "앱으로 만들어줘"],
 )
-def test_ambiguous_web_builds_are_asked(text):
-    assert code_build_ambiguous(text)
+def test_short_build_requests_get_a_plan_first(text):
+    assert code_build_card_request(text)
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘",
-        "포트폴리오 웹사이트 레포 만들어줘",
-        "포트폴리오 사이트 배포해줘",
-        "코드 세션 열어줘",
-        "Code에서 진행해줘",
-        "build a portfolio website and deploy it",
-        "포트폴리오 초안 만들어줘",
-    ],
-)
-def test_explicit_or_document_requests_are_not_asked(text):
-    assert not code_build_ambiguous(text)
+@pytest.mark.parametrize("text", ["포트폴리오 초안 만들어줘", "이력서 만들어줘", "코드 리뷰해줘", ""])
+def test_document_requests_get_no_plan_card(text):
+    assert not code_build_card_request(text)
 
 
-def test_a_pasted_resume_that_mentions_a_web_app_is_not_asked():
+def test_a_pasted_resume_that_mentions_a_web_app_gets_no_plan_card():
     pasted = "이력서입니다. 그린리프에서 React로 커머스 웹앱을 개발했고 번들 크기를 30% 줄였어요. " * 3
     assert code_session_request(pasted)
-    assert not code_build_ambiguous(pasted)
+    assert not code_build_card_request(pasted)
 
 
-async def test_ambiguous_request_asks_with_a_choice_card_and_opens_nothing(monkeypatch):
-    items, _ = await _code_turn(monkeypatch, None, _AMBIGUOUS)
+def test_plan_title_is_the_first_heading():
+    assert plan_title(_PLAN) == _TITLE
+    assert plan_title("무엇을 만들까요?") == ""
+
+
+def test_tap_summary_comes_from_the_plan():
+    said = tap_summary(_TITLE, _PLAN)
+    assert said.index("만든 것") < said.index("대신 정한 것") < said.index("확인이 필요한 점")
+    assert "- Next.js" in said and "공개해도 되는 프로젝트" in said and _TITLE in said
+
+
+async def _plan_turn(monkeypatch, text=_AMBIGUOUS, replies=None, rows=None, mode="AUTO"):
+    monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
+    ScriptedLC.replies = replies if replies is not None else [{"content": _PLAN}]
+    ScriptedLC.bound = []
+    rows = rows or _CodeRows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    items = await run(
+        HarnessRuntime(svc, model_cls=ScriptedLC),
+        _payload(text, ai=managed_ai(), access_mode=mode, context={"evidenceIds": ["src-1"]}))
+    return items, rows, svc
+
+
+@pytest.mark.parametrize("mode", ["AUTO", "BYPASS"])
+async def test_build_request_shows_the_plan_then_the_code_or_close_card(monkeypatch, mode):
+    items, rows, svc = await _plan_turn(monkeypatch, mode=mode)
+    assert ("custom", {"token": _PLAN}) in items
     (card,) = _choices(items)
-    assert (card["gate"], card["title"], card["kind"]) == ("build_kind", "어떻게 만들까요?", "RESUME_GATE")
-    assert [(o["id"], o["label"]) for o in card["options"]] == [
-        ("code", "Code로 만들기"), ("plan", "기획서만 만들기")]
+    assert (card["gate"], card["title"], card["kind"]) == (
+        "open_code", "이 기획서로 Code에서 만들까요?", "RESUME_GATE")
+    assert [(o["id"], o["label"]) for o in card["options"]] == [("code", "Code로 만들기"), ("close", "닫기")]
     assert _code_sessions(items) == []
+    insert = next(a for sql, a in rows.executed if sql.lstrip().startswith("INSERT INTO approvals"))
+    assert insert[-1] == {"gate": "open_code", "title": _TITLE, "brief": _PLAN}
+    assert svc.messages[-1].text == _PLAN
 
 
-async def test_ambiguous_request_in_a_non_bot_thread_shows_no_card(monkeypatch):
+async def test_plan_turn_binds_read_tools_only(monkeypatch):
+    await _plan_turn(monkeypatch)
+    offered = {tool.name for bound in ScriptedLC.bound for tool in bound}
+    assert offered and offered <= PLAN_READ_TOOLS
+    assert not offered & {"update_my_profile", "open_code_session", "start_document", "edit_document"}
+
+
+async def test_plan_turn_refuses_a_write_tool_the_model_names_anyway(monkeypatch):
+    edit = {"tool_calls": [{
+        "name": "update_my_profile", "id": "p1", "type": "tool_call", "args": {"headline": "프론트엔드"}}]}
+    items, rows, _ = await _plan_turn(monkeypatch, replies=[edit, {"content": _PLAN}])
+    tools = [e for e in _events(items) if e.get("type") == "tool"]
+    assert not [e for e in tools if e.get("status") == "ok"]
+    assert [c["gate"] for c in _choices(items)] == ["open_code"]
+    assert not [sql for sql, _ in rows.executed if "profile" in sql.lower()]
+
+
+async def test_a_reply_without_a_plan_heading_gets_no_card(monkeypatch):
+    items, _, _ = await _plan_turn(monkeypatch, replies=[{"content": "어떤 공고인지 알려 주세요."}])
+    assert _choices(items) == []
+
+
+async def test_non_bot_thread_shows_no_plan_card(monkeypatch):
     class _NoBot(_CodeRows):
         async def fetchrow(self, sql, *args):
             if "SELECT bot_id FROM conversations" in sql:
                 return {"bot_id": None}
             return await super().fetchrow(sql, *args)
 
-    monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
-    _script_code_session()
-    rows = _NoBot({"company_id": None, "resume_state": None})
-    items = await run(
-        HarnessRuntime(service(rows), model_cls=ScriptedLC),
-        _payload(_AMBIGUOUS, ai=managed_ai(), context={"evidenceIds": ["src-1"]}),
-    )
+    items, _, _ = await _plan_turn(monkeypatch, rows=_NoBot({"company_id": None, "resume_state": None}))
     assert _choices(items) == []
 
 
-async def test_ambiguous_request_asks_even_in_auto_mode_mid_flow(monkeypatch):
-    items, saved = await _code_turn(monkeypatch, _drafted("active", "publish"), _AMBIGUOUS)
-    assert [c["gate"] for c in _choices(items)] == ["build_kind"]
-    assert (saved["status"], saved["phase"]) == ("active", "publish")
-
-
-async def test_explicit_code_request_still_opens_code_session_without_a_card(monkeypatch):
-    items, _ = await _code_turn(monkeypatch, None, "포트폴리오 웹사이트를 코드로 만들어 줘")
-    assert [e["sessionId"] for e in _code_sessions(items)] == [_SESSION_ID]
-    assert _choices(items) == []
+async def test_a_new_message_closes_a_waiting_code_card(monkeypatch):
+    _, rows, _ = await _plan_turn(monkeypatch, text="안녕", replies=[{"content": "안녕하세요"}])
+    closes = [a for sql, a in rows.executed if "tool_args->>'gate'" in sql]
+    assert closes and closes[0][1] == "open_code"
 
 
 async def _tap(monkeypatch, option_id: str):
-    monkeypatch.setattr(
-        "app.harness.personal.code_session.code_from_env", lambda: _FakeCode()
-    )
-    _script_code_session()
-    rows = _CodeRows({"company_id": None, "resume_state": None})
-    card_id = str(uuid4())
-    rows.approvals[card_id] = {"id": card_id, "kind": "RESUME_GATE", "tool_args": {"gate": "build_kind"}}
-    runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
-    return await run(
-        runtime,
-        _payload("", ai=managed_ai(), resume={"approvalId": card_id, "optionId": option_id}),
-    )
-
-
-async def test_tapping_code_opens_a_code_session(monkeypatch):
-    items = await _tap(monkeypatch, "code")
-    assert [e["sessionId"] for e in _code_sessions(items)] == [_SESSION_ID]
-    assert _choices(items) == []
-
-
-async def test_tapping_plan_does_not_open_code_or_ask_again(monkeypatch):
-    ScriptedLC.replies = [{"content": "기획서로 정리할게요."}]
+    monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
+    _FakeCode.opened = []
+    ScriptedLC.replies = [_PROFILE_EDIT, {"content": "프로필을 고칠게요."}]
     ScriptedLC.bound = []
     rows = _CodeRows({"company_id": None, "resume_state": None})
     card_id = str(uuid4())
-    rows.approvals[card_id] = {"id": card_id, "kind": "RESUME_GATE", "tool_args": {"gate": "build_kind"}}
+    rows.approvals[card_id] = {
+        "id": card_id, "kind": "RESUME_GATE",
+        "tool_args": {"gate": "open_code", "title": _TITLE, "brief": _PLAN}}
+    svc = service(rows)
     items = await run(
-        HarnessRuntime(service(rows), model_cls=ScriptedLC),
-        _payload("", ai=managed_ai(), resume={"approvalId": card_id, "optionId": "plan"}),
-    )
-    assert _code_sessions(items) == [] and _choices(items) == []
-    assert ("custom", {"token": "기획서로 정리할게요."}) in items
+        HarnessRuntime(svc, model_cls=ScriptedLC),
+        _payload("", ai=managed_ai(), resume={"approvalId": card_id, "optionId": option_id}))
+    return items, svc
 
 
 _PROFILE_EDIT = {"tool_calls": [{
     "name": "update_my_profile", "id": "p1", "type": "tool_call", "args": {"headline": "프론트엔드"}}]}
 
 
-async def test_tapping_code_runs_no_model_and_no_other_tool(monkeypatch):
-    """D27: the tap opens the session itself, so a model that would edit the profile never runs."""
-    ScriptedLC.replies = [_PROFILE_EDIT, {"content": "프로필을 고칠게요."}]
-    ScriptedLC.bound = []
-    items = await _tap(monkeypatch, "code")
-    assert [e["sessionId"] for e in _code_sessions(items)] == [_SESSION_ID]
+async def test_tapping_code_opens_the_plan_as_the_brief_with_no_model_call(monkeypatch):
+    items, svc = await _tap(monkeypatch, "code")
+    (session,) = _code_sessions(items)
+    assert (session["sessionId"], session["title"]) == (_SESSION_ID, _TITLE)
+    (opened,) = _FakeCode.opened
+    assert (opened["title"], opened["prompt"]) == (_TITLE, _PLAN)
     assert ScriptedLC.bound == [] and len(ScriptedLC.replies) == 2
-    names = [e["name"] for e in _events(items) if e.get("type") == "tool"]
-    assert set(names) == {"open_code_session"}
+    assert {e["name"] for e in _events(items) if e.get("type") == "tool"} == {"open_code_session"}
+    said = svc.messages[-1].text
+    assert said.index("만든 것") < said.index("대신 정한 것") < said.index("확인이 필요한 점")
+    assert ("custom", {"token": said}) in items
+    assert _choices(items) == []
 
 
-async def test_tapping_plan_offers_only_document_tools(monkeypatch):
-    ScriptedLC.replies = [{"content": "기획서로 정리할게요."}]
-    ScriptedLC.bound = []
-    rows = _CodeRows({"company_id": None, "resume_state": None})
-    card_id = str(uuid4())
-    rows.approvals[card_id] = {"id": card_id, "kind": "RESUME_GATE", "tool_args": {"gate": "build_kind"}}
-    items = await run(
-        HarnessRuntime(service(rows), model_cls=ScriptedLC),
-        _payload("", ai=managed_ai(), resume={"approvalId": card_id, "optionId": "plan"}),
-    )
-    assert _code_sessions(items) == []
-    offered = {tool.name for bound in ScriptedLC.bound for tool in bound}
-    assert offered and offered <= PLAN_TOOLS
-    assert not offered & {"update_my_profile", "open_code_session"}
+async def test_tapping_code_makes_no_user_message(monkeypatch):
+    _, svc = await _tap(monkeypatch, "code")
+    assert [m.role for m in svc.messages] == ["ASSISTANT"]
+
+
+async def test_tapping_close_opens_nothing_and_says_nothing(monkeypatch):
+    items, svc = await _tap(monkeypatch, "close")
+    assert _code_sessions(items) == [] and _choices(items) == []
+    assert svc.messages == [] and _FakeCode.opened == []
+    assert ScriptedLC.bound == [] and len(ScriptedLC.replies) == 2
