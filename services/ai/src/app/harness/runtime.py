@@ -26,6 +26,7 @@ from app.harness.graph import (
 from app.harness.kstyle import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
+from app.harness.personal.code_session import code_session_request
 from app.harness.personal.resume.graph import merge_inputs
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.subject import (
@@ -505,7 +506,13 @@ class HarnessRuntime:
                 if start is not None:
                     state["start_flow"] = start
             flowing = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
-            if spec.id == "personal" and flowing and waiting is None and text.strip():
+            code_request = (
+                spec.id == "personal" and bool(text.strip()) and code_session_request(text)
+            )
+            # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
+            state["code_request"] = code_request
+            if (spec.id == "personal" and flowing and waiting is None and text.strip()
+                    and not code_request):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
                 state["steer"] = text
             if spec.id == "personal" and not flowing:

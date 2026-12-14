@@ -1,0 +1,269 @@
+"""Website/app code builds must reach open_code_session, not the resume flow's quick start.
+
+The resume flow captures a conversation after a draft, so a request like "포트폴리오 웹사이트를
+코드로 만들어 줘" used to be read as a document request and answered with the output-targets card.
+"""
+
+from __future__ import annotations
+
+import json
+from uuid import uuid4
+
+import pytest
+
+from app.harness.personal.code_session import code_session_request
+from app.harness.personal.resume.subject import resume_request
+from app.harness.runtime import HarnessRuntime
+from tests.harness_fakes import Rows, ScriptedLC, managed_ai, run, service
+from tests.test_harness_runtime import _payload
+
+_BOT = uuid4()
+_SESSION_ID = "99999999-9999-4999-8999-999999999999"
+_FIRST_JOB = "2804a3f6-3a84-47ec-b8c5-147fc75b5754"
+_SECOND_JOB = "836e3f37-d601-40a2-b8c8-e52ba02fb96d"
+
+
+class _CodeRows(Rows):
+    """A PRO bot thread, so open_code_session can emit its frame."""
+
+    async def fetchrow(self, sql, *args):
+        if "chat_events" in sql and "codeSession" in sql:
+            return None
+        if "plan" in sql and "users" in sql:
+            return {"plan": "PRO"}
+        if "SELECT bot_id FROM conversations" in sql:
+            return {"bot_id": _BOT}
+        return await super().fetchrow(sql, *args)
+
+    async def fetchval(self, sql, *args):
+        return None
+
+
+class _FakeCode:
+    async def create_bot_session(self, **kwargs):
+        return {
+            "id": _SESSION_ID,
+            "title": kwargs.get("title") or "Code",
+            "status": "idle",
+            "createdAt": "2026-12-14T00:00:00Z",
+        }
+
+
+def _saved(rows) -> dict:
+    raw = rows.conversation.get("resume_state")
+    if isinstance(raw, str):
+        return json.loads(raw)
+    return raw if isinstance(raw, dict) else {}
+
+
+def _drafted(status: str = "done", phase: str = "present") -> dict:
+    return {
+        "status": status,
+        "phase": phase,
+        "work_mode": "resume_based",
+        "scenario": "A",
+        "inputs": {
+            "attachments": ["src-1"],
+            "pages": {"https://www.rallit.com/positions/4474": "공고"},
+        },
+        "drafts": {"markdown": "# 포트폴리오"},
+        "output_targets": ["resume", "portfolio"],
+        "template": "CLASSIC",
+    }
+
+
+def _script_code_session() -> None:
+    ScriptedLC.replies = [
+        {"tool_calls": [{
+            "name": "open_code_session",
+            "id": "c1",
+            "type": "tool_call",
+            "args": {"title": "포트폴리오 웹사이트", "prompt": "build it"},
+        }]},
+        {"content": "코드 세션을 열었어요."},
+    ]
+    ScriptedLC.bound = []
+
+
+def _events(items) -> list[dict]:
+    return [chunk for mode, chunk in items if mode == "custom" and isinstance(chunk, dict)]
+
+
+def _choices(items) -> list[dict]:
+    return [event for event in _events(items) if event.get("type") == "choice"]
+
+
+def _code_sessions(items) -> list[dict]:
+    return [event for event in _events(items) if event.get("type") == "codeSession"]
+
+
+async def _code_turn(monkeypatch, resume: dict | None, text: str, *, job_id: str = _FIRST_JOB):
+    monkeypatch.setattr(
+        "app.harness.personal.code_session.code_from_env", lambda: _FakeCode()
+    )
+    _script_code_session()
+    rows = _CodeRows({"company_id": None, "resume_state": resume})
+    runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
+    items = await run(
+        runtime,
+        _payload(text, ai=managed_ai(), context={"evidenceIds": ["src-1"]}, job_id=job_id),
+    )
+    return items, _saved(rows)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘",
+        "포트폴리오 웹사이트 만들어줘",
+        "포트폴리오 웹페이지로 만들어줘",
+        "포트폴리오 사이트 만들어줘",
+        "포트폴리오를 코드로 만들어 줘",
+        "이력서 웹사이트로 만들어줘",
+        "앱으로 만들어줘",
+        "웹사이트 수정해줘",
+        "코드 세션 열어줘",
+        "Code에서 진행해줘",
+        "open a code session",
+        "build a portfolio website",
+        "make me an app",
+    ],
+)
+def test_code_session_request_detects_web_app_code_builds(text):
+    assert code_session_request(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "포트폴리오 초안 만들어줘",
+        "포트폴리오 문서 만들어줘",
+        "포트폴리오 만들어줘",
+        "이력서 만들어줘",
+        "자기소개서 써줘",
+        "이력서 보여줘",
+        "코드 리뷰해줘",
+        "할인 코드 알려줘",
+        "앱 켜줘",
+        "",
+    ],
+)
+def test_code_session_request_leaves_document_requests_alone(text):
+    assert not code_session_request(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘",
+        "포트폴리오 사이트 만들어줘",
+        "포트폴리오를 코드로 만들어 줘",
+        "이력서 웹사이트로 만들어줘",
+    ],
+)
+def test_code_builds_are_not_resume_requests(text):
+    assert not resume_request(text, {"evidenceIds": ["e1"]})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "포트폴리오 초안 만들어줘",
+        "포트폴리오 문서 만들어줘",
+        "포트폴리오 만들어줘",
+        "이력서 만들어줘",
+        "자기소개서 써줘",
+    ],
+)
+def test_document_requests_are_still_resume_requests(text):
+    assert resume_request(text, {"evidenceIds": ["e1"]})
+
+
+async def test_code_request_after_draft_opens_code_session(monkeypatch):
+    items, saved = await _code_turn(
+        monkeypatch, _drafted(), "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘"
+    )
+    assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
+    assert _choices(items) == []
+    assert (saved["status"], saved["phase"]) == ("done", "present")
+
+
+async def test_code_request_mid_flow_opens_code_session_without_steering(monkeypatch):
+    items, saved = await _code_turn(
+        monkeypatch, _drafted("active", "publish"), "포트폴리오 웹사이트를 코드로 만들어 줘"
+    )
+    assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
+    assert _choices(items) == []
+    # The document flow is left where it was, not advanced by the code request.
+    assert (saved["status"], saved["phase"]) == ("active", "publish")
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["포트폴리오 초안 만들어줘", "포트폴리오 문서 만들어줘", "이력서 초안 만들어줘"],
+)
+async def test_document_request_after_draft_still_starts_document_flow(monkeypatch, text):
+    rows = _CodeRows({"company_id": None, "resume_state": _drafted()})
+    items = await run(
+        HarnessRuntime(service(rows)),
+        _payload(text, ai=None, context={"evidenceIds": ["src-1"]}),
+    )
+    assert [choice["gate"] for choice in _choices(items)] == ["output_targets"]
+    assert _saved(rows)["phase"] == "intake"
+
+
+async def test_document_request_mid_flow_still_steers_the_flow(monkeypatch):
+    rows = _CodeRows({"company_id": None, "resume_state": _drafted("active", "publish")})
+    items = await run(
+        HarnessRuntime(service(rows)),
+        _payload("포트폴리오 초안 다듬어줘", ai=None, context={"evidenceIds": ["src-1"]}),
+    )
+    assert [choice["gate"] for choice in _choices(items)] == ["present"]
+
+
+async def test_code_turn_does_not_capture_the_next_turn(monkeypatch):
+    monkeypatch.setattr(
+        "app.harness.personal.code_session.code_from_env", lambda: _FakeCode()
+    )
+    rows = _CodeRows({"company_id": None, "resume_state": _drafted()})
+    runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
+    _script_code_session()
+    first = await run(
+        runtime,
+        _payload(
+            "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘",
+            ai=managed_ai(),
+            context={"evidenceIds": ["src-1"]},
+            job_id=_FIRST_JOB,
+        ),
+    )
+    assert _code_sessions(first)
+    second = await run(
+        runtime,
+        _payload(
+            "포트폴리오 초안 만들어줘",
+            ai=None,
+            context={"evidenceIds": ["src-1"]},
+            job_id=_SECOND_JOB,
+        ),
+    )
+    assert [choice["gate"] for choice in _choices(second)] == ["output_targets"]
+
+
+async def test_plain_chat_code_request_opens_code_session(monkeypatch):
+    items, saved = await _code_turn(
+        monkeypatch, None, "포트폴리오 웹사이트를 코드로 만들어 줘"
+    )
+    assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
+    assert _choices(items) == []
+    assert saved.get("status") != "active"
+
+
+async def test_plain_chat_document_request_without_material_stays_with_the_agent():
+    rows = _CodeRows({"company_id": None, "resume_state": None})
+    items = await run(
+        HarnessRuntime(service(rows)),
+        _payload("포트폴리오 초안 만들어줘", ai=None),
+    )
+    assert _choices(items) == []
+    assert _saved(rows).get("status") != "active"

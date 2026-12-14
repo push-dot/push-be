@@ -16,6 +16,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from app.harness.personal.code_session import code_session_request
 from app.ingest.web_page import find_urls
 
 
@@ -86,10 +87,16 @@ _MAKE = re.compile(
 
 def resume_request(text: str, context: dict[str, Any] | None) -> bool:
     """A plain chat turn that asks to make or fix a document from material it attaches. Without
-    attachments it is a question about documents, which the agent answers in chat."""
+    attachments it is a question about documents, which the agent answers in chat. A website/app
+    code build is the agent's Code session, even when it says "포트폴리오"."""
     context = _dict(context)
     material = bool(context.get("evidenceIds") or context.get("documentId"))
-    return material and bool(_DOCUMENT.search(text or "")) and bool(_MAKE.search(text or ""))
+    return (
+        material
+        and not code_session_request(text)
+        and bool(_DOCUMENT.search(text or ""))
+        and bool(_MAKE.search(text or ""))
+    )
 
 
 def github_links(value: Any) -> list[str]:

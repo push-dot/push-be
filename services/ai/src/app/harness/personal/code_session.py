@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -20,6 +21,35 @@ class OpenCodeSessionArgs(BaseModel):
 
 _PRO_PLANS = frozenset({"PRO", "ULTRA"})
 _EVENT_STATUSES = frozenset({"creating", "ready", "active", "failed", "archived"})
+
+# "포트폴리오" alone is a document request. A web/app/code signal plus a build verb routes it to Code.
+_CODE_SESSION = re.compile(
+    r"코드\s*세션|코드\s*에서|open_code_session|\bcode\s*session\b|\bcode\s*에서", re.I
+)
+_CODE_WORD = re.compile(r"코드|코딩|\bcode\b|\bcoding\b", re.I)
+_WEB_APP = re.compile(
+    r"웹\s*사이트|웹\s*페이지|웹\s*앱|홈페이지|사이트|앱|어플|애플리케이션"
+    r"|\bweb\s*site\b|\bwebsite\b|\bweb\s*page\b|\bwebpage\b|\bhomepage\b|\bweb\s*app\b|\bapp\b",
+    re.I,
+)
+_BUILD = re.compile(
+    r"만들|구현|개발|제작|작성|생성|빌드|수정|고쳐|고치|바꿔"
+    r"|\bbuild\b|\bmake\b|\bcreate\b|\bdevelop\b|\bimplement\b",
+    re.I,
+)
+
+
+def code_session_request(text: str) -> bool:
+    """Whether a turn asks for a website/app built in code or an explicit Code session.
+
+    Keeps the ambiguous "포트폴리오" on the document path unless a web/app/code signal is present.
+    """
+    said = (text or "").strip()
+    if not said:
+        return False
+    if _CODE_SESSION.search(said):
+        return True
+    return bool(_BUILD.search(said) and (_WEB_APP.search(said) or _CODE_WORD.search(said)))
 
 
 def _event_status(session_status: str) -> str:

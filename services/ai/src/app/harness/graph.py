@@ -89,6 +89,9 @@ class PersonalState(HarnessState, ThreadMemory, total=False):
     context: dict | None
     quick_start: dict | None
     quick_start_done: bool
+    # A website/app code build or an explicit Code-session request: the agent's open_code_session,
+    # never the resume flow's steer or a document quick start.
+    code_request: bool
     # Text the user sent while the flow ran with no gate open; resume_flow hands it over once.
     steer: str | None
 
@@ -309,6 +312,8 @@ async def _resume_from_attachment(db, state: dict) -> dict | None:
 
 
 def _route_resume(state: PersonalState) -> str:
+    if state.get("code_request"):
+        return "agent"
     if state.get("quick_start_done"):
         return "end"
     if _resume_dict(state).get("status") == "active":
@@ -553,7 +558,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
             if getattr(retry, "tool_calls", None):
                 reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
-        update = {"others_in_prompt": bool(lines)} if spec.id == "personal" else {}
+        update = (
+            {"others_in_prompt": bool(lines), "code_request": False}
+            if spec.id == "personal" else {}
+        )
         return {"messages": [reply], **update} if reply is not None else update
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
@@ -770,6 +778,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             def finish(result):
                 return merge_memory(memory, result)
 
+            if state.get("code_request"):
+                # The agent's open_code_session builds this; the resume flow must not capture it.
+                # _route_resume sends it to the agent, which clears the per-turn flag.
+                return finish({})
             if _resume_dict(state).get("status") == "active":
                 return finish({})
             if state.get("quick_start_done"):
