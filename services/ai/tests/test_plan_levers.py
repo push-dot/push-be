@@ -4,7 +4,13 @@ import pytest
 
 from app.config import load_config
 from app.domain.errors import DomainError
-from app.domain.plan_levers import _ROWS, PlanLevers, levers_for, provider_for
+from app.domain.plan_levers import (
+    _ROWS,
+    PlanLevers,
+    levers_for,
+    openrouter_route,
+    provider_for,
+)
 from app.infrastructure.openai_client import (
     OpenAIClient,
     completion_body,
@@ -18,6 +24,7 @@ EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 DEEPSEEK_US = {"only": ["together", "fireworks", "novita"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
+VISION_US = {"only": ["deepinfra", "particle-ai"], **PIN}
 
 
 def _cfg():
@@ -90,6 +97,34 @@ def test_every_plan_model_is_pinned_to_us_providers(audience, plan):
     assert completion_body(model + ":online", messages)["plugins"] == [
         {"id": "web", "engine": "exa"}]
     assert "plugins" not in completion_body(model, messages)
+
+
+def test_vision_route_uses_image_capable_providers_only():
+    assert provider_for(FREE, vision=True) == VISION_US
+    assert provider_for(FREE) == DEEPSEEK_US
+    assert provider_for(PRO, vision=True) == ANTHROPIC_US
+    assert openrouter_route(FREE, vision=True)["provider"] == VISION_US
+    assert openrouter_route(FREE)["provider"] == DEEPSEEK_US
+    messages = [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+    assert completion_body(FREE, messages, "low", vision=True)["provider"] == VISION_US
+    assert stream_body(FREE, messages, "low", vision=True)["provider"] == VISION_US
+    assert completion_body(FREE, messages, "low")["provider"] == DEEPSEEK_US
+
+
+class _CaptureModel:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+def test_chat_model_for_passes_the_vision_route():
+    from app.framework.llm import chat_model_for
+
+    cfg = _cfg()
+    levers = levers_for("PERSONAL", "FREE", cfg)
+    vision = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel, vision=True)
+    assert vision.kwargs["extra_body"]["provider"] == VISION_US
+    text = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel)
+    assert text.kwargs["extra_body"]["provider"] == DEEPSEEK_US
 
 
 class _Capture:
