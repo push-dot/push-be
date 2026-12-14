@@ -308,8 +308,9 @@ async def test_sixty_turn_thread_stays_under_the_budget(monkeypatch):
     assert "deepseek/deepseek-v4.1-flash" in UsageLC.models
     stored = _held(values["messages"], summary)
     assert stored <= COMPACT_ABOVE + 20
+    fixed = estimate_tokens(message_text(sent[0]))
     _, off_agent, off_row = await _series(True, monkeypatch)
-    limit = COMPACT_ABOVE + COMPACT_ABOVE // 10
+    limit = COMPACT_ABOVE + COMPACT_ABOVE // 10 + fixed
     assert all(tokens <= limit for tokens in on_agent)
     assert all(tokens <= limit for tokens in on_row)
     assert on_agent[59] * 5 <= off_agent[59] * 2

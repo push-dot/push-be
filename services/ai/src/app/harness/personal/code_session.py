@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.clock import utcnow
 from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.tools import ToolContext, emit
 
@@ -18,11 +19,12 @@ class OpenCodeSessionArgs(BaseModel):
 
 
 _PRO_PLANS = frozenset({"PRO", "ULTRA"})
+_EVENT_STATUSES = frozenset({"creating", "ready", "active", "failed", "archived"})
 
 
 def _event_status(session_status: str) -> str:
-    if session_status == "failed":
-        return "failed"
+    if session_status in _EVENT_STATUSES:
+        return session_status
     if session_status in ("running", "waiting_input"):
         return "active"
     return "ready"
@@ -34,10 +36,7 @@ def _repo_payload(repo_full_name: str | None, ref: str | None) -> dict | None:
     owner, name = repo_full_name.split("/", 1)
     if not owner or not name:
         return None
-    out = {"owner": owner, "name": name}
-    if ref:
-        out["ref"] = ref
-    return out
+    return {"owner": owner, "name": name, "ref": ref or ""}
 
 
 async def _user_plan(db, user_id: str) -> str:
@@ -100,7 +99,7 @@ async def open_code_session(
             }
         return {"error": err.code, "message": err.message}
     status = _event_status(str(session.get("status") or "idle"))
-    created_at = str(session.get("createdAt") or session.get("updatedAt") or "")
+    created_at = str(session.get("createdAt") or session.get("updatedAt") or "") or utcnow().isoformat()
     event = {
         "type": "codeSession",
         "sessionId": str(session["id"]),
