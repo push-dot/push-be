@@ -460,7 +460,7 @@ RESUME_TOOLS = [
     ToolSpec("research_company", Tier.READ, CompanyArgs, _research_company, lambda _args: "회사 정보를 찾아요"),
     ToolSpec("get_posting", Tier.READ, PostingArgs, _posting, lambda _args: "공고를 봐요"),
     ToolSpec("compute_fit", Tier.READ, FitArgs, _fit, lambda _args: "공고와 얼마나 맞는지 봐요"),
-    ToolSpec("save_artifact", Tier.SAFE_WRITE, ArtifactArgs, _save, lambda _args: "산출물을 저장해요"),
+    ToolSpec("save_artifact", Tier.SAFE_WRITE, ArtifactArgs, _save, lambda _args: "결과를 저장해요"),
     ToolSpec("render_pdf", Tier.SAFE_WRITE, ArtifactArgs, _save, lambda _args: "PDF로 만들어요"),
     ToolSpec("save_to_documents", Tier.SAFE_WRITE, ArtifactArgs, _save, lambda _args: "서류함에 넣어요"),
 ]

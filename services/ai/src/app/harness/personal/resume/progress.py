@@ -204,7 +204,7 @@ def posting_line(analysis: dict, *, failed: bool = False) -> dict:
     )
 
 
-_FIT_TARGET = "5개 항목 · 가중치 반영"
+_FIT_TARGET = "5개 항목을 가중치로 계산"
 
 
 def fit_line(score: float) -> dict:
@@ -397,11 +397,11 @@ def verify_items(findings: list[dict]) -> list[str]:
 def verify_text(findings: list[dict]) -> str:
     """The "확인이 필요한 점" block for what the retry left; "" when nothing is left."""
     items = verify_items(findings)
-    return marked_text("확인이 필요한 점이 있어요.", items) if items else ""
+    return marked_text("확인할 게 있어요.", items) if items else ""
 
 
 def quality_text(labels: list[str]) -> str:
-    return marked_text("품질 검사를 마치고 추천 수정까지 반영했어요.", labels) + "\n"
+    return marked_text("품질 검사를 마치고 추천한 곳까지 고쳤어요.", labels) + "\n"
 
 
 def draft_link(document_id: str, label: str) -> str:
@@ -695,7 +695,7 @@ def intake_panel(inputs: dict | None, analysis: dict | None = None) -> list[dict
         {
             "id": "targets",
             "kind": "chips",
-            "title": "어떤 산출물을 만들까요?",
+            "title": "무엇을 만들까요?",
             "multiple": True,
             "options": [
                 {"id": "resume", "label": "이력서"},
@@ -770,7 +770,7 @@ def apply_recommendations_line(labels: list[str]) -> dict | None:
         "name": "apply_recommendations",
         "state": "ok",
         "tier": "SAFE_WRITE",
-        "summary": "추천 수정 반영",
+        "summary": "추천한 곳 고치기",
         "target": f"{len(picked)}개",
         "resultLine": " · ".join(picked),
     }

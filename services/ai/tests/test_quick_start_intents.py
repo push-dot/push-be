@@ -173,7 +173,7 @@ async def test_gaps_without_analysis_lists_the_gaps_in_the_chat():
         assert (saved or {}).get("status") != "active"
         system = str(_SeeingLC.seen[0][0].content)
         assert "빠른 시작은 부족한 점 찾기예요" in system
-        assert "부족한 점을 중요한 순서로 3~5개 목록으로" in system
+        assert "부족한 점을 급한 순서로 3~5개 목록으로" in system
         assert '"posting": "모아페이 백엔드 엔지니어"' in system
         said = "".join(
             str(chunk["token"]) for mode, chunk in items

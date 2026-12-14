@@ -188,7 +188,7 @@ def _career_line(draft: PostingDraft) -> str:
 def _baseline_line(stats: dict) -> str:
     if stats.get("used"):
         return f"같은 직군·연차 참고 서류 {stats.get('sample_count')}건의 통계와 비교했어요"
-    return "비교할 참고 서류가 충분하지 않아 다른 서류와 비교하지 않았어요"
+    return "비교할 참고 서류가 모자라 다른 서류와 비교하지 않았어요"
 
 
 async def _read_claims(model, documents: str) -> dict:
@@ -542,7 +542,7 @@ def build_flows(
         made = (draft.career_min or 0, draft.career_max or None)
         if asked != (0, None) and not flow.get("requests") and asked != made:
             said = f"{asked[0]}~{asked[1]}년" if asked[1] else f"{asked[0]}년 이상"
-            left.append(f"답한 경력 조건({said})과 초안의 경력 조건이 달라요")
+            left.append(f"답한 경력({said})과 초안의 경력 조건이 달라요")
         left += flow.get("recut") or []
         if flow.get("title_numbers"):
             left.append(f"제목에 근거 없는 숫자가 남아 있어요: {', '.join(flow['title_numbers'])}")
@@ -636,7 +636,7 @@ def build_flows(
         if flow.get("posting_id"):
             posting_row = await store.company_posting(flow["posting_id"], state.get("company_id"))
         if posting_row is None:
-            reply = "어떤 공고 기준으로 볼지 알려 주세요. 공고 관리에서 공고를 골라 주세요."
+            reply = "어떤 공고로 볼지 알려 주세요. 공고 관리에서 골라 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
         text = await read_pdf(bytes(found["content"]))
@@ -1074,7 +1074,7 @@ def build_flows(
 
 
 _MATCH_TAGS = {"MET": "통과", "PARTIAL": "조건부", "MISSING": "보완"}
-_FLAG_TAGS = {"CHECK": "확인", "SUPPORTED": "근거 있음", "UNKNOWN": "판단 못 함"}
+_FLAG_TAGS = {"CHECK": "확인", "SUPPORTED": "근거 있음", "UNKNOWN": "판단 못 해요"}
 
 
 def review_plan(report: dict, attachment_name: str | None) -> dict:

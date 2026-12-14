@@ -224,7 +224,7 @@ async def test_a_draft_that_still_fails_says_what_to_check():
                                                     inputs={"pages": {"https://jobs.example/1": "React"}}), _config())
     # Craft v1 and the boost redraft are each checked and redone once.
     assert len([item for item in model.feedback if item]) == 2
-    assert any("확인이 필요한 점" in str(event.get("token") or "") for event in events)
+    assert any("확인할 게 있어요" in str(event.get("token") or "") for event in events)
 
 
 def _plan(monkeypatch, plan):
