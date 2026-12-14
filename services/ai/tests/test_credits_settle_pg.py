@@ -506,7 +506,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
     gate = AIGate(DB(pool), "key", None)
-    ai = ent.AiOptions(provider="OPENAI", model="m", effort="LOW")
+    ai = ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash", effort="LOW")
     first = await gate._reserve(user, ai, "system", "user", jid, purpose="fit")
     assert first is not None and first.generation == 1
 
@@ -525,7 +525,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     async def stale_release():
         await holding.wait()
         started.set()
-        await gate._release(first.id, first.generation)
+        await gate._release(first.id, first.generation, model=ai.model)
 
     second, _ = await asyncio.gather(retry(), stale_release())
     row = await pool.fetchrow(
@@ -536,7 +536,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     assert row["reservation_gen"] == 2
     assert row["cost_micro_credits"] > 0
 
-    callback = AiUsageCallback(gate.usage, user, jid, first.id, first.generation)
+    callback = AiUsageCallback(gate.usage, user, jid, first.id, first.generation, model=ai.model)
     await callback.on_llm_error(RuntimeError("stale attempt"), run_id=uuid4())
     still = await pool.fetchval("SELECT status FROM ai_usage WHERE id = $1", first.id)
     assert still == "RESERVED"
@@ -547,7 +547,7 @@ async def test_a_stale_fit_attempt_cannot_release_the_retried_reservation(pg, mo
     )
     assert billed["status"] == "SETTLED"
     assert billed["cost_micro_credits"] > 0
-    await gate._release(first.id, first.generation)
+    await gate._release(first.id, first.generation, model=ai.model)
     left = await pool.fetchval(
         "SELECT cost_micro_credits FROM ai_usage WHERE id = $1", first.id,
     )
@@ -567,7 +567,7 @@ async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, mo
     await grant(pool, 100, user=user)
     jid = await job(pool, user, 80, 0)
     gate = AIGate(DB(pool), "key", None)
-    ai = ent.AiOptions(provider="OPENAI", model="m", effort="LOW")
+    ai = ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash", effort="LOW")
     first = await gate._reserve(user, ai, "system", "user", jid, purpose="fit")
     second = await gate._reserve(user, ai, "system", "user", jid, purpose="fit")
     assert first is not None and second is not None
@@ -575,7 +575,7 @@ async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, mo
     assert first.generation == 1 and second.generation == 2
 
     store = AiUsageStore(DB(pool))
-    callback = AiUsageCallback(store, user, jid, first.id, first.generation)
+    callback = AiUsageCallback(store, user, jid, first.id, first.generation, model=ai.model)
     await callback.on_llm_end(SimpleNamespace(
         generations=[], llm_output={"token_usage": {"prompt_tokens": 9, "completion_tokens": 8}}),
         run_id=uuid4())
@@ -586,7 +586,7 @@ async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, mo
     assert held["cost_micro_credits"] > 0
 
     with pytest.raises(LostClaim):
-        await store.settle(first.id, 9, 8, 150, first.generation)
+        await store.settle(first.id, 9, 8, 150, first.generation, model=ai.model)
     await store.settle(second.id, 3, 4, 220, second.generation)
     billed = await pool.fetchrow(
         "SELECT status, reservation_gen, input_tokens, output_tokens FROM ai_usage WHERE id = $1",

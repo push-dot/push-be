@@ -85,7 +85,7 @@ async def test_streamed_reply_with_usage_metadata_settles_one_row():
     store = _CountingUsage()
     row = _reserved(user_id)
     await store.create(row)
-    callback = AiUsageCallback(store, user_id, "job-1", row.id)
+    callback = AiUsageCallback(store, user_id, "job-1", row.id, model=row.model)
     chunks = await _stream(_StreamModel(), callback)
     assert "".join(str(chunk.content) for chunk in chunks) == "안녕"
     assert store.settles == 1 and store.releases == 0
@@ -116,7 +116,7 @@ async def test_callback_settles_with_the_generation_the_attempt_reserved():
     store = Recording()
     row = _reserved(user_id)
     await store.create(row)
-    callback = AiUsageCallback(store, user_id, "job-1", row.id, 4)
+    callback = AiUsageCallback(store, user_id, "job-1", row.id, 4, model=row.model)
     await _stream(_StreamModel(), callback)
     assert store.args[0] == row.id
     assert store.args[-1] == 4
@@ -129,7 +129,7 @@ async def test_exception_mid_stream_releases_reservation_and_writes_no_settled_r
     store = _CountingUsage()
     row = _reserved(user_id)
     await store.create(row)
-    callback = AiUsageCallback(store, user_id, "job-1", row.id)
+    callback = AiUsageCallback(store, user_id, "job-1", row.id, model=row.model)
     with pytest.raises(RuntimeError, match="mid-stream"):
         await _stream(_StreamModel(fail=True), callback)
     assert store.settles == 0 and store.releases == 1

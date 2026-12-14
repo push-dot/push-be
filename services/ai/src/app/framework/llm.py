@@ -123,8 +123,9 @@ def _callback_type():
 
     class _AiUsageCallback(AsyncCallbackHandler):
         def __init__(self, store, user_id, job_id, reservation_id, generation=None,
-                     release_on_error=True):
+                     release_on_error=True, *, model):
             super().__init__()
+            self.model = model
             self.store = store
             self.user_id = user_id
             self.job_id = job_id
@@ -160,7 +161,7 @@ def _callback_type():
                     self.reservation_id,
                     incoming,
                     outgoing,
-                    ai_cost_micro_credits("OPENAI", "", incoming, outgoing),
+                    ai_cost_micro_credits("OPENAI", self.model, incoming, outgoing),
                     self.generation,
                 )
             except LostClaim:
@@ -192,6 +193,6 @@ def _callback_type():
 
 class AiUsageCallback:
     def __new__(cls, store, user_id, job_id, reservation_id, generation=None,
-                release_on_error=True):
+                release_on_error=True, *, model):
         return _callback_type()(
-            store, user_id, job_id, reservation_id, generation, release_on_error)
+            store, user_id, job_id, reservation_id, generation, release_on_error, model=model)

@@ -95,7 +95,8 @@ class GateModel:
         if store is not None and self.turn.get("usage_id") is not None:
             callback = AiUsageCallback(
                 store, self.user_id, self.job_id,
-                self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False)
+                self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False,
+                model=self.ai.model)
         bind = tools and self.tools
         runnable = lc.bind_tools([_for_model(tool) for tool in self.tools]) if bind else lc
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}

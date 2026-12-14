@@ -129,7 +129,8 @@ async def judge_fit(
     if usage is not None:
         store, usage_user, usage_job, reservation_id, *rest = usage
         generation = rest[0] if rest else None
-        callback = AiUsageCallback(store, usage_user, usage_job, reservation_id, generation)
+        callback = AiUsageCallback(
+            store, usage_user, usage_job, reservation_id, generation, model=levers.model)
         invoke["config"] = {"callbacks": [callback]}
     try:
         _raw, scores = await astructured_reply(model, FitDimensions, messages, **invoke)
