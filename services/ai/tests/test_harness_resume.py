@@ -456,8 +456,8 @@ async def test_new_document_while_active_asks():
 
 
 _GATE_QUESTIONS = {
-    "mode_select": "어떤 방식으로 진행할까요?",
-    "output_targets": "어떤 산출물을 만들까요?",
+    "mode_select": "어떻게 진행할까요?",
+    "output_targets": "무엇을 만들까요?",
     "tone": "어떤 말투로 쓸까요?",
     "intake": "이대로 분석을 시작할까요?",
     "analyze": "이 공고에 맞춰 이력서를 고칠까요?",
@@ -694,7 +694,7 @@ async def test_third_failed_approach_validation_stops_without_a_fourth_call():
         {"approach": {"option_id": "bottleneck"}, "level": {"option_id": "L2"}},
         notices,
     )
-    assert notices == ["방향 검증을 통과하지 못했어요."], "only the failure that stops the flow"
+    assert notices == ["방향이 맞는지 확인하지 못했어요."], "only the failure that stops the flow"
     assert "validate_cap" in gates
     assert titles["validate_cap"] == "어떻게 할까요?"
     assert [item["label"] for item in choices["validate_cap"]["options"]] == [
@@ -750,7 +750,7 @@ async def test_failed_blueprint_validation_returns_to_blueprints_until_the_cap()
         _on_cap,
         notices=notices,
     )
-    assert notices == ["설계안 검증을 통과하지 못했어요."]
+    assert notices == ["기획서가 맞는지 확인하지 못했어요."]
     assert "validate_cap" in gates
     assert "projects" not in gates
     assert titles["validate_cap"] == "어떻게 할까요?"
@@ -788,7 +788,7 @@ def test_projects_gate_offers_every_blueprint():
         ("cancel", "닫기"),
     ]
     assert event["recommended"] == "01"
-    assert event["submit"] == {"label": "구현하기"}
+    assert event["submit"] == {"label": "만들기"}
 
 
 def test_unchecked_materials_are_dropped_from_the_inputs():

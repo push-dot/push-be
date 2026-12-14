@@ -83,7 +83,7 @@ def test_verify_text_lists_p0_first_in_polite_copy():
         {"level": "P0", "rule": "unknown_evidence", "detail": "E3"},
     ])
     assert text.splitlines() == [
-        "확인이 필요한 점이 있어요.",
+        "확인할 게 있어요.",
         "• 출처를 찾지 못한 숫자가 있어요: 40%, 1.5배",
         "• 근거 목록에 없는 E3을 인용했어요.",
     ]

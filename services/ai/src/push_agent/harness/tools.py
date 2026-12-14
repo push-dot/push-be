@@ -344,7 +344,7 @@ EMPLOYER_TOOLS += [
     ToolSpec("list_attachments", Tier.READ, EmptyArgs, _list_attachments,
              lambda _args: "이 대화에 올린 PDF를 봐요"),
     ToolSpec("review_attachment", Tier.READ, AttachmentReviewArgs, _review_attachment,
-             lambda _args: "이 대화에 올린 PDF 서류를 공고 기준으로 검토해요"),
+             lambda _args: "이 대화에 올린 PDF 서류를 공고에 맞춰 검토해요"),
     ToolSpec("find_talent", Tier.READ, FindTalentArgs, _find_talent,
              lambda _args: "공고에 맞는 공개 프로필을 찾고 제안 메시지를 준비해요"),
     ToolSpec("prepare_interview", Tier.READ, ApplicationArgs, _prepare_interview,

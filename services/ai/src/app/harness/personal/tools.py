@@ -390,7 +390,7 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
         "id": approval_id,
         "kind": "DOCUMENT_EDIT",
         "title": "수정 적용",
-        "summary": f"{_changed_lines(hunks)}줄을 고쳤어요. 적용하면 문서에 바로 반영돼요.",
+        "summary": f"{_changed_lines(hunks)}줄을 고쳤어요. 적용하면 문서에 바로 바뀌어요.",
         "documentId": document_id,
         "options": [
             {"id": "apply", "label": "적용"},

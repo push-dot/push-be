@@ -24,7 +24,7 @@ def test_edit_approval_title_is_short_and_the_sentence_is_the_summary():
     event = _document_event("job", "call", "doc", [
         {"sign": "-", "text": "a\nb"}, {"sign": "+", "text": "a\nb\nc"}])
     assert event["title"] == "수정 적용"
-    assert event["summary"] == "3줄을 고쳤어요. 적용하면 문서에 바로 반영돼요."
+    assert event["summary"] == "3줄을 고쳤어요. 적용하면 문서에 바로 바뀌어요."
 
 
 def test_fit_band_is_the_tail_of_the_sentence():
@@ -51,7 +51,7 @@ def test_boost_round_names_the_target_and_what_changed():
 
 def test_flow_texts_are_a_sentence_then_marked_lines():
     assert quality_text(["오타: 트랜젝션 → 트랜잭션", "날짜: 2022.04 → 2022.03"]) == (
-        "품질 검사를 마치고 추천 수정까지 반영했어요.\n"
+        "품질 검사를 마치고 추천한 곳까지 고쳤어요.\n"
         "• 오타: 트랜젝션 → 트랜잭션\n• 날짜: 2022.04 → 2022.03\n")
     assert craft_text(1, ["Kafka를 기술 스택 맨 앞으로 옮겼어요"]) == (
         "첫 번째 초안(v1)을 만들었어요.\n• Kafka를 기술 스택 맨 앞으로 옮겼어요")

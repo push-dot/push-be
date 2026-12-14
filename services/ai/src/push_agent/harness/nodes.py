@@ -243,7 +243,7 @@ def report_summary(flags: list[Flag]) -> str:
     checks = sum(1 for f in flags if f.level == "CHECK")
     if checks == 0:
         return "서류 전체에서 따로 확인할 부분을 찾지 못했어요."
-    return f"다만 아래 {checks}곳은 면접에서 직접 확인해 보는 게 좋아요."
+    return f"아래 {checks}곳은 면접에서 직접 확인해 보세요."
 
 
 async def design_interview(

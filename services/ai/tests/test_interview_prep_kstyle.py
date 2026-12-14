@@ -57,7 +57,7 @@ async def test_keys_are_the_same_with_and_without_a_model():
     assert value["questions"][0] == {"question": "Go로 서비스를 다시 만든 과정을 설명해 주세요.",
                                      "requirement": "Go", "evidenceIds": [eid]}
     # A requirement the writer skipped still gets a Korean question.
-    assert value["questions"][1]["question"] == "SQL 관련 경험을 구체적으로 말씀해 주세요."
+    assert value["questions"][1]["question"] == "SQL 경험이 있다면 구체적으로 들려주세요."
     # Research is marked as the user's own source, so it carries the verified quote, not the reader's claim.
     assert value["research"][0]["claim"] == "회사 A는 물류 소프트웨어를 만든다."
     assert value["research"][0]["sourceUrl"] == "https://company-a.example/about"

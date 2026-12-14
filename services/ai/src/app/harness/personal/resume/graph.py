@@ -138,7 +138,7 @@ _PREVENTION_IDS = (
 )
 _GATES = {
     "mode_select": {
-        "title": "어떤 방식으로 진행할까요?",
+        "title": "어떻게 진행할까요?",
         "recommended": "resume_based",
         "options": [
             {"id": "resume_based", "label": "이력서부터 쓰기"},
@@ -146,7 +146,7 @@ _GATES = {
         ],
     },
     "output_targets": {
-        "title": "어떤 산출물을 만들까요?",
+        "title": "무엇을 만들까요?",
         "recommended": "resume",
         "multiple": True,
         "options": [
@@ -185,7 +185,7 @@ _GATES = {
         ],
     },
     "feedback": {
-        "title": "피드백을 반영해서 수정할까요?",
+        "title": "피드백대로 고칠까요?",
         "recommended": "continue",
         "options": [
             {"id": "continue", "label": "수정하기"},
@@ -222,7 +222,7 @@ _GATES = {
         "options": [{"id": "done", "label": "확인했어요"}],
     },
     "approach": {
-        "title": "어떤 방식으로 경험을 만들까요?",
+        "title": "경험을 어떻게 채울까요?",
         "recommended": "prevention",
         "options": [
             {"id": "bottleneck", "label": "병목 만들기"},
@@ -252,7 +252,7 @@ _GATES = {
         ],
     },
     "projects": {
-        "title": "어떤 프로젝트를 구현할까요?",
+        "title": "어떤 프로젝트를 만들까요?",
         "recommended": "",
         "options": [],
     },
@@ -263,7 +263,7 @@ _GATES = {
             {
                 "id": "credit",
                 "label": "Push 크레딧으로 시작하기",
-                "desc": "기획부터 구현까지 Push가 맡아요 · 크레딧을 써요",
+                "desc": "기획부터 개발까지 Push가 맡아요 · 크레딧을 써요",
             },
             {
                 "id": "byok",
@@ -656,7 +656,7 @@ def _must_stop(state: dict, phase: str) -> bool:
 
 
 _RESUME_EXT = (".pdf", ".docx", ".doc")
-_SAVED_LINE = "내 서류에 자동 저장됨"
+_SAVED_LINE = "내 서류에 저장했어요"
 _FILE_GATE = "결과를 확인할까요?"
 _FILE_TASK = "이력서 수정 · 올린 파일 · 경력"
 _PROFILE_TASK = "프로필 수정 · Push 프로필 · 경력"
@@ -934,7 +934,7 @@ _TEMPLATE_MAKE = {
     "ATS": "ATS로 만들기",
 }
 _READ_FAILED_ASK = (
-    "공고 내용을 읽지 못했어요. 공고 페이지에서 주요 업무와 자격 요건을 복사해서 "
+    "공고 내용을 읽지 못했어요. 주요 업무와 자격 요건을 복사해 "
     "여기에 붙여 넣어 주세요."
 )
 _PASTED_POSTING = "붙여넣은 공고"
@@ -1024,7 +1024,7 @@ def _choice(
         event["sections"] = intake_panel(state.get("inputs") or {}, state.get("analysis"))
         event["submit"] = {"label": "이 말투로 쓰기"}
     elif phase == "projects":
-        event["submit"] = {"label": "구현하기"}
+        event["submit"] = {"label": "만들기"}
     elif phase == "review":
         event["sections"] = _review_sections()
         event["submit"] = {"label": "만들기", "optionLabels": dict(_TEMPLATE_MAKE)}
@@ -1810,7 +1810,7 @@ def _targets_note(targets: list[str]) -> str:
 
 
 _PHASE_DONE = {
-    "mode_select": "어떤 방식으로 서류를 만들지 골라 주세요.",
+    "mode_select": "어떻게 서류를 만들지 골라 주세요.",
     "intake": "자료를 받았어요. 이대로 분석할지 골라 주세요.",
     "analyze": "자료 분석을 마쳤어요.",
     "strategy": "작성 전략을 세웠어요.",
@@ -2623,7 +2623,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         if plan is not None:
             emit(feedback_line(len(plan["rows"])))
             emit(plan)
-            reply = "이 공고 기준으로 고칠 점이에요."
+            reply = "이 공고에 맞춰 고칠 점이에요."
         else:
             reply = _feedback_text(current)
         emit({"token": reply})
@@ -2692,12 +2692,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         }
 
     async def design_node(state: ResumeGraphState) -> dict:
-        reply = "검증을 마쳤어요. 디자인을 골라 주세요."
+        reply = "검토를 마쳤어요. 디자인을 골라 주세요."
         emit({"token": reply})
         return {"reply": reply, "reply_job": running_job(), "phase": "review"}
 
     async def approach_node(state: ResumeGraphState) -> dict:
-        reply = "접근 방식을 골라 주세요."
+        reply = "방향을 골라 주세요."
         emit({"token": reply})
         return {
             "reply": reply,
@@ -2736,7 +2736,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             if output is None:
                 output = {"valid": False}
         if _invalid(output):
-            return _failed_check(state, "approach", "방향 검증을 통과하지 못했어요.")
+            return _failed_check(state, "approach", "방향이 맞는지 확인하지 못했어요.")
         return {
             "phase": "blueprints",
             "status": "active",
@@ -2781,7 +2781,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         kept, plan = blueprints_plan(blueprints.get("projects"), output)
         # Every plan the check dropped counts as a failed check.
         if _invalid(output) or (titled_projects(blueprints.get("projects")) and not kept):
-            failed = _failed_check(state, "blueprints", "설계안 검증을 통과하지 못했어요.")
+            failed = _failed_check(state, "blueprints", "기획서가 맞는지 확인하지 못했어요.")
             return {**failed, "artifacts": artifacts}
         if plan is not None:
             emit(plan)

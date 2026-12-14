@@ -236,7 +236,7 @@ async def test_present_card_points_at_the_profile(monkeypatch):
 
 
 _ANALYZE_TITLE = "이 공고에 맞춰 이력서를 고칠까요?"
-_FEEDBACK_TITLE = "피드백을 반영해서 수정할까요?"
+_FEEDBACK_TITLE = "피드백대로 고칠까요?"
 _FIX_LABEL = "고치기"
 _FEEDBACK_ONLY = "피드백만 받기"
 _SCORE_ONLY = "점수만 보기"

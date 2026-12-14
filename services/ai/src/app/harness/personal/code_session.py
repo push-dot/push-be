@@ -10,6 +10,7 @@ from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.approvals import insert_chat_approval
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
+from app.korean_style import PLAN_STYLE
 
 
 class OpenCodeSessionArgs(BaseModel):
@@ -74,7 +75,9 @@ PLAN_NOTE = (
     "확인한 뒤 Code가 그대로 따를 기획서를 답으로 써요. 프로필·일정·글·서류 같은 어떤 변경도 하지 않아요. "
     "첫 줄은 `# `로 시작하는 짧은 제목(예: 회사·직무가 들어간 사이트 이름)이고, 이어서 `## 공고 요건`, "
     "`## 내 근거`(프로필·이력서에서 찾은 것만), `## 페이지 구성`, `## 기술 스택`, `## 확인이 필요한 점` 순서로 "
-    "항목을 `- `로 써요. 자료에 없는 내용은 지어내지 않고 확인이 필요한 점에 적어요. 끝에 다른 말은 붙이지 않아요.")
+    "써요. 자료에 없는 내용은 지어내지 않고 확인이 필요한 점에 적어요. "
+    + PLAN_STYLE
+)
 
 _TAP_FAILED = {
     "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
@@ -118,7 +121,7 @@ def _section(plan: str, word: str) -> list[str]:
 
 def tap_summary(title: str, plan: str) -> str:
     """The reply after Code opens: what was made, decided and left open, taken from the plan."""
-    parts = [f"Code 세션을 열었어요.\n\n만든 것\n- \"{title}\" 세션에 기획서를 작업 지시로 넘겼어요."]
+    parts = [f"Code 세션을 열었어요.\n\n만든 것\n- \"{title}\" 세션에 기획서를 넘겼어요."]
     for label, word in (("대신 정한 것", "기술 스택"), ("확인이 필요한 점", "확인")):
         items = _section(plan, word)
         if items:

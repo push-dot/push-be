@@ -1,0 +1,392 @@
+"""Deterministic Korean UX-writing checks for the fixed strings users see.
+
+The rules come from the Toss writing and humanize-korean skills. This is not a model eval:
+it catches the mechanical tells (관공서체, 번역투, 채우기 말, 이중 피동, 이모지·명사형 종결) and the
+card/plan shape rules. Samples live in tests/fixtures/korean_style_samples.json.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import re
+import tokenize
+from pathlib import Path
+
+import pytest
+
+from app.domain import a2ui
+from app.graphs.resume_prompt import phase_prompt_for_harness
+from app.harness import approval, status
+from app.harness import graph as chat_graph
+from app.harness.kstyle import ask as kask
+from app.harness.kstyle import final as kfinal
+from app.harness.personal import code_session, interview_prep
+from app.harness.personal import tools as personal_tools
+from app.harness.personal.resume import graph as resume_graph
+from app.harness.personal.resume import progress
+from app.harness.personal.resume import tools as resume_tools
+from app.harness.tools import _description
+from push_agent.harness import flows as employer_flows
+from push_agent.harness import nodes as employer_nodes
+from push_agent.harness import tools as employer_tools
+
+REPO = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).parent / "fixtures"
+
+FORMAL = re.compile(
+    r"할 수 있습니다|하도록 하겠습니다|하시기 바랍니다|해 주시기 바랍니다|하겠습니다|하십시오|"
+    r"습니다|습니까|읍니다|입니다|것이 좋습니다|하였으며|하였습니다"
+)
+TRANSLATIONESE = re.compile(
+    r"에 대해|에대해|에 있어(?!요)|를 통해|을 통해|를 통한|을 통한|에 의해|되어지|되어졌|"
+    r"와 관련하여|과 관련하여"
+)
+FILLER = re.compile(r"다양한|효과적|중요한|그리고 또한")
+EMOJI = re.compile(r"[\U0001F300-\U0001FAFF☀-➿⬀-⯿️]")
+NOUN_END = re.compile(r"(?:됨|함|임)$")
+REGEXY = re.compile(r"[|\\]|\(\?|\[|\^|\$|\.\*")
+MAX_UI_SENTENCE = 80
+MAX_BUTTON_LABEL = 16
+MAX_CARD_TITLE = 24
+
+
+def _sentences(text: str):
+    for line in text.splitlines():
+        line = line.strip().strip("-•· ")
+        if not line:
+            continue
+        for part in re.split(r"(?<=[.!?])\s+", line):
+            if part:
+                yield part
+
+
+def violations(text: str, *, length: bool = True) -> list[str]:
+    """The mechanical AI tells and Toss violations one string can show."""
+    if not re.search(r"[가-힣]", text):
+        return []
+    found = []
+    for label, pattern in (("관공서체", FORMAL), ("번역투", TRANSLATIONESE), ("채우기 말", FILLER)):
+        match = pattern.search(text)
+        if match:
+            found.append(f"{label}: {match.group()}")
+    if len(EMOJI.findall(text)) > 1:
+        found.append("이모지 과다")
+    stripped = text.strip()
+    if len(stripped) > 5 and NOUN_END.search(stripped):
+        found.append("명사형 종결")
+    if length:
+        for sentence in _sentences(text):
+            if len(sentence) > MAX_UI_SENTENCE:
+                found.append(f"긴 문장({len(sentence)}자)")
+                break
+    return found
+
+
+def _walk(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield from _walk(key)
+            yield from _walk(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from _walk(item)
+
+
+def _add(bag: dict[str, str], name: str, value) -> None:
+    for index, text in enumerate(_walk(value)):
+        if re.search(r"[가-힣]", text):
+            bag[f"{name}[{index}]"] = text
+
+
+def fixed_strings() -> dict[str, str]:
+    """Every fixed Korean string the app can show, keyed by where it came from."""
+    bag: dict[str, str] = {}
+    _add(
+        bag,
+        "status",
+        [status.THINKING, status.WORKING, status.WAITING, status.STEPS, status.TOOL_STATUS],
+    )
+    _add(bag, "approval", [approval.DEFAULT_CARD, approval.CARDS, approval._ASKS])
+    _add(
+        bag,
+        "code_session",
+        [
+            code_session.OPEN_CODE_TITLE,
+            code_session.OPEN_CODE_OPTIONS,
+            code_session._TAP_FAILED,
+        ],
+    )
+    _add(
+        bag,
+        "a2ui",
+        [
+            a2ui.CHOICE_QUESTION,
+            a2ui.MULTI_PICK_SUBMIT,
+            a2ui.UNDO_LABEL,
+            a2ui.APPLY_LABEL,
+            a2ui.SAVE_FAIL_TEXT,
+            a2ui.SAVE_RETRY,
+            a2ui._FIT_PARTS,
+            a2ui._TAG_TONES,
+            a2ui._CLOSERS,
+        ],
+    )
+    _add(bag, "personal_tools", [personal_tools.CARD_LABEL, personal_tools._PROFILE_FIELDS])
+    _add(
+        bag,
+        "resume_progress",
+        [
+            progress._RESUME,
+            progress._GITHUB,
+            progress._COMPANY,
+            progress._POSTING,
+            progress._FIT,
+            progress._FIT_TARGET,
+            progress._TONE_OPTIONS,
+            progress._ACTION_TAG,
+            progress._PAPER_KIND,
+            progress._BOOST_CHANGED,
+        ],
+    )
+    _add(
+        bag,
+        "resume_graph",
+        [
+            resume_graph._GATES,
+            resume_graph._PHASE_DONE,
+            resume_graph._TEMPLATE_MAKE,
+            resume_graph._READ_FAILED_ASK,
+            resume_graph._PASTED_POSTING,
+            resume_graph._SAVED_LINE,
+            resume_graph._FILE_GATE,
+            resume_graph._FILE_TASK,
+            resume_graph._PROFILE_TASK,
+            resume_graph._PROFILE_SUB,
+            resume_graph._TARGET_LABELS,
+            resume_graph._LATE_LABELS,
+            resume_graph._feedback_text({}),
+        ],
+    )
+    _add(bag, "chat_graph", [chat_graph._CAP_NOTE, chat_graph._FLOW_DONE])
+    _add(
+        bag,
+        "kstyle",
+        [kask._HEAD, kask.ask_options(), kfinal._MADE, kfinal._DECIDED, kfinal._LEFT, kfinal._NEXT],
+    )
+    _add(bag, "employer", [employer_flows._LABELS])
+    for spec in [
+        *personal_tools.PERSONAL_TOOLS,
+        *resume_tools.RESUME_TOOLS,
+        *employer_tools.EMPLOYER_TOOLS,
+    ]:
+        summary = _description(spec)
+        if re.search(r"[가-힣]", summary):
+            bag[f"tool.{spec.name}"] = summary
+    for phase in resume_graph._PHASE_DONE:
+        bag[f"reply.{phase}"] = resume_graph._reply(phase, {})
+    state = {"conversation_id": "c", "job_id": "j", "inputs": {}, "analysis": {}}
+    for phase in resume_graph._GATES:
+        try:
+            _add(bag, f"choice.{phase}", resume_graph._choice(state, phase, auto=False))
+        except Exception:
+            continue
+    bag["code_session.tap_summary"] = code_session.tap_summary(
+        "포트폴리오",
+        "# 포트폴리오\n## 기술 스택\n- Next.js\n## 확인이 필요한 점\n- 공개할 프로젝트",
+    )
+    for score in (8.4, 6.9, 4.0):
+        bag[f"fit_band.{score}"] = progress.fit_band(score)
+    bag["fit_summary"] = progress.fit_summary(
+        {"techStack": 8, "experienceLink": 7, "careerLevel": 8, "keyword": 4, "domain": 5}
+    )
+    bag["done_summary.fit"] = progress.done_summary("external", 6.9, 8.1, ["Kafka"])["summary"]
+    bag["done_summary.resume"] = progress.done_summary("external", None, None, [])["summary"]
+    bag["done_summary.profile"] = progress.done_summary("profile", None, None, [])["summary"]
+    bag["quality_text"] = progress.quality_text(["오타"])
+    bag["craft_text.first"] = progress.craft_text(1, ["Kafka"])
+    bag["craft_text.next"] = progress.craft_text(2, ["Kafka"], "d1")
+    bag["verify_text"] = progress.verify_text([{"rule": "unsupported_number", "detail": "40%"}])
+    bag["boost_line"] = progress.boost_line(
+        1, 6.9, 7.5, {"keyword": 5}, {"keyword": 7}, added=["정산 배치"]
+    )["resultLine"]
+    bag["strategy_line"] = progress.strategy_line({"rows": [{}], "keywords": ["Kafka"]})[
+        "resultLine"
+    ]
+    bag["quality_line.both"] = progress.quality_line([{}], [{}])["resultLine"]
+    bag["quality_line.empty"] = progress.quality_line([], [])["resultLine"]
+    bag["feedback_line"] = progress.feedback_line(3)["resultLine"]
+    bag["read_failed_text"] = progress.read_failed_text("로그인이 필요한 영역")
+    bag["company_line.empty"] = progress.company_line([])["resultLine"]
+    bag["company_line.found"] = progress.company_line(["https://example.com"])["resultLine"]
+    bag["resume_line"] = progress.resume_line(
+        {"fileName": "이력서.pdf"}, {"experience": [1], "projects": [1, 2], "links": [1]}
+    )["resultLine"]
+    bag["github_line"] = progress.github_line(
+        {"github": {"repos_scanned": 12, "repos_matched": 3}}
+    )["resultLine"]
+    bag["posting_line"] = progress.posting_line(
+        {"jobs": {"company": "모아페이", "title": "백엔드", "required": [1, 2], "preferred": [1]}}
+    )["resultLine"]
+    _add(
+        bag,
+        "feedback_plan",
+        progress.feedback_plan(
+            {"feedback": [{"problem": "키워드가 없어요", "fix": "넣어요", "tag": "키워드"}]}
+        ),
+    )
+    _add(
+        bag,
+        "strategy_plan",
+        progress.strategy_plan(
+            {"sections": [{"section": "경력", "action": "expand", "reason": "성과"}]}
+        ),
+    )
+    _add(
+        bag,
+        "blueprints_plan",
+        progress.blueprints_plan(
+            [{"id": "p1", "title": "결제", "category": "안정성", "stack": ["Kafka"]}],
+            {"projects": [{"id": "p1", "verdict": "pass"}]},
+        ),
+    )
+    _add(bag, "intake_panel", progress.intake_panel({"fileName": "이력서.pdf"}))
+    _add(
+        bag,
+        "document_event",
+        personal_tools._document_event("j", "c", "d", [{"sign": "+", "text": "a"}]),
+    )
+    bag["interview_question"] = interview_prep._question("SQL")
+    bag["resume_workflow.error"] = "이력서나 근거를 먼저 등록해 주세요."
+    bag["posting_match.empty"] = "조건에 맞는 공고가 없어요."
+    bag["employer.report.empty"] = employer_nodes.report_summary([])
+    return bag
+
+
+def _source_strings():
+    """Short Korean literals outside resources, skipping docstrings and regexes."""
+    roots = [REPO / "services/ai/src/app", REPO / "services/ai/src/push_agent"]
+    for root in roots:
+        for path in root.rglob("*.py"):
+            if "resources" in path.parts or path.name == "korean_style.py":
+                continue
+            text = path.read_text()
+            try:
+                tree = ast.parse(text)
+            except SyntaxError:
+                continue
+            docstrings = set()
+            for node in ast.walk(tree):
+                if isinstance(
+                    node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    doc = ast.get_docstring(node, clean=False)
+                    if doc:
+                        docstrings.add(doc)
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type != tokenize.STRING:
+                    continue
+                try:
+                    value = ast.literal_eval(token.string)
+                except (SyntaxError, ValueError):
+                    continue
+                if not isinstance(value, str) or value in docstrings:
+                    continue
+                if "\n" in value or not re.search(r"[가-힣]", value):
+                    continue
+                if value == "입니다" or REGEXY.search(value):
+                    continue
+                yield path, token.start[0], value
+
+
+def test_fixed_strings_follow_the_korean_style():
+    bad = {name: violations(text) for name, text in fixed_strings().items()}
+    bad = {name: found for name, found in bad.items() if found}
+    assert not bad, "\n".join(f"{name}: {found}" for name, found in bad.items())
+
+
+def test_no_source_string_has_an_ai_tell():
+    bad = []
+    for path, line, text in _source_strings():
+        found = violations(text, length=False)
+        if found:
+            bad.append(f"{path.relative_to(REPO)}:{line}: {text[:60]} -> {found}")
+    assert not bad, "\n".join(bad)
+
+
+def test_code_api_strings_have_no_ai_tell():
+    bad = []
+    for path in (REPO / "services/code-api/src").rglob("*.ts"):
+        for line_no, line in enumerate(path.read_text().splitlines(), 1):
+            if re.search(r"[가-힣]", line) and violations(line, length=False):
+                bad.append(f"{path.name}:{line_no}: {line.strip()}")
+    assert not bad, "\n".join(bad)
+
+
+def test_prompt_sections_carry_the_style_rules():
+    personal = (REPO / "services/ai/src/app/harness/personal/prompt.md").read_text()
+    employer = (REPO / "services/ai/src/push_agent/harness/prompt.md").read_text()
+    for prompt in (personal, employer):
+        assert "~할 수 있습니다" in prompt
+        assert "~에 대해" in prompt
+        assert "다양한" in prompt
+        assert "버튼" in prompt
+    assert "사용자에게 보이는 한국어는 해요체로 짧게" in phase_prompt_for_harness("craft")
+    assert "한 줄에 하나만" in code_session.PLAN_NOTE
+
+
+def test_button_labels_are_short_actions():
+    labels = []
+    for gate in resume_graph._GATES.values():
+        labels.extend(option["label"] for option in gate.get("options", []))
+    for card in [approval.DEFAULT_CARD, *approval.CARDS.values()]:
+        labels.extend(option["label"] for option in card.options)
+    labels.extend(option["label"] for option in code_session.OPEN_CODE_OPTIONS)
+    labels.extend(option["label"] for option in kask.ask_options())
+    labels.extend(
+        [a2ui.MULTI_PICK_SUBMIT, a2ui.UNDO_LABEL, a2ui.APPLY_LABEL, a2ui.SAVE_RETRY["label"]]
+    )
+    too_long = [label for label in labels if len(label) > MAX_BUTTON_LABEL]
+    assert not too_long, too_long
+    assert all(not label.endswith(".") for label in labels)
+
+
+def test_card_titles_are_questions_or_short_phrases():
+    titles = [gate["title"] for gate in resume_graph._GATES.values()]
+    titles += [title for title, _summary in approval._ASKS.values()]
+    titles += [code_session.OPEN_CODE_TITLE, resume_graph._FILE_GATE]
+    bad = [title for title in titles if not title.endswith("?") and len(title) > MAX_CARD_TITLE]
+    assert not bad, bad
+    assert all(not title.endswith(".") for title in titles)
+
+
+def _plan_issues(text: str) -> list[str]:
+    issues = []
+    headings = [line for line in text.splitlines() if line.startswith("#")]
+    if any(line.startswith("###") for line in headings):
+        issues.append("3단계 제목")
+    if len([line for line in headings if line.startswith("## ")]) > 5:
+        issues.append("섹션 5개 초과")
+    if any(re.match(r"^\s+[-*•]", line) for line in text.splitlines()):
+        issues.append("중첩 목록")
+    return issues
+
+
+def test_plan_template_has_five_flat_sections():
+    assert code_session.PLAN_NOTE.count("## ") == 5
+    assert "###" not in code_session.PLAN_NOTE
+    sample = next(item for item in _samples() if item["id"] == "plan_card")["after"]
+    assert not _plan_issues(sample)
+
+
+def _samples() -> list[dict]:
+    return json.loads((FIXTURES / "korean_style_samples.json").read_text())
+
+
+@pytest.mark.parametrize("sample", _samples(), ids=lambda item: item["id"])
+def test_before_samples_show_the_tells_and_after_samples_do_not(sample):
+    assert violations(sample["before"]), sample["id"]
+    assert not violations(sample["after"]), (sample["id"], violations(sample["after"]))
