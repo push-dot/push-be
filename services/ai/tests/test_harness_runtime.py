@@ -408,7 +408,7 @@ async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model()
 
     class FreeGate(Gate):
         async def check(self, user_id, ai):
-            ai.model = "deepseek/deepseek-v4.1-flash"
+            ai.model = "deepseek/deepseek-v4.1-flash-1017"
 
         async def _route(self, user_id, ai):
             chat = SimpleNamespace(base_url="http://llm.test", config=SimpleNamespace())
@@ -739,7 +739,7 @@ async def test_text_at_a_resume_gate_still_answers_it_not_steers(monkeypatch):
 @pytest.mark.parametrize(("model", "cached"), [
     ("anthropic/claude-sonnet-5-5", True),
     ("anthropic/claude-sonnet-5-5:online", True),
-    ("deepseek/deepseek-v4.1-flash", False),
+    ("deepseek/deepseek-v4.1-flash-1017", False),
 ])
 def test_prompt_caching_is_asked_only_for_anthropic_models(model, cached):
     pytest.importorskip("langchain_openai")

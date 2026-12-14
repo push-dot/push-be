@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from app.domain.entities import PLAN_CREDITS_MICRO, PLAN_FREE, PLAN_PRO, PLAN_ULTRA
 
-_DEFAULT_FREE = "deepseek/deepseek-v4.1-flash"
+_DEFAULT_FREE = "deepseek/deepseek-v4.1-flash-1017"
 _DEFAULT_PRO = "anthropic/claude-sonnet-5-5"
 _DEFAULT_ULTRA = "anthropic/claude-opus-5-5"
 _DEFAULT_EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
@@ -57,7 +57,7 @@ def levers_for(audience: str, plan: str | None, config: object) -> PlanLevers:
 # on requests. Checked 2026-11-09 against openrouter.ai/api/v1/models/<model>/endpoints and
 # /api/v1/providers (headquarters US); see decisions.tsv. A prefix ending in "/" covers its family.
 _US_PROVIDERS = (
-    ("deepseek/deepseek-v4.1-flash", ("together", "fireworks", "novita")),
+    ("deepseek/deepseek-v4.1-flash-1017", ("together", "fireworks", "novita")),
     ("anthropic/", ("anthropic",)),
     ("openai/text-embedding-3-small", ("openai",)),
 )

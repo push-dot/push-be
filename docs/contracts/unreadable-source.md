@@ -238,7 +238,7 @@ the label parser.
 - `services/ai/src/app/framework/profile_draft_llm.py`: `levers_for("PERSONAL", user.plan, config)`
   -> `chat_model_for` (text only, no web search, no reasoning, temperature 0) ->
   `astructured_reply` with a pydantic schema. Staging sets `MODEL_FREE/PRO/ULTRA` to
-  `deepseek/deepseek-v4.1-flash`, so every plan uses that default there.
+  `deepseek/deepseek-v4.1-flash-1017`, so every plan uses that default there.
 - Fields: `displayName` (the model may answer `name`), `headline`, `tenureYears`, `intro`,
   `careers` (`company`, `title`, `start`, `end`), `projects` (`name`, `description`, `start`, `end`),
   `skills`.

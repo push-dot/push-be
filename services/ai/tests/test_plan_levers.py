@@ -11,7 +11,7 @@ from app.infrastructure.openai_client import (
     stream_body,
 )
 
-FREE = "deepseek/deepseek-v4.1-flash"
+FREE = "deepseek/deepseek-v4.1-flash-1017"
 PRO = "anthropic/claude-sonnet-5-5"
 ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"

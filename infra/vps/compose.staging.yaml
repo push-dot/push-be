@@ -79,10 +79,10 @@ x-ai-env: &ai-env
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
   CHAT_MAX_OUTPUT_TOKENS: "4096"
-  MODEL_FREE: deepseek/deepseek-v4.1-flash
-  MODEL_PRO: deepseek/deepseek-v4.1-flash
-  MODEL_ULTRA: deepseek/deepseek-v4.1-flash
-  MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash
+  MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
+  MODEL_PRO: deepseek/deepseek-v4.1-flash-1017
+  MODEL_ULTRA: deepseek/deepseek-v4.1-flash-1017
+  MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
   EMBEDDING_PROVIDER: tei

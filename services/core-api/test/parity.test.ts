@@ -117,7 +117,7 @@ test("an exhausted free managed chat is rejected and a paid chat is queued", asy
   const body = JSON.stringify({
     text: "hello",
     accessMode: "SUGGEST",
-    ai: { provider: "OPENAI", model: "deepseek/deepseek-v4.1-flash", effort: "LOW" },
+    ai: { provider: "OPENAI", model: "deepseek/deepseek-v4.1-flash-1017", effort: "LOW" },
   });
   const denied = await handle(new Request("https://core.example/api/v1/conversations/" + USER + "/messages", {
     method: "POST",
@@ -200,7 +200,7 @@ test("an exhausted free managed chat is rejected and a paid chat is queued", asy
     body: JSON.stringify({
       text: "hello",
       accessMode: "SUGGEST",
-      ai: { provider: "OPENAI", model: "opencode-go/deepseek-v4.1-flash", effort: "LOW" },
+      ai: { provider: "OPENAI", model: "opencode-go/deepseek-v4.1-flash-1017", effort: "LOW" },
     }),
   }), env(origin), deps(paid, { fetch: wake }));
   assert.equal(go.status, 202);
