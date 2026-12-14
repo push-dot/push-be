@@ -1,4 +1,3 @@
-import json
 from uuid import UUID, uuid4
 
 from app.domain.profile_draft import draft_to_document
@@ -137,9 +136,9 @@ async def _fill_profile_document(
            UPDATE documents SET latest_version_id = ins.id, updated_at = now()
            FROM ins WHERE documents.id = $3 AND documents.user_id = $2""",
         uuid4(), user_id, document_id,
-        json.dumps(content, ensure_ascii=False),
-        json.dumps(rows, ensure_ascii=False),
-        json.dumps({"method": "RULE_BASED", "evidenceFidelity": 0}),
+        content,
+        rows,
+        {"method": "RULE_BASED", "evidenceFidelity": 0},
     )
     return {"documentId": str(document_id)}
 

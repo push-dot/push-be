@@ -165,8 +165,8 @@ async def test_profile_document_payload_writes_headed_sections_from_the_draft():
     assert seen == {"text": text, "plan": "PRO", "config": config}
     version = next((sql, args) for sql, args in query.writes
                    if "document_versions" in sql)
-    content = json.loads(version[1][3])
-    blocks = json.loads(version[1][4])
+    content = version[1][3]
+    blocks = version[1][4]
     headings = [node["content"][0]["text"] for node in content["content"]
                 if node["type"] == "heading"]
     assert headings == ["한 줄", "소개", "경력", "프로젝트", "기술"]
