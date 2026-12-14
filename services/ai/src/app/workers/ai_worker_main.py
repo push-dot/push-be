@@ -24,6 +24,8 @@ async def serve_api(app, worker) -> None:
         port=int(os.environ.get("PORT", "8080")),
         log_level="info",
         lifespan="off",
+        # Leave room for the worker's drain_s (8s) inside the compose 30s stop grace.
+        timeout_graceful_shutdown=20,
     ))
     try:
         await server.serve()

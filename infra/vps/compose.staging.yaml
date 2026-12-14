@@ -98,6 +98,7 @@ services:
   staging-dispatcher:
     <<: *bot-image
     command: ["python", "-m", "app.workers.dispatcher_main"]
+    stop_grace_period: 30s
     mem_limit: 256m
     pids_limit: 64
     tmpfs:
@@ -195,6 +196,7 @@ services:
   staging-push-bot:
     <<: *bot-image
     command: ["python", "-m", "push_bot.worker"]
+    stop_grace_period: 30s
     mem_limit: 768m
     shm_size: 64m
     environment:
@@ -219,6 +221,7 @@ services:
   staging-push-agent:
     <<: *agent-image
     command: ["python", "-m", "push_agent.worker"]
+    stop_grace_period: 30s
     mem_limit: 256m
     environment:
       <<: *ai-env
@@ -242,6 +245,7 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.ingest_worker_main"]
+    stop_grace_period: 30s
     mem_limit: 384m
     environment:
       <<: *ai-env
@@ -260,6 +264,7 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]
+    stop_grace_period: 30s
     mem_limit: 256m
     pids_limit: 64
     tmpfs:

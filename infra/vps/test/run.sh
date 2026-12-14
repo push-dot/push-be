@@ -46,6 +46,17 @@ docker compose --env-file "$env_file" -f compose.yaml config --quiet
 docker compose --env-file "$env_file" --profile rerank -f compose.yaml config --format json | bin/check-compose
 docker compose --env-file "$env_file" -f compose.staging.yaml config --format json | bin/check-compose
 
+# A deploy recreates these services; each needs the 30s stop grace to drain in-flight jobs
+# before Docker sends SIGKILL (uvicorn's 20s graceful timeout leaves the worker its 8s drain).
+for f in compose.yaml compose.staging.yaml; do
+  docker compose --env-file "$env_file" -f "$f" config --format json | jq -e '
+    [.services | to_entries[]
+      | select(.key | test("^(staging-)?(dispatcher|push-bot|push-agent|ingest-worker|notify-worker)$"))
+      | .value.stop_grace_period] as $graces
+    | ($graces | length) == 5 and ($graces | all(. == "30s"))
+  ' >/dev/null || { echo "$f: AI/worker services must set stop_grace_period: 30s" >&2; exit 1; }
+done
+
 out="$(docker compose -f test/bad-compose.yaml config --format json | bin/check-compose 2>&1)" && {
   echo "check-compose accepted test/bad-compose.yaml" >&2
   exit 1

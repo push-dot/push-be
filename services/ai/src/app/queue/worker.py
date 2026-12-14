@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from app.clock import utcnow
+from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
 from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
 from app.observability import get_datadog_trace_context, trace_span
@@ -311,7 +312,16 @@ class Worker:
             finally:
                 beat.cancel()
             await self.db.finish(job["id"], result, self.now())
-            await self.settle(self.db, job["id"])
+            try:
+                await self.settle(self.db, job["id"])
+            except Exception as settle_err:
+                if not is_pool_closed_error(settle_err):
+                    raise
+                # Shutdown closed the pool first; the open reservation is reconciled later.
+                logger.warning(
+                    "job %s finished but the database pool closed before settlement",
+                    job["id"],
+                )
             await notify_turn_done(self._core(), job, result)
             await self.queue.ack(msg.queue, self.group, msg.id)
             return "done"
@@ -345,7 +355,17 @@ class Worker:
                 await notify_turn_done(self._core(), job, None, "failed")
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
-            info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            try:
+                info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            except Exception as fail_err:
+                if not is_pool_closed_error(fail_err):
+                    raise
+                # Shutdown closed the pool first; keep the job's original failure.
+                logger.error(
+                    "job %s failed but the database pool is closed; original error: %r",
+                    job["id"], err,
+                )
+                return "failed"
             if info is None:
                 # Not RUNNING any more (cancelled, finished or requeued elsewhere).
                 await self.queue.ack(msg.queue, self.group, msg.id)

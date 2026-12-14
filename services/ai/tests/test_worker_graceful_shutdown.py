@@ -1,24 +1,26 @@
 """Worker shutdown must drain in-flight bookkeeping before the database pool closes."""
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 
-from app.db import is_pool_closed_error
-
-
-def test_is_pool_closed_error_matches_asyncpg_message():
-    class InterfaceError(Exception):
-        pass
-
-    assert is_pool_closed_error(InterfaceError("pool is closed"))
-    assert not is_pool_closed_error(ValueError("pool is closed"))
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.queue.streams import StreamQueue
-from app.queue.worker import JobContext, Worker
+from app.db import is_pool_closed_error
+from app.queue.worker import JobContext
 from tests.test_queue_worker import FIRST, MemoryJobs, queued, worker
+
+
+class InterfaceError(Exception):
+    pass
+
+
+def test_is_pool_closed_error_matches_asyncpg_message():
+    assert is_pool_closed_error(InterfaceError("pool is closed"))
+    assert not is_pool_closed_error(ValueError("pool is closed"))
 
 
 @pytest.mark.asyncio
@@ -67,7 +69,12 @@ async def test_shutdown_completing_job_settles_before_run_forever_exits():
         settle_log.append(job_id)
 
     box = worker(
-        redis, db, {"chat": quick}, drain_s=2, block_ms=10, settle=settle,
+        redis,
+        db,
+        {"chat": quick},
+        drain_s=2,
+        block_ms=10,
+        settle=settle,
     )
     await box.queue.add("q:chat", FIRST)
     run = asyncio.create_task(box.run_forever())
@@ -190,3 +197,92 @@ async def test_serve_api_uses_lifespan_off(monkeypatch):
     worker = type("W", (), {"stop": lambda self: None})()
     await main.serve_api(object(), worker)
     assert configs[0].lifespan == "off"
+    assert configs[0].timeout_graceful_shutdown == 20
+
+
+@pytest.mark.asyncio
+async def test_fail_path_logs_original_error_when_pool_closed(caplog):
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def boom(_ctx: JobContext):
+        raise ValueError("original boom")
+
+    async def fail(_job_id, _error, _now):
+        raise InterfaceError("pool is closed")
+
+    db.fail = fail
+    box = worker(redis, db, {"chat": boom})
+    await box.queue.add("q:chat", FIRST)
+    (msg,) = await box.next_messages()
+    with caplog.at_level(logging.ERROR, logger="app.queue.worker"):
+        outcome = await box.process(msg)
+    assert outcome == "failed"
+    assert "original boom" in caplog.text
+    assert "pool is closed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_fail_path_still_raises_unexpected_db_errors():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def boom(_ctx: JobContext):
+        raise ValueError("original boom")
+
+    async def fail(_job_id, _error, _now):
+        raise RuntimeError("db down")
+
+    db.fail = fail
+    box = worker(redis, db, {"chat": boom})
+    await box.queue.add("q:chat", FIRST)
+    (msg,) = await box.next_messages()
+    with pytest.raises(RuntimeError, match="db down"):
+        await box.process(msg)
+
+
+@pytest.mark.asyncio
+async def test_settle_pool_closed_still_finishes_and_acks(caplog):
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def quick(_ctx: JobContext):
+        return {"ok": True}
+
+    async def settle(_db, _job_id):
+        raise InterfaceError("pool is closed")
+
+    box = worker(redis, db, {"chat": quick}, settle=settle)
+    await box.queue.add("q:chat", FIRST)
+    (msg,) = await box.next_messages()
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        outcome = await box.process(msg)
+    assert outcome == "done"
+    assert db.jobs[FIRST]["status"] == "DONE"
+    assert "pool closed" in caplog.text
+    pending = await redis.xpending("q:chat", "ai")
+    assert pending["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_settle_unexpected_error_still_fails_the_job():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def quick(_ctx: JobContext):
+        return {"ok": True}
+
+    async def settle(_db, _job_id):
+        raise RuntimeError("db down")
+
+    box = worker(redis, db, {"chat": quick}, settle=settle)
+    await box.queue.add("q:chat", FIRST)
+    (msg,) = await box.next_messages()
+    outcome = await box.process(msg)
+    # Existing behavior: the job already finished, so the failed settle is treated as lost.
+    assert outcome == "lost"
+    assert db.jobs[FIRST]["status"] == "DONE"
