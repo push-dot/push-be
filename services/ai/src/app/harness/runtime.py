@@ -32,6 +32,12 @@ from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.router import select_harness
+from app.harness.source_text import (
+    SOURCE_TEXT_PER_DOCUMENT_CAP,
+    SOURCE_TEXT_TOTAL_CAP,
+    SOURCE_TEXT_TRUNCATED,
+    read_source_text,
+)
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, wire_time
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
@@ -179,6 +185,33 @@ def _gate_answer(resume: dict) -> dict:
     if isinstance(ids, list) and ids:
         answer["option_ids"] = [str(item) for item in ids]
     return answer
+
+
+async def _evidence_text(db, user_id, ids: list[str]) -> str:
+    """Attached source text for a plain chat turn, capped per document and in total."""
+    parts: list[str] = []
+    total = 0
+    for raw in ids:
+        try:
+            found = await read_source_text(db, user_id, raw)
+        except Exception:
+            continue
+        if found is None:
+            continue
+        if found.get("error"):
+            parts.append(f"{raw}: {found['error']}")
+            continue
+        text = str(found.get("text") or "")
+        if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:
+            text = text[:SOURCE_TEXT_PER_DOCUMENT_CAP] + SOURCE_TEXT_TRUNCATED
+        remaining = SOURCE_TEXT_TOTAL_CAP - total
+        if remaining <= 0:
+            break
+        if len(text) > remaining:
+            text = text[:remaining] + SOURCE_TEXT_TRUNCATED
+        parts.append(f"### {found.get('title') or raw}\n{text}")
+        total += len(text)
+    return "\n\n".join(parts)
 
 
 async def _turn_inputs(payload: dict) -> dict:
@@ -476,7 +509,16 @@ class HarnessRuntime:
             if spec.id == "personal" and not flowing:
                 saved = _saved_resume(conversation.get("resume_state"))
                 context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
-                state["context"] = context
+                evidence_ids = [str(item) for item in context.get("evidenceIds") or []]
+                if evidence_ids:
+                    state["context"] = {
+                        **context,
+                        "evidenceText": await _evidence_text(
+                            self.svc.db, payload.get("user_id"), evidence_ids
+                        ),
+                    }
+                else:
+                    state["context"] = context
                 state["quick_start"] = None
                 state["quick_start_done"] = False
                 asked = not payload.get("intent") and resume_request(text, context)

@@ -11,6 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
 
+from app.domain.errors import unreadable_source
 from app.framework.fit_judge import judge_fit
 from app.harness.approval import site_host
 from app.harness.kstyle.workspace import put_body
@@ -19,7 +20,6 @@ from app.harness.policy import Tier
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
 from app.infrastructure.posting_fit_cache import read_plan
 from app.ingest.pdf_text import read_pdf_text
-from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.web_page import (
     GithubRateLimited,
     LeftSite,
@@ -89,26 +89,14 @@ class ArtifactArgs(BaseModel):
 
 
 async def _source_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict | None:
-    source = await ctx.db.q().fetchrow(
-        "SELECT file_name, mime_type, content FROM sources WHERE id = $1 AND user_id = $2",
-        args.attachment_id, UUID(ctx.user_id))
-    if source is None:
+    from app.harness.source_text import read_source_text
+
+    found = await read_source_text(ctx.db, ctx.user_id, args.attachment_id)
+    if found is None:
         return None
-    name = source["file_name"] or ""
-    mime = source["mime_type"] or ""
-    content = bytes(source["content"] or b"")
-    if mime == "application/pdf":
-        try:
-            text = await read_pdf_text(content)
-        except Exception:
-            return {"error": "UNREADABLE_SOURCE"}
-    elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):
-        text = content.decode("utf-8", errors="replace")
-    else:
-        return {"error": "UNSUPPORTED_TYPE"}
-    if assess_text_quality(text) == UNREADABLE:
-        return {"error": "UNREADABLE_SOURCE"}
-    return {"title": name, "text": text[:_TEXT_LIMIT]}
+    if found.get("error"):
+        return found
+    return {"title": found.get("title") or "", "text": str(found.get("text") or "")[:_TEXT_LIMIT]}
 
 
 async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
@@ -330,11 +318,25 @@ async def _fit_document(ctx: ToolContext, args: FitArgs) -> str:
     if args.content.strip() or ctx.db is None:
         return args.content
     from app.harness.personal.resume.profile_document import load_document_markdown
+    from app.harness.source_text import read_source_text
+
+    async def source_text(source_id) -> str:
+        found = await read_source_text(ctx.db, ctx.user_id, source_id)
+        if not found:
+            return ""
+        if found.get("error") == "UNREADABLE_SOURCE":
+            raise unreadable_source()
+        if found.get("error"):
+            return ""
+        return str(found.get("text") or "")
 
     document_id = args.document_id or ctx.inputs.get("documentId")
     if document_id:
         text = await load_document_markdown(
             ctx.db, {"user_id": ctx.user_id, "inputs": {"documentId": str(document_id)}})
+        if text:
+            return text
+        text = await source_text(document_id)
         if text:
             return text
     ids = []
@@ -345,10 +347,21 @@ async def _fit_document(ctx: ToolContext, args: FitArgs) -> str:
             continue
     if not ids:
         return ""
-    rows = await ctx.db.q().fetch(
-        "SELECT source_text FROM career_evidence WHERE id = ANY($1::uuid[]) AND user_id = $2",
-        ids, UUID(ctx.user_id))
-    return "\n\n".join(row["source_text"] for row in rows if row["source_text"])[:_TEXT_LIMIT]
+    sources = []
+    evidence_ids = []
+    for source_id in ids:
+        text = await source_text(source_id)
+        if text:
+            sources.append(text)
+        else:
+            evidence_ids.append(source_id)
+    rows = []
+    if evidence_ids:
+        rows = await ctx.db.q().fetch(
+            "SELECT source_text FROM career_evidence WHERE id = ANY($1::uuid[]) AND user_id = $2",
+            evidence_ids, UUID(ctx.user_id))
+    parts = [*sources, *(row["source_text"] for row in rows if row["source_text"])]
+    return "\n\n".join(parts)[:_TEXT_LIMIT]
 
 
 async def _fit(ctx: ToolContext, args: FitArgs) -> dict:

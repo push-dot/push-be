@@ -870,3 +870,69 @@ async def test_a_quick_start_on_another_posting_starts_with_an_empty_ledger(post
     left = {name for name, body in rows.files.items() if body.startswith("posting-a")}
     assert left == ({"00_notes.json", "01_agent_company.json"} if kept else set())
     assert "resume.md" in rows.files
+
+
+class _SourceRows(Rows):
+    def __init__(self, conversation, text):
+        super().__init__(conversation)
+        self.source_text = text
+
+    async def fetchrow(self, sql, *args):
+        if "FROM sources" in sql:
+            return {
+                "file_name": "resume.txt",
+                "mime_type": "text/plain",
+                "content": self.source_text.encode(),
+            }
+        return await super().fetchrow(sql, *args)
+
+
+async def test_plain_chat_injects_attached_source_text(monkeypatch):
+    from tests.harness_fakes import ScriptedLC
+
+    source_id = "13131313-1313-4313-8313-131313131313"
+    text = "결제 플랫폼 백엔드 개발자입니다. 주문 API를 만들었습니다."
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    seen = []
+
+    class Capture(ScriptedLC):
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(
+        HarnessRuntime(service(rows), model_cls=Capture),
+        _payload("이력서 봐줘", context={"evidenceIds": [source_id]}),
+    )
+    assert any(text in str(getattr(message, "content", "")) for message in seen)
+
+
+async def test_evidence_text_caps_each_document_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_PER_DOCUMENT_CAP, SOURCE_TEXT_TRUNCATED
+
+    long_text = "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 50)
+    rows = _SourceRows({"company_id": None, "resume_state": None}, long_text)
+    out = await runtime_module._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 1) not in out
+
+
+async def test_evidence_text_caps_the_total_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_TOTAL_CAP, SOURCE_TEXT_TRUNCATED
+
+    text = "가" * 6_000
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
+    out = await runtime_module._evidence_text(rows, USER, ids)
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + 120
+
+
+async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
+    rows = _SourceRows({"company_id": None, "resume_state": None}, "짧음")
+    out = await runtime_module._evidence_text(
+        rows, USER, ["13131313-1313-4313-8313-131313131313"]
+    )
+    assert "UNREADABLE_SOURCE" in out
+    assert "짧음" not in out

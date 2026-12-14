@@ -525,6 +525,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 # Only on a hit, so a user without the consent pays no prompt tokens for it.
                 past = SystemMessage(content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
                 messages = [messages[0], past, *messages[1:]]
+            attached = (state.get("context") or {}).get("evidenceText")
+            if attached:
+                # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
+                messages = [
+                    messages[0],
+                    SystemMessage(content=as_data(attached, "attached_sources", None)),
+                    *messages[1:],
+                ]
         about = spec.context(state) if spec.context is not None else None
         if about:
             # After the fixed system prompt, so its cached prefix stays the same across threads.
