@@ -76,6 +76,11 @@ class SourceStore(Store):
             "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2",
             id_, user_id, quality)
 
+    async def set_ocr_text(self, user_id: UUID, id_: UUID, text: str) -> None:
+        await self.q().execute(
+            "UPDATE sources SET ocr_text = $3 WHERE id = $1 AND user_id = $2",
+            id_, user_id, text)
+
     async def delete(self, user_id: UUID, id_: UUID) -> None:
         tag = await self.q().execute(
             "DELETE FROM sources WHERE id = $1 AND user_id = $2", id_, user_id)

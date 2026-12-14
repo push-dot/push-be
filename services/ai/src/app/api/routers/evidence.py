@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Request
 
 from app.api import schemas as s
@@ -8,8 +10,10 @@ from app.db import NotFoundError
 from app.domain.errors import not_found, unreadable_source
 from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
+from app.ingest.vision_text import ensure_ocr_text
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # Career evidence CRUD, source list/get/content/delete/upload and image
 # uploads moved to push-be-core. Import and the profile draft parse files,
@@ -39,6 +43,16 @@ async def get_source_profile_draft(id: str, request: Request):
         raise not_found()
     text = await d.evidence._source_text(user.id, sid)
     quality = assess_text_quality(text)
+    if quality == UNREADABLE:
+        try:
+            recovered = await ensure_ocr_text(
+                d.sources, user.id, sid, config=getattr(d, "config", None), plan=user.plan)
+        except Exception:
+            logger.warning("vision OCR failed for source %s", sid, exc_info=True)
+            raise unreadable_source() from None
+        if recovered:
+            text = recovered
+            quality = assess_text_quality(text)
     await d.sources.set_text_quality(user.id, sid, quality)
     if quality == UNREADABLE:
         raise unreadable_source()

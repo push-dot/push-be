@@ -170,6 +170,7 @@ class _Sources:
     def __init__(self, rows):
         self.rows = rows
         self.qualities = {}
+        self.ocr = {}
 
     async def get(self, user_id, id_):
         row = self.rows.get((user_id, id_))
@@ -185,6 +186,27 @@ class _Sources:
 
     async def set_text_quality(self, user_id, id_, quality):
         self.qualities[(user_id, id_)] = quality
+
+    def q(self):
+        return self
+
+    async def fetchrow(self, _sql, *args):
+        row = self.rows.get((args[1], args[0]))
+        if row is None:
+            return None
+        source, body = row
+        return {
+            "content": body,
+            "mime_type": source.mime_type,
+            "ocr_text": self.ocr.get((args[1], args[0]), ""),
+        }
+
+    async def execute(self, sql, *args):
+        if "SET ocr_text" in sql:
+            self.ocr[(args[1], args[0])] = args[2]
+        elif "SET text_quality" in sql:
+            self.qualities[(args[1], args[0])] = args[2]
+        return "UPDATE 1"
 
 
 def _source(user_id, body: bytes, mime="text/plain", name="profile.txt") -> ent.Source:
@@ -274,12 +296,82 @@ def test_a_pdf_pdfplumber_cannot_read_is_422_not_500():
         assert res.json()["error"]["details"] == {"field": "sourceId", "textQuality": "UNREADABLE"}
 
 
-def test_a_readable_pdf_without_text_is_unreadable_not_a_blank_draft():
+def test_a_readable_pdf_without_text_is_unreadable_not_a_blank_draft(monkeypatch):
     from app.infrastructure.doc_render import render_pdf
 
+    async def no_ocr(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr("app.api.routers.evidence.ensure_ocr_text", no_ocr)
     res = _draft(_pdf(render_pdf([""])))
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
+
+
+OCR_TEXT = (
+    "이름: 한서윤\n"
+    "한 줄: 백엔드 개발자\n"
+    "소개: 결제 서버를 만들어요.\n"
+    "경력:\n"
+    "모노랩 | 백엔드 | 2023-03 | 현재\n"
+    "기술: Kotlin, Spring\n"
+)
+
+
+def test_profile_draft_legacy_image_only_pdf_uses_ocr(monkeypatch):
+    from app.infrastructure.doc_render import render_pdf
+
+    seen = {}
+
+    async def fake_ocr(_db, user_id, source_id, *, config, plan):
+        seen["args"] = (user_id, source_id, config, plan)
+        return OCR_TEXT
+
+    monkeypatch.setattr("app.api.routers.evidence.ensure_ocr_text", fake_ocr)
+    config = object()
+    client = _client({(USER_ID, SOURCE_ID): (
+        _source(USER_ID, b"", "application/pdf", "cv.pdf"),
+        render_pdf([""]),
+    )}, config)
+    res = _draft(client)
+    assert res.status_code == 200
+    assert res.json()["data"]["displayName"] == "한서윤"
+    assert seen["args"] == (USER_ID, SOURCE_ID, config, "FREE")
+    assert client.app.state.deps.sources.qualities[(USER_ID, SOURCE_ID)] == "READABLE"
+
+
+def test_profile_draft_ocr_quality_failure_writes_unreadable(monkeypatch):
+    from app.infrastructure.doc_render import render_pdf
+
+    async def no_ocr(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr("app.api.routers.evidence.ensure_ocr_text", no_ocr)
+    client = _client({(USER_ID, SOURCE_ID): (
+        _source(USER_ID, b"", "application/pdf", "cv.pdf"),
+        render_pdf([""]),
+    )})
+    res = _draft(client)
+    assert res.status_code == 422
+    assert res.json()["error"]["details"] == {"field": "sourceId", "textQuality": "UNREADABLE"}
+    assert client.app.state.deps.sources.qualities[(USER_ID, SOURCE_ID)] == "UNREADABLE"
+
+
+def test_profile_draft_transient_ocr_error_is_422_without_writing_quality(monkeypatch):
+    from app.infrastructure.doc_render import render_pdf
+
+    async def transient(*_args, **_kwargs):
+        raise TimeoutError("vision provider timeout")
+
+    monkeypatch.setattr("app.api.routers.evidence.ensure_ocr_text", transient)
+    client = _client({(USER_ID, SOURCE_ID): (
+        _source(USER_ID, b"", "application/pdf", "cv.pdf"),
+        render_pdf([""]),
+    )})
+    res = _draft(client)
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "UNREADABLE_SOURCE"
+    assert (USER_ID, SOURCE_ID) not in client.app.state.deps.sources.qualities
 
 
 def test_a_readable_pdf_with_text_is_parsed():

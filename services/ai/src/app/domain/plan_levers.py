@@ -79,6 +79,7 @@ def provider_for(model: str, *, vision: bool = False) -> dict:
             "only": list(_VISION_PROVIDERS),
             "allow_fallbacks": False,
             "data_collection": "deny",
+            "zdr": True,
         }
     for name, only in _US_PROVIDERS:
         if base == name or (name.endswith("/") and base.startswith(name)):

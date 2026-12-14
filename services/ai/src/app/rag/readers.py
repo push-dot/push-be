@@ -28,9 +28,18 @@ def docx_text(data: bytes) -> str:
 
 async def read_source(query, source_id: UUID) -> dict | None:
     row = await query.fetchrow(
-        "SELECT id, user_id, mime_type, file_name, path, content FROM sources WHERE id = $1", source_id)
+        "SELECT id, user_id, mime_type, file_name, path, content, "
+        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "FROM sources WHERE id = $1", source_id)
     if row is None:
         return None
+    try:
+        ocr_text = row["ocr_text"] or ""
+    except (KeyError, IndexError):
+        ocr_text = ""
+    if ocr_text:
+        return {"user_id": row["user_id"], "text": str(ocr_text),
+                "text_quality": assess_text_quality(str(ocr_text))}
     mime = row["mime_type"]
     data = bytes(row["content"] or b"")
     try:

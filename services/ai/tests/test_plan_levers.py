@@ -24,7 +24,7 @@ EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 DEEPSEEK_US = {"only": ["together", "fireworks", "novita"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
-VISION_US = {"only": ["deepinfra", "particle-ai"], **PIN}
+VISION_US = {"only": ["deepinfra", "particle-ai"], "zdr": True, **PIN}
 
 
 def _cfg():
@@ -152,3 +152,44 @@ async def test_managed_client_chat_body_pins_every_model():
     assert capture.body["provider"] == DEEPSEEK_US
     await client.chat("sk", PRO, "", "hi", "medium")
     assert capture.body["provider"] == ANTHROPIC_US
+
+
+async def test_vision_request_body_carries_privacy_preferences():
+    client = OpenAIClient(base_url="https://openrouter.ai/api/v1", config=_cfg())
+    capture = _Capture()
+    client._client = capture
+    await client.chat("sk", FREE, "", [{"type": "text", "text": "hi"}], "low", vision=True)
+    assert capture.body["provider"] == VISION_US
+    assert capture.body["provider"]["data_collection"] == "deny"
+    assert capture.body["provider"]["zdr"] is True
+    assert capture.body["provider"]["allow_fallbacks"] is False
+
+
+class _Refusing:
+    def __init__(self):
+        self.body = None
+        self.calls = 0
+
+    async def post(self, url, json=None, headers=None):
+        self.calls += 1
+        self.body = json
+
+        class _Resp:
+            status_code = 404
+
+            def json(self):
+                return {"error": {"message": "No allowed providers are available"}}
+
+        return _Resp()
+
+
+async def test_vision_provider_refusal_fails_closed_without_an_unpinned_retry():
+    from app.framework.provider_failure import ProviderHttpError
+
+    client = OpenAIClient(base_url="https://openrouter.ai/api/v1", config=_cfg())
+    capture = _Refusing()
+    client._client = capture
+    with pytest.raises(ProviderHttpError):
+        await client.chat("sk", FREE, "", "hi", "low", vision=True)
+    assert capture.calls == 1
+    assert capture.body["provider"] == VISION_US

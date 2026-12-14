@@ -32,7 +32,9 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     if owner is None or source is None:
         return None
     row = await db.q().fetchrow(
-        "SELECT file_name, mime_type, content FROM sources WHERE id = $1 AND user_id = $2",
+        "SELECT file_name, mime_type, content, "
+        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "FROM sources WHERE id = $1 AND user_id = $2",
         source,
         owner,
     )
@@ -44,6 +46,12 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
         content = bytes(row["content"] or b"")
     except (KeyError, IndexError, TypeError):
         return None
+    try:
+        ocr_text = row["ocr_text"] or ""
+    except (KeyError, IndexError):
+        ocr_text = ""
+    if ocr_text:
+        return {"title": name, "text": str(ocr_text)}
     if mime == "application/pdf":
         try:
             text = await read_pdf_text(content)

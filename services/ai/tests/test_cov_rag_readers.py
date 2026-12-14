@@ -88,6 +88,21 @@ async def test_read_source_extracts_pdf_bytes(monkeypatch):
     assert seen == [b"%PDF-1.4"]
 
 
+async def test_read_source_prefers_stored_ocr_text(monkeypatch):
+    async def no_extract(_data):
+        raise AssertionError("stored OCR text must avoid pdf extraction")
+
+    monkeypatch.setattr(readers, "read_pdf_text", no_extract)
+    row = source_row("application/pdf", b"%PDF-1.4")
+    row["ocr_text"] = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    out = await read_source(RowQuery(row), SOURCE)
+    assert out == {
+        "user_id": USER,
+        "text": "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다.",
+        "text_quality": "READABLE",
+    }
+
+
 async def test_read_source_marks_failed_pdf_extraction_unreadable(monkeypatch):
     async def broken(data):
         raise ValueError("corrupt pdf")

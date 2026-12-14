@@ -19,8 +19,11 @@ class _Db:
         return self.row
 
 
-def _row(text: str, *, mime="text/plain", name="resume.txt") -> dict:
-    return {"file_name": name, "mime_type": mime, "content": text.encode()}
+def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None) -> dict:
+    row = {"file_name": name, "mime_type": mime, "content": text.encode()}
+    if ocr_text is not None:
+        row["ocr_text"] = ocr_text
+    return row
 
 
 async def test_reads_a_readable_text_source():
@@ -32,6 +35,26 @@ async def test_reads_a_readable_text_source():
 @pytest.mark.parametrize("text", ["", "짧음", "�" * 30])
 async def test_an_unreadable_source_is_an_error_not_text(text):
     found = await read_source_text(_Db(_row(text)), USER, SOURCE)
+    assert found == {"error": "UNREADABLE_SOURCE"}
+
+
+async def test_stored_ocr_text_is_returned_without_re_extracting(monkeypatch):
+    async def no_extract(_data):
+        raise AssertionError("OCR text must avoid pdf extraction")
+
+    monkeypatch.setattr("app.harness.source_text.read_pdf_text", no_extract)
+    row = _row("", mime="application/pdf", name="cv.pdf", ocr_text="읽은 이력서 본문입니다.")
+    found = await read_source_text(_Db(row), USER, SOURCE)
+    assert found == {"title": "cv.pdf", "text": "읽은 이력서 본문입니다."}
+
+
+async def test_an_image_only_pdf_without_ocr_text_stays_unreadable(monkeypatch):
+    async def empty(_data):
+        return ""
+
+    monkeypatch.setattr("app.harness.source_text.read_pdf_text", empty)
+    found = await read_source_text(
+        _Db(_row("", mime="application/pdf", name="cv.pdf")), USER, SOURCE)
     assert found == {"error": "UNREADABLE_SOURCE"}
 
 
