@@ -370,7 +370,7 @@ def ai_env(env, monkeypatch):
     monkeypatch.setattr(app.queue.credits, "settle_job", settle_job)
     monkeypatch.setattr(app.queue.credits, "release_job", release_job)
     monkeypatch.setattr(app.clock, "utcnow", lambda: NOW)
-    env.update(app=fake_app, svc=svc, db_pool=pool, db_conn=conn, calls=calls)
+    env.update(app=fake_app, svc=svc, pool=pool, db_pool=pool, db_conn=conn, calls=calls)
     return env
 
 
