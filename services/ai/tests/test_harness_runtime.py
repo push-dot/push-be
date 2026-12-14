@@ -936,3 +936,99 @@ async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
     )
     assert "UNREADABLE_SOURCE" in out
     assert "짧음" not in out
+
+
+# ---- a new message while a decision card waits closes the card ------------------------------------
+_CARD_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _waiting_card(gate: str):
+    return SimpleNamespace(interrupts=[SimpleNamespace(value={
+        "kind": "RESUME_GATE", "gate": gate, "approval_id": _CARD_ID})])
+
+
+async def _new_message_at_card(monkeypatch, text, gate="strategy"):
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": gate}
+    rows = Rows({"company_id": None, "resume_state": resume})
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card(gate),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
+        REGISTRY["personal"])]
+    return sent[0], rows
+
+
+async def test_new_request_at_the_strategy_card_closes_it_and_runs_as_a_new_turn(monkeypatch):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘")
+    assert not isinstance(state, Command)
+    assert state["messages"][0].content == "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "steer" not in state
+    # The fake graph's state never changes, so its own save at the end of the turn is not checked.
+    cancels = [args[1] for sql, args in rows.executed if "UPDATE conversations SET resume_state" in sql]
+    assert json.loads(cancels[0]) == {"status": "cancelled"}
+    rejected = [args for sql, args in rows.executed if "UPDATE approvals SET status = 'REJECTED'" in sql and "WHERE id = $1" in sql]
+    assert [str(args[0]) for args in rejected] == [_CARD_ID]
+
+
+@pytest.mark.parametrize("text", ["피드백만 볼게요", "그만할래요", "취소"])
+async def test_words_that_answer_the_card_still_go_to_the_gate(monkeypatch, text):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, text)
+    assert isinstance(state, Command)
+    assert state.resume["text"] == text
+    assert _saved_flow(rows)["status"] == "active"
+
+
+async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
+    from langgraph.types import Command
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": "strategy"}
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card("strategy"),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(),
+        _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
+        rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
+    assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}

@@ -92,6 +92,9 @@ class PersonalState(HarnessState, ThreadMemory, total=False):
     # A website/app code build or an explicit Code-session request: the agent's open_code_session,
     # never the resume flow's steer or a document quick start.
     code_request: bool
+    # The code request does not say Code or plan: the route asks with a card and the turn ends.
+    # runtime sets it on every new text turn, so it never outlives the turn that asked.
+    code_ask: bool
     # Text the user sent while the flow ran with no gate open; resume_flow hands it over once.
     steer: str | None
 
@@ -312,6 +315,8 @@ async def _resume_from_attachment(db, state: dict) -> dict | None:
 
 
 def _route_resume(state: PersonalState) -> str:
+    if state.get("code_ask"):
+        return "end"
     if state.get("code_request"):
         return "agent"
     if state.get("quick_start_done"):
@@ -778,6 +783,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             def finish(result):
                 return merge_memory(memory, result)
 
+            if state.get("code_ask"):
+                from app.harness.personal.code_session import ask_build_kind
+
+                return finish(Command(update=await ask_build_kind(db, state), goto=END))
             if state.get("code_request"):
                 # The agent's open_code_session builds this; the resume flow must not capture it.
                 # _route_resume sends it to the agent, which clears the per-turn flag.

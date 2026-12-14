@@ -632,7 +632,7 @@ def _chosen_project(state: dict) -> dict:
 
 # AUTO stops only where the user really decides something; the rest is answered with the
 # recommended pick and said in the chat, as a Claude Code run would just go on.
-_DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
+DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
 _ACCESS_PATHS = {"credit": "CREDIT", "byok": "BYOK"}
 _BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "ask"})
 
@@ -652,7 +652,7 @@ def _must_stop(state: dict, phase: str) -> bool:
         return True
     if mode == "BYPASS":
         return False
-    return phase in _DECISION_GATES
+    return phase in DECISION_GATES
 
 
 _RESUME_EXT = (".pdf", ".docx", ".doc")
@@ -2293,7 +2293,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 if gate_id not in _INTAKE_NEXT and (gate_id in _NEVER_ASKED or len(_gate_options(current, gate_id)) > 1):
                     event = _choice(current, gate_id, auto=True)
                     _emit_auto(event)
-                    if gate_id in _DECISION_GATES:
+                    if gate_id in DECISION_GATES:
                         await decided(current, event)
                 answer = _auto_answer(gate_id, current)
                 if gate_id == "feedback" and answer.get("option_id") == "keep":

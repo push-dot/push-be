@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import re
-from uuid import UUID
+from uuid import UUID, uuid5, NAMESPACE_URL
 
+from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from app.clock import utcnow
 from app.harness.code_client import CodeClient, CodeError, code_from_env
+from app.harness.approvals import insert_chat_approval
+from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
 
 
@@ -50,6 +53,51 @@ def code_session_request(text: str) -> bool:
     if _CODE_SESSION.search(said):
         return True
     return bool(_BUILD.search(said) and (_WEB_APP.search(said) or _CODE_WORD.search(said)))
+
+
+# Said outright: a repo, a deploy, a Code session. Only the rest is worth asking about.
+_EXPLICIT_CODE = re.compile(r"레포|저장소|\brepo\b|\bgithub\b|깃허브|배포|호스팅|\bdeploy|도메인", re.I)
+
+BUILD_KIND_GATE = "build_kind"
+BUILD_KIND_TITLE = "어떻게 만들까요?"
+BUILD_KIND_OPTIONS = (
+    {"id": "code", "label": "Code로 만들기"},
+    {"id": "plan", "label": "기획서만 만들기"},
+)
+# What the user's tap says to the agent: the Korean "코드" keeps the Code route, "기획서" the document one.
+BUILD_KIND_TEXT = {"code": "코드로 만들어 줘", "plan": "기획서만 만들어 줘"}
+_BUILD_KIND_LINE = "웹사이트는 코드로도, 기획서로도 만들 수 있어요."
+
+
+def code_build_ambiguous(text: str) -> bool:
+    """A website/app build that does not say whether to write code or only a plan."""
+    said = (text or "").strip()
+    if not code_session_request(said):
+        return False
+    return not (_CODE_SESSION.search(said) or _CODE_WORD.search(said) or _EXPLICIT_CODE.search(said))
+
+
+def build_kind_choice_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:build-kind:" + conversation_id + ":" + job_id))
+
+
+async def ask_build_kind(db, state: dict) -> dict:
+    """Asks Code or plan with a card, outside the resume graph so no access mode answers it."""
+    choice = {
+        "type": "choice",
+        "id": build_kind_choice_id(str(state.get("conversation_id")), str(state.get("job_id"))),
+        "kind": "RESUME_GATE",
+        "gate": BUILD_KIND_GATE,
+        "title": BUILD_KIND_TITLE,
+        "options": [dict(item) for item in BUILD_KIND_OPTIONS],
+    }
+    await insert_chat_approval(
+        db, state.get("user_id"), state.get("conversation_id"), choice, None,
+        {"gate": BUILD_KIND_GATE})
+    emit({"token": _BUILD_KIND_LINE})
+    waiting(choice["id"], "answer")
+    emit(choice)
+    return {"messages": [AIMessage(content=_BUILD_KIND_LINE)], "code_request": False}
 
 
 def _event_status(session_status: str) -> str:

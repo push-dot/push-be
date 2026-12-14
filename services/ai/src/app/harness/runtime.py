@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -26,8 +27,9 @@ from app.harness.graph import (
 from app.harness.kstyle import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
-from app.harness.personal.code_session import code_session_request
-from app.harness.personal.resume.graph import merge_inputs
+from app.harness.personal.code_session import (
+    BUILD_KIND_GATE, BUILD_KIND_TEXT, code_build_ambiguous, code_session_request)
+from app.harness.personal.resume.graph import DECISION_GATES, merge_inputs
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
@@ -178,6 +180,21 @@ _RESUME_KEYS = (
     "approach", "bottleneck_level", "prevention_categories", "blueprints",
     "profile_document_id", "intake_asks", "gate_epoch", "fit_from", "fit_to",
 )
+
+
+_CLOSED = {"status": "cancelled"}
+# A reply that answers a waiting card in words rather than by tap.
+_ANSWER_WORDS = ("피드백만", "그만", "취소", "중단", "닫기")
+
+
+def _answers_gate(text: str) -> bool:
+    return text.strip().startswith(_ANSWER_WORDS)
+
+
+def _without_flow(snapshot):
+    """The snapshot as the new request sees it: the flow the closed card belonged to is over."""
+    values = {**(getattr(snapshot, "values", None) or {}), "resume": dict(_CLOSED)}
+    return SimpleNamespace(values=values, tasks=(), next=())
 
 
 def _gate_answer(resume: dict) -> dict:
@@ -479,6 +496,19 @@ class HarnessRuntime:
                 )
                 return
             resume["optionId"] = "cancel"
+        if await self._stored_gate(resume.get("approvalId")) == BUILD_KIND_GATE:
+            # The tap is the user's next message: Code opens a session, plan stays a document.
+            text = BUILD_KIND_TEXT.get(str(resume.get("optionId")), "")
+            if not text:
+                return
+            payload = {**payload, "text": text, "resume": {}}
+            resume = {}
+        # A new message while a decision card waits closes the card; it is not an answer to it.
+        closing = (
+            waiting is not None and waiting.get("gate") in DECISION_GATES and bool(text.strip())
+            and not resume.get("approvalId") and not _answers_gate(text)
+            and not _already_ran(snapshot, payload.get("job_id"))
+        )
         if resume.get("approvalId"):
             if waiting is None:
                 if not snapshot.next:
@@ -486,18 +516,23 @@ class HarnessRuntime:
                 state = None
             else:
                 state = Command(resume=_gate_answer(resume))
-        elif (waiting is not None and waiting.get("kind") in _TEXT_GATES
+        elif (not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES
               and _already_ran(snapshot, payload.get("job_id"))):
             return
-        elif waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
+        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
             await self._answer_gate(waiting.get("approval_id"))
             state = Command(resume={"text": text, **await self._inputs(payload)})
-        elif waiting is not None and waiting.get("kind") in _TEXT_GATES:
+        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES:
             return
         else:
             state = _state(payload, conversation)
             if waiting is not None:
                 await self._reject_waiting(payload["conversation_id"])
+            if closing:
+                await self._close_card(waiting.get("approval_id"), payload["conversation_id"])
+                conversation = {**conversation, "resume_state": _CLOSED}
+                snapshot = _without_flow(snapshot)
+                state["resume"] = dict(_CLOSED)
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
             state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]
@@ -511,6 +546,7 @@ class HarnessRuntime:
             )
             # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
             state["code_request"] = code_request
+            state["code_ask"] = code_request and code_build_ambiguous(text)
             if (spec.id == "personal" and flowing and waiting is None and text.strip()
                     and not code_request):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
@@ -624,6 +660,20 @@ class HarnessRuntime:
         if isinstance(raw, dict):
             return str(raw.get("gate") or "")
         return ""
+
+    async def _close_card(self, approval_id, conversation_id) -> None:
+        """The card the user left unanswered, and the flow it belonged to, end here."""
+        if approval_id:
+            await self.svc.db.q().execute(
+                "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+                "WHERE id = $1 AND status = 'PENDING'",
+                UUID(str(approval_id)),
+            )
+        await self.svc.db.q().execute(
+            "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
+            conversation_id,
+            json.dumps(_CLOSED, ensure_ascii=False),
+        )
 
     async def _reject_waiting(self, conversation_id) -> None:
         await self.svc.db.q().execute(
