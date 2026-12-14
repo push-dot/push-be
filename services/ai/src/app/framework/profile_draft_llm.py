@@ -21,6 +21,7 @@ MAX_NAME_CHARS = 100
 MAX_HEADLINE_CHARS = 200
 MAX_INTRO_CHARS = 2000
 MAX_CAREER_FIELD_CHARS = 200
+MAX_CAREER_DESCRIPTION_CHARS = 500
 MAX_PROJECT_NAME_CHARS = 200
 MAX_PROJECT_DESCRIPTION_CHARS = 2000
 MAX_PROJECT_PERIOD_CHARS = 50
@@ -32,8 +33,9 @@ _SYSTEM = (
     "headline: 이력서에 있는 직무나 한 줄 소개. 없으면 빈 문자열이에요.\n"
     "tenureYears: '3년 차'처럼 경력 연수가 명시된 경우만 정수로. 없으면 null이에요.\n"
     "intro: 소개/요약에 적힌 글을 옮겨요. 없으면 빈 문자열이에요.\n"
-    "careers: 경력마다 company, title, start, end를 이력서 표기 그대로 채워요. "
-    "재직 중이면 end는 '현재'예요.\n"
+    "careers: 경력마다 company, title, start, end, description을 이력서 표기 그대로 채워요. "
+    "재직 중이면 end는 '현재'예요. description은 이력서에 적힌 주요 업무나 성과예요. "
+    "없으면 빈 문자열이에요.\n"
     "projects: 프로젝트마다 name, description, start, end를 채워요. "
     "description은 이력서에 적힌 내용을 옮겨요.\n"
     "skills: 이력서에 나열된 기술만 담아요."
@@ -85,6 +87,7 @@ class _Career(BaseModel):
     title: Text = ""
     start: Text = ""
     end: Text = ""
+    description: Text = ""
 
 
 class _Project(BaseModel):
@@ -121,6 +124,9 @@ def _normalize(parsed: ProfileDraftExtraction) -> dict:
             "start": _clip(item.start, MAX_CAREER_FIELD_CHARS),
             "end": _clip(item.end, MAX_CAREER_FIELD_CHARS),
         }
+        description = _clip(item.description, MAX_CAREER_DESCRIPTION_CHARS)
+        if description:
+            career["description"] = description
         if any(career.values()):
             careers.append(career)
     projects = []

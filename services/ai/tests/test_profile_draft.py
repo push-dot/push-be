@@ -11,8 +11,9 @@ from app.api.errors import domain_error_handler
 from app.api.routers.evidence import router
 from app.db import NotFoundError
 from app.domain import entities as ent
+from app.domain.content import validate_document_content
 from app.domain.errors import DomainError
-from app.domain.profile_draft import parse_profile_draft
+from app.domain.profile_draft import draft_to_document, parse_profile_draft
 from app.domain.services.evidence import EvidenceService
 
 USER_ID = UUID("00000000-0000-4000-8000-0000000000aa")
@@ -85,6 +86,73 @@ def test_career_on_the_label_line():
 def test_skills_drop_blank_items():
     assert parse_profile_draft("기술: Kotlin, , Spring,")["skills"] == [
         "Kotlin", "Spring"]
+
+
+def _nodes(content):
+    return [
+        (node["type"], node["attrs"].get("level"),
+         "".join(child.get("text", "") for child in node["content"]))
+        for node in content["content"]
+    ]
+
+
+def test_draft_to_document_builds_headed_sections_and_round_trips():
+    draft = {
+        "displayName": "한서윤",
+        "headline": "백엔드 개발자",
+        "tenureYears": 5,
+        "intro": "결제 서버를 만들어요.",
+        "careers": [{
+            "company": "모노랩",
+            "title": "백엔드",
+            "start": "2023.03",
+            "end": "현재",
+            "description": "결제 시스템",
+        }],
+        "projects": [{
+            "name": "카트메이트",
+            "description": "장보기 추천",
+            "start": "2025",
+            "end": "2025",
+        }],
+        "skills": ["Kotlin", "Spring"],
+    }
+    content, blocks = draft_to_document(draft, "원문")
+    assert _nodes(content) == [
+        ("heading", 2, "한 줄"),
+        ("paragraph", None, "백엔드 개발자"),
+        ("heading", 2, "소개"),
+        ("paragraph", None, "결제 서버를 만들어요."),
+        ("heading", 2, "경력"),
+        ("paragraph", None, "모노랩 | 백엔드 | 2023-03-01 |  | 결제 시스템"),
+        ("heading", 2, "프로젝트"),
+        ("paragraph", None, "카트메이트 — 장보기 추천"),
+        ("heading", 2, "기술"),
+        ("paragraph", None, "Kotlin, Spring"),
+    ]
+    assert [block.id for block in blocks] == [
+        f"block-{index}" for index in range(1, len(blocks) + 1)]
+    assert all(block.claim_status == "UNSUPPORTED" for block in blocks)
+    validate_document_content(content, blocks)
+
+
+def test_blank_draft_falls_back_to_intro_heading_and_raw_paragraphs():
+    content, blocks = draft_to_document(BLANK, "첫 줄\n\n둘째 줄")
+    assert _nodes(content) == [
+        ("heading", 2, "소개"),
+        ("paragraph", None, "첫 줄"),
+        ("paragraph", None, "둘째 줄"),
+    ]
+    validate_document_content(content, blocks)
+
+
+def test_only_sections_with_content_are_emitted():
+    content, blocks = draft_to_document({**BLANK, "skills": ["Go"]}, "")
+    assert _nodes(content) == [
+        ("heading", 2, "기술"),
+        ("paragraph", None, "Go"),
+    ]
+    validate_document_content(content, blocks)
 
 
 class _AsUser:

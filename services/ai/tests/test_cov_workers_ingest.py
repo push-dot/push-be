@@ -88,15 +88,22 @@ def ctx(payload, user_id=USER, company_id=None):
     return SimpleNamespace(job=job, heartbeat=heartbeat, beats=beats)
 
 
-def handler(query=None, ingestor=None, store=None):
+def handler(query=None, ingestor=None, store=None, *, parse_draft=None, config=None):
     ingestor = ingestor or Ingestor()
-    return make_ingest(lambda: query or Query(), store, ingestor), ingestor
+    return make_ingest(lambda: query or Query(), store, ingestor,
+                       parse_draft=parse_draft, config=config), ingestor
 
 
 class _ProfileQuery(Query):
-    def __init__(self, sources):
+    def __init__(self, sources, plan="PRO"):
         super().__init__(sources=sources)
+        self.plan = plan
         self.writes = []
+
+    async def fetchrow(self, sql, *args):
+        if "FROM users" in sql:
+            return {"plan": self.plan}
+        return await super().fetchrow(sql, *args)
 
     async def execute(self, sql, *args):
         self.writes.append((sql, args))
@@ -118,6 +125,57 @@ async def test_profile_document_payload_writes_a_hub_version_from_the_source_tex
     assert document_id in version[1]
     assert "백엔드" in json.dumps(version[1], ensure_ascii=False, default=str)
     assert query.quality_updates == [(SOURCE, USER, "READABLE")]
+
+
+async def test_profile_document_payload_writes_headed_sections_from_the_draft():
+    text = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    query = _ProfileQuery({SOURCE: (USER, text)})
+    config = object()
+    seen = {}
+
+    async def parse_draft(text_arg, *, plan, config):
+        seen["text"] = text_arg
+        seen["plan"] = plan
+        seen["config"] = config
+        return {
+            "displayName": "한서윤",
+            "headline": "백엔드",
+            "tenureYears": 5,
+            "intro": "결제 서버를 만들어요.",
+            "careers": [{
+                "company": "모노랩",
+                "title": "백엔드",
+                "start": "2023.03",
+                "end": "현재",
+                "description": "결제 시스템",
+            }],
+            "projects": [{
+                "name": "카트메이트",
+                "description": "장보기 추천",
+                "start": "2025",
+                "end": "2025",
+            }],
+            "skills": ["Kotlin"],
+        }
+
+    ingest, _ingestor = handler(query, parse_draft=parse_draft, config=config)
+    document_id = UUID("88888888-8888-4888-8888-888888888888")
+    await ingest(ctx({"sourceId": str(SOURCE), "profileDocumentId": str(document_id)}))
+
+    assert seen == {"text": text, "plan": "PRO", "config": config}
+    version = next((sql, args) for sql, args in query.writes
+                   if "document_versions" in sql)
+    content = json.loads(version[1][3])
+    blocks = json.loads(version[1][4])
+    headings = [node["content"][0]["text"] for node in content["content"]
+                if node["type"] == "heading"]
+    assert headings == ["한 줄", "소개", "경력", "프로젝트", "기술"]
+    assert blocks[0] == {
+        "id": "block-1", "text": "한 줄", "evidenceRefs": [],
+        "claimStatus": "UNSUPPORTED",
+    }
+    assert "모노랩 | 백엔드 | 2023-03-01 |  | 결제 시스템" in json.dumps(
+        content, ensure_ascii=False)
 
 
 async def test_profile_document_payload_fails_unreadable_without_writing_a_version():

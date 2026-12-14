@@ -2,7 +2,7 @@ type SchemaValue = string | number | boolean | null | Array<SchemaValue> | { [ke
 export type Schema = Record<string, SchemaValue>;
 export type Owner = "gateway" | "core" | "ai";
 export type Auth = "user" | "public" | "optional";
-export type Method = "get" | "post" | "put" | "patch" | "delete";
+export type Method = "get" | "post" | "put" | "patch" | "delete" | "head";
 
 export interface RouteSpec {
   tag: string;
@@ -93,6 +93,7 @@ export const pageParams: Array<Schema> = [
 const route = (method: Method) => (owner: Owner, path: string, spec: RouteSpec): Route => ({ method, path, owner, spec });
 
 export const get = route("get");
+export const head = route("head");
 export const post = route("post");
 export const put = route("put");
 export const patch = route("patch");

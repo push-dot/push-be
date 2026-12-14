@@ -100,9 +100,10 @@ async def test_llm_success_normalizes_fields_and_drops_unknown_keys():
                     "title": "풀스택 개발자",
                     "start": "2023.03",
                     "end": "현재",
+                    "description": "  결제 시스템을 만들었어요.  ",
                     "extra": "drop",
                 },
-                {"company": "", "title": "", "start": "", "end": ""},
+                {"company": "", "title": "", "start": "", "end": "", "description": "  "},
             ],
             "projects": [
                 {
@@ -131,6 +132,7 @@ async def test_llm_success_normalizes_fields_and_drops_unknown_keys():
                 "title": "풀스택 개발자",
                 "start": "2023.03",
                 "end": "현재",
+                "description": "결제 시스템을 만들었어요.",
             }
         ],
         "projects": [
@@ -160,6 +162,28 @@ async def test_llm_success_normalizes_fields_and_drops_unknown_keys():
     assert "지어내지 않아요" in system
     assert "`ProfileDraftExtraction` 도구를 한 번 호출" in system
     assert '<data source="resume">' in _Fake.last["messages"][1].content
+
+
+async def test_career_description_is_capped_and_omitted_when_blank():
+    class _Fake(_FakeLLM):
+        args: ClassVar[dict] = {
+            "careers": [
+                {"company": "가", "title": "나", "description": "가" * 600},
+                {"company": "다", "title": "라", "description": "   "},
+            ]
+        }
+
+    draft = await parse_profile_draft_llm("이력서 본문", config=Config(), cls=_Fake)
+    assert draft["careers"] == [
+        {
+            "company": "가",
+            "title": "나",
+            "start": "",
+            "end": "",
+            "description": "가" * 500,
+        },
+        {"company": "다", "title": "라", "start": "", "end": ""},
+    ]
 
 
 async def test_llm_empty_fields_return_a_blank_draft():

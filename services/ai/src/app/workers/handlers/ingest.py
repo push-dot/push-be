@@ -1,7 +1,8 @@
 import json
 from uuid import UUID, uuid4
 
-from app.infrastructure.resume_workspace import md_to_doc
+from app.domain.profile_draft import draft_to_document
+from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.infrastructure.store_evidence import SourceStore
 from app.ingest.text_quality import UNREADABLE
 from app.queue.worker import JobFailed
@@ -102,7 +103,16 @@ async def reindex_all(query, store, ingestor, heartbeat) -> int:
     return done + await _each(postings, heartbeat, one_posting)
 
 
-async def _fill_profile_document(query, user_id, source_id: UUID, document_id: UUID) -> dict:
+async def _plan_of(conn, user_id) -> str:
+    row = await conn.fetchrow("SELECT plan FROM users WHERE id = $1", user_id)
+    if row is None or not row["plan"]:
+        return "FREE"
+    return str(row["plan"])
+
+
+async def _fill_profile_document(
+    query, user_id, source_id: UUID, document_id: UUID, *, parse_draft, config,
+) -> dict:
     conn = query()
     source = await read_source(conn, source_id)
     if source is None or _uuid(source["user_id"]) != user_id:
@@ -110,7 +120,9 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
     await _sources(query).set_text_quality(user_id, source_id, source["text_quality"])
     if source["text_quality"] == UNREADABLE:
         raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
-    content, blocks = md_to_doc(source["text"])
+    plan = await _plan_of(conn, user_id)
+    draft = await parse_draft(source["text"], plan=plan, config=config)
+    content, blocks = draft_to_document(draft, source["text"])
     rows = [
         {"id": block.id, "text": block.text, "evidenceRefs": [], "claimStatus": "UNSUPPORTED"}
         for block in blocks
@@ -132,8 +144,9 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
     return {"documentId": str(document_id)}
 
 
-def make_ingest(query, store, ingestor):
+def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
     sources = _sources(query)
+    parse_draft = parse_draft or parse_profile_draft_llm
 
     async def ingest(ctx) -> dict:
         job = ctx.job
@@ -146,7 +159,8 @@ def make_ingest(query, store, ingestor):
             if not payload.get("sourceId"):
                 raise JobFailed({"code": "VALIDATION_ERROR", "message": "unknown ingest payload"})
             return await _fill_profile_document(
-                query, user_id, UUID(payload["sourceId"]), UUID(payload["profileDocumentId"]))
+                query, user_id, UUID(payload["sourceId"]), UUID(payload["profileDocumentId"]),
+                parse_draft=parse_draft, config=config)
         if payload.get("sourceId"):
             source_id = UUID(payload["sourceId"])
             source = await read_source(query(), source_id)

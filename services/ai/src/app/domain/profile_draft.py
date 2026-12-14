@@ -1,6 +1,14 @@
 from __future__ import annotations
 
+import re
+
+from app.domain.entities import Block
+
 _PREFIXES = ("이름:", "한 줄:", "연차:", "소개:", "기술:", "경력:")
+_HEADING_LEVEL = 2
+_MAX_DESCRIPTION_CHARS = 500
+_YEAR_MONTH = re.compile(r"^(\d{4})[.-](\d{1,2})$")
+_YEAR_MONTH_DAY = re.compile(r"^(\d{4})[.-](\d{1,2})[.-](\d{1,2})$")
 
 
 def parse_profile_draft(text: str) -> dict:
@@ -79,3 +87,92 @@ def _career(line: str) -> dict | None:
         return None
     company, title, start, end = (part.strip() for part in line.split("|"))
     return {"company": company, "title": title, "start": start, "end": end}
+
+
+def _text(value) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _period(value) -> str:
+    text = _text(value)
+    if text == "현재":
+        return ""
+    day = _YEAR_MONTH_DAY.match(text)
+    if day is not None:
+        return f"{day.group(1)}-{int(day.group(2)):02d}-{int(day.group(3)):02d}"
+    month = _YEAR_MONTH.match(text)
+    if month is not None:
+        return f"{month.group(1)}-{int(month.group(2)):02d}-01"
+    return text
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def _career_line(career: dict) -> str:
+    company = _text(career.get("company"))
+    title = _text(career.get("title"))
+    start = _period(career.get("start"))
+    end = _period(career.get("end"))
+    description = _text(career.get("description"))[:_MAX_DESCRIPTION_CHARS]
+    if not any((company, title, start, end, description)):
+        return ""
+    parts = [company, title, start, end]
+    if description:
+        parts.append(description)
+    return " | ".join(parts)
+
+
+def _project_line(project: dict) -> str:
+    name = _text(project.get("name"))
+    description = _text(project.get("description"))
+    if not name:
+        return description
+    if not description:
+        return name
+    return f"{name} — {description}"
+
+
+def draft_to_document(draft: dict, raw_text: str) -> tuple[dict, list[Block]]:
+    nodes: list[dict] = []
+    blocks: list[Block] = []
+
+    def add(kind: str, text: str, level: int | None = None) -> None:
+        block_id = f"block-{len(blocks) + 1}"
+        attrs = {"blockId": block_id}
+        if level is not None:
+            attrs["level"] = level
+        nodes.append({"type": kind, "attrs": attrs,
+                      "content": [{"type": "text", "text": text}]})
+        blocks.append(Block(id=block_id, text=text, claim_status="UNSUPPORTED"))
+
+    def section(title: str, lines: list[str]) -> None:
+        if not lines:
+            return
+        add("heading", title, _HEADING_LEVEL)
+        for line in lines:
+            add("paragraph", line)
+
+    headline = _text(draft.get("headline"))
+    intro = _text(draft.get("intro"))
+    careers = [_career_line(item) for item in draft.get("careers") or []
+               if isinstance(item, dict)]
+    projects = [_project_line(item) for item in draft.get("projects") or []
+                if isinstance(item, dict)]
+    skills = [_text(item) for item in draft.get("skills") or []]
+    careers = [line for line in careers if line]
+    projects = [line for line in projects if line]
+    skills = [skill for skill in skills if skill]
+
+    if not any((headline, intro, careers, projects, skills)):
+        section("소개", _paragraphs(raw_text))
+    else:
+        section("한 줄", _paragraphs(headline))
+        section("소개", _paragraphs(intro))
+        section("경력", careers)
+        section("프로젝트", projects)
+        section("기술", [", ".join(skills)] if skills else [])
+    return {"type": "doc", "content": nodes}, blocks
