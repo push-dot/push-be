@@ -349,3 +349,52 @@ def _raises(error):
         raise error
 
     return fake
+
+
+class _UsageDb(_Db):
+    """A _Db whose fetchval records the ai_usage insert, or raises to model a failed write."""
+
+    def __init__(self, row, *, fail=False):
+        super().__init__(row)
+        self.fail = fail
+        self.usage_inserts = []
+
+    async def fetchval(self, sql, *args):
+        if self.fail:
+            raise RuntimeError("ai_usage down")
+        self.usage_inserts.append(args)
+        return 1
+
+
+def _metered_reply():
+    return AIMessage(
+        content=OCR_TEXT,
+        usage_metadata={"input_tokens": 1200, "output_tokens": 300, "total_tokens": 1500},
+    )
+
+
+async def test_ocr_call_records_a_settled_usage_row_with_the_real_model(monkeypatch):
+    monkeypatch.setattr(vision_text, "render_pdf_pages", _returns([b"one"]))
+    _capture_chat(monkeypatch, _metered_reply())
+    db = _UsageDb(_row())
+    assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == OCR_TEXT
+    (row,) = db.usage_inserts
+    usage_id, user_id, _op, provider, model, managed, tokens_in, tokens_out, cost, status, _at = row
+    assert (user_id, provider, model, managed) == (
+        USER, "OPENAI", "deepseek/deepseek-v4.1-flash-1017", True)
+    assert (tokens_in, tokens_out, status) == (1200, 300, "SETTLED")
+    assert cost == (1200 * 2_000_000 + 300 * 8_000_000) // 1_000_000
+    # A retry for the same source targets the same row, and it differs from chat/meter ids.
+    from app.domain.services.ai import usage_row_id
+    assert usage_id != usage_row_id(SOURCE, "chat")
+    assert db.executed[0][0].startswith("UPDATE sources SET ocr_text")
+
+
+async def test_usage_recording_failure_does_not_fail_ocr_extraction(monkeypatch, caplog):
+    monkeypatch.setattr(vision_text, "render_pdf_pages", _returns([b"one"]))
+    _capture_chat(monkeypatch, _metered_reply())
+    db = _UsageDb(_row(), fail=True)
+    assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == OCR_TEXT
+    assert db.usage_inserts == []
+    assert len(db.executed) == 2
+    assert "ocr usage recording failed" in caplog.text
