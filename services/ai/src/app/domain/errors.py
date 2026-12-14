@@ -16,6 +16,7 @@ IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
 PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
 VERIFICATION_FAILED = "VERIFICATION_FAILED"
 DOCUMENT_NOT_FINALIZED = "DOCUMENT_NOT_FINALIZED"
+UNREADABLE_SOURCE = "UNREADABLE_SOURCE"
 RATE_LIMITED = "RATE_LIMITED"
 CREDIT_EXHAUSTED = "CREDIT_EXHAUSTED"
 PROVIDER_ERROR = "PROVIDER_ERROR"
@@ -91,6 +92,11 @@ def integration_required(msg: str) -> DomainError:
 
 def document_not_finalized(msg: str) -> DomainError:
     return DomainError(422, DOCUMENT_NOT_FINALIZED, msg)
+
+
+def unreadable_source() -> DomainError:
+    return DomainError(422, UNREADABLE_SOURCE, "the source has no readable text",
+                       {"field": "sourceId", "textQuality": "UNREADABLE"})
 
 
 def provider_error(msg: str) -> DomainError:

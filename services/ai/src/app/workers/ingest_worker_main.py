@@ -11,6 +11,7 @@ async def main() -> None:
     import httpx
     from redis.asyncio import Redis
 
+    from app.config import load_config
     from app.db import DB, create_pool
     from app.embedding.factory import get_embedder
     from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
@@ -23,6 +24,7 @@ async def main() -> None:
     from app.workers.shutdown import stop_on_signals
 
     init_observability("ingest-worker", fastapi=False)
+    config = load_config()
     pool = await create_pool(os.environ["DATABASE_URL"])
     db = DB(pool)
     redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
@@ -37,7 +39,7 @@ async def main() -> None:
         os.environ.get("QUEUE_GROUP", "ingest"),
         os.environ.get("QUEUE_CONSUMER", "ingest-worker"),
         INGEST_QUEUES,
-        {"ingest": make_ingest(db.q, store, ingestor)},
+        {"ingest": make_ingest(db.q, store, ingestor, config=config)},
         int(os.environ.get("QUEUE_CONCURRENCY", "2")),
         min_idle_ms=600_000,
     )

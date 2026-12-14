@@ -86,6 +86,9 @@ def _tier(audience: str, plan) -> str:
     return plan_name(plan)
 
 
+_MAX_OUTPUT_TOKENS = 12288  # model limit is 384000 (deepseek-v4.1-flash-1017)
+
+
 async def judge_fit(
     requirements, keywords, description, content, plan, *,
     audience="PERSONAL", config=None, cls=None, usage=None,
@@ -97,10 +100,11 @@ async def judge_fit(
     tier = _tier(who, plan)
     app_config = config if config is not None else load_config()
     levers = levers_for(who, tier, app_config)
-    # No reasoning so temperature 0 is accepted; the same inputs should give the same score.
+    # Reasoning stays on for scoring quality, so the scoring call gets its own output cap: the
+    # global chat cap (4096 on staging) lets reasoning eat the whole budget and cut off the tool call.
     model = chat_model_for(
         replace(levers, effort=""), streaming=False, config=app_config, cls=cls,
-        temperature=0)
+        temperature=0, max_tokens=_MAX_OUTPUT_TOKENS)
     required, extra = requirement_items(requirements, keywords, description, preferred)
     posting, document = fit_inputs(requirements, keywords, description, content, preferred)
     messages = [

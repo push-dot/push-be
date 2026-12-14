@@ -6,6 +6,7 @@ import logging
 from uuid import UUID, uuid4
 
 from app.harness.personal.resume.drafts import draft_text
+from app.harness.source_text import read_source_text
 from app.harness.sources import note, stamp_created_by
 from app.infrastructure.doc_render import tiptap_to_lines
 
@@ -50,6 +51,34 @@ async def load_document_markdown(db, state: dict) -> str:
         return "\n".join(line for line in tiptap_to_lines(content) if line).strip()
     except (AttributeError, TypeError):
         return ""
+
+
+async def load_profile_resume(db, user_id) -> tuple[str, str]:
+    """(file name, text) of the resume pinned on the user's default profile, or ("", "")."""
+    if db is None:
+        return "", ""
+    owner = _uuid(user_id)
+    if owner is None:
+        return "", ""
+    try:
+        row = await db.q().fetchrow(
+            "SELECT resume_source_id FROM profiles WHERE user_id = $1", owner
+        )
+    except Exception:
+        return "", ""
+    try:
+        source_id = row["resume_source_id"] if row else None
+    except (KeyError, IndexError, TypeError):
+        return "", ""
+    if not source_id:
+        return "", ""
+    try:
+        found = await read_source_text(db, owner, source_id)
+    except Exception:
+        return "", ""
+    if not found or found.get("error"):
+        return "", ""
+    return str(found.get("title") or ""), str(found.get("text") or "")
 
 
 def _clean(value) -> str:

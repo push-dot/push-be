@@ -1,5 +1,6 @@
 import { decodeCursor, encodeCursor, formatCursorTimestamp, formatJsonTimestamp, pyJson } from "../time.ts";
 import type { DbValue, Deps, FrontEnv } from "../types.ts";
+import { observabilityConfig, reportError } from "../observability.ts";
 
 type Row = Awaited<ReturnType<Deps["query"]>>[number];
 
@@ -542,7 +543,7 @@ export async function streamActive(request: Request, env: FrontEnv, deps: Deps, 
     }
   }
   if (!jobId) {return new Response(null, { status: 204, headers: { "x-request-id": rid } });}
-  return jobEvents(request, jobId, resumeSeq(request, url), env, deps, rid);
+  return jobEvents(request, jobId, resumeSeq(request, url), env, deps, rid, false, id);
 }
 
 const queuedJobId = (body: unknown): string => {
@@ -557,7 +558,7 @@ const queuedJobId = (body: unknown): string => {
 };
 
 /** Queues the send in core and streams its job. `bot` is true for a send addressed by bot. */
-export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps, rid: string, bot = false): Promise<Response> => {
+export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null): Promise<Response> => {
   const queued = await proxy(request, env.CORE, rid);
   if (queued.status !== 202) {return queued;}
   let jobId: string;
@@ -567,7 +568,7 @@ export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps,
     jobId = "";
   }
   if (!parseUuid(jobId)) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-  return jobEvents(request, jobId, 0, env, deps, rid, bot);
+  return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId);
 };
 
 // Each poll is a Neon read. Idle polls back off to MAX_POLL_MS; a full
@@ -575,22 +576,41 @@ export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps,
 const POLL_MS = 250;
 const MAX_POLL_MS = 1000;
 const EVENT_PAGE = 200;
+const POLL_RETRIES = 2;
+const POLL_RETRY_MS = 100;
+const SERVICE = "gateway";
 
 const EVENTS_SQL = "SELECT id, type, payload, " + tsText("created_at") + " AS created_at FROM chat_events "
   + `WHERE job_id = $1::uuid AND id > $2 ORDER BY id LIMIT ${EVENT_PAGE}`;
 
-// A connection that would close before sending anything keeps polling while its job is still
-// live: the app reads an empty connection as the end of the run. Capped near the job deadline.
-const LIVE_JOB_SQL = "SELECT 1 FROM chat_jobs WHERE id = $1::uuid AND status IN ('PENDING', 'RUNNING')";
-const LIVE_ROUNDS = 45;
+// An idle connection still delivers one no-op frame the app accepts, so its reconnect budget
+// resets while the job has no events. Workers Free allows 50 subrequests per invocation, so the
+// stream must close and let the app resume instead of polling on inside one invocation.
+const MAX_POLLS = 20;
+const keepaliveFrame = (seq: number, at: unknown): string => "data: " + pyJson({
+  type: "notice",
+  text: "",
+  seq,
+  at: formatJsonTimestamp(at),
+  turn: `keepalive:${crypto.randomUUID()}`,
+}) + "\n\n";
 
-const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false): Promise<Response> => {
+const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null): Promise<Response> => {
   const release = openStream(await sha256Hex(request.headers.get("authorization") || ""));
   if (!release) {return errorResponse(429, "RATE_LIMITED", "too many open streams", rid);}
   let after = start;
   const version = a2uiVersion(request);
-  const polls = Math.max(1, Number(env.SSE_MAX_POLLS || "20") || 20);
+  const polls = Math.min(MAX_POLLS, Math.max(1, Number(env.SSE_MAX_POLLS || "20") || 20));
   const sleep = deps.sleep ?? ((ms: number) => new Promise((r) => { setTimeout(r, ms); }));
+  const readEvents = async (): Promise<Array<Row>> => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await deps.query(EVENTS_SQL, [jobId, after]); }
+      catch (error) {
+        if (attempt >= POLL_RETRIES) {throw error;}
+        await sleep(POLL_RETRY_MS * 2 ** attempt);
+      }
+    }
+  };
   const encoder = new TextEncoder();
   let open = true;
   const stream = new ReadableStream({
@@ -601,36 +621,49 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
         catch { open = false; }
       };
       send("retry: 400\n\n");
+      let iteration = 0;
       try {
         let idle = 0;
-        let budget = polls;
-        let sent = false;
-        for (let i = 0; i < budget; i++) {
+        let delivered = false;
+        for (let i = 0; i < polls; i++) {
           if (!open) {break;}
-          const rows = await deps.query(EVENTS_SQL, [jobId, after]);
+          iteration = i;
+          const rows = await readEvents();
           let terminal = false;
           for (const row of rows) {
             after = Number(row.id);
             const payload = payloadOf(row);
             if (hidden(row.type, payload, bot, version)) {continue;}
             send(sseFrame(row, payload, jobId, version));
-            sent = true;
+            delivered = true;
             if (row.type === "done" || row.type === "error" || row.type === "cancelled") {
               terminal = true;
               break;
             }
           }
           if (terminal || !open) {break;}
+          if (!delivered) {
+            send(keepaliveFrame(after, deps.now?.() ?? new Date()));
+            delivered = true;
+          }
           if (rows.length >= EVENT_PAGE) {continue;}
           idle = rows.length ? 0 : idle + 1;
-          if (i + 1 === budget && !sent && budget < polls * LIVE_ROUNDS
-            && (await deps.query(LIVE_JOB_SQL, [jobId])).length > 0) {budget += polls;}
-          if (i + 1 < budget) {
+          if (i + 1 < polls) {
             if (rows.length === 0) {send(": ping\n\n");}
             await sleep(Math.min(MAX_POLL_MS, POLL_MS * 2 ** Math.max(0, idle - 1)));
           }
         }
-      } catch {
+      } catch (error) {
+        const context = {
+          job_id: jobId,
+          conversation_id: conversationId ?? "",
+          poll_iteration: String(iteration),
+        };
+        reportError(error, observabilityConfig(env, SERVICE), request, rid, {
+          capture: deps.capture,
+          waitUntil: deps.waitUntil,
+          context,
+        });
         send("data: " + pyJson({
           type: "error",
           error: { code: "INTERNAL", message: "internal error", details: null },

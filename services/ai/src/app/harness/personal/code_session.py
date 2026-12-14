@@ -1,10 +1,14 @@
 from __future__ import annotations
 
-from uuid import UUID
+import re
+from uuid import UUID, uuid5, NAMESPACE_URL
 
 from pydantic import BaseModel, Field
 
+from app.clock import utcnow
 from app.harness.code_client import CodeClient, CodeError, code_from_env
+from app.harness.approvals import insert_chat_approval
+from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
 
 
@@ -18,11 +22,135 @@ class OpenCodeSessionArgs(BaseModel):
 
 
 _PRO_PLANS = frozenset({"PRO", "ULTRA"})
+_EVENT_STATUSES = frozenset({"creating", "ready", "active", "failed", "archived"})
+
+# "포트폴리오" alone is a document request. A web/app/code signal plus a build verb routes it to Code.
+_CODE_SESSION = re.compile(
+    r"코드\s*세션|코드\s*에서|open_code_session|\bcode\s*session\b|\bcode\s*에서", re.I
+)
+_CODE_WORD = re.compile(r"코드|코딩|\bcode\b|\bcoding\b", re.I)
+_WEB_APP = re.compile(
+    r"웹\s*사이트|웹\s*페이지|웹\s*앱|홈페이지|사이트|앱|어플|애플리케이션"
+    r"|\bweb\s*site\b|\bwebsite\b|\bweb\s*page\b|\bwebpage\b|\bhomepage\b|\bweb\s*app\b|\bapp\b",
+    re.I,
+)
+_BUILD = re.compile(
+    r"만들|구현|개발|제작|작성|생성|빌드|수정|고쳐|고치|바꿔"
+    r"|\bbuild\b|\bmake\b|\bcreate\b|\bdevelop\b|\bimplement\b",
+    re.I,
+)
+
+
+def code_session_request(text: str) -> bool:
+    """Whether a turn asks for a website/app built in code or an explicit Code session.
+
+    Keeps the ambiguous "포트폴리오" on the document path unless a web/app/code signal is present.
+    """
+    said = (text or "").strip()
+    if not said:
+        return False
+    if _CODE_SESSION.search(said):
+        return True
+    return bool(_BUILD.search(said) and (_WEB_APP.search(said) or _CODE_WORD.search(said)))
+
+
+# Short website/app build requests are written up as a plan first, then the user picks Code or closes.
+# A long message is not one: a pasted resume mentions "웹앱 개발" without asking for a build.
+_PLAN_MAX_CHARS = 120
+
+OPEN_CODE_GATE = "open_code"
+OPEN_CODE_TITLE = "이 기획서로 Code에서 만들까요?"
+OPEN_CODE_OPTIONS = (
+    {"id": "code", "label": "Code로 만들기"},
+    {"id": "close", "label": "닫기"},
+)
+
+# Read-only tools the plan step may use. No write tool, so a profile edit cannot run in this turn.
+PLAN_READ_TOOLS = frozenset({
+    "get_my_profile", "search_career_context", "get_posting", "get_fit_score",
+    "list_documents", "get_document", "read_sources", "read_page"})
+PLAN_NOTE = (
+    "사용자가 웹사이트·앱을 만들어 달라고 했어요. 코드는 아직 만들지 않고, 읽기 도구로 공고·프로필·이력서를 "
+    "확인한 뒤 Code가 그대로 따를 기획서를 답으로 써요. 프로필·일정·글·서류 같은 어떤 변경도 하지 않아요. "
+    "첫 줄은 `# `로 시작하는 짧은 제목(예: 회사·직무가 들어간 사이트 이름)이고, 이어서 `## 공고 요건`, "
+    "`## 내 근거`(프로필·이력서에서 찾은 것만), `## 페이지 구성`, `## 기술 스택`, `## 확인이 필요한 점` 순서로 "
+    "항목을 `- `로 써요. 자료에 없는 내용은 지어내지 않고 확인이 필요한 점에 적어요. 끝에 다른 말은 붙이지 않아요.")
+
+_TAP_FAILED = {
+    "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
+    "ALREADY_OPENED": "이 대화에서 이미 Code 세션을 열었어요.",
+    "": "Code 세션을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.",
+}
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+)$")
+
+
+def code_build_card_request(text: str) -> bool:
+    """A short website/app build request: write the plan, then ask whether Code builds it."""
+    said = (text or "").strip()
+    return len(said) <= _PLAN_MAX_CHARS and code_session_request(said)
+
+
+def open_code_choice_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:open-code:" + conversation_id + ":" + job_id))
+
+
+def plan_title(plan: str) -> str:
+    """The plan's first `# ` heading; "" when it has none (then the reply is not a plan)."""
+    for line in (plan or "").splitlines():
+        found = re.match(r"^#\s+(.+?)\s*#*\s*$", line.strip())
+        if found:
+            return found.group(1).strip()[:200]
+    return ""
+
+
+def _section(plan: str, word: str) -> list[str]:
+    lines: list[str] = []
+    inside = False
+    for line in (plan or "").splitlines():
+        if line.lstrip().startswith("#"):
+            inside = word in line
+            continue
+        found = _BULLET.match(line) if inside else None
+        if found:
+            lines.append(found.group(1).strip())
+    return lines[:3]
+
+
+def tap_summary(title: str, plan: str) -> str:
+    """The reply after Code opens: what was made, decided and left open, taken from the plan."""
+    parts = [f"Code 세션을 열었어요.\n\n만든 것\n- \"{title}\" 세션에 기획서를 작업 지시로 넘겼어요."]
+    for label, word in (("대신 정한 것", "기술 스택"), ("확인이 필요한 점", "확인")):
+        items = _section(plan, word)
+        if items:
+            parts.append(label + "\n" + "\n".join(f"- {item}" for item in items))
+    return "\n\n".join(parts)
+
+
+def tap_failure(error: str) -> str:
+    return _TAP_FAILED.get(error, _TAP_FAILED[""])
+
+
+async def ask_open_code(db, state: dict, plan: str) -> None:
+    """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
+    gate answers it, so the user's tap is the only way a Code session opens."""
+    choice = {
+        "type": "choice",
+        "id": open_code_choice_id(str(state.get("conversation_id")), str(state.get("job_id"))),
+        "kind": "RESUME_GATE",
+        "gate": OPEN_CODE_GATE,
+        "title": OPEN_CODE_TITLE,
+        "options": [dict(item) for item in OPEN_CODE_OPTIONS],
+    }
+    await insert_chat_approval(
+        db, state.get("user_id"), state.get("conversation_id"), choice, None,
+        {"gate": OPEN_CODE_GATE, "title": plan_title(plan), "brief": plan})
+    waiting(choice["id"], "answer")
+    emit(choice)
 
 
 def _event_status(session_status: str) -> str:
-    if session_status == "failed":
-        return "failed"
+    if session_status in _EVENT_STATUSES:
+        return session_status
     if session_status in ("running", "waiting_input"):
         return "active"
     return "ready"
@@ -34,10 +162,7 @@ def _repo_payload(repo_full_name: str | None, ref: str | None) -> dict | None:
     owner, name = repo_full_name.split("/", 1)
     if not owner or not name:
         return None
-    out = {"owner": owner, "name": name}
-    if ref:
-        out["ref"] = ref
-    return out
+    return {"owner": owner, "name": name, "ref": ref or ""}
 
 
 async def _user_plan(db, user_id: str) -> str:
@@ -100,7 +225,7 @@ async def open_code_session(
             }
         return {"error": err.code, "message": err.message}
     status = _event_status(str(session.get("status") or "idle"))
-    created_at = str(session.get("createdAt") or session.get("updatedAt") or "")
+    created_at = str(session.get("createdAt") or session.get("updatedAt") or "") or utcnow().isoformat()
     event = {
         "type": "codeSession",
         "sessionId": str(session["id"]),

@@ -408,6 +408,14 @@ async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
     output = _parse(reply)
     if staged.get("posting") and not isinstance(output.get("jobs"), (dict, list)):
         output["jobs"] = staged["posting"]
+    staged_posting = staged.get("posting") or {}
+    if "posting" in missing and any(staged_posting.values()):
+        # The posting reader is the one that quote-checks the page. If it found no requirements,
+        # the main model's jobs may come from another page it opened, not the link the user sent.
+        # A rerun reuses the saved reader result, so only a fresh read can set the flag.
+        output["posting_read"] = bool(
+            staged_posting.get("required") or staged_posting.get("preferred")
+        )
     if (staged.get("company") or {}).get("name") and not isinstance(output.get("company"), dict):
         output["company"] = staged["company"]
     # The final message lists what ran late or failed; analysis carries them there.

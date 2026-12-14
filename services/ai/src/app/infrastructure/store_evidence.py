@@ -11,6 +11,9 @@ from app.infrastructure.store_common import Conds, Store, like_contains, list_pa
 _EVIDENCE_COLS = ("id, user_id, revision, kind, title, source_text, source_url, skills, "
                   "verification_status, provenance, supersedes_id, archived, created_at, updated_at")
 _SOURCE_COLS = ("id, user_id, file_name, mime_type, size, sha256, path, status, created_at")
+_SOURCE_SELECT = (
+    _SOURCE_COLS
+    + ", COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality")
 
 
 class EvidenceStore(Store):
@@ -66,7 +69,17 @@ class SourceStore(Store):
 
     async def get(self, user_id: UUID, id_: UUID) -> Source:
         return to_model(Source, await self.one(
-            f"SELECT {_SOURCE_COLS} FROM sources WHERE id = $1 AND user_id = $2", id_, user_id))
+            f"SELECT {_SOURCE_SELECT} FROM sources WHERE id = $1 AND user_id = $2", id_, user_id))
+
+    async def set_text_quality(self, user_id: UUID, id_: UUID, quality: str) -> None:
+        await self.q().execute(
+            "UPDATE sources SET text_quality = $3 WHERE id = $1 AND user_id = $2",
+            id_, user_id, quality)
+
+    async def set_ocr_text(self, user_id: UUID, id_: UUID, text: str) -> None:
+        await self.q().execute(
+            "UPDATE sources SET ocr_text = $3 WHERE id = $1 AND user_id = $2",
+            id_, user_id, text)
 
     async def delete(self, user_id: UUID, id_: UUID) -> None:
         tag = await self.q().execute(

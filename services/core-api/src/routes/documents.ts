@@ -846,9 +846,13 @@ const insertProfileDocument = async (
 
 const convertOwnedSource = async (ctx: Ctx, id: string): Promise<Response> => {
   const source = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, content FROM sources WHERE id = $1 AND user_id = $2",
+    "SELECT id, file_name, mime_type, content, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2",
     [id, ctx.user.id]);
   if (!source) {throw notFound();}
+  if (String(source.text_quality) === "UNREADABLE") {
+    throw new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text",
+      { field: "sourceId", textQuality: "UNREADABLE" });
+  }
   const title = clip(String(source.file_name || "프로필"), 300);
   const mime = String(source.mime_type || "");
   if (TEXT_SOURCE.has(mime)) {

@@ -103,6 +103,19 @@ def test_personal_prompt_forbids_invented_experience():
     assert "1차 검토 시간은 4~8초" not in REGISTRY["employer"].prompt
 
 
+def test_personal_prompt_routes_code_requests_to_open_code_session():
+    prompt = REGISTRY["personal"].prompt
+    assert "open_code_session" in prompt
+    assert "웹사이트로 만들어 줘" in prompt
+    assert "코드 세션 열어서" in prompt
+    assert "Code에서 진행" in prompt
+
+
+def test_personal_prompt_keeps_resume_and_cover_letter_out_of_code():
+    prompt = REGISTRY["personal"].prompt
+    assert "이력서 초안, 자기소개서, 포트폴리오 문서 같은 서류 요청은 Code로 보내지 말고 start_document" in prompt
+
+
 async def test_reference_lines_stay_inside_the_free_window():
     user_id = uuid4()
     db = _RefDB(_ctx(True, "FREE"), _pool(), 82)

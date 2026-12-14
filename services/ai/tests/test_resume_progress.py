@@ -153,6 +153,37 @@ def test_posting_line_counts_required_and_preferred():
     assert line["extra"] == ["Kotlin", "Spring Boot", "Kafka"]
 
 
+def test_posting_line_keeps_every_requirement_past_the_old_total_cap():
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    line = posting_line(
+        {
+            "jobs": {
+                "company": "랠릿",
+                "title": "백엔드 엔지니어",
+                "required": required,
+                "preferred": preferred,
+            }
+        }
+    )
+    assert line["resultLine"] == "필수 6개 · 우대 7개"
+    assert line["extra"] == [*required, *preferred]
+
+
+def test_posting_line_marks_requirements_beyond_the_cap():
+    from app.harness.personal.resume.progress import _REQUIREMENT_CAP
+
+    required = [f"필수 {n}" for n in range(_REQUIREMENT_CAP + 2)]
+    preferred = [f"우대 {n}" for n in range(_REQUIREMENT_CAP + 1)]
+    line = posting_line({"jobs": {"required": required, "preferred": preferred}})
+    assert line["extra"] == [
+        *required[:_REQUIREMENT_CAP],
+        "외 2개 생략",
+        *preferred[:_REQUIREMENT_CAP],
+        "외 1개 생략",
+    ]
+
+
 def test_fit_card_has_band_summary_and_keyword_chips():
     card = fit_card(
         _VIEW, ["Kotlin", "Kafka"], "Kotlin, Spring", ["승인 API 성과를 숫자로 보여 주기"]
@@ -285,6 +316,20 @@ async def test_analyze_reports_each_step_then_the_fit_card(judged):
     fit = next(event for event in events if event.get("type") == "fit")
     assert fit["keywords"] == [{"label": "Kotlin", "ok": True}, {"label": "Kafka", "ok": False}]
     assert snap.values["fit_from"] == 6.9
+
+
+async def test_analyze_without_any_resume_text_skips_fit(judged):
+    analysis = {**_ANALYSIS, "resume": {}}
+    graph = _graph(_Approvals(), model=_PhaseModel({"analyze": analysis}))
+    state = _base(
+        phase="analyze",
+        work_mode="resume_based",
+        inputs={"pages": {"https://moapay.kr/jobs/1": "공고"}},
+    )
+    snap, events = await _pull(graph, state, _config())
+    assert judged == []
+    assert "fit" not in _kinds(events)
+    assert snap.values.get("fit_from") is None
 
 
 async def test_analyze_without_an_ai_gate_skips_the_fit_card():

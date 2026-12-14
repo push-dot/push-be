@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from app.ingest.pdf_text import read_pdf_text
+from app.ingest.text_quality import UNREADABLE, assess_text_quality
+
+# Per-document and total caps for text injected into a plain chat turn. One place, so the runtime
+# and the resume flow cannot drift apart.
+SOURCE_TEXT_PER_DOCUMENT_CAP = 8_000
+SOURCE_TEXT_TOTAL_CAP = 20_000
+SOURCE_TEXT_TRUNCATED = "\n…(길이 제한으로 잘림)"
+
+
+def _uuid(value) -> UUID | None:
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+async def read_source_text(db, user_id, source_id) -> dict | None:
+    """A stored source's text, or None when the id is not one of the user's sources.
+
+    Readable: {"title", "text"}. A source that exists but cannot be read: {"error"}.
+    Extraction is per call on purpose: no extracted-text cache.
+    """
+    if db is None:
+        return None
+    owner = _uuid(user_id)
+    source = _uuid(source_id)
+    if owner is None or source is None:
+        return None
+    row = await db.q().fetchrow(
+        "SELECT file_name, mime_type, content, "
+        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "FROM sources WHERE id = $1 AND user_id = $2",
+        source,
+        owner,
+    )
+    if row is None:
+        return None
+    try:
+        name = row["file_name"] or ""
+        mime = row["mime_type"] or ""
+        content = bytes(row["content"] or b"")
+    except (KeyError, IndexError, TypeError):
+        return None
+    try:
+        ocr_text = row["ocr_text"] or ""
+    except (KeyError, IndexError):
+        ocr_text = ""
+    if ocr_text:
+        return {"title": name, "text": str(ocr_text)}
+    if mime == "application/pdf":
+        try:
+            text = await read_pdf_text(content)
+        except Exception:
+            return {"error": "UNREADABLE_SOURCE"}
+    elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):
+        text = content.decode("utf-8", errors="replace")
+    else:
+        return {"error": "UNSUPPORTED_TYPE"}
+    if assess_text_quality(text) == UNREADABLE:
+        return {"error": "UNREADABLE_SOURCE"}
+    return {"title": name, "text": text}

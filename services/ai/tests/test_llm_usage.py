@@ -61,7 +61,7 @@ def _reserved(user_id):
         id=uuid4(),
         user_id=user_id,
         provider="OPENAI",
-        model="deepseek/deepseek-v4.1-flash",
+        model="deepseek/deepseek-v4.1-flash-1017",
         managed=True,
         input_tokens=4,
         output_tokens=2048,
@@ -155,7 +155,7 @@ def test_langchain_requests_pin_us_providers_and_exa_search():
     free = levers_for("PERSONAL", "FREE", config)
     model = chat_model_for(free, web_search=True, streaming=True, config=config, cls=_Recording)
     body = model.kwargs["extra_body"]
-    assert model.kwargs["model"] == "deepseek/deepseek-v4.1-flash:online"
+    assert model.kwargs["model"] == "deepseek/deepseek-v4.1-flash-1017:online"
     assert body["provider"] == {
         "only": ["together", "fireworks", "novita"],
         "allow_fallbacks": False,

@@ -84,7 +84,7 @@ export function reportError(
   config: ObservabilityConfig,
   request: Request,
   rid: string,
-  opts: { capture?: CaptureError; waitUntil?: (promise: Promise<unknown>) => void } = {},
+  opts: { capture?: CaptureError; waitUntil?: (promise: Promise<unknown>) => void; context?: Record<string, string> } = {},
 ): void {
   const detail = errorDetail(error);
   const fields = {
@@ -94,10 +94,11 @@ export function reportError(
     request_id: rid,
     method: request.method,
     path: pathOf(request),
+    ...opts.context,
     error: detail,
   };
   console.error(JSON.stringify(fields));
-  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service });
+  (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service, ...opts.context });
   shipLogs(config, fields, opts.waitUntil);
 }
 

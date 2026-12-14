@@ -4,20 +4,27 @@ import pytest
 
 from app.config import load_config
 from app.domain.errors import DomainError
-from app.domain.plan_levers import _ROWS, PlanLevers, levers_for, provider_for
+from app.domain.plan_levers import (
+    _ROWS,
+    PlanLevers,
+    levers_for,
+    openrouter_route,
+    provider_for,
+)
 from app.infrastructure.openai_client import (
     OpenAIClient,
     completion_body,
     stream_body,
 )
 
-FREE = "deepseek/deepseek-v4.1-flash"
+FREE = "deepseek/deepseek-v4.1-flash-1017"
 PRO = "anthropic/claude-sonnet-5-5"
 ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 DEEPSEEK_US = {"only": ["together", "fireworks", "novita"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
+VISION_US = {"only": ["deepinfra", "particle-ai"], "zdr": True, **PIN}
 
 
 def _cfg():
@@ -92,6 +99,34 @@ def test_every_plan_model_is_pinned_to_us_providers(audience, plan):
     assert "plugins" not in completion_body(model, messages)
 
 
+def test_vision_route_uses_image_capable_providers_only():
+    assert provider_for(FREE, vision=True) == VISION_US
+    assert provider_for(FREE) == DEEPSEEK_US
+    assert provider_for(PRO, vision=True) == ANTHROPIC_US
+    assert openrouter_route(FREE, vision=True)["provider"] == VISION_US
+    assert openrouter_route(FREE)["provider"] == DEEPSEEK_US
+    messages = [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+    assert completion_body(FREE, messages, "low", vision=True)["provider"] == VISION_US
+    assert stream_body(FREE, messages, "low", vision=True)["provider"] == VISION_US
+    assert completion_body(FREE, messages, "low")["provider"] == DEEPSEEK_US
+
+
+class _CaptureModel:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+def test_chat_model_for_passes_the_vision_route():
+    from app.framework.llm import chat_model_for
+
+    cfg = _cfg()
+    levers = levers_for("PERSONAL", "FREE", cfg)
+    vision = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel, vision=True)
+    assert vision.kwargs["extra_body"]["provider"] == VISION_US
+    text = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel)
+    assert text.kwargs["extra_body"]["provider"] == DEEPSEEK_US
+
+
 class _Capture:
     def __init__(self):
         self.body = None
@@ -117,3 +152,44 @@ async def test_managed_client_chat_body_pins_every_model():
     assert capture.body["provider"] == DEEPSEEK_US
     await client.chat("sk", PRO, "", "hi", "medium")
     assert capture.body["provider"] == ANTHROPIC_US
+
+
+async def test_vision_request_body_carries_privacy_preferences():
+    client = OpenAIClient(base_url="https://openrouter.ai/api/v1", config=_cfg())
+    capture = _Capture()
+    client._client = capture
+    await client.chat("sk", FREE, "", [{"type": "text", "text": "hi"}], "low", vision=True)
+    assert capture.body["provider"] == VISION_US
+    assert capture.body["provider"]["data_collection"] == "deny"
+    assert capture.body["provider"]["zdr"] is True
+    assert capture.body["provider"]["allow_fallbacks"] is False
+
+
+class _Refusing:
+    def __init__(self):
+        self.body = None
+        self.calls = 0
+
+    async def post(self, url, json=None, headers=None):
+        self.calls += 1
+        self.body = json
+
+        class _Resp:
+            status_code = 404
+
+            def json(self):
+                return {"error": {"message": "No allowed providers are available"}}
+
+        return _Resp()
+
+
+async def test_vision_provider_refusal_fails_closed_without_an_unpinned_retry():
+    from app.framework.provider_failure import ProviderHttpError
+
+    client = OpenAIClient(base_url="https://openrouter.ai/api/v1", config=_cfg())
+    capture = _Refusing()
+    client._client = capture
+    with pytest.raises(ProviderHttpError):
+        await client.chat("sk", FREE, "", "hi", "low", vision=True)
+    assert capture.calls == 1
+    assert capture.body["provider"] == VISION_US

@@ -16,7 +16,7 @@ from app.infrastructure.openai_client import (
 
 KEY = "sk-test-not-a-real-key"
 BASE = "https://llm.example.test/v1"
-FREE = "deepseek/deepseek-v4.1-flash"
+FREE = "deepseek/deepseek-v4.1-flash-1017"
 EMBED = "openai/text-embedding-3-small"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 

@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 # USD per 1M tokens (input, output) by tier. Assumes the PRO row: main and mid are the PRO model
-# (anthropic/claude-sonnet-5-5); light is LIGHT_MODEL (deepseek/deepseek-v4.1-flash). The sonnet figures
+# (anthropic/claude-sonnet-5-5); light is LIGHT_MODEL (deepseek/deepseek-v4.1-flash-1017). The sonnet figures
 # match k-style loop/stats.py; the light figure is a list-price guess, not checked against a bill.
 RATES = {"main": (2.0, 10.0), "mid": (2.0, 10.0), "light": (0.3, 1.2)}
 LEFT_HEAD = "확인이 필요한 점"   # kstyle/final.py's heading for findings left after the retry

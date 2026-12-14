@@ -61,7 +61,12 @@ async def test_read_source_returns_none_for_missing_row():
 
 async def test_read_source_decodes_plain_text_with_replacement():
     out = await read_source(RowQuery(source_row("text/plain", "안녕 ".encode() + b"\xff")), SOURCE)
-    assert out == {"user_id": USER, "text": "안녕 �"}
+    assert out == {"user_id": USER, "text": "안녕 �", "text_quality": "UNREADABLE"}
+
+
+async def test_read_source_marks_long_text_readable():
+    out = await read_source(RowQuery(source_row("text/plain", ("가" * 20).encode())), SOURCE)
+    assert out["text_quality"] == "READABLE"
 
 
 async def test_read_source_handles_null_content_and_memoryview():
@@ -79,8 +84,32 @@ async def test_read_source_extracts_pdf_bytes(monkeypatch):
 
     monkeypatch.setattr(readers, "read_pdf_text", fake_read)
     out = await read_source(RowQuery(source_row("application/pdf", b"%PDF-1.4")), SOURCE)
-    assert out == {"user_id": USER, "text": "pdf text"}
+    assert out == {"user_id": USER, "text": "pdf text", "text_quality": "UNREADABLE"}
     assert seen == [b"%PDF-1.4"]
+
+
+async def test_read_source_prefers_stored_ocr_text(monkeypatch):
+    async def no_extract(_data):
+        raise AssertionError("stored OCR text must avoid pdf extraction")
+
+    monkeypatch.setattr(readers, "read_pdf_text", no_extract)
+    row = source_row("application/pdf", b"%PDF-1.4")
+    row["ocr_text"] = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    out = await read_source(RowQuery(row), SOURCE)
+    assert out == {
+        "user_id": USER,
+        "text": "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다.",
+        "text_quality": "READABLE",
+    }
+
+
+async def test_read_source_marks_failed_pdf_extraction_unreadable(monkeypatch):
+    async def broken(data):
+        raise ValueError("corrupt pdf")
+
+    monkeypatch.setattr(readers, "read_pdf_text", broken)
+    out = await read_source(RowQuery(source_row("application/pdf", b"bad")), SOURCE)
+    assert out == {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
 
 
 async def test_read_source_extracts_docx():

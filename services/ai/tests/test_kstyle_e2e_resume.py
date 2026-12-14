@@ -11,8 +11,10 @@ from scripts.kstyle_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "resume"
 # packages/contracts/spec/conversations.ts: in AUTO the flow stops at these decision gates and at the gates
-# blocked on the person.
-CONTRACT = {"output_targets", "strategy", "review", "mode_select", "validate_cap", "read_failed", "ask"}
+# blocked on the person. An unreadable posting is not a gate: the flow asks for the text in chat.
+CONTRACT = {
+    "output_targets", "strategy", "review", "mode_select", "validate_cap", "ask",
+}
 
 
 def _run(name: str):

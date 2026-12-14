@@ -369,7 +369,7 @@ async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypa
     monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
     async with asyncio.timeout(1):
         inputs = await runtime_module._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
-    assert inputs["pages"] == {"https://a.example/1": "첫 공고"}
+    assert inputs["pages"] == {"https://a.example/1": "첫 공고", "https://b.example/2": ""}
     assert "page prefetch failed" in caplog.text
 
 
@@ -408,7 +408,7 @@ async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model()
 
     class FreeGate(Gate):
         async def check(self, user_id, ai):
-            ai.model = "deepseek/deepseek-v4.1-flash"
+            ai.model = "deepseek/deepseek-v4.1-flash-1017"
 
         async def _route(self, user_id, ai):
             chat = SimpleNamespace(base_url="http://llm.test", config=SimpleNamespace())
@@ -739,7 +739,7 @@ async def test_text_at_a_resume_gate_still_answers_it_not_steers(monkeypatch):
 @pytest.mark.parametrize(("model", "cached"), [
     ("anthropic/claude-sonnet-5-5", True),
     ("anthropic/claude-sonnet-5-5:online", True),
-    ("deepseek/deepseek-v4.1-flash", False),
+    ("deepseek/deepseek-v4.1-flash-1017", False),
 ])
 def test_prompt_caching_is_asked_only_for_anthropic_models(model, cached):
     pytest.importorskip("langchain_openai")
@@ -870,3 +870,165 @@ async def test_a_quick_start_on_another_posting_starts_with_an_empty_ledger(post
     left = {name for name, body in rows.files.items() if body.startswith("posting-a")}
     assert left == ({"00_notes.json", "01_agent_company.json"} if kept else set())
     assert "resume.md" in rows.files
+
+
+class _SourceRows(Rows):
+    def __init__(self, conversation, text):
+        super().__init__(conversation)
+        self.source_text = text
+
+    async def fetchrow(self, sql, *args):
+        if "FROM sources" in sql:
+            return {
+                "file_name": "resume.txt",
+                "mime_type": "text/plain",
+                "content": self.source_text.encode(),
+            }
+        return await super().fetchrow(sql, *args)
+
+
+async def test_plain_chat_injects_attached_source_text(monkeypatch):
+    from tests.harness_fakes import ScriptedLC
+
+    source_id = "13131313-1313-4313-8313-131313131313"
+    text = "결제 플랫폼 백엔드 개발자입니다. 주문 API를 만들었습니다."
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    seen = []
+
+    class Capture(ScriptedLC):
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(
+        HarnessRuntime(service(rows), model_cls=Capture),
+        _payload("이력서 봐줘", context={"evidenceIds": [source_id]}),
+    )
+    assert any(text in str(getattr(message, "content", "")) for message in seen)
+
+
+async def test_evidence_text_caps_each_document_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_PER_DOCUMENT_CAP, SOURCE_TEXT_TRUNCATED
+
+    long_text = "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 50)
+    rows = _SourceRows({"company_id": None, "resume_state": None}, long_text)
+    out = await runtime_module._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 1) not in out
+
+
+async def test_evidence_text_caps_the_total_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_TOTAL_CAP, SOURCE_TEXT_TRUNCATED
+
+    text = "가" * 6_000
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
+    out = await runtime_module._evidence_text(rows, USER, ids)
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + 120
+
+
+async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
+    rows = _SourceRows({"company_id": None, "resume_state": None}, "짧음")
+    out = await runtime_module._evidence_text(
+        rows, USER, ["13131313-1313-4313-8313-131313131313"]
+    )
+    assert "UNREADABLE_SOURCE" in out
+    assert "짧음" not in out
+
+
+# ---- a new message while a decision card waits closes the card ------------------------------------
+_CARD_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _waiting_card(gate: str):
+    return SimpleNamespace(interrupts=[SimpleNamespace(value={
+        "kind": "RESUME_GATE", "gate": gate, "approval_id": _CARD_ID})])
+
+
+async def _new_message_at_card(monkeypatch, text, gate="strategy"):
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": gate}
+    rows = Rows({"company_id": None, "resume_state": resume})
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card(gate),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
+        REGISTRY["personal"])]
+    return sent[0], rows
+
+
+async def test_new_request_at_the_strategy_card_closes_it_and_runs_as_a_new_turn(monkeypatch):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘")
+    assert not isinstance(state, Command)
+    assert state["messages"][0].content == "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "steer" not in state
+    # The fake graph's state never changes, so its own save at the end of the turn is not checked.
+    cancels = [args[1] for sql, args in rows.executed if "UPDATE conversations SET resume_state" in sql]
+    assert json.loads(cancels[0]) == {"status": "cancelled"}
+    rejected = [args for sql, args in rows.executed if "UPDATE approvals SET status = 'REJECTED'" in sql and "WHERE id = $1" in sql]
+    assert [str(args[0]) for args in rejected] == [_CARD_ID]
+
+
+@pytest.mark.parametrize("text", ["피드백만 볼게요", "그만할래요", "취소"])
+async def test_words_that_answer_the_card_still_go_to_the_gate(monkeypatch, text):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, text)
+    assert isinstance(state, Command)
+    assert state.resume["text"] == text
+    assert _saved_flow(rows)["status"] == "active"
+
+
+async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
+    from langgraph.types import Command
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": "strategy"}
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card("strategy"),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(),
+        _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
+        rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
+    assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}

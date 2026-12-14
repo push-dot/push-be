@@ -1,7 +1,7 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, post, put, patch, del, ref, nullable, obj, arr, str, int, bool, uuid, dateTime, any, enumOf,
-  body, ok, okPage, okList, noContent, redirect, pathParam, query, pageParams,
+  get, head, post, put, patch, del, ref, nullable, obj, arr, str, int, bool, uuid, dateTime, any, enumOf,
+  body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
 } from "./shared.ts";
 
 const notModified: Schema = { description: "Not Modified (If-None-Match matched the ETag)" };
@@ -16,8 +16,37 @@ const tokenParam = pathParam("token", str);
 const userIdParam = pathParam("userId");
 const inviteIdParam = pathParam("id");
 const imageTypes = ["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const healthLive = raw(obj({
+  status: enumOf("ok"),
+  service: str,
+  version: { type: "string", description: "Present when SENTRY_RELEASE is configured at deploy time." },
+}, ["status", "service"]));
 
 export const routes: Array<Route> = [
+  get("gateway", "/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no rate limit or database)",
+    auth: "public",
+    responses: { 200: healthLive },
+  }),
+  head("gateway", "/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no body)",
+    auth: "public",
+    responses: { 200: { description: "OK" } },
+  }),
+  get("gateway", "/api/v1/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no rate limit or database)",
+    auth: "public",
+    responses: { 200: healthLive },
+  }),
+  head("gateway", "/api/v1/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no body)",
+    auth: "public",
+    responses: { 200: { description: "OK" } },
+  }),
   get("gateway", "/healthz", {
     tag: "health",
     summary: "Liveness check",

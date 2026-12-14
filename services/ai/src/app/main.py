@@ -91,6 +91,7 @@ class Deps:
     sources: SourceStore
     idem: IdempotencyStore
     cfg: ConfigView
+    config: Config
     storage_dir: str
 
 
@@ -166,7 +167,7 @@ async def _bootstrap(app: FastAPI, cfg: Config) -> None:
             approvals=approvals,
             operations=operations, ai=ai_svc, experiments=experiments_svc,
             sources=SourceStore(db),
-            idem=IdempotencyStore(db), cfg=view,
+            idem=IdempotencyStore(db), cfg=view, config=cfg,
             storage_dir=cfg.storage_dir)
         app.state.db = db
         app.state.exit_stack = stack.pop_all()

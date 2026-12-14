@@ -128,10 +128,10 @@ async def test_fit_for_posting_b_reads_only_b_and_carries_no_draft_of_a(monkeypa
 
 
 async def test_boost_with_nothing_attached_goes_on_with_the_draft_of_a(monkeypatch):
-    sent, _saved = await _quick_start(monkeypatch, _after_a(), "boost", "점수 올려 줘")
+    sent, saved = await _quick_start(monkeypatch, _after_a(), "boost", "점수 올려 줘")
 
     assert sent["drafts"]["markdown"] == "A사 백엔드 지원용 이력서 초안"
-    assert list(sent["inputs"]["pages"]) == [A_URL]
+    assert list(saved["inputs"]["pages"]) == [A_URL]
 
 
 def _company_bot(saved: dict) -> dict:
@@ -174,12 +174,12 @@ async def test_a_company_bot_quick_start_with_a_portfolio_link_works_on_the_bots
 async def test_a_company_bots_flow_goes_on_when_a_portfolio_link_is_added(monkeypatch):
     about_bot = {**FINISHED_ABOUT_A, "inputs": {"postingId": BOT_POSTING, "attachments": []}}
 
-    sent, _saved = await _quick_start(
+    sent, saved = await _quick_start(
         monkeypatch, _company_bot(about_bot), "gaps", f"이것도 보고 부족한 점 찾아 줘 {PORTFOLIO}"
     )
 
     assert sent["analysis"]["fit"] == 71
-    assert list(sent["inputs"]["pages"]) == [PORTFOLIO]
+    assert list(saved["inputs"]["pages"]) == [PORTFOLIO]
 
 
 async def test_a_portfolio_link_does_not_carry_a_flow_about_a_into_posting_b(monkeypatch):

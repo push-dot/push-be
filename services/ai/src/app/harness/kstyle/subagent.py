@@ -19,7 +19,7 @@ from app.harness.policy import Tier
 from app.harness.tools import ToolSpec, to_structured_tool
 
 # The light tier the codebase already runs (plan_levers' FREE default): reading and extraction, not judgement.
-LIGHT_MODEL = os.environ.get("LIGHT_MODEL", "").strip() or "deepseek/deepseek-v4.1-flash"
+LIGHT_MODEL = os.environ.get("LIGHT_MODEL", "").strip() or "deepseek/deepseek-v4.1-flash-1017"
 SUB_SECONDS = 120
 _KEEP = 2
 _FINAL = "도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써요."

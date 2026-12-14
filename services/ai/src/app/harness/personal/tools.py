@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError
+from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
@@ -28,6 +28,7 @@ from app.harness.kstyle.stage import Task, run_stage
 from app.harness.kstyle.subagent import Corpus, light_model, single_call
 from app.harness.kstyle.verify import unsupported_numbers
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
+from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -296,9 +297,26 @@ async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict:
 async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
-    if document_svc is None:
+    failure = None
+    if document_svc is not None:
+        try:
+            return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+        except DomainError as err:
+            failure = err
+    found = await read_source_text(ctx.db, ctx.user_id, args.document_id)
+    if found is None:
+        if failure is not None:
+            raise failure
         return {}
-    return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+    if found.get("error") == "UNREADABLE_SOURCE":
+        raise unreadable_source()
+    if found.get("error"):
+        return {"error": found["error"]}
+    return {
+        "id": str(args.document_id),
+        "title": found.get("title") or "",
+        "text": found.get("text") or "",
+    }
 
 
 def _diff(args: EditDocumentArgs) -> dict:
@@ -651,7 +669,15 @@ async def _open_source(ctx: ToolContext, url: str) -> tuple[dict | None, dict | 
 async def _open_document(ctx: ToolContext, document_id: UUID) -> tuple[dict | None, dict | None]:
     lines = await _document_lines(ctx, document_id)
     if lines is None:
-        return None, {"documentId": str(document_id), "error": "NOT_FOUND"}
+        found = await read_source_text(ctx.db, ctx.user_id, document_id)
+        if found is None:
+            return None, {"documentId": str(document_id), "error": "NOT_FOUND"}
+        if found.get("error"):
+            return None, {"documentId": str(document_id), "error": found["error"]}
+        return {
+            "source": f"source:{document_id}",
+            "text": str(found.get("text") or "")[:_SOURCE_CAP],
+        }, None
     return {"source": f"document:{document_id}", "text": "\n".join(lines)[:_SOURCE_CAP]}, None
 
 

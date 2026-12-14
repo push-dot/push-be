@@ -21,7 +21,7 @@ _MAX_RETRIES: Final = 1
 def chat_model(*, api_key: str, model: str, base_url: str,
                reasoning: str = "", headers: dict | None = None,
                cls=None, streaming: bool = True, temperature: float | None = None,
-               max_tokens: int = 8192):
+               max_tokens: int = 8192, vision: bool = False):
     """OpenAI-compatible chat model. Tools are not bound to this call."""
     if cls is None and not (api_key or "").strip():
         from app.domain.errors import not_configured
@@ -42,7 +42,8 @@ def chat_model(*, api_key: str, model: str, base_url: str,
     if temperature is not None:
         kwargs["temperature"] = temperature
     # The same provider pins and web engine as OpenAIClient's raw requests.
-    extra_body: dict = openrouter_route(model)
+    extra_body: dict = (
+        openrouter_route(model, vision=True) if vision else openrouter_route(model))
     if reasoning:
         extra_body["reasoning"] = {"effort": reasoning}
     kwargs["extra_body"] = extra_body

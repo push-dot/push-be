@@ -36,7 +36,7 @@ def _svc(convs, apps=None, docs=None, ev=None, ops=None, gate=None,
 
 
 def _managed_ai():
-    return ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash",
+    return ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash-1017",
                          effort="LOW")
 
 

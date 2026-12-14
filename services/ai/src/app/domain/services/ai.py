@@ -24,7 +24,7 @@ from app.infrastructure.store_applications import ApplicationStore
 from app.infrastructure.store_operations import OperationStore
 
 
-_SEARCH_MODEL = "deepseek/deepseek-v4.1-flash"
+_SEARCH_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 _USAGE_NS = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
 
 

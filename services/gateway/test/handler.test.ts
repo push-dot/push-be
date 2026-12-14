@@ -312,7 +312,7 @@ test("model catalog follows the deployed flags and validates provider", async ()
   const body = parseJson<{ data: Array<{ model: string; available: boolean }> }>(await first.text());
   assert.equal(body.data.length, 1);
   assert.equal(body.data.some((m) => m.model.startsWith("opencode-go/") || m.model.startsWith("openai/")), false);
-  assert.equal(body.data.find((m) => m.model === "deepseek/deepseek-v4.1-flash")?.available, true);
+  assert.equal(body.data.find((m) => m.model === "deepseek/deepseek-v4.1-flash-1017")?.available, true);
   const second = await handle(new Request("https://push-be.example/api/v1/ai/models", {
     headers: { authorization: "Bearer secret-token" },
   }), { ...env(), MANAGED_AI: "0" }, d);

@@ -96,8 +96,9 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   if (request.method === "GET" && active) {
     return streamActive(request, env, deps, url, active[1], rid, limits, now);
   }
-  if (request.method === "POST" && /^\/api\/v1\/conversations\/[^/]+\/messages\/stream$/.test(path)) {
-    return streamMessage(request, env, deps, rid);
+  const conversationStream = path.match(/^\/api\/v1\/conversations\/([^/]+)\/messages\/stream$/);
+  if (request.method === "POST" && conversationStream) {
+    return streamMessage(request, env, deps, rid, false, conversationStream[1]);
   }
   const cancel = path.match(/^\/api\/v1\/conversations\/([^/]+)\/stream\/cancel$/);
   if (request.method === "POST" && cancel) {

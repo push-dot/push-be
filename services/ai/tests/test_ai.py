@@ -111,7 +111,7 @@ async def test_gate_ignores_a_client_sent_model():
     g.users = StubUserStore(_user())
     g.usage = StubAiUsageStore()
     ai = ent.AiOptions(provider="OPENAI",
-                       model="opencode-go/deepseek-v4.1-flash",
+                       model="opencode-go/deepseek-v4.1-flash-1017",
                        effort="LOW")
     c = await g.complete(user_id, ai, "", "hi")
     assert c.text == "router"

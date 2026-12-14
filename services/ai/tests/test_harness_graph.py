@@ -469,6 +469,37 @@ async def test_resume_phase_prompt_marks_where_a_long_document_was_cut(monkeypat
     assert "이하 생략" in prompt
 
 
+async def test_strategy_and_craft_prompts_keep_every_requirement(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.harness.personal.resume import graph as resume_graph
+
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    seen = []
+
+    class Model:
+        async def ainvoke(self, messages):
+            seen.extend(message.content for message in messages)
+            return {"text": "ok"}
+
+    async def stored_text(_db, _state):
+        return ""
+
+    monkeypatch.setattr(resume_graph, "load_document_markdown", stored_text)
+    state = {
+        "inputs": {},
+        "analysis": {"jobs": {"required": required, "preferred": preferred}},
+    }
+    for phase in ("strategy", "craft"):
+        await resume_graph._output(
+            Model(), phase, {**state, "phase": phase}, SimpleNamespace(db=None)
+        )
+    prompt = "\n".join(seen)
+    for item in [*required, *preferred]:
+        assert item in prompt
+
+
 async def test_resume_phase_prompt_keeps_a_document_at_the_limit_whole(monkeypatch):
     from app.harness.personal.resume.graph import _RESUME_TEXT_LIMIT
 

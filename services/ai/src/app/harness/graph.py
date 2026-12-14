@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+from uuid import UUID
 import logging
 import re
 import unicodedata
@@ -89,6 +90,17 @@ class PersonalState(HarnessState, ThreadMemory, total=False):
     context: dict | None
     quick_start: dict | None
     quick_start_done: bool
+    # A website/app code build or an explicit Code-session request: the agent's open_code_session,
+    # never the resume flow's steer or a document quick start.
+    code_request: bool
+    # A short website/app build request: the route writes a plan first when the thread is a bot's.
+    # runtime sets it on every new text turn, so it never outlives the turn that asked.
+    plan_ask: bool
+    # This turn writes the plan: the agent gets read tools only, then the Code-or-close card follows.
+    plan_write: bool
+    # The approval id of the tapped "Code로 만들기" card, set every turn: the route opens the
+    # session from the plan stored on it, with no model call.
+    code_tap: str | None
     # Text the user sent while the flow ran with no gate open; resume_flow hands it over once.
     steer: str | None
 
@@ -308,7 +320,27 @@ async def _resume_from_attachment(db, state: dict) -> dict | None:
     return quick_start_resume("match_posting", {"inputs": found})
 
 
+async def _stored_plan(db, approval_id) -> dict:
+    """The title and brief the plan step stored on the Code-or-close card."""
+    try:
+        row = await db.q().fetchrow(
+            "SELECT tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
+    except (ValueError, TypeError):
+        return {}
+    raw = row["tool_args"] if row else None
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def _route_resume(state: PersonalState) -> str:
+    if state.get("code_tap"):
+        return "end"
+    if state.get("plan_write") or state.get("code_request"):
+        return "agent"
     if state.get("quick_start_done"):
         return "end"
     if _resume_dict(state).get("status") == "active":
@@ -525,6 +557,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 # Only on a hit, so a user without the consent pays no prompt tokens for it.
                 past = SystemMessage(content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
                 messages = [messages[0], past, *messages[1:]]
+            attached = (state.get("context") or {}).get("evidenceText")
+            if attached:
+                # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
+                messages = [
+                    messages[0],
+                    SystemMessage(content=as_data(attached, "attached_sources", None)),
+                    *messages[1:],
+                ]
         about = spec.context(state) if spec.context is not None else None
         if about:
             # After the fixed system prompt, so its cached prefix stays the same across threads.
@@ -537,7 +577,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         over = int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
             messages = [*messages, SystemMessage(content=_OVER_NOTE)]
-        target = chat if over else chat.bind_tools(list(structured.values()))
+        from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
+
+        plan_only = bool(state.get("plan_write"))
+        offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
+        if plan_only:
+            messages = [*messages, SystemMessage(content=PLAN_NOTE)]
+        target = chat if over else chat.bind_tools(offered)
         thinking()
         reply = await _complete(target, messages, text_only=over)
         if not over and _asks_in_text(state, reply):
@@ -545,7 +591,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
             if getattr(retry, "tool_calls", None):
                 reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
-        update = {"others_in_prompt": bool(lines)} if spec.id == "personal" else {}
+        update = (
+            {"others_in_prompt": bool(lines), "code_request": False}
+            if spec.id == "personal" else {}
+        )
         return {"messages": [reply], **update} if reply is not None else update
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
@@ -564,6 +613,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             user_text=_seen_text(state),
         )
 
+    def _callable(state: dict, name: str):
+        """The tool a call may run: the plan turn offers read tools only, so no other name runs."""
+        from app.harness.personal.code_session import PLAN_READ_TOOLS
+
+        if state.get("plan_write") and name not in PLAN_READ_TOOLS:
+            return None
+        return tools_by_name.get(name)
+
     def _read_batch(state: dict, pending: list, room: int, mode: AccessMode) -> list:
         """The leading run of pending calls that only read inside Push and never ask: they can run
         together. An outside read, a write, an unknown tool or bad args ends the run."""
@@ -571,7 +628,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         batch = []
         for call in pending[:room]:
             name, raw_args, call_id = _parts(call)
-            tool = tools_by_name.get(name)
+            tool = _callable(state, name)
             if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS
                     or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
                                             exposure=exposure)):
@@ -641,7 +698,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if len(batch) > 1:
             return await _run_reads(state, batch, used, mode)
         name, raw_args, call_id = _parts(pending[0])
-        tool = tools_by_name.get(name)
+        tool = _callable(state, name)
         bound = structured.get(name)
         if tool is None or bound is None:
             return _tool_command(
@@ -752,6 +809,39 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
         subgraph = build_resume_graph(None, model=None, db=db)
 
+        async def open_code_for_tap(state: PersonalState) -> dict:
+            """The Code tap runs open_code_session itself, with the plan on the tapped card as the
+            brief: no model call, so no other tool can run."""
+            from app.harness.personal.code_session import (
+                OpenCodeSessionArgs, tap_failure, tap_summary)
+
+            stored = await _stored_plan(db, state.get("code_tap"))
+            title = stored.get("title") or "Code"
+            plan = stored.get("brief") or ""
+            args = OpenCodeSessionArgs(title=title, prompt=plan)
+            tool = tools_by_name["open_code_session"]
+            summary = structured[tool.name].metadata["summary"](args)
+            working(tool_status(tool.name))
+            emit(_tool_event(tool.name, "run", summary, tool.tier.value))
+            result = await tool.run(
+                _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
+            ok = "error" not in result
+            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result))
+            said = tap_summary(result.get("title") or title, plan) if ok else tap_failure(result.get("error"))
+            emit({"token": said})
+            return {"messages": [AIMessage(content=said)], "code_request": False}
+
+        async def plan_card(state: PersonalState) -> dict:
+            """Under the written plan: the Code-or-close card. A reply with no plan heading is a
+            question, not a plan, so it gets no card."""
+            from app.harness.personal.code_session import ask_open_code, plan_title
+
+            plan = next((_content(m) for m in reversed(state.get("messages") or [])
+                         if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None)), "")
+            if plan_title(plan):
+                await ask_open_code(db, state, plan)
+            return {}
+
         async def route(state: PersonalState) -> dict | Command:
             memory = await memory_update(
                 list(state.get("messages") or []),
@@ -762,6 +852,18 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             def finish(result):
                 return merge_memory(memory, result)
 
+            if state.get("code_tap"):
+                return finish(Command(update=await open_code_for_tap(state), goto=END))
+            if state.get("plan_ask"):
+                from app.harness.personal.code_session import _bot_id
+
+                # Code can open only from a bot thread (open_code_session's NOT_BOT_THREAD check).
+                if await _bot_id(db, str(state.get("conversation_id"))) is not None:
+                    return finish({"plan_write": True})
+            if state.get("code_request"):
+                # The agent's open_code_session builds this; the resume flow must not capture it.
+                # _route_resume sends it to the agent, which clears the per-turn flag.
+                return finish({})
             if _resume_dict(state).get("status") == "active":
                 return finish({})
             if state.get("quick_start_done"):
@@ -842,6 +944,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     graph.add_node("tools", tools)
     if use_resume:
         graph.add_node("route", route)
+        graph.add_node("plan_card", plan_card)
         graph.add_node("resume_flow", resume_flow)
         graph.add_edge(START, "route")
         graph.add_conditional_edges(
@@ -852,7 +955,16 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"resume_flow": "resume_flow", "agent": "agent", "end": END})
     else:
         graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", after_agent, {"tools": "tools", "end": END})
+    if use_resume:
+        def after_personal_agent(state: PersonalState) -> str:
+            ended = after_agent(state)
+            return "plan_card" if ended == "end" and state.get("plan_write") else ended
+
+        graph.add_conditional_edges(
+            "agent", after_personal_agent, {"tools": "tools", "plan_card": "plan_card", "end": END})
+        graph.add_edge("plan_card", END)
+    else:
+        graph.add_conditional_edges("agent", after_agent, {"tools": "tools", "end": END})
     return graph.compile(checkpointer=checkpointer)
 
 

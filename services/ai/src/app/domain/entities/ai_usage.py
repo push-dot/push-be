@@ -37,8 +37,8 @@ class AIModelInfo(BaseModel):
 
 # Only models with a pinned provider in plan_levers.provider_for; anything else is refused.
 OPENAI_MODELS = [
-    AIModelInfo(provider="OPENAI", model="deepseek/deepseek-v4.1-flash",
-                label="DeepSeek V4.1 Flash"),
+    AIModelInfo(provider="OPENAI", model="deepseek/deepseek-v4.1-flash-1017",
+                label="DeepSeek V4.1 Flash 1017"),
 ]
 
 _DEFAULT_MICRO_PER_1M = (2_000_000, 8_000_000)

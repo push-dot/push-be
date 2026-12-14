@@ -8,8 +8,8 @@ from typing import Final
 # Bounds for untrusted uploads: a PDF can declare thousands of pages.
 MAX_PAGES: Final = 300
 MAX_CHARS: Final = 500_000
-# A 50 KB PDF can hold content streams that take pypdf minutes to parse, so a read runs in
-# a child process that is killed at the deadline.
+# A 50 KB PDF can hold content streams that take pdfplumber minutes to parse, so a read runs
+# in a child process that is killed at the deadline.
 READ_DEADLINE: Final = 30
 _MEMORY_LIMIT: Final = 1 << 30
 # Each child may use 1 GiB, so reads beyond this wait their turn instead of starting.
@@ -18,16 +18,16 @@ _READ_SLOTS: Final = asyncio.Semaphore(2)
 
 def extract_pdf_bytes(data: bytes, max_chars: int = MAX_CHARS, max_pages: int = MAX_PAGES) -> str:
     """Page texts joined by newlines; stops once ``max_chars`` or ``max_pages`` is reached."""
-    from pypdf import PdfReader
-    reader = PdfReader(io.BytesIO(data))
-    parts: list[str] = []
-    size = 0
-    for page in reader.pages[:max_pages]:
-        text = page.extract_text() or ""
-        parts.append(text)
-        size += len(text) + 1
-        if size > max_chars:
-            break
+    import pdfplumber
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        parts: list[str] = []
+        size = 0
+        for page in pdf.pages[:max_pages]:
+            text = page.extract_text() or ""
+            parts.append(text)
+            size += len(text) + 1
+            if size > max_chars:
+                break
     return "\n".join(parts)[:max_chars]
 
 

@@ -230,7 +230,7 @@ async def test_summary_call_uses_the_cheapest_pinned_model():
     llm = GateLLM()
     done = await compact(_over_budget(), "기존 요약", llm)
     assert done is not None
-    assert seen == ["deepseek/deepseek-v4.1-flash"]
+    assert seen == ["deepseek/deepseek-v4.1-flash-1017"]
     assert llm.added == [4]
 
 
@@ -305,11 +305,12 @@ async def test_sixty_turn_thread_stays_under_the_budget(monkeypatch):
     assert not str(sent[0].content).startswith(summary)
     assert isinstance(sent[1], SystemMessage)
     assert sent[1].content == as_data(summary, "summary", None)
-    assert "deepseek/deepseek-v4.1-flash" in UsageLC.models
+    assert "deepseek/deepseek-v4.1-flash-1017" in UsageLC.models
     stored = _held(values["messages"], summary)
     assert stored <= COMPACT_ABOVE + 20
+    fixed = estimate_tokens(message_text(sent[0]))
     _, off_agent, off_row = await _series(True, monkeypatch)
-    limit = COMPACT_ABOVE + COMPACT_ABOVE // 10
+    limit = COMPACT_ABOVE + COMPACT_ABOVE // 10 + fixed
     assert all(tokens <= limit for tokens in on_agent)
     assert all(tokens <= limit for tokens in on_row)
     assert on_agent[59] * 5 <= off_agent[59] * 2

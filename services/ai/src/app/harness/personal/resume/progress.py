@@ -11,6 +11,7 @@ _COMPANY = ("company", "회사 조사")
 _POSTING = ("posting", "공고 분석")
 _FIT = ("fit", "적합도 계산")
 _EXTRA_CAP = 10
+_REQUIREMENT_CAP = 15
 _STRONG = 7.0
 _WEAK = 6.0
 _PROJECTED_FLOOR = 8.0
@@ -88,13 +89,26 @@ def _count(value) -> int | None:
     return len(value) if isinstance(value, list) else None
 
 
-def _names(items) -> list[str]:
+def _all_names(items) -> list[str]:
     names = []
     for item in items if isinstance(items, list) else []:
         name = item.get("name") if isinstance(item, dict) else item
         if isinstance(name, str) and name.strip():
             names.append(name.strip())
-    return names[:_EXTRA_CAP]
+    return names
+
+
+def _names(items, cap: int = _EXTRA_CAP) -> list[str]:
+    return _all_names(items)[:cap]
+
+
+def _capped_names(items, cap: int) -> list[str]:
+    """The names, plus a visible marker when the cap leaves some out."""
+    names = _all_names(items)
+    kept = names[:cap]
+    if len(names) > cap:
+        kept.append(f"외 {len(names) - cap}개 생략")
+    return kept
 
 
 def _file_name(inputs: dict) -> str:
@@ -185,10 +199,8 @@ def posting_line(analysis: dict, *, failed: bool = False) -> dict:
         "공고 읽기",
         target=target,
         resultLine=result,
-        extra=_names(
-            (required if isinstance(required, list) else [])
-            + (preferred if isinstance(preferred, list) else [])
-        ),
+        extra=_capped_names(required, _REQUIREMENT_CAP)
+        + _capped_names(preferred, _REQUIREMENT_CAP),
     )
 
 

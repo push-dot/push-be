@@ -407,7 +407,9 @@ async def test_readable_page_skips_read_failed_gate_despite_read_error(monkeypat
     events = await _events(graph, _base(
         phase="analyze", inputs={"pages": {"https://www.jobboard.com/positions/1": _BOARD_PAGE}},
     ), config)
+    from app.harness.personal.resume.graph import _READ_FAILED_ASK
     assert not any(event.get("gate") == "read_failed" for event in events)
+    assert not any(event.get("token") == _READ_FAILED_ASK for event in events)
     jobs = (await graph.aget_state(config)).values["analysis"]["jobs"]
     assert "read_error" not in jobs
     assert jobs["required"][1] == "Spring 기반 주문 API 설계 경험이 있으신 분"
@@ -452,6 +454,9 @@ def test_normalize_analysis_fills_terms_from_what_we_hold():
     failed = normalize_analysis(blank, {"jobs": {"read_error": "차단"}})
     assert failed["jobs"]["read_error"] == "차단"
     assert posting_unreadable(blank, failed)
+    elsewhere = {"jobs": {"required": ["다른 공고 요건"]}, "posting_read": False}
+    assert posting_unreadable(blank, elsewhere)
+    assert not posting_unreadable({"pages": {"https://github.com/me": "코드"}}, {"posting_read": False})
     assert normalize_analysis({}, {"summary": "x"}) == {"summary": "x"}
 
 

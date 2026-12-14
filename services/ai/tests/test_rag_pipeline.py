@@ -69,6 +69,9 @@ class SourceQuery:
                     "file_name": "a.txt", "path": "db://sources/x", "content": self.text.encode()}
         return None
 
+    async def execute(self, sql, *args):
+        return "UPDATE 1"
+
 
 def long_text():
     return " ".join(f"{i}번 문장에서 결제 서버 장애를 줄였습니다." for i in range(400))

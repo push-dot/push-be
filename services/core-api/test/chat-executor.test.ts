@@ -56,7 +56,7 @@ function message(key: string): Request {
       accessMode: "SUGGEST",
       ai: {
         provider: "OPENAI",
-        model: "deepseek/deepseek-v4.1-flash",
+        model: "deepseek/deepseek-v4.1-flash-1017",
         effort: "LOW",
       },
     }),

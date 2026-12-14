@@ -182,14 +182,14 @@ test("a card row with no surface of the asked version is not sent", async () => 
   assert.deepEqual(framesOf(text).map((frame) => frame.type), ["done"]);
 });
 
-test("a quiet connection stays open while its job runs, then closes once the job ends", async () => {
+test("a quiet connection sends a keepalive and closes at the poll budget while its job runs", async () => {
   resetLimits();
   let reads = 0;
   let liveChecks = 0;
   const text = await stream(async (sql, params) => {
     if (sql.includes("chat_events")) {
       reads += 1;
-      return reads === 8 ? [{ id: 5, type: "token", payload: { text: "late" } }] : [];
+      return [];
     }
     if (sql.includes("status IN ('PENDING', 'RUNNING')") && !sql.includes("WITH")) {
       liveChecks += 1;
@@ -197,9 +197,13 @@ test("a quiet connection stays open while its job runs, then closes once the job
     }
     return authQuery(() => [])(sql, params);
   });
-  assert.ok(reads > 3, "polled past SSE_MAX_POLLS while the job was live");
-  assert.equal(liveChecks, 2, "checked the job only when the budget ran out with nothing sent");
-  assert.deepEqual(framesOf(text).map((frame) => frame.text), ["late"]);
+  assert.equal(reads, 3);
+  assert.equal(liveChecks, 0);
+  const frames = framesOf(text);
+  assert.deepEqual(frames.map((frame) => frame.type), ["notice"]);
+  assert.equal(frames[0]?.text, "");
+  assert.equal(frames[0]?.seq, 0);
+  assert.match(String(frames[0]?.turn), /^keepalive:/);
 });
 
 test("a quiet connection closes after its budget when the job is no longer live", async () => {
