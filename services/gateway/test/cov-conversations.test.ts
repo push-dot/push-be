@@ -619,7 +619,9 @@ test("the poll cap closes with no error frame", async () => {
   }), async () => {}));
   const text = await res.text();
   assert.match(text, /: ping\n\n/);
-  assert.deepEqual(framesOf(text), []);
+  const frames = framesOf(text);
+  assert.deepEqual(frames.map((frame) => frame.type), ["notice"]);
+  assert.equal(frames[0]?.text, "");
 });
 
 test("polling sleeps between empty polls and stops after SSE_MAX_POLLS", async () => {
@@ -736,6 +738,26 @@ test("a failing event read is retried, reported, then ends the stream with an IN
   assert.equal(captured[0]?.tags.poll_iteration, "0");
   assert.match(String(captured[0]?.error), /db down/);
   assert.equal(errors.length, 1);
+});
+
+test("an idle live job gets one keepalive frame and stops at the poll budget", async () => {
+  resetLimits();
+  const e = env();
+  await warm(USER_A, e);
+  let reads = 0;
+  const res = await handle(active(CONV_A, USER_A, "?after=7"), e, deps(fake([], {
+    user: userRow(USER_A),
+    data: withJob(() => { reads += 1; return []; }),
+  })));
+  assert.equal(res.status, 200);
+  const frames = framesOf(await res.text());
+  assert.equal(reads, 3);
+  const keep = frames.filter((frame) => frame.type === "notice");
+  assert.equal(keep.length, 1);
+  assert.equal(keep[0]?.text, "");
+  assert.equal(keep[0]?.seq, 7);
+  assert.equal(typeof keep[0]?.at, "string");
+  assert.match(String(keep[0]?.turn), /^keepalive:/);
 });
 
 test("a client that hangs up stops polling", async () => {
