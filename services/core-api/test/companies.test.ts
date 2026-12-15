@@ -522,8 +522,8 @@ test("PRO invite stores a hash and mails the raw token", async () => {
   assert.deepEqual(await res.json(), { data: { email: "m@push.app" } });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, "m@push.app");
-  assert.match(sent[0].text, /^http:\/\/localhost:5174\/invites\/[^/]+$/);
-  const token = sent[0].text.slice("http://localhost:5174/invites/".length);
+  assert.match(sent[0].text, /^회사 멤버로 초대받았어요\..*\nhttp:\/\/localhost:5174\/invites\/[^/\s]+$/);
+  const token = sent[0].text.split("http://localhost:5174/invites/")[1];
   const hash = await sha256Hex(token);
   const insert = seen.find((call) => call.sql.startsWith("INSERT INTO company_invites"));
   assert.ok(insert);

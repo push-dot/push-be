@@ -74,8 +74,9 @@ const originOf = (ctx: Ctx): string => (ctx.env.APP_WEB_ORIGIN || "http://localh
 
 const sendResetLink = async (ctx: Ctx, to: string, token: string): Promise<void> => {
   const url = `${originOf(ctx)}/auth/reset?token=${encodeURIComponent(token)}`;
-  const html = `<p><a href="${url}">${url}</a></p>`;
-  await mailerOf(ctx).send({ to, subject: "비밀번호 재설정", text: url, html, idempotencyKey: await sha256Hex(token) });
+  const text = `비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.\n${url}\n\n요청하지 않았다면 이 메일은 무시해도 돼요.`;
+  const html = `<p>비밀번호를 다시 설정하려면 아래 링크를 열어 주세요.</p><p><a href="${url}">${url}</a></p><p>요청하지 않았다면 이 메일은 무시해도 돼요.</p>`;
+  await mailerOf(ctx).send({ to, subject: "[Push] 비밀번호 재설정", text, html, idempotencyKey: await sha256Hex(token) });
 };
 
 // Issuing a link revokes the owner's unused links of the same kind, so only the newest one works.

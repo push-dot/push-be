@@ -1273,3 +1273,14 @@ Applied the 52 proposed changes. The three `Questions for owner` strings are unc
 | oxlint | passed |
 
 No staging LLM, production, secrets, or env changes. PR is text-only: wording, prompts, and the tests/mocks that follow that text.
+
+## Pass 2 (2026-12-16)
+
+The first pass reviewed every user-facing Korean string. Pass 2 fixes the two emails whose body was only a bare link.
+
+| file | before | after |
+| --- | --- | --- |
+| services/core-api/src/routes/email-auth.ts sendResetLink | subject 비밀번호 재설정, body: link only | subject [Push] 비밀번호 재설정, body: 비밀번호를 다시 설정하려면 아래 링크를 열어 주세요. + link + 요청하지 않았다면 이 메일은 무시해도 돼요. |
+| services/core-api/src/routes/companies.ts sendInvite | subject 회사 초대, body: link only | subject [Push] 회사 초대, body: 회사 멤버로 초대받았어요. 아래 링크를 열어 초대를 수락해 주세요. + link |
+
+Left unchanged: field validation messages in English (for example "must be 1 to 80 characters"). They are developer-facing and the app maps error codes.
