@@ -1275,7 +1275,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Code session
-         * @description Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. Without model the session takes the plan default: FREE deepseek/deepseek-v4.1-flash-1017, PRO anthropic/claude-opus-5-5, ULTRA anthropic/claude-fable-5-1. text, when set, starts the first run.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run.
          */
         post: operations["postCodeSessions"];
         delete?: never;
@@ -1332,7 +1332,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message and stream the run
-         * @description Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model.
          */
         post: operations["postCodeSessionsByIdMessagesStream"];
         delete?: never;
@@ -5993,7 +5993,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @description Model the session runs on. null for sessions made before models were stored. */
-            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1") | null;
+            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
             path: string;
             prUrl: string | null;
             repoFullName: string | null;
@@ -6013,7 +6013,7 @@ export interface components {
             id: string;
             messages: unknown[];
             /** @description Model the session runs on. null for sessions made before models were stored. */
-            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1") | null;
+            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
             path: string;
             prUrl: string | null;
             repoFullName: string | null;
@@ -10104,7 +10104,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1";
+                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra";
                     repoFullName?: string | null;
                     text?: string;
                     title?: string;
@@ -10207,7 +10207,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1";
+                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra";
                     text: string;
                 };
             };
