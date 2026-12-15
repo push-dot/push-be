@@ -5,7 +5,8 @@
  * in production and an in-process runtime in tests.
  */
 
-import { readJson, verifyCodeRequest } from "./hmac.ts";
+import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
+import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
@@ -186,6 +187,10 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (action === "enable") {return data(200, await enablePlugin(store, verified.userId, id, at), rid);}
     return data(200, await disablePlugin(store, verified.userId, id, at), rid);
   }
+  if (path === CODE_ATTACHMENTS_PATH && request.method === "POST") {
+    const stored = await storeUpload(store, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now());
+    return data(201, presentAttachment(stored), rid);
+  }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
     const limit = limitOf(url);
     const sessions = await store.listSessions(verified.userId, limit);
@@ -204,7 +209,8 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     const body = readJson(verified.rawBody);
     const model = modelFor(verified.plan, body.model, false);
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model }));
+    const attachments = attachmentIds(body.attachments);
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }));
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
@@ -246,9 +252,14 @@ async function getSession(store: SessionStore, userId: string, rawId: string, ur
     ? await store.recentEvents(session.id, limit)
     : await store.eventsAfter(session.id, after ?? 0, { before: before ?? undefined, limit });
   const messages = await store.listMessages(session.id, limit);
+  const attached = await store.sessionAttachments(session.id);
+  const filesOf = (messageId: string): Array<ReturnType<typeof presentAttachment>> =>
+    attached.filter((item) => item.messageId === messageId).map(presentAttachment);
   return data(200, {
     ...present(session),
-    messages: messages.map((message) => ({ id: message.id, role: message.role, body: message.body, createdAt: message.createdAt })),
+    messages: messages.map((message) => ({
+      id: message.id, role: message.role, body: message.body, attachments: filesOf(message.id), createdAt: message.createdAt,
+    })),
     events: events.map((event) => ({ seq: event.seq, kind: event.kind, payload: event.payload, createdAt: event.createdAt })),
   }, rid);
 }
@@ -292,6 +303,8 @@ async function createSession(
     if (claimed && claimed !== verified.userId) {throw new HttpError(403, "FORBIDDEN", "user does not match the signature");}
   }
   const model = modelFor(verified.plan, body.model, true);
+  const attachments = attachmentIds(body.attachments);
+  if (attachments.length && !textOf(body).trim()) {throw fieldError("text", "is required with attachments");}
   if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
   const key = verified.idempotencyKey || null;
   if (key) {
@@ -299,6 +312,7 @@ async function createSession(
     if (existing && !await startStillPending(store, existing)) {return data(200, present(existing), rid);}
   }
   const id = crypto.randomUUID();
+  await usableAttachments(store, verified.userId, id, attachments);
   const inserted = await store.insertSession({
     id,
     ownerUserId: verified.userId,
@@ -315,7 +329,7 @@ async function createSession(
   if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
   const text = textOf(body);
   if (text.trim() && await startStillPending(store, session)) {
-    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model }));
+    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model, attachments }));
     if (!started.ok) {
       const current = await store.getSession(session.id);
       if (inserted && current?.status === "idle") {await store.deleteSession(session.id);}

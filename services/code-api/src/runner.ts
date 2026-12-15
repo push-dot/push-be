@@ -6,7 +6,7 @@
 import type { Json, JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import type { ToolCallContext } from "./push-app.ts";
-import type { EventKind } from "./types.ts";
+import type { AttachmentFile, EventKind } from "./types.ts";
 
 export interface RunnerEvent {
   kind: EventKind;
@@ -28,6 +28,8 @@ export interface RunInput {
   /** Stores the pull request a run opened on the session. */
   setPrUrl?: (url: string) => Promise<void>;
   plugins: Array<ResolvedPlugin>;
+  /** Files the user attached to this message, with their bytes. */
+  attachments?: Array<AttachmentFile>;
   /**
    * Present when Push App is enabled and core calls are configured. Bound to the session user.
    * READ tools run immediately. Writes need `context.approvalId` or they fail with APPROVAL_REQUIRED.

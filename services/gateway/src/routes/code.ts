@@ -7,14 +7,12 @@
  * reads handler.ts and owner.ts, does not require a new x-owner.
  */
 
-import { applyCodeHeaders, signCodeRequest, verifyCodeRequest } from "../../../code-api/src/hmac.ts";
+import { CODE_ATTACHMENTS_PATH, applyCodeHeaders, maxBodyBytes, signCodeRequest, verifyCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
 import { errorResponse } from "../http.ts";
 import { requireUser } from "../middleware/auth.ts";
 import type { Deps, FrontEnv } from "../types.ts";
-
-const MAX_BODY_BYTES = 1 << 20;
 
 /** Host/path used for service-binding fetches. The worker routes on `/internal/*`, not `/api/v1/*`. */
 const CODE_WORKER_URL = (workerPath: string): string => `https://code-api.internal${workerPath}`;
@@ -71,6 +69,7 @@ export async function proxyInternalCodeSession(
 }
 
 export function isCodeRoute(method: string, path: string): boolean {
+  if (path === CODE_ATTACHMENTS_PATH) {return method === "POST";}
   if (path === "/api/v1/code/sessions") {return method === "GET" || method === "POST";}
   if (path === "/api/v1/code/plugins") {return method === "GET";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+$/.test(path)) {return method === "GET";}
@@ -100,8 +99,14 @@ export async function proxyCode(
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
   const url = new URL(request.url);
-  const raw = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
-  if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
+  const limit = maxBodyBytes(url.pathname);
+  const length = request.headers.get("content-length");
+  if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) {
+    return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);
+  }
+  // Raw bytes, so a multipart upload is signed and forwarded exactly as sent.
+  const raw = request.method === "GET" || request.method === "HEAD" ? new Uint8Array() : new Uint8Array(await request.arrayBuffer());
+  if (raw.byteLength > limit) {
     return errorResponse(413, "PAYLOAD_TOO_LARGE", "request body too large", rid);
   }
   const input: CodeSignInput = {
@@ -127,7 +132,7 @@ export async function proxyCode(
   headers.set("x-request-id", rid);
   applyCodeHeaders(headers, input, signed);
   const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual" };
-  if (raw) {init.body = raw;}
+  if (raw.byteLength) {init.body = raw;}
   const target = origin ? origin + url.pathname + url.search : request.url;
   let res: Response;
   try {

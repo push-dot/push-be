@@ -6,8 +6,15 @@
 import type { JsonObject } from "./http.ts";
 import { isoTimestamp } from "./postgres.ts";
 import type {
-  CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentFile, AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
+
+function metaOf(file: AttachmentFile): AttachmentMeta {
+  return {
+    id: file.id, ownerUserId: file.ownerUserId, sessionId: file.sessionId, messageId: file.messageId, name: file.name,
+    mediaType: file.mediaType, kind: file.kind, sizeBytes: file.sizeBytes, createdAt: file.createdAt,
+  };
+}
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
 
@@ -18,6 +25,7 @@ export class MemoryStore implements SessionStore {
   private readonly seq = new Map<string, number>();
   private readonly installs = new Map<string, PluginInstall>();
   private readonly dismissals = new Set<string>();
+  private readonly attachments = new Map<string, AttachmentFile>();
 
   insertSession(row: NewSession): Promise<Session | null> {
     if (row.idempotencyKey) {
@@ -213,5 +221,58 @@ export class MemoryStore implements SessionStore {
   undismiss(userId: string, pluginId: string): Promise<void> {
     this.dismissals.delete(keyOf(userId, pluginId));
     return Promise.resolve();
+  }
+
+  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; content: Uint8Array; at: string }): Promise<AttachmentMeta> {
+    const file: AttachmentFile = {
+      id: row.id, ownerUserId: row.ownerUserId, sessionId: null, messageId: null, name: row.name, mediaType: row.mediaType,
+      kind: row.kind, sizeBytes: row.content.byteLength, createdAt: isoTimestamp(row.at), content: row.content.slice(),
+    };
+    this.attachments.set(row.id, file);
+    return Promise.resolve(metaOf(file));
+  }
+
+  attachmentUsage(userId: string): Promise<{ files: number; bytes: number }> {
+    const mine = [...this.attachments.values()].filter((item) => item.ownerUserId === userId);
+    return Promise.resolve({ files: mine.length, bytes: mine.reduce((sum, item) => sum + item.sizeBytes, 0) });
+  }
+
+  deleteUnusedAttachments(userId: string, before: string): Promise<void> {
+    for (const [id, item] of this.attachments) {
+      if (item.ownerUserId === userId && !item.messageId && item.createdAt < before) {this.attachments.delete(id);}
+    }
+    return Promise.resolve();
+  }
+
+  findAttachments(userId: string, ids: Array<string>): Promise<Array<AttachmentMeta>> {
+    return Promise.resolve(ids.flatMap((id) => {
+      const item = this.attachments.get(id);
+      return item?.ownerUserId === userId ? [metaOf(item)] : [];
+    }));
+  }
+
+  bindAttachments(sessionId: string, messageId: string, ids: Array<string>): Promise<number> {
+    let bound = 0;
+    for (const id of ids) {
+      const item = this.attachments.get(id);
+      if (item && !item.messageId) {
+        item.sessionId = sessionId;
+        item.messageId = messageId;
+        bound += 1;
+      }
+    }
+    return Promise.resolve(bound);
+  }
+
+  attachmentFiles(ids: Array<string>): Promise<Array<AttachmentFile>> {
+    return Promise.resolve(ids.flatMap((id) => {
+      const item = this.attachments.get(id);
+      return item ? [{ ...item, content: item.content.slice() }] : [];
+    }));
+  }
+
+  sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>> {
+    return Promise.resolve([...this.attachments.values()].flatMap((item) =>
+      item.sessionId === sessionId && item.messageId ? [metaOf(item)] : []));
   }
 }

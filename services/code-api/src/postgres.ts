@@ -8,7 +8,7 @@
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type {
-  CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentFile, AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
 
 export interface Sql {
@@ -124,6 +124,42 @@ function installOf(row: JsonObject): PluginInstall {
     updatedAt: time(row, "updated_at"),
   };
 }
+
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+
+/** bytea goes over Neon HTTP as hex in and base64 out, so no driver-specific Buffer handling is needed. */
+export function toHex(bytes: Uint8Array): string {
+  let out = "";
+  for (const byte of bytes) {out += HEX[byte];}
+  return out;
+}
+
+export function fromBase64(text: string): Uint8Array {
+  const binary = atob(text.replaceAll(/\s+/g, ""));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {out[i] = binary.codePointAt(i) ?? 0;}
+  return out;
+}
+
+function attachmentKindOf(value: Json | undefined): AttachmentMeta["kind"] {
+  return value === "image" || value === "pdf" ? value : "text";
+}
+
+function attachmentOf(row: JsonObject): AttachmentMeta {
+  return {
+    id: str(row, "id"),
+    ownerUserId: str(row, "owner_user_id"),
+    sessionId: strOrNull(row, "session_id"),
+    messageId: strOrNull(row, "message_id"),
+    name: str(row, "name"),
+    mediaType: str(row, "media_type"),
+    kind: attachmentKindOf(row.kind),
+    sizeBytes: Number(row.size_bytes),
+    createdAt: time(row, "created_at"),
+  };
+}
+
+const ATTACHMENT_COLUMNS = "id, owner_user_id, session_id, message_id, name, media_type, kind, size_bytes, created_at";
 
 export function postgresStore(sql: Sql): SessionStore {
   const q = (textSql: string, params: Array<unknown> = []): Promise<Array<JsonObject>> => sql.query(textSql, params);
@@ -267,6 +303,70 @@ export function postgresStore(sql: Sql): SessionStore {
         payload: objectOf(row.payload),
         createdAt: time(row, "created_at"),
       }));
+    },
+    async insertAttachment(row): Promise<AttachmentMeta> {
+      const rows = await q(
+        `INSERT INTO code.code_attachments (id, owner_user_id, name, media_type, kind, size_bytes, content, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'hex'), $8)
+         RETURNING ${ATTACHMENT_COLUMNS}`,
+        [row.id, row.ownerUserId, row.name, row.mediaType, row.kind, row.content.byteLength, toHex(row.content), row.at],
+      );
+      if (!rows[0]) {throw new Error("attachment insert returned no row");}
+      return attachmentOf(rows[0]);
+    },
+    async attachmentUsage(userId): Promise<{ files: number; bytes: number }> {
+      const rows = await q(
+        `SELECT count(*)::int AS files, coalesce(sum(size_bytes), 0)::bigint AS bytes
+         FROM code.code_attachments WHERE owner_user_id = $1`,
+        [userId],
+      );
+      return { files: Number(rows[0]?.files ?? 0), bytes: Number(rows[0]?.bytes ?? 0) };
+    },
+    async deleteUnusedAttachments(userId, before): Promise<void> {
+      await q(
+        `DELETE FROM code.code_attachments WHERE owner_user_id = $1 AND message_id IS NULL AND created_at < $2`,
+        [userId, before],
+      );
+    },
+    async findAttachments(userId, ids): Promise<Array<AttachmentMeta>> {
+      if (!ids.length) {return [];}
+      const rows = await q(
+        `SELECT ${ATTACHMENT_COLUMNS} FROM code.code_attachments WHERE owner_user_id = $1 AND id = ANY($2::uuid[])`,
+        [userId, ids],
+      );
+      return rows.map(attachmentOf);
+    },
+    async bindAttachments(sessionId, messageId, ids): Promise<number> {
+      if (!ids.length) {return 0;}
+      const rows = await q(
+        `UPDATE code.code_attachments SET session_id = $1, message_id = $2
+         WHERE id = ANY($3::uuid[]) AND message_id IS NULL RETURNING id`,
+        [sessionId, messageId, ids],
+      );
+      return rows.length;
+    },
+    async attachmentFiles(ids): Promise<Array<AttachmentFile>> {
+      if (!ids.length) {return [];}
+      const rows = await q(
+        `SELECT ${ATTACHMENT_COLUMNS}, encode(content, 'base64') AS content_b64
+         FROM code.code_attachments WHERE id = ANY($1::uuid[])`,
+        [ids],
+      );
+      const byId = new Map(rows.map((row) => [str(row, "id"), row]));
+      const out: Array<AttachmentFile> = [];
+      for (const id of ids) {
+        const row = byId.get(id);
+        if (row) {out.push({ ...attachmentOf(row), content: fromBase64(str(row, "content_b64")) });}
+      }
+      return out;
+    },
+    async sessionAttachments(sessionId): Promise<Array<AttachmentMeta>> {
+      const rows = await q(
+        `SELECT ${ATTACHMENT_COLUMNS} FROM code.code_attachments WHERE session_id = $1 AND message_id IS NOT NULL
+         ORDER BY created_at, id`,
+        [sessionId],
+      );
+      return rows.map(attachmentOf);
     },
     async listInstalls(userId: string): Promise<Array<PluginInstall>> {
       const rows = await q(
