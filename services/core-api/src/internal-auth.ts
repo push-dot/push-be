@@ -28,6 +28,8 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/calendar\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],
+  // Code session @ file mentions: code-api lists the session user's repository files.
+  [/^\/api\/v1\/integrations\/github\/repo-files$/, new Set(["GET"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],

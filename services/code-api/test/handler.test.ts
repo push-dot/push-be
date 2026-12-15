@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
+import { toolEnv } from "../src/durable.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
 import { MockRunner } from "../src/runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
@@ -368,4 +369,13 @@ test("session files come from core as the session user, filtered and capped", as
   const none = await call(await signedRequest("GET", `/api/v1/code/sessions/${bareId}/files`, ""));
   assert.deepEqual((await read<{ data: Array<unknown> }>(none)).data, []);
   assert.equal(seen.length, 1);
+});
+
+test("tool calls use the CORE binding even when CORE_ORIGIN is set", () => {
+  const binding = { fetch: (_: Request) => Promise.resolve(new Response("{}")) };
+  const env: CodeEnv = { CORE: binding, CORE_ORIGIN: "https://gateway.example", INTERNAL_API_SECRET: "s" };
+  const picked = toolEnv(env, fetch, () => 0);
+  assert.equal(picked.origin, "");
+  assert.equal(picked.binding, binding);
+  assert.equal(toolEnv({ CORE_ORIGIN: "https://gateway.example" }, fetch, () => 0).origin, "https://gateway.example");
 });

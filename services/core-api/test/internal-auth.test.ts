@@ -131,6 +131,12 @@ test("act-as may apply chat edits to a document but not touch its other writes",
   }
 });
 
+test("act-as may list repository files for Code but not change the GitHub connection", () => {
+  assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repo-files"), true);
+  assert.equal(actAsAllowed("DELETE", "/api/v1/integrations/github"), false);
+  assert.equal(actAsAllowed("POST", "/api/v1/integrations/github/install"), false);
+});
+
 test("act-as apply, offer accept and stage change need the approved card for that target", async () => {
   const posting = "21212121-2121-4121-8121-212121212121";
   const offer = "31313131-3131-4131-8131-313131313131";

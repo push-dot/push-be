@@ -21,7 +21,8 @@ interface DoState {
 export function toolEnv(env: CodeEnv, fetchImpl: typeof fetch, nowMs: () => number): ToolEnv {
   return {
     secret: env.INTERNAL_API_SECRET || "",
-    origin: env.CORE_ORIGIN || "",
+    // The CORE binding wins: a worker-to-worker fetch over workers.dev does not reach the gateway.
+    origin: env.CORE ? "" : env.CORE_ORIGIN || "",
     binding: env.CORE,
     fetchImpl,
     nowMs,
