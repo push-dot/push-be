@@ -83,6 +83,15 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
+  setPrUrl(id: string, prUrl: string, at: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (session) {
+      session.prUrl = prUrl;
+      session.updatedAt = at;
+    }
+    return Promise.resolve();
+  }
+
   setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {

@@ -1,0 +1,262 @@
+/**
+ * Internal routes code-api calls, as the session user, around one Code run. They hand out a model key
+ * and a GitHub installation token, so they never run for a user's own bearer token: core accepts them
+ * only with the internal secret and x-push-act-as (handler.ts routes them before the public flow).
+ *
+ * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token
+ * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens at the model's price, revoke the key
+ * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
+ */
+
+import { strictBody, strictObject } from "../body.ts";
+import type { Body } from "../body.ts";
+import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro } from "../code-run-prices.ts";
+import type { CodeRunUsage } from "../code-run-prices.ts";
+import { one, query } from "../db.ts";
+import type { Query } from "../db.ts";
+import { HttpError, data, fieldError, requireUuid } from "../http.ts";
+import { availableMicro } from "../jobs/credits.ts";
+import type { JsonObject } from "../json.ts";
+import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
+import { RUN_CAP_MICRO } from "../project-run-credits.ts";
+import type { Ctx } from "../types.ts";
+import { installationToken } from "./github.ts";
+
+export const CODE_RUNS = "/api/v1/internal/code-runs";
+
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const BRANCH = /^push\/code-[0-9a-f]{8}$/;
+const BASE_BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
+/** A run is capped at 30 minutes. A reservation older than this belongs to a run whose runner died. */
+const STALE_MS = 45 * 60_000;
+
+const INSTALLATION = "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1";
+
+const withTransaction = async <T>(ctx: Ctx, work: (q: Query) => Promise<T>): Promise<T> =>
+  ctx.deps.transaction ? ctx.deps.transaction(work) : work(ctx.deps.query);
+
+const isObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const repoOf = (value: unknown): string | null => {
+  if (value === null || value === undefined) {return null;}
+  const repo = String(value);
+  if (!REPO_NAME.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
+    throw fieldError("repoFullName", "must be owner/name");
+  }
+  return repo;
+};
+
+const installationIdOf = async (ctx: Ctx): Promise<number> => {
+  const row = await one(ctx.deps.query, INSTALLATION, [ctx.user.id]);
+  const id = Number(row?.installation_id);
+  if (!row || !Number.isSafeInteger(id) || id <= 0) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");}
+  return id;
+};
+
+const charge = async (q: Query, ctx: Ctx, run: { runId: string; model: string }, cost: bigint, usage: CodeRunUsage | null): Promise<bigint | null> => {
+  const now = ctx.now.toISOString();
+  const claimed = await one(q,
+    `UPDATE code_run_credits
+       SET status = 'SETTLED', settled_micro = LEAST($2::bigint, amount_micro),
+           input_tokens = $3, output_tokens = $4, cache_read_tokens = $5, cache_write_tokens = $6, updated_at = $7
+     WHERE run_id = $1 AND user_id = $8 AND status = 'RESERVED'
+     RETURNING settled_micro`,
+    [run.runId, cost.toString(), usage?.input ?? null, usage ? usage.output + usage.reasoning : null,
+      usage?.cacheRead ?? null, usage?.cacheWrite ?? null, now, ctx.user.id]);
+  if (!claimed) {return null;}
+  const charged = BigInt(String(claimed.settled_micro ?? "0"));
+  await one(q,
+    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source, cache_read_tokens)
+     VALUES ($1, $2, 'OPENROUTER', $3, true, $4, $5, $6, 'SETTLED', $7, 'code_run', $8)`,
+    [crypto.randomUUID(), ctx.user.id, run.model, usage?.input ?? 0, usage ? usage.output + usage.reasoning : 0,
+      charged.toString(), now, usage?.cacheRead ?? 0]);
+  return charged;
+};
+
+const revokeKey = async (ctx: Ctx, runId: string, hash: string): Promise<void> => {
+  if (await revokeRunKey(ctx, hash)) {
+    await query(ctx.deps.query, "UPDATE code_run_credits SET key_revoked = true, updated_at = $2 WHERE run_id = $1",
+      [runId, ctx.now.toISOString()]);
+  }
+};
+
+/**
+ * Settles this user's reservations whose runner never reported back, at what their key spent.
+ * One whose spend OpenRouter cannot tell stays reserved and is tried again on the next run.
+ */
+const settleStale = async (ctx: Ctx): Promise<void> => {
+  const cutoff = new Date(ctx.now.getTime() - STALE_MS).toISOString();
+  const stale = await query(ctx.deps.query,
+    "SELECT run_id, model, managed_key_hash FROM code_run_credits WHERE user_id = $1 AND status = 'RESERVED' AND created_at < $2",
+    [ctx.user.id, cutoff]);
+  for (const row of stale.rows) {
+    const runId = String(row.run_id);
+    const hash = String(row.managed_key_hash ?? "");
+    if (!hash) {
+      await query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
+        [runId, ctx.now.toISOString()]);
+      continue;
+    }
+    const spent = await runKeyUsageMicro(ctx, hash);
+    if (spent === null) {continue;}
+    await withTransaction(ctx, (q) => charge(q, ctx, { runId, model: String(row.model) }, spent, null));
+    await revokeKey(ctx, runId, hash);
+  }
+};
+
+const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: string }): Promise<bigint> => {
+  const cap = RUN_CAP_MICRO.get(ctx.user.plan.toUpperCase()) ?? 0n;
+  return withTransaction(ctx, async (q) => {
+    const available = await availableMicro(q, ctx.user.id);
+    const amount = available < cap ? available : cap;
+    if (amount <= 0n) {throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");}
+    const now = ctx.now.toISOString();
+    const row = await one(q,
+      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $6, $6)
+       ON CONFLICT (run_id) DO NOTHING RETURNING amount_micro`,
+      [input.runId, input.sessionId, ctx.user.id, input.model, amount.toString(), now]);
+    if (!row) {throw new HttpError(409, "RUN_ALREADY_RESERVED", "this run already reserved credits");}
+    return amount;
+  });
+};
+
+const startRun = async (ctx: Ctx): Promise<Response> => {
+  const body = await strictBody(ctx.request, {
+    runId: { kind: "uuid", required: true },
+    sessionId: { kind: "uuid", required: true },
+    model: { kind: "str", required: true },
+    repoFullName: { kind: "str", nullable: true },
+  });
+  const runId = String(body.values.runId);
+  const sessionId = String(body.values.sessionId);
+  const model = String(body.values.model);
+  if (!CODE_MODEL_MICRO_PER_1M.has(model)) {throw fieldError("model", "is not a Code model");}
+  const repo = repoOf(body.values.repoFullName);
+  const session = await one(ctx.deps.query,
+    "SELECT repo_full_name FROM code.code_sessions WHERE id = $1 AND owner_user_id = $2", [sessionId, ctx.user.id]);
+  if (!session) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if ((session.repo_full_name ? String(session.repo_full_name) : null) !== repo) {throw fieldError("repoFullName", "is not this session's repository");}
+  const installationId = repo ? await installationIdOf(ctx) : null;
+  await settleStale(ctx);
+  const reserved = await reserve(ctx, { runId, sessionId, model });
+  let hash = "";
+  try {
+    const issued = await issueRunKey(ctx, runId, reserved);
+    hash = issued.hash;
+    await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
+      [runId, hash, ctx.now.toISOString()]);
+    const githubToken = installationId === null ? null : await installationToken(ctx, installationId);
+    return data(201, { runId, reservedMicro: reserved.toString(), openrouterKey: issued.key, githubToken }, ctx.rid);
+  } catch (error) {
+    if (hash) {await revokeKey(ctx, runId, hash);}
+    await query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
+      [runId, ctx.now.toISOString()]);
+    throw error;
+  }
+};
+
+const usageOf = (body: Body): CodeRunUsage => {
+  const usage = strictObject(body.values.usage, {
+    input: { kind: "int", required: true },
+    output: { kind: "int", required: true },
+    reasoning: { kind: "int", required: true },
+    cacheRead: { kind: "int", required: true },
+    cacheWrite: { kind: "int", required: true },
+  }).values;
+  const out = {
+    input: Number(usage.input), output: Number(usage.output), reasoning: Number(usage.reasoning),
+    cacheRead: Number(usage.cacheRead), cacheWrite: Number(usage.cacheWrite),
+  };
+  for (const [key, value] of Object.entries(out)) {
+    if (value < 0 || !Number.isSafeInteger(value)) {throw fieldError(`usage.${key}`, "must be a non-negative integer");}
+  }
+  return out;
+};
+
+const runRow = async (ctx: Ctx, runId: string) => {
+  const row = await one(ctx.deps.query,
+    `SELECT r.model, r.status, r.settled_micro, r.managed_key_hash, r.key_revoked, s.repo_full_name
+       FROM code_run_credits r JOIN code.code_sessions s ON s.id = r.session_id
+      WHERE r.run_id = $1 AND r.user_id = $2`,
+    [runId, ctx.user.id]);
+  if (!row) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  return row;
+};
+
+const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
+  const body = await strictBody(ctx.request, { usage: { kind: "object", required: true } });
+  const usage = usageOf(body);
+  const row = await runRow(ctx, runId);
+  const model = String(row.model);
+  const cost = codeRunCostMicro(model, usage);
+  if (cost === null) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const charged = await withTransaction(ctx, (q) => charge(q, ctx, { runId, model }, cost, usage));
+  const hash = String(row.managed_key_hash ?? "");
+  if (hash && row.key_revoked !== true) {await revokeKey(ctx, runId, hash);}
+  const settled = charged ?? BigInt(String(row.settled_micro ?? "0"));
+  return data(200, { runId, status: charged === null ? String(row.status) : "SETTLED", chargedMicro: settled.toString() }, ctx.rid);
+};
+
+const githubHeaders = (token: string) => ({
+  authorization: `Bearer ${token}`,
+  accept: "application/vnd.github+json",
+  "content-type": "application/json",
+  "user-agent": "push-core",
+  "x-github-api-version": "2022-11-28",
+});
+
+const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
+  const body = await strictBody(ctx.request, {
+    head: { kind: "str", required: true },
+    base: { kind: "str", required: true },
+    title: { kind: "str", required: true },
+    body: { kind: "str", required: true },
+  });
+  const head = String(body.values.head);
+  const base = String(body.values.base);
+  const title = String(body.values.title).trim();
+  if (!BRANCH.test(head)) {throw fieldError("head", "must be the run's push/code branch");}
+  if (!BASE_BRANCH.test(base) || base.includes("..")) {throw fieldError("base", "must be a branch name");}
+  if (!title || title.length > 256) {throw fieldError("title", "must be 1-256 characters");}
+  const text = String(body.values.body);
+  if (text.length > 60_000) {throw fieldError("body", "must be at most 60000 characters");}
+  const row = await runRow(ctx, runId);
+  const repo = row.repo_full_name ? String(row.repo_full_name) : "";
+  if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
+  const token = await installationToken(ctx, await installationIdOf(ctx));
+  const http = ctx.deps.fetch ?? fetch;
+  const res = await http(`https://api.github.com/repos/${repo}/pulls`, {
+    method: "POST",
+    headers: githubHeaders(token),
+    body: JSON.stringify({ title, head, base, body: text }),
+  });
+  if (res.ok) {
+    const opened: unknown = await res.json();
+    const url = isObject(opened) ? String(opened.html_url ?? "") : "";
+    if (url) {return data(201, { url }, ctx.rid);}
+    throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
+  }
+  // 422: a pull request for this branch is already open. Hand that one back.
+  if (res.status === 422) {
+    const owner = repo.split("/")[0];
+    const open = await http(`https://api.github.com/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${head}`)}`, {
+      headers: githubHeaders(token),
+    });
+    const list: unknown = open.ok ? await open.json() : null;
+    const first: unknown = Array.isArray(list) ? list[0] : null;
+    const url = isObject(first) ? String(first.html_url ?? "") : "";
+    if (url) {return data(200, { url }, ctx.rid);}
+  }
+  if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
+};
+
+export const dispatchCodeRuns = async (ctx: Ctx, path: string): Promise<Response | null> => {
+  if (ctx.request.method !== "POST") {return null;}
+  if (path === CODE_RUNS) {return startRun(ctx);}
+  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request)$/);
+  if (!match) {return null;}
+  const runId = requireUuid(decodeURIComponent(match[1]), "id");
+  return match[2] === "settle" ? settleRun(ctx, runId) : openPullRequest(ctx, runId);
+};

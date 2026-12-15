@@ -18,7 +18,21 @@ Every signed request includes `x-code-nonce` (a UUID from `crypto.randomUUID()`)
 
 One Durable Object per session holds the in-flight run and fans the event stream out, so `GET .../stream/active` can reconnect. Events are written to Postgres before they are published. `state.waitUntil` keeps a run alive after `POST /start` has answered.
 
-The agent that actually edits a repo is not chosen yet. `AgentRunner` is the seam. `CODE_RUNNER=mock` (the default) emits a planning line, tokens, a tool call, a diff, and done. A prompt containing `[[wait]]` ends in `waiting_input`. `[[fail]]` ends in `failed`. `[[throw]]` (mock runner only) throws inside the run so the session stores `{ "code": "RUN_FAILED" }` and does not include the exception text.
+## Runs
+
+Each message is one run of [OpenCode](https://github.com/anomalyco/opencode) (`opencode-ai`, pinned in `container/Dockerfile`) inside the session's own Cloudflare container. `CodeSession` is a container-enabled Durable Object (`containers` in `wrangler.jsonc`, `scheduling_policy: durable_object`), so one session is one sandbox. `src/agent.ts` is the runner:
+
+1. core-api, called as the session user over the private `CORE` binding (`/api/v1/internal/code-runs`), reserves credits (plan cap: PRO 12, ULTRA 15 credits), issues an OpenRouter key capped at that reservation, and mints a GitHub App installation token when the session has a repository.
+2. The container clones `repoFullName` onto `push/code-<first 8 of the session id>`. The token reaches git only as an env value of that one command, through a credential helper; no URL, file or agent process holds it.
+3. `opencode run --format json --model push/<model>` works on the prompt. Its text, tool and usage events become `token`, `tool` and `status` events on the existing stream. The repository's own `opencode.json` is ignored so it cannot reroute the model or the key.
+4. Changed files are sent as `diff` events. With a repository, the runner commits, pushes the branch, and opens the pull request through core; the link is stored on the session (`prUrl`). A follow-up message pushes to the same branch and pull request, and continues the same OpenCode session while the container is warm.
+5. core settles the tokens at the model's price (`services/ai` `MODEL_MICRO_PER_1M`, mirrored in `core-api/src/code-run-prices.ts`) and revokes the key, whatever the run's end. A runner that dies before settling is charged from its key's own spend on the user's next run.
+
+`POST .../stream/cancel` aborts the run: the agent process is killed, the session goes `idle`, and the tokens used so far are settled. A run stops as `failed` with `RUN_TIMEOUT` after 30 minutes and `AGENT_STALLED` after 10 minutes with no agent output. Errors carry a code (`INSUFFICIENT_CREDITS`, `GITHUB_NOT_CONNECTED`, `REPO_CHECKOUT_FAILED`, `AGENT_FAILED`, `PUSH_FAILED`, ...) and never the model key or token: every event is scrubbed of both before it is stored.
+
+Enabled skill plugins (pstack, superpowers) are written into OpenCode's config folder in the container before each run, one folder per plugin. Push App ships bot tools that need approval cards, so the coding agent does not get them.
+
+A worker without the `CodeSession` container (local development without the binding) ends every run with `SANDBOX_UNAVAILABLE`. Tests drive the session runtime with `test/mock-runner.ts` and the runner with a fake sandbox (`test/agent.test.ts`).
 
 ## Endpoints
 
@@ -61,7 +75,7 @@ Push App is `defaultInstalled`. The first list or session inserts the row. Unins
 | superpowers | [obra/superpowers](https://github.com/obra/superpowers) v6.1.1 | `d884ae04edebef577e82ff7c4e143debd0bbec99` | MIT, Copyright (c) 2025 Jesse Vincent |
 | pstack | [cursor/plugins](https://github.com/cursor/plugins) `pstack/` 0.15.51 | `aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb` | MIT, Copyright (c) 2026 Lauren Tan |
 
-`vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. Paths under `scripts/test` and files named `report.md` stay in the snapshot and are left out of the bundle. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The mock runner keeps that object on `seen`. The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script. `BUNDLE_FROM_VENDOR=1` regenerates the bundles from `vendor/` without copying the pin again.
+`vendor/<id>/` is the snapshot (skills, hooks, agents, and the upstream LICENSE). `src/bundles/<id>.ts` is generated from it by `node scripts/bundle-plugins.mjs` and is what the Worker imports. Paths under `scripts/test` and files named `report.md` stay in the snapshot and are left out of the bundle. A plugin's `bundle.parts` is the manifest: each part is a `skill`, `hook`, `rule`, `command`, or `agent` with its real body. The runner installs the parts into the container (see Runs). The SSE status lists part names, not the bodies. Disable or uninstall drops the bundle from the next run. Refresh the pin by checking out those commits and rerunning the script. `BUNDLE_FROM_VENDOR=1` regenerates the bundles from `vendor/` without copying the pin again.
 
 ### Push App tools
 
@@ -71,7 +85,7 @@ A private `CORE` binding is the fallback when `CORE_ORIGIN` is unset. That path 
 
 Fit score, document edit, memories, and page reads stay in the Python harness. They need the model and the bot database.
 
-The mock runner records the resolved plugins on `MockRunner.seen` and emits them as the first `status` frame (`phase: "plugins"`), including skill instructions and Push App tool names.
+The runner emits the resolved plugins as a `status` frame (`phase: "plugins"`) with part and Push App tool names.
 
 ## Environment
 
@@ -81,14 +95,14 @@ Set secrets with `wrangler secret put`. Do not commit them. Local values go in `
 |---|---|---|
 | `CODE_HMAC_SECRET` | gateway, core-api, code-api | HMAC for `/api/v1/code/*` and `/internal/code/sessions`. |
 | `DATABASE_URL` | code-api | Neon URL. Tables live in schema `code` on the same database as core. |
-| `CODE_RUNNER` | code-api | `mock` today. Anything else fails closed. |
 | `INTERNAL_API_SECRET` | code-api | Same value the AI worker uses to sign act-as calls. |
 | `CORE_ORIGIN` | code-api | Gateway origin the AI worker already uses. Push App tools are signed to it. |
-| `CORE` | code-api binding | Optional private path to core-api when `CORE_ORIGIN` is unset. |
+| `CORE` | code-api binding | Private path to core-api. Push App tools prefer it; runs require it. |
+| `OPENROUTER_PROVISIONING_KEY` | core-api | OpenRouter management key that issues and revokes the per-run keys. |
 | `CODE` | gateway and core-api binding | Service binding to this worker (`code-api`, staging `code-api-staging`). |
 | `CODE_ORIGIN` | gateway and core-api | HTTPS origin when the binding is unset. |
 
-`CODE_RUNNER`, `APP_ENV` are vars in `wrangler.jsonc`, not secrets.
+`APP_ENV` is a var in `wrangler.jsonc`, not a secret. Deploying builds `container/Dockerfile`, so the deploy runner needs Docker.
 
 The gateway and core-api wrangler files bind `CODE`. The deploy job uploads `code-api` (staging: `code-api-staging`) before core and the gateway. Secrets come from the same GitHub environment: `DATABASE_URL`, `INTERNAL_API_SECRET`, `CODE_HMAC_SECRET`, and `vars.CORE_ORIGIN`. The deploy check fails before anything ships if any of those is missing. The same `CODE_HMAC_SECRET` is written to code-api, core-api, and the gateway.
 
@@ -106,8 +120,6 @@ cd services/code-api && npx wrangler dev
 ## Open decisions
 
 - **Database.** Schema `code` on the existing Neon database. The repo keeps every other table in `public`, but Code is a separate product and the account purge already walks every foreign key to `users`. A second database would mean a second connection and no `users` foreign key. The migration is in `db/migrations` and is not applied by this change.
-- **GitHub.** `repo_full_name` and `pr_url` are columns only. Nothing mints a repo, opens a pull request, or reads `github_installations`.
-- **Agent runner.** Cloudflare Sandbox, an external agent, or something else is undecided. `AgentRunner` plus the mock is the stand-in. Push App tool execution is implemented; the mock does not call it unless a runner does.
 - **A2UI.** `PushCodePlan` (`code_plan`: view, copy, share, `start_code`, dismiss) and `PushCodeSession` (`code_session`: open `/code/:sessionId`) are not in the catalog. Surfaces are built in `services/ai/src/app/domain/a2ui.py`, and the gateway only draws kinds in `CARD_KINDS`. Wiring that changes the bot stream, so it is left as a TODO on `openCodeSession`. The approval response already includes `codeSession`.
 - **Skill text.** pstack 0.15.51 and superpowers v6.1.1 are vendored. A newer upstream release is a new pin, not a live fetch.
 - **OpenAPI.** Public routes are not in `packages/contracts` yet. `x-owner` is only `gateway`, `core`, or `ai`, and the drift test classifies a proxied response as one of those.

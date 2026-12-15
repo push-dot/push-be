@@ -173,6 +173,9 @@ export function postgresStore(sql: Sql): SessionStore {
     async setModel(id: string, model: string, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET model = $2, updated_at = $3 WHERE id = $1`, [id, model, at]);
     },
+    async setPrUrl(id: string, prUrl: string, at: string): Promise<void> {
+      await q(`UPDATE code.code_sessions SET pr_url = $2, updated_at = $3 WHERE id = $1`, [id, prUrl, at]);
+    },
     async addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage> {
       await q(
         `INSERT INTO code.code_messages (id, session_id, role, body, created_at) VALUES ($1,$2,$3,$4,$5)`,

@@ -76,6 +76,7 @@ export interface SessionStore {
   deleteSession(id: string): Promise<void>;
   setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
   setModel(id: string, model: string, at: string): Promise<void>;
+  setPrUrl(id: string, prUrl: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
   /** Without a limit, every message. With a limit, the newest rows, oldest first. */
   listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>>;
@@ -105,7 +106,6 @@ export interface SessionNamespace {
 export interface CodeEnv {
   DATABASE_URL?: string;
   CODE_HMAC_SECRET?: string;
-  CODE_RUNNER?: string;
   /** Same secret the AI worker uses to sign act-as calls to the gateway. */
   INTERNAL_API_SECRET?: string;
   /** Gateway origin. Push App tools are HMAC-signed to it, the same path core_client.py uses. */

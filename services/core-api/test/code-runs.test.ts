@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro } from "../src/code-run-prices.ts";
+import { handle } from "../src/handler.ts";
+import type { CoreEnv, Deps } from "../src/handler.ts";
+import type { QueryResult } from "../src/db.ts";
+import { resetLimits } from "../src/ratelimit.ts";
+import { readJson } from "../test-support/recorder.ts";
+
+const USER = "12345678-1234-5678-1234-567812345678";
+const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
+const RUN = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+const SECRET = "[REDACTED-SECRET-5d3f1d20]";
+const NOW = "2026-12-16T00:00:00.000Z";
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+
+const ENV: CoreEnv = {
+  APP_ENV: "production",
+  INTERNAL_API_SECRET: SECRET,
+  OPENROUTER_PROVISIONING_KEY: "[REDACTED-SECRET-e3cfab3e]",
+  GITHUB_APP_ID: "123",
+  GITHUB_APP_PRIVATE_KEY: PEM,
+};
+
+type Row = QueryResult["rows"][number];
+type Call = { sql: string; params: Array<unknown> };
+type Fetched = { url: string; method: string; body: string };
+
+interface World {
+  plan?: string;
+  balance?: number;
+  sessionRepo?: string | null;
+  installation?: boolean;
+  run?: Row | null;
+  stale?: Array<Row>;
+  inserted?: boolean;
+  keyStatus?: number;
+  keyUsage?: number;
+  pullStatus?: number;
+}
+
+const rows = (list: Array<Row>): QueryResult => ({ rows: list, rowCount: list.length });
+
+const answer = (world: World, calls: Array<Call>) => async (sql: string, params: Array<unknown> = []): Promise<QueryResult> => {
+  calls.push({ sql, params });
+  if (sql.includes("rate_limits")) {return rows([{ hits: 1 }]);}
+  if (sql.includes("FROM users") && sql.includes("display_name")) {
+    return rows([{ id: USER, display_name: "Ada", locale: "ko", plan: world.plan ?? "ULTRA", subscription_status: "ACTIVE", created_at: NOW, is_employer: false }]);
+  }
+  if (sql.startsWith("SELECT repo_full_name FROM code.code_sessions")) {
+    return world.sessionRepo === undefined ? rows([]) : rows([{ repo_full_name: world.sessionRepo }]);
+  }
+  if (sql.startsWith("SELECT installation_id")) {return rows(world.installation === false ? [] : [{ installation_id: "42" }]);}
+  if (sql.startsWith("SELECT run_id, model, managed_key_hash FROM code_run_credits")) {return rows(world.stale ?? []);}
+  if (sql.includes("FROM billing_ledger")) {return rows([{ balance_after: String(world.balance ?? 50_000_000) }]);}
+  if (sql.includes("FROM ai_usage")) {return rows([{ settled: "0" }]);}
+  if (sql.includes("AS reserved")) {return rows([{ reserved: "0" }]);}
+  if (sql.startsWith("INSERT INTO code_run_credits")) {return rows(world.inserted === false ? [] : [{ amount_micro: String(params[4]) }]);}
+  if (sql.includes("FROM code_run_credits r JOIN code.code_sessions")) {return rows(world.run ? [world.run] : []);}
+  if (sql.includes("UPDATE code_run_credits") && sql.includes("'SETTLED'")) {return rows([{ settled_micro: String(params[1]) }]);}
+  return rows([]);
+};
+
+const fetcher = (world: World, fetched: Array<Fetched>) => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const url = String(input);
+  const method = init?.method ?? "GET";
+  fetched.push({ url, method, body: typeof init?.body === "string" ? init.body : "" });
+  if (url.endsWith("/api/v1/keys") && method === "POST") {
+    return Response.json({ key: "sk-or-v1-issued", data: { hash: "hash-1" } }, { status: world.keyStatus ?? 200 });
+  }
+  if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
+  if (url.includes("/api/v1/keys/") && method === "GET") {return Response.json({ data: { usage: world.keyUsage ?? 0 } });}
+  if (url.includes("/access_tokens")) {return Response.json({ token: "ghs_installation" });}
+  if (url.endsWith("/pulls") && method === "POST") {
+    const status = world.pullStatus ?? 201;
+    return status === 201 ? Response.json({ html_url: "https://github.com/ada/app/pull/9" }, { status }) : Response.json({ message: "exists" }, { status });
+  }
+  if (url.includes("/pulls?state=open")) {return Response.json([{ html_url: "https://github.com/ada/app/pull/4" }]);}
+  return new Response("not found", { status: 404 });
+};
+
+const call = async (path: string, body: unknown, world: World = {}, headers: Record<string, string> = { "x-push-internal-secret": SECRET, "x-push-act-as": USER }) => {
+  resetLimits();
+  const calls: Array<Call> = [];
+  const fetched: Array<Fetched> = [];
+  const deps: Deps = { query: answer(world, calls), now: () => new Date(NOW), fetch: fetcher(world, fetched) };
+  const res = await handle(new Request(`https://core.internal${path}`, {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+  }), ENV, deps);
+  const json = await readJson<{ data?: Record<string, string | null>; error?: { code: string; details?: { field?: string } } }>(res);
+  return { res, json, calls, fetched };
+};
+
+const START = { runId: RUN, sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" };
+
+test("code run routes refuse a user's bearer token and a wrong internal secret", async () => {
+  const bearer = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" }, { authorization: "Bearer t" });
+  assert.equal(bearer.res.status, 401);
+  assert.equal(bearer.fetched.length, 0);
+  const wrong = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" }, { "x-push-internal-secret": "nope", "x-push-act-as": USER });
+  assert.equal(wrong.res.status, 401);
+});
+
+test("start reserves the plan cap, issues a key capped at it, and mints the repository token", async () => {
+  const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" });
+  assert.equal(res.status, 201);
+  assert.deepEqual(json.data, { runId: RUN, reservedMicro: "15000000", openrouterKey: "sk-or-v1-issued", githubToken: "ghs_installation" });
+  const insert = calls.find((item) => item.sql.startsWith("INSERT INTO code_run_credits"));
+  assert.deepEqual(insert?.params.slice(0, 5), [RUN, SESSION, USER, "anthropic/claude-sonnet-5-5", "15000000"]);
+  const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
+  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 15 });
+  assert.ok(calls.some((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash")));
+});
+
+test("start without a repository mints no GitHub token", async () => {
+  const { res, json, fetched } = await call("/api/v1/internal/code-runs", { ...START, repoFullName: null }, { sessionRepo: null, plan: "PRO" });
+  assert.equal(res.status, 201);
+  assert.equal(json.data?.githubToken, null);
+  assert.equal(json.data?.reservedMicro, "12000000");
+  assert.equal(fetched.some((item) => item.url.includes("github.com")), false);
+});
+
+test("start refuses an unknown model, another repository, a missing GitHub install, and an empty balance", async () => {
+  const model = await call("/api/v1/internal/code-runs", { ...START, model: "openai/gpt-4o" }, { sessionRepo: "ada/app" });
+  assert.equal(model.res.status, 400);
+  assert.equal(model.json.error?.details?.field, "model");
+  const repo = await call("/api/v1/internal/code-runs", { ...START, repoFullName: "eve/other" }, { sessionRepo: "ada/app" });
+  assert.equal(repo.res.status, 400);
+  const missing = await call("/api/v1/internal/code-runs", START, {});
+  assert.equal(missing.res.status, 404);
+  const github = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", installation: false });
+  assert.equal(github.json.error?.code, "GITHUB_NOT_CONNECTED");
+  const broke = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", balance: 0 });
+  assert.equal(broke.res.status, 402);
+  for (const result of [model, repo, missing, github, broke]) {
+    assert.equal(result.fetched.some((item) => item.url.endsWith("/api/v1/keys")), false);
+  }
+});
+
+test("a key that cannot be issued releases the reservation", async () => {
+  const { res, calls } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", keyStatus: 500 });
+  assert.equal(res.status, 502);
+  assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
+});
+
+test("a reservation left by a dead runner is settled at its key's spend on the next start", async () => {
+  const { res, calls, fetched } = await call("/api/v1/internal/code-runs", START, {
+    sessionRepo: "ada/app", keyUsage: 0.123456, stale: [{ run_id: "old-run", model: "anthropic/claude-opus-5-5", managed_key_hash: "old-hash" }],
+  });
+  assert.equal(res.status, 201);
+  const settled = calls.find((item) => item.sql.includes("'SETTLED'") && item.params[0] === "old-run");
+  assert.equal(settled?.params[1], "123456");
+  const usage = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
+  assert.equal(usage?.params[2], "anthropic/claude-opus-5-5");
+  assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/old-hash")));
+});
+
+test("settle charges the tokens at the model's price, records ai_usage, and revokes the key", async () => {
+  const run = { model: "anthropic/claude-sonnet-5-5", status: "RESERVED", settled_micro: null, managed_key_hash: "hash-1", key_revoked: false, repo_full_name: "ada/app" };
+  const usage = { input: 1000, output: 500, reasoning: 100, cacheRead: 10_000, cacheWrite: 0 };
+  const { res, json, calls, fetched } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage }, { run });
+  assert.equal(res.status, 200);
+  // 1000 x 2 + 10000 x 0.2 + 600 x 10 micro-credits per token.
+  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "10000" });
+  const update = calls.find((item) => item.sql.includes("'SETTLED'"));
+  assert.deepEqual(update?.params.slice(0, 7), [RUN, "10000", 1000, 600, 10_000, 0, NOW]);
+  const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
+  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "10000"]);
+  assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/hash-1")));
+  const bad = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage: { ...usage, input: -1 } }, { run });
+  assert.equal(bad.res.status, 400);
+});
+
+test("pull-request opens the run's branch against the base, or returns the one already open", async () => {
+  const run = { model: "openai/gpt-6-luna", status: "SETTLED", repo_full_name: "ada/app" };
+  const draft = { head: "push/code-0f3c2a1b", base: "main", title: "Rename the flag", body: "Model: openai/gpt-6-luna" };
+  const opened = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, { run });
+  assert.equal(opened.res.status, 201);
+  assert.equal(opened.json.data?.url, "https://github.com/ada/app/pull/9");
+  const posted = opened.fetched.find((item) => item.url === "https://api.github.com/repos/ada/app/pulls");
+  assert.deepEqual(JSON.parse(posted?.body ?? "{}"), draft);
+  const existing = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, { run, pullStatus: 422 });
+  assert.equal(existing.json.data?.url, "https://github.com/ada/app/pull/4");
+  const foreign = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, { ...draft, head: "main" }, { run });
+  assert.equal(foreign.res.status, 400);
+});
+
+test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {
+  const python = readFileSync(new URL("../../ai/src/app/domain/entities/ai_usage.py", import.meta.url), "utf8");
+  for (const [model, [input, output]] of CODE_MODEL_MICRO_PER_1M) {
+    const match = new RegExp(String.raw`"${model.replaceAll(".", String.raw`\.`)}": \(([\d_]+), ([\d_]+)\)`).exec(python);
+    assert.ok(match, `${model} has no price in ai_usage.py`);
+    assert.equal(BigInt(match[1].replaceAll("_", "")), input, model);
+    assert.equal(BigInt(match[2].replaceAll("_", "")), output, model);
+  }
+  assert.equal(codeRunCostMicro("no/model", { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), null);
+  assert.equal(codeRunCostMicro("openai/gpt-6-luna", { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), 1n);
+});

@@ -12,6 +12,7 @@
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
   // CodeSession: one object per session. The live run is the in-memory map
   // plus waitUntil. That class does not read or write Durable Object storage.
+  // It owns the session's container (below), where OpenCode edits the repository.
   // CodeNonce: one object named "replay" that records x-code-nonce for the
   // signature window so a replay is visible on every isolate.
   // new_sqlite_classes is the migration tag the platform requires for the class.
@@ -21,6 +22,15 @@
       { "name": "CODE_NONCES", "class_name": "CodeNonce" }
     ]
   },
+  // One sandbox per Code session, started by CodeSession through ctx.container (src/sandbox.ts).
+  // Wrangler builds container/Dockerfile at deploy, so the deploy runner needs Docker. Not inherited by env.
+  "containers": [
+    {
+      "class_name": "CodeSession",
+      "scheduling_policy": "durable_object",
+      "images": { "agent": { "dockerfile": "./container/Dockerfile" } }
+    }
+  ],
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
     { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
@@ -36,8 +46,7 @@
   // INTERNAL_API_SECRET — same value the AI worker uses to sign act-as calls.
   // CORE_ORIGIN — gateway origin the AI worker already calls (CORE_ORIGIN). Push App tools are signed to it.
   "vars": {
-    "APP_ENV": "production",
-    "CODE_RUNNER": "mock"
+    "APP_ENV": "production"
   },
   "env": {
     "staging": {
@@ -49,6 +58,13 @@
           { "name": "CODE_NONCES", "class_name": "CodeNonce" }
         ]
       },
+      "containers": [
+        {
+          "class_name": "CodeSession",
+          "scheduling_policy": "durable_object",
+          "images": { "agent": { "dockerfile": "./container/Dockerfile" } }
+        }
+      ],
       "migrations": [
         { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
         { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
@@ -57,8 +73,7 @@
         { "binding": "CORE", "service": "push-be-core-staging" }
       ],
       "vars": {
-        "APP_ENV": "development",
-        "CODE_RUNNER": "mock"
+        "APP_ENV": "development"
       }
     }
   }

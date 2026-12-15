@@ -9,13 +9,20 @@ import { neon } from "@neondatabase/serverless";
 import { errorResponse, requestIdOf } from "./http.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
-import { runnerFrom } from "./runner.ts";
+import { ContainerRunner } from "./agent.ts";
+import { coreRuns } from "./core-runs.ts";
+import { NO_SANDBOX } from "./runner.ts";
+import type { AgentRunner } from "./runner.ts";
+import { containerSandbox } from "./sandbox.ts";
+import type { ContainerLike } from "./sandbox.ts";
 import { SessionRuntime } from "./session.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
 import type { CodeEnv, SessionNamespace } from "./types.ts";
 
 interface DoState {
   waitUntil(promise: Promise<unknown>): void;
+  /** This session's container (wrangler.jsonc containers, scheduling_policy durable_object). */
+  container?: ContainerLike;
 }
 
 export function toolEnv(env: CodeEnv, fetchImpl: typeof fetch, nowMs: () => number): ToolEnv {
@@ -42,20 +49,23 @@ export class CodeSession {
   fetch(request: Request): Promise<Response> {
     const rid = requestIdOf(request);
     if (!this.env.DATABASE_URL) {return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid));}
-    try {
-      this.runtime ??= new SessionRuntime(
+    if (!this.runtime) {
+      const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
+      this.runtime = new SessionRuntime(
         postgresStore(neonQuery(this.env.DATABASE_URL)),
-        runnerFrom(this.env.CODE_RUNNER),
+        runnerOf(this.state.container, tools),
         () => new Date(),
-        toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now()),
+        tools,
         (promise) => this.state.waitUntil(promise),
       );
-    } catch (error) {
-      console.error(`code session runner: ${error instanceof Error ? error.message : String(error)}`);
-      return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "code runner is not configured", rid));
     }
     return this.runtime.fetch(request);
   }
+}
+
+function runnerOf(container: ContainerLike | undefined, tools: ToolEnv): AgentRunner {
+  if (!container) {return NO_SANDBOX;}
+  return new ContainerRunner({ sandbox: containerSandbox(container), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {

@@ -42,3 +42,16 @@ export const revokeRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => 
   }
   return false;
 };
+
+/** What a run key has spent so far, in micro-USD (rounded up), or null when OpenRouter does not answer. */
+export const runKeyUsageMicro = async (ctx: Ctx, hash: string): Promise<bigint | null> => {
+  const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
+  if (!provisioning) {return null;}
+  const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
+    headers: { authorization: `Bearer ${provisioning}` },
+  });
+  if (!res.ok) {return null;}
+  const usage = Number(asJsonObject(asJsonObject(await res.json()).data).usage);
+  if (!Number.isFinite(usage) || usage < 0) {return null;}
+  return BigInt(Math.ceil(usage * 1_000_000));
+};

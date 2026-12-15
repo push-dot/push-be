@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { PSTACK } from "../src/bundles/pstack.ts";
 import { SUPERPOWERS } from "../src/bundles/superpowers.ts";
 import { disablePlugin, enablePlugin, installPlugin, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
-import { MockRunner } from "../src/runner.ts";
+import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";

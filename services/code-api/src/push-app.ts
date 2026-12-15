@@ -182,7 +182,15 @@ export async function callPushAppTool(caller: PushAppCaller, toolName: string, a
     ? ""
     : provided || await stableToolKey(caller.userId, toolName, args, tool.tier === "READ" ? "" : approval, company);
   const call = buildCoreCall(toolName, args, idempotencyKey);
-  const signedApproval = tool.tier === "READ" ? "" : approval;
+  return sendCore({ ...caller, secret, origin }, call, { company, approval: tool.tier === "READ" ? "" : approval });
+}
+
+/** Signs one core-api call as `caller.userId` and returns `data` of the answer. A non-2xx answer throws its error code. */
+export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { company?: string; approval?: string } = {}): Promise<Json> {
+  const secret = caller.secret.trim();
+  const origin = (caller.origin || "").trim().replace(/\/$/, "");
+  const company = extra.company ?? "";
+  const signedApproval = extra.approval ?? "";
   const ts = String(Math.floor(caller.nowMs / 1000));
   const signed = await signCoreRequest(
     secret, ts, call.method, call.path, call.query, caller.userId, company, signedApproval, call.idempotencyKey, call.body,
