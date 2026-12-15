@@ -338,7 +338,10 @@ def test_prompt_sections_carry_the_style_rules():
         assert "~죠" in prompt
         assert "~네요" in prompt
         assert "명사형" in prompt
+        assert "습니다/합니다" in prompt
+        assert "이력서·자기소개서 본문" in prompt
     assert "사용자에게 보이는 한국어는 해요체로 짧게" in phase_prompt_for_harness("craft")
+    assert "습니다/합니다" in phase_prompt_for_harness("craft")
     assert "한 줄에 하나만" in code_session.PLAN_NOTE
     assert "명사형 조각" in code_session.PLAN_NOTE
     assert "한 섹션 4개" in code_session.PLAN_NOTE
@@ -464,6 +467,35 @@ def test_chat_ending_variety_flags_only_repeated_haeyo():
     )
     mixed = "공고 요건을 정리했어요. 경력은 React죠. 결제 경험은 없네요. 다음: 포트폴리오"
     assert not chat_issues(mixed)
+
+
+def test_chat_formal_endings_are_flagged_in_haeyo_replies():
+    assert chat_issues("일정 확인도 못 했습니다.")
+    assert chat_issues("확인했습니다. 보내드립니다.")
+    assert chat_issues("파일을 수정했습니다.", surface="code")
+    assert not chat_issues("일정 확인도 못 했어요.")
+    assert not chat_issues("확인했어요. 보내드려요.")
+
+
+def test_formal_ending_rule_matches_sentence_final_only():
+    assert not chat_issues("상대가 습니다만이라는 말을 했어요.")
+    assert not chat_issues("상대가 '습니다'라는 말을 했어요.")
+
+
+def test_formal_endings_in_quotes_and_code_blocks_are_not_flagged():
+    assert not chat_issues('상대가 "일정 확인도 못 했습니다"라고 했어요.')
+    assert not chat_issues("상대가 '일정 확인도 못 했습니다'라고 했어요.")
+    assert not chat_issues("```\n일정 확인도 못 했습니다\n```")
+    assert not chat_issues("> 일정 확인도 못 했습니다")
+
+
+def test_resume_and_cover_letter_bodies_keep_formal_endings():
+    body = "주문 API를 만들어 결제 실패율을 낮췄습니다. 팀과 함께 문제를 해결했습니다."
+    assert chat_issues(body)
+    assert not chat_issues(body, surface="document")
+    assert not chat_issues(body, surface="resume")
+    assert not chat_issues(body, surface="cover_letter")
+    assert not chat_issues(body, surface="cover-letter")
 
 
 def _samples() -> list[dict]:

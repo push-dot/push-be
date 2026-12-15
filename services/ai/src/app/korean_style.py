@@ -13,6 +13,8 @@ from collections.abc import Iterator
 
 REPLY_STYLE = (
     "사용자에게 보이는 한국어는 해요체로 짧게 써요. 한 문장에 하나만 말해요. "
+    "문장은 해요체로 맺고 `습니다/합니다`로 맺지 않아요. "
+    "만든 이력서·자기소개서 본문은 합니다체로 둬요. "
     "문장을 `~예요/어요`로만 맺지 말고 `~요`, `~죠`, `~네요`와 명사형 줄을 자연스럽게 섞어요. "
     "같은 문형과 종결을 되풀이하지 않아요. "
     '"~할 수 있습니다", "~하도록 하겠습니다", "~하시기 바랍니다"로 맺지 않아요. '
@@ -39,6 +41,7 @@ MAX_PLAN_BULLETS_TOTAL = 15
 MAX_PLAN_BULLET_CHARS = 60
 CHAT_ENDING_MIN_SENTENCES = 4
 CHAT_ENDING_MAX_SHARE = 0.70
+DOCUMENT_SURFACES = frozenset({"document", "resume", "cover_letter", "cover-letter"})
 
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+?)\s*$")
 _POLITE_END = (
@@ -61,6 +64,20 @@ _CHAT_ENDINGS = (
     (re.compile(rf"{_PLAIN_END}$"), "다"),
 )
 _CHAT_HEADINGS = frozenset({"만든 것", "대신 정한 것", "확인이 필요한 점", "다음"})
+_HAEYO_SLIP_END = re.compile(r"니다$")
+_FENCED_CODE = re.compile(r"```.*?(?:```|$)|~~~.*?(?:~~~|$)", re.DOTALL)
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_QUOTED = re.compile(
+    r'"[^"]*"|“[^”]*”|\u2018[^\u2019]*\u2019|「[^」]*」|『[^』]*」|\'[가-힣][^\'\n]*\''
+)
+
+
+def _reply_text(text: str) -> str:
+    """Chat/Code reply text without code blocks, quotes, or blockquote lines."""
+    text = _FENCED_CODE.sub(" ", text)
+    text = _INLINE_CODE.sub(" ", text)
+    text = _QUOTED.sub(" ", text)
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
 
 
 def _trim_end(text: str) -> str:
@@ -128,15 +145,36 @@ def _chat_ending(sentence: str) -> str:
     return trimmed.rsplit(maxsplit=1)[-1] if trimmed else ""
 
 
-def chat_issues(text: str) -> list[str]:
-    """Chat ending problems: four or more sentences leaning on one ending."""
+def formal_ending_issues(text: str) -> list[str]:
+    """합니다체 sentence endings in chat or Code reply text.
+
+    Sentence-final only, so 습니다만 inside a sentence is not hit. Quoted text and code blocks
+    are excluded; document/resume/cover-letter bodies are a separate surface.
+    """
+    issues = []
+    for sentence in _chat_sentences(_reply_text(text)):
+        trimmed = _trim_end(sentence)
+        if _HAEYO_SLIP_END.search(trimmed):
+            issues.append(f"합니다체 종결: {trimmed.rsplit(maxsplit=1)[-1]}")
+    return issues
+
+
+def chat_issues(text: str, *, surface: str = "chat") -> list[str]:
+    """Chat/Code reply problems: 합니다체 slips and one ending repeated across four+ sentences.
+
+    Document, resume, and cover-letter bodies keep 합니다체 on purpose, so those surfaces skip
+    the chat rules.
+    """
+    if surface in DOCUMENT_SURFACES:
+        return []
+    issues = formal_ending_issues(text)
     endings = [ending for sentence in _chat_sentences(text) if (ending := _chat_ending(sentence))]
     if len(endings) < CHAT_ENDING_MIN_SENTENCES:
-        return []
+        return issues
     ending, count = Counter(endings).most_common(1)[0]
     if count / len(endings) > CHAT_ENDING_MAX_SHARE:
-        return [f"종결 반복: {ending} {count}/{len(endings)}"]
-    return []
+        issues.append(f"종결 반복: {ending} {count}/{len(endings)}")
+    return issues
 
 
 plan_violations = plan_issues
