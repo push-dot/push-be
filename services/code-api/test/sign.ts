@@ -8,8 +8,8 @@ export const NOW = new Date("2026-12-12T00:00:00.000Z");
 export async function signedRequest(
   method: string,
   path: string,
-  body: string,
-  extra: { plan?: string; audience?: CodeAudience; userId?: string; key?: string; secret?: string; nonce?: string; at?: Date; tamper?: boolean } = {},
+  body: string | Uint8Array,
+  extra: { contentType?: string; plan?: string; audience?: CodeAudience; userId?: string; key?: string; secret?: string; nonce?: string; at?: Date; tamper?: boolean } = {},
 ): Promise<Request> {
   const input: CodeSignInput = {
     ts: String(Math.floor((extra.at ?? NOW).getTime() / 1000)),
@@ -25,7 +25,7 @@ export async function signedRequest(
   };
   const signed = await signCodeRequest(extra.secret ?? SECRET, input);
   if (extra.tamper) {signed.signature = signed.signature.slice(0, -1) + (signed.signature.endsWith("0") ? "1" : "0");}
-  const headers = new Headers({ "content-type": "application/json" });
+  const headers = new Headers({ "content-type": extra.contentType ?? "application/json" });
   headers.set("x-push-internal-ts", input.ts);
   headers.set("x-push-code-sig", signed.signature);
   headers.set("x-push-body-sha256", signed.bodySha256);
@@ -37,6 +37,6 @@ export async function signedRequest(
   return new Request(`https://code-api.internal${path}`, {
     method,
     headers,
-    body: method === "GET" || method === "HEAD" ? undefined : body,
+    body: method === "GET" || method === "HEAD" ? undefined : (typeof body === "string" ? body : new Uint8Array(body)),
   });
 }

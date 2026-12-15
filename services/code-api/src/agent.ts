@@ -13,6 +13,7 @@
  * and the model key only the agent process. Both are scrubbed from every event before it is stored.
  */
 
+import { workspaceName } from "./attachments.ts";
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
@@ -21,6 +22,7 @@ import { pluginSnapshot } from "./runner.ts";
 import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { SandboxError } from "./sandbox.ts";
 import type { Sandbox, SandboxProcess } from "./sandbox.ts";
+import type { AttachmentFile } from "./types.ts";
 
 /**
  * models.ts ids to the ids OpenRouter serves them under, with their context window (OpenRouter
@@ -245,6 +247,46 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("
   }
 });`;
 
+export const ATTACHMENT_DIR = ".push-attachments";
+
+/**
+ * Replaces <cwd>/.push-attachments with this message's files (JSON from stdin: name and base64 body)
+ * and keeps the folder out of git through .git/info/exclude.
+ */
+export const PLACE_ATTACHMENTS = `const fs = require("fs"), path = require("path");
+const root = path.join(process.cwd(), ${JSON.stringify(ATTACHMENT_DIR)});
+let text = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.mkdirSync(root, { recursive: true });
+  for (const file of JSON.parse(text)) {
+    const target = path.resolve(root, file.name);
+    if (path.dirname(target) !== root) continue;
+    fs.writeFileSync(target, Buffer.from(file.body, "base64"));
+  }
+  const exclude = path.join(process.cwd(), ".git", "info", "exclude");
+  const line = "/" + ${JSON.stringify(ATTACHMENT_DIR)} + "/";
+  fs.mkdirSync(path.dirname(exclude), { recursive: true });
+  const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+  if (!current.split("\\n").includes(line)) fs.appendFileSync(exclude, (current && !current.endsWith("\\n") ? "\\n" : "") + line + "\\n");
+});`;
+
+function base64Of(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x80_00) {binary += String.fromCodePoint(...bytes.subarray(i, i + 0x80_00));}
+  return btoa(binary);
+}
+
+/** The prompt the agent gets: the user's text, then where each attached file is. */
+export function promptWithAttachments(prompt: string, files: Array<{ name: string; mediaType: string; kind: string; path: string }>): string {
+  if (!files.length) {return prompt;}
+  const lines = files.map((file) => {
+    const how = file.kind === "text" ? "text file" : `${file.kind}; open it with the read tool to see it`;
+    return `- ${file.path} (${file.name}, ${file.mediaType}, ${how})`;
+  });
+  return `${prompt}\n\nThe user attached these files. They are in the working directory, not tracked by git; do not commit them:\n${lines.join("\n")}`;
+}
+
 export function branchOf(sessionId: string): string {
   return `push/code-${sessionId.replaceAll("-", "").slice(0, 8).toLowerCase()}`;
 }
@@ -367,8 +409,9 @@ export class ContainerRunner implements AgentRunner {
       const running: JsonObject = { phase: "running", model };
       if (repo) {running.branch = branch;}
       await emit({ kind: "status", payload: running });
+      const prompt = promptWithAttachments(input.prompt, await this.placeAttachments(input.attachments ?? [], cwd, stop, scrub));
       const texts: Array<string> = [];
-      const agentError = await this.agent(input.prompt, routed, grant.openrouterKey, cwd, stop, scrub, usage, texts, emit);
+      const agentError = await this.agent(prompt, routed, grant.openrouterKey, cwd, stop, scrub, usage, texts, emit);
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
@@ -495,6 +538,22 @@ export class ContainerRunner implements AgentRunner {
     await input.setPrUrl?.(url);
     await run.emit({ kind: "status", payload: { phase: "pull_request", url } });
     return url;
+  }
+
+  private async placeAttachments(
+    files: Array<AttachmentFile>, cwd: string, signal: AbortSignal, scrub: (text: string) => string,
+  ): Promise<Array<{ name: string; mediaType: string; kind: string; path: string }>> {
+    const placed = files.map((file, index) => ({ file, name: workspaceName(file.name, index) }));
+    const proc = await this.sandbox.exec(["node", "-e", PLACE_ATTACHMENTS], {
+      cwd, env: { PATH }, signal,
+      stdin: JSON.stringify(placed.map((item) => ({ name: item.name, body: base64Of(item.file.content) }))),
+    });
+    const lines: Array<string> = [];
+    for await (const line of proc.lines) {lines.push(scrub(line));}
+    if (await proc.exitCode !== 0) {throw new RunError("ATTACHMENTS_FAILED", lastLines(lines));}
+    return placed.map((item) => ({
+      name: item.file.name, mediaType: item.file.mediaType, kind: item.file.kind, path: `${ATTACHMENT_DIR}/${item.name}`,
+    }));
   }
 
   private async installPlugins(plugins: Array<ResolvedPlugin>, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {

@@ -62,6 +62,23 @@ export interface PluginInstall {
   updatedAt: string;
 }
 
+export interface AttachmentMeta {
+  id: string;
+  ownerUserId: string;
+  /** Set when a message used it. */
+  sessionId: string | null;
+  messageId: string | null;
+  name: string;
+  mediaType: string;
+  kind: "image" | "pdf" | "text";
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface AttachmentFile extends AttachmentMeta {
+  content: Uint8Array;
+}
+
 export interface EventPage {
   before?: number;
   limit?: number;
@@ -86,6 +103,19 @@ export interface SessionStore {
   eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>>;
   /** Newest `limit` events, oldest first. */
   recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>>;
+  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; content: Uint8Array; at: string }): Promise<AttachmentMeta>;
+  /** Count and bytes of everything the user has uploaded. */
+  attachmentUsage(userId: string): Promise<{ files: number; bytes: number }>;
+  /** Removes the user's uploads that no message used and that are older than `before`. */
+  deleteUnusedAttachments(userId: string, before: string): Promise<void>;
+  /** The user's attachments among `ids`, without their content. */
+  findAttachments(userId: string, ids: Array<string>): Promise<Array<AttachmentMeta>>;
+  /** Ties unused attachments to a message. Returns how many it tied. */
+  bindAttachments(sessionId: string, messageId: string, ids: Array<string>): Promise<number>;
+  /** The attachments with their bytes, in the order of `ids`. */
+  attachmentFiles(ids: Array<string>): Promise<Array<AttachmentFile>>;
+  /** Every attachment a message of this session used. */
+  sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;

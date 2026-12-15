@@ -15,6 +15,13 @@ import { codePlan } from "./plan.ts";
 
 export const CODE_SIG_WINDOW_MS = 60_000;
 export const MAX_BODY_BYTES = 1 << 20;
+export const CODE_ATTACHMENTS_PATH = "/api/v1/code/attachments";
+/** One 10 MiB file plus its multipart framing. */
+export const MAX_UPLOAD_BODY_BYTES = (10 << 20) + (64 << 10);
+
+export function maxBodyBytes(path: string): number {
+  return path === CODE_ATTACHMENTS_PATH ? MAX_UPLOAD_BODY_BYTES : MAX_BODY_BYTES;
+}
 
 export type CodeAudience = "user" | "internal";
 
@@ -29,7 +36,8 @@ export interface CodeSignInput {
   idempotencyKey: string;
   /** Unique per request. Empty only for idempotent creates, which are not replay-tracked. */
   nonce: string;
-  body: string;
+  /** Text is signed as UTF-8; an upload is signed as its raw bytes. */
+  body: string | Uint8Array;
 }
 
 export interface VerifiedCodeCall {
@@ -39,6 +47,8 @@ export interface VerifiedCodeCall {
   idempotencyKey: string;
   nonce: string;
   rawBody: string;
+  /** The exact bytes that were signed. */
+  bodyBytes: Uint8Array;
 }
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -87,7 +97,7 @@ export function canonical(input: CodeSignInput, bodySha256: string): string {
 }
 
 export async function signCodeRequest(secret: string, input: CodeSignInput): Promise<{ signature: string; bodySha256: string }> {
-  const bodySha256 = await sha256Hex(new TextEncoder().encode(input.body));
+  const bodySha256 = await sha256Hex(typeof input.body === "string" ? new TextEncoder().encode(input.body) : input.body);
   return { signature: await hmacHex(secret, canonical(input, bodySha256)), bodySha256 };
 }
 
@@ -122,17 +132,18 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
   if (!/^[0-9a-f]{64}$/.test(got) || !/^[0-9a-f]{64}$/.test(claimed)) {
     return fail(401, "UNAUTHENTICATED", "unauthenticated");
   }
+  const url = new URL(request.url);
+  const limit = maxBodyBytes(url.pathname);
   const length = request.headers.get("content-length");
   if (request.method !== "GET" && request.method !== "HEAD") {
-    if (length !== null && (!/^\d+$/.test(length) || Number(length) > MAX_BODY_BYTES)) {
+    if (length !== null && (!/^\d+$/.test(length) || Number(length) > limit)) {
       return fail(413, "PAYLOAD_TOO_LARGE", "request body too large");
     }
   }
-  const rawBody = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
-  if (new TextEncoder().encode(rawBody).byteLength > MAX_BODY_BYTES) {
+  const bodyBytes = request.method === "GET" || request.method === "HEAD" ? new Uint8Array() : new Uint8Array(await request.arrayBuffer());
+  if (bodyBytes.byteLength > limit) {
     return fail(413, "PAYLOAD_TOO_LARGE", "request body too large");
   }
-  const url = new URL(request.url);
   const input: CodeSignInput = {
     ts,
     method: request.method,
@@ -143,7 +154,7 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
     plan: planHeader,
     idempotencyKey: request.headers.get("idempotency-key") || "",
     nonce: request.headers.get("x-code-nonce") || "",
-    body: rawBody,
+    body: bodyBytes,
   };
   const signed = await signCodeRequest(secret, input);
   if (!macEquals(claimed, signed.bodySha256) || !macEquals(got, signed.signature)) {
@@ -153,7 +164,8 @@ export async function verifyCodeRequest(request: Request, secret: string, nowMs:
   if (!plan) {
     return fail(403, "CODE_PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });
   }
-  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, nonce: input.nonce, rawBody };
+  const rawBody = url.pathname === CODE_ATTACHMENTS_PATH ? "" : new TextDecoder().decode(bodyBytes);
+  return { audience, userId, plan, idempotencyKey: input.idempotencyKey, nonce: input.nonce, rawBody, bodyBytes };
 }
 
 export function readJson(raw: string): JsonObject {

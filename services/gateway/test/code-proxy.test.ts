@@ -170,3 +170,32 @@ test("internal code session binding ignores CODE_ORIGIN pathname on the worker",
   if (!worker) {throw new Error("missing worker forward");}
   assert.equal(new URL(worker.url).pathname, "/internal/code/sessions");
 });
+
+test("a binary upload is signed as its exact bytes, and only the attachments path takes more than 1 MiB", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const bytes = new Uint8Array(2 << 20);
+  for (let i = 0; i < bytes.length; i += 1) {bytes[i] = i % 251;}
+  const form = new FormData();
+  form.set("file", new File([bytes], "shot.png", { type: "image/png" }));
+  const upload = new Request("https://push-be.example/api/v1/code/attachments", {
+    method: "POST", headers: { authorization: "Bearer dev-token" }, body: form,
+  });
+  const sent = new Uint8Array(await upload.clone().arrayBuffer());
+  const res = await handle(upload, env, deps);
+  assert.equal(res.status, 200);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  assert.match(forwarded.headers.get("content-type") ?? "", /^multipart\/form-data; boundary=/);
+  const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+  if (verified instanceof Response) {throw new Error(`not verified: ${verified.status}`);}
+  assert.deepEqual(verified.bodyBytes, sent);
+
+  const large = await handle(new Request("https://push-be.example/api/v1/code/sessions", {
+    method: "POST",
+    headers: { authorization: "Bearer dev-token", "content-type": "application/json" },
+    body: JSON.stringify({ title: "x".repeat(2 << 20) }),
+  }), env, deps);
+  assert.equal(large.status, 413);
+  assert.equal(seen.length, 1);
+});

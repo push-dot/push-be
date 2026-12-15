@@ -5,6 +5,7 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
+import { attachmentIds, usableAttachments } from "./attachments.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
@@ -119,12 +120,12 @@ export class SessionRuntime {
     const sessionId = parseUuid(request.headers.get("x-code-session") || "") || "";
     if (request.method === "POST" && url.pathname === "/start") {
       const body: unknown = await request.json().catch(() => null);
-      await this.begin(sessionId, userId, textField(body), modelField(body), false);
+      await this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), false);
       return data(202, { id: sessionId, status: "running" }, rid);
     }
     if (request.method === "POST" && url.pathname === "/message") {
       const body: unknown = await request.json().catch(() => null);
-      return this.begin(sessionId, userId, textField(body), modelField(body), true, rid);
+      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
@@ -158,33 +159,40 @@ export class SessionRuntime {
     }
   }
 
-  private async begin(sessionId: string, userId: string, text: string, model: string | null, stream: boolean, rid = ""): Promise<Response> {
-    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model));
+  private async begin(
+    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "",
+  ): Promise<Response> {
+    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model, attachments));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
     return this.sse(sessionId, startSeq, rid);
   }
 
   /** `model` was checked against the plan by the handler. Null keeps the session's model. */
-  private async admit(sessionId: string, userId: string, text: string, model: string | null): Promise<number> {
+  private async admit(sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     this.ended.delete(sessionId);
     const prompt = text.trim();
     if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
     if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
+    await usableAttachments(this.store, userId, sessionId, attachments);
     const startSeq = await this.store.maxEventSeq(sessionId);
     const at = this.now().toISOString();
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
     try {
       if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
-      await this.store.addMessage({ id: crypto.randomUUID(), sessionId, role: "user", body: prompt, at });
+      const messageId = crypto.randomUUID();
+      await this.store.addMessage({ id: messageId, sessionId, role: "user", body: prompt, at });
+      if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
+        throw new HttpError(409, "ATTACHMENT_IN_USE", "an attachment was used by another message", { field: "attachments" });
+      }
       await this.store.setStatus(sessionId, "running", at);
     } catch (error) {
       this.aborts.delete(sessionId);
       throw error;
     }
-    const task = this.execute(session, prompt, model ?? session.model, ac);
+    const task = this.execute(session, prompt, model ?? session.model, attachments, ac);
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
@@ -193,13 +201,15 @@ export class SessionRuntime {
     return startSeq;
   }
 
-  private async execute(session: Session, prompt: string, model: string | null, ac: AbortController): Promise<void> {
+  private async execute(session: Session, prompt: string, model: string | null, attachments: Array<string>, ac: AbortController): Promise<void> {
     const sessionId = session.id;
     const userId = session.ownerUserId;
     const tokens: Array<string> = [];
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
-      const outcome = await this.runner.run(this.runInput(session, prompt, model, plugins, ac.signal), async (event) => {
+      const input = this.runInput(session, prompt, model, plugins, ac.signal);
+      if (attachments.length) {input.attachments = await this.store.attachmentFiles(attachments);}
+      const outcome = await this.runner.run(input, async (event) => {
         const kept = await this.record(sessionId, event.kind, event.payload);
         if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
       }, ac.signal);
