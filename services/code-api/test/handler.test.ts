@@ -282,3 +282,90 @@ test("the same message stream cannot be replayed inside the signature window", a
   assert.equal((await read<{ error: { code: string } }>(second)).error.code, "REPLAYED");
   assert.equal(mock.seen.length, 1);
 });
+
+test("a session takes the plan default model and the latest message model wins", async () => {
+  const mock = new MockRunner();
+  const api = app(mock);
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Models" })));
+  assert.equal(created.status, 201);
+  const session = (await read<{ data: { id: string; model: string | null } }>(created)).data;
+  assert.equal(session.model, "anthropic/claude-opus-5-5");
+  await text(await api.call(await signedRequest("POST", `/api/v1/code/sessions/${session.id}/messages/stream`, JSON.stringify({ text: "start" }))));
+  assert.equal(mock.seen[0]?.model, "anthropic/claude-opus-5-5");
+
+  const stream = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${session.id}/messages/stream`, JSON.stringify({ text: "next", model: "anthropic/claude-haiku-5-5" })));
+  await text(stream);
+  assert.equal(mock.seen[1]?.model, "anthropic/claude-haiku-5-5");
+  const read1 = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${session.id}`, ""));
+  assert.equal((await read<{ data: { model: string } }>(read1)).data.model, "anthropic/claude-haiku-5-5");
+
+  const kept = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${session.id}/messages/stream`, JSON.stringify({ text: "again" })));
+  await text(kept);
+  assert.equal(mock.seen[2]?.model, "anthropic/claude-haiku-5-5");
+});
+
+test("ULTRA defaults to fable and a model can be chosen on create", async () => {
+  const api = app();
+  const ultra = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "U" }), { plan: "ULTRA" }));
+  assert.equal((await read<{ data: { model: string } }>(ultra)).data.model, "anthropic/claude-fable-5-1");
+  const picked = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "P", model: "anthropic/claude-sonnet-5-5" })));
+  assert.equal((await read<{ data: { model: string } }>(picked)).data.model, "anthropic/claude-sonnet-5-5");
+});
+
+test("a model above the plan is 403 MODEL_NOT_ALLOWED and an unknown model is 400", async () => {
+  const api = app();
+  const above = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "A", model: "anthropic/claude-fable-5-1" })));
+  assert.equal(above.status, 403);
+  const error = (await read<{ error: { code: string; details: { requiredPlan: string } } }>(above)).error;
+  assert.equal(error.code, "MODEL_NOT_ALLOWED");
+  assert.equal(error.details.requiredPlan, "ULTRA");
+  const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
+  assert.equal((await read<{ data: Array<unknown> }>(listed)).data.length, 0);
+
+  const unknown = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "B", model: "luna" })));
+  assert.equal(unknown.status, 400);
+
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "C" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const message = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "x", model: "anthropic/claude-fable-5-1" })));
+  assert.equal(message.status, 403);
+  assert.equal((await read<{ error: { code: string } }>(message)).error.code, "MODEL_NOT_ALLOWED");
+});
+
+test("session files come from core as the session user, filtered and capped", async () => {
+  const seen: Array<{ url: string; actAs: string | null }> = [];
+  const coreFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    seen.push({ url, actAs: new Headers(init?.headers).get("x-push-act-as") });
+    return Response.json({ data: [
+      ...Array.from({ length: 60 }, (_, i) => ({ path: `src/f${i}.ts`, kind: "file" })),
+      { path: "bad", kind: "symlink" },
+    ] });
+  };
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    tools: { secret: "core-secret", origin: "https://gateway.example", fetchImpl: coreFetch, nowMs: () => NOW.getTime() },
+  };
+  const call = (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET }, deps);
+  const created = await call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "F", repoFullName: "push-dot/demo" })));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+
+  const listed = await call(await signedRequest("GET", `/api/v1/code/sessions/${id}/files?query=src`, ""));
+  assert.equal(listed.status, 200);
+  const files = (await read<{ data: Array<{ path: string; kind: string }> }>(listed)).data;
+  assert.equal(files.length, 50);
+  assert.deepEqual(files[0], { path: "src/f0.ts", kind: "file" });
+  assert.equal(seen[0]?.url, "https://gateway.example/api/v1/integrations/github/repo-files?repo=push-dot%2Fdemo&query=src");
+  assert.equal(seen[0]?.actAs, USER);
+
+  const stranger = await call(await signedRequest("GET", `/api/v1/code/sessions/${id}/files`, "", { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }));
+  assert.equal(stranger.status, 404);
+
+  const bare = await call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "NoRepo" })));
+  const bareId = (await read<{ data: { id: string } }>(bare)).data.id;
+  const none = await call(await signedRequest("GET", `/api/v1/code/sessions/${bareId}/files`, ""));
+  assert.deepEqual((await read<{ data: Array<unknown> }>(none)).data, []);
+  assert.equal(seen.length, 1);
+});

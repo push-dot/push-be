@@ -151,3 +151,59 @@ test("github webhook is 503 when the secret is not configured", async () => {
   const { res } = await run(await webhook("installation", { action: "deleted", installation: { id: 42 } }), { APP_ENV: "production" });
   assert.equal(res.status, 503);
 });
+
+const installed = (sql: string): Array<Row> | null =>
+  (sql.startsWith("SELECT installation_id") ? [{ installation_id: 42, account_login: "ada", created_at: "2026-12-01T00:00:00Z" }] : null);
+
+const repoFiles = async (query: string, tree: Response, answer = installed) => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const env = { ...ENV, GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
+  const db = recorder(answer);
+  const urls: Array<string> = [];
+  const res = await handle(new Request(`https://core.example/api/v1/integrations/github/repo-files${query}`, { headers: AUTH }), env, {
+    query: db.query,
+    now: () => NOW,
+    fetch: async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      urls.push(url);
+      return url.endsWith("/access_tokens") ? Response.json({ token: "ghs_test" }) : tree.clone();
+    },
+  });
+  return { res, urls };
+};
+
+test("github repo files lists the default branch tree filtered by query, files and folders only", async () => {
+  const tree = Response.json({ tree: [
+    { path: "src", type: "tree" },
+    { path: "src/App.tsx", type: "blob" },
+    { path: "src/app.test.tsx", type: "blob" },
+    { path: "vendor/lib", type: "commit" },
+    { path: "README.md", type: "blob" },
+  ] });
+  const { res, urls } = await repoFiles("?repo=push-dot/demo&query=APP", tree);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await res.json()).data, [{ path: "src/App.tsx", kind: "file" }, { path: "src/app.test.tsx", kind: "file" }]);
+  assert.equal(urls[1], "https://api.github.com/repos/push-dot/demo/git/trees/HEAD?recursive=1");
+
+  const all = await repoFiles("?repo=push-dot/demo", tree);
+  const listed: { data: Array<{ kind: string }> } = await all.res.json();
+  assert.deepEqual(listed.data.map((file) => file.kind), ["dir", "file", "file", "file"]);
+});
+
+test("github repo files caps the list at 50 and treats an empty repository as no files", async () => {
+  const many = Response.json({ tree: Array.from({ length: 80 }, (_, i) => ({ path: `f${i}.ts`, type: "blob" })) });
+  const capped = await repoFiles("?repo=push-dot/demo", many);
+  assert.equal((await capped.res.json()).data.length, 50);
+  const empty = await repoFiles("?repo=push-dot/demo", new Response("{}", { status: 409 }));
+  assert.deepEqual((await empty.res.json()).data, []);
+});
+
+test("github repo files needs a valid repo and a connected installation", async () => {
+  const bad = await repoFiles("?repo=../x", Response.json({ tree: [] }));
+  assert.equal(bad.res.status, 400);
+  const none = await repoFiles("?repo=push-dot/demo", Response.json({ tree: [] }), () => null);
+  assert.equal(none.res.status, 409);
+  assert.equal((await none.res.json()).error.code, "GITHUB_NOT_CONNECTED");
+  const missing = await repoFiles("?repo=push-dot/demo", new Response("{}", { status: 404 }));
+  assert.equal(missing.res.status, 404);
+});

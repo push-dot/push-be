@@ -452,6 +452,13 @@ export const routes: Array<Route> = [
     description: "Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.",
     responses: { 200: ok(obj({ installUrl: str, state: str, expiresAt: dateTime })) },
   }),
+  get("core", "/api/v1/integrations/github/repo-files", {
+    tag: "integrations",
+    summary: "List files of a connected repository",
+    description: "Files and folders on the default branch of a repository the user's GitHub App installation can read, for an @ file mention. Paths containing query (case ignored), at most 50, in tree order. An empty repository returns []. 409 GITHUB_NOT_CONNECTED without an installation, 404 when the installation cannot see the repository.",
+    params: [query("repo", str, "owner/name"), query("query", str, "Part of a path, at most 200 characters")],
+    responses: { 200: ok(arr(ref("RepoFile"))) },
+  }),
   get("core", "/api/v1/integrations/github/app/callback", {
     tag: "integrations",
     summary: "GitHub App installation callback",
@@ -471,6 +478,7 @@ export const routes: Array<Route> = [
 ];
 
 export const schemas = {
+  RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
   CareerAiOptions: {
     ...obj({
       provider: str,

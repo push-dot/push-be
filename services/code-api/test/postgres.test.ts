@@ -114,7 +114,7 @@ test("postgres timestamps are returned as ISO 8601 UTC", async () => {
 
   const memory = new MemoryStore();
   await memory.insertSession({
-    id: "s", ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, idempotencyKey: null, at: RAW,
+    id: "s", ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: RAW,
   });
   assert.equal((await memory.getSession("s"))?.createdAt, ISO);
 });

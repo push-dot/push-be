@@ -7,12 +7,14 @@
 
 import { readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
-import { HttpError, data, errorOf, errorResponse, fieldError, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
+import { modelFor } from "./models.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "./plan.ts";
+import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
-import type { SessionHost } from "./session.ts";
+import type { SessionHost, ToolEnv } from "./session.ts";
 import type { CodeEnv, Session, SessionStore } from "./types.ts";
 
 export interface CodeDeps {
@@ -24,6 +26,8 @@ export interface CodeDeps {
   planOf?: (userId: string) => Promise<string | null>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
   nonces?: NonceStore;
+  /** Signed calls to core-api as the session user. Needed for the files route. */
+  tools?: ToolEnv;
 }
 
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
@@ -36,6 +40,7 @@ interface SessionBody {
   prUrl: string | null;
   conversationId: string | null;
   approvalId: string | null;
+  model: string | null;
   path: string;
   createdAt: string;
   updatedAt: string;
@@ -50,6 +55,7 @@ function present(session: Session): SessionBody {
     prUrl: session.prUrl,
     conversationId: session.conversationId,
     approvalId: session.approvalId,
+    model: session.model,
     path: `/code/${session.id}`,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
@@ -188,14 +194,17 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   if (path === "/api/v1/code/sessions" && request.method === "POST") {
     return createSession(store, host, verified, false, at, rid);
   }
+  const files = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/files$/);
+  if (files && request.method === "GET") {return listFiles(deps, verified.userId, files[1] ?? "", url, rid);}
   const one = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)$/);
   if (one && request.method === "GET") {return getSession(store, verified.userId, one[1] ?? "", url, rid);}
   const stream = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/messages\/stream$/);
   if (stream && request.method === "POST") {
     const id = parseUuid(stream[1] ?? "");
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-    const text = textOf(readJson(verified.rawBody));
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text }));
+    const body = readJson(verified.rawBody);
+    const model = modelFor(verified.plan, body.model, false);
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model }));
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
@@ -244,6 +253,30 @@ async function getSession(store: SessionStore, userId: string, rawId: string, ur
   }, rid);
 }
 
+/** Files and folders of the session's repository for an @ file mention. No repository means no files. */
+async function listFiles(deps: CodeDeps, userId: string, rawId: string, url: URL, rid: string): Promise<Response> {
+  const id = parseUuid(rawId);
+  const session = id ? await deps.store.getSession(id) : null;
+  if (!session || session.ownerUserId !== userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  const query = (url.searchParams.get("query") ?? "").trim();
+  if (query.length > 200) {throw fieldError("query", "must be at most 200 characters");}
+  if (!session.repoFullName) {return data(200, [], rid);}
+  if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "code files are not configured");}
+  const listed = await callPushAppTool(
+    { ...deps.tools, nowMs: deps.tools.nowMs(), userId },
+    "list_repo_files",
+    { repo: session.repoFullName, query },
+  );
+  const items = Array.isArray(listed) ? listed : [];
+  const out: Array<{ path: string; kind: "file" | "dir" }> = [];
+  for (const item of items) {
+    if (out.length >= 50) {break;}
+    if (!isJsonObject(item) || typeof item.path !== "string") {continue;}
+    if (item.kind === "file" || item.kind === "dir") {out.push({ path: item.path, kind: item.kind });}
+  }
+  return data(200, out, rid);
+}
+
 async function startStillPending(store: SessionStore, session: Session): Promise<boolean> {
   if (session.status !== "idle") {return false;}
   const messages = await store.listMessages(session.id);
@@ -258,6 +291,7 @@ async function createSession(
     const claimed = optionalUuid(body.userId, "userId");
     if (claimed && claimed !== verified.userId) {throw new HttpError(403, "FORBIDDEN", "user does not match the signature");}
   }
+  const model = modelFor(verified.plan, body.model, true);
   if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
   const key = verified.idempotencyKey || null;
   if (key) {
@@ -273,6 +307,7 @@ async function createSession(
     conversationId: internal ? optionalUuid(body.conversationId, "conversationId") : null,
     approvalId: internal ? optionalUuid(body.approvalId, "approvalId") : null,
     botId: internal ? optionalUuid(body.botId, "botId") : null,
+    model,
     idempotencyKey: key,
     at,
   });
@@ -280,7 +315,7 @@ async function createSession(
   if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
   const text = textOf(body);
   if (text.trim() && await startStillPending(store, session)) {
-    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text }));
+    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model }));
     if (!started.ok) {
       const current = await store.getSession(session.id);
       if (inserted && current?.status === "idle") {await store.deleteSession(session.id);}

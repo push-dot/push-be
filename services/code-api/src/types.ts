@@ -16,6 +16,8 @@ export interface Session {
   conversationId: string | null;
   approvalId: string | null;
   botId: string | null;
+  /** Model the session runs on. Null for sessions made before models were stored. */
+  model: string | null;
   idempotencyKey: string | null;
   createdAt: string;
   updatedAt: string;
@@ -29,6 +31,7 @@ export interface NewSession {
   conversationId: string | null;
   approvalId: string | null;
   botId: string | null;
+  model: string | null;
   idempotencyKey: string | null;
   at: string;
 }
@@ -72,6 +75,7 @@ export interface SessionStore {
   /** Removes the session. Messages and events go with it. Used when a start never begins. */
   deleteSession(id: string): Promise<void>;
   setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
+  setModel(id: string, model: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
   /** Without a limit, every message. With a limit, the newest rows, oldest first. */
   listMessages(sessionId: string, limit?: number): Promise<Array<CodeMessage>>;

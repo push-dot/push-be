@@ -1263,6 +1263,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/code/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Code sessions */
+        get: operations["getCodeSessions"];
+        put?: never;
+        /**
+         * Create a Code session
+         * @description Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. Without model the session takes the plan default: FREE deepseek/deepseek-v4.1-flash-1017, PRO anthropic/claude-opus-5-5, ULTRA anthropic/claude-fable-5-1. text, when set, starts the first run.
+         */
+        post: operations["postCodeSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a Code session with its messages and events */
+        get: operations["getCodeSessionsById"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List files of the session repository
+         * @description Files and folders on the default branch of the session's repoFullName, for an @ file mention. Paths containing query (case ignored), at most 50. A session without a repository returns []. Errors from GitHub pass through (409 GITHUB_NOT_CONNECTED, 404).
+         */
+        get: operations["getCodeSessionsByIdFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/messages/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a message and stream the run
+         * @description Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model.
+         */
+        post: operations["postCodeSessionsByIdMessagesStream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companies/invites/{token}": {
         parameters: {
             query?: never;
@@ -2318,6 +2396,26 @@ export interface paths {
          * @description Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.
          */
         post: operations["postIntegrationsGithubInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/repo-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List files of a connected repository
+         * @description Files and folders on the default branch of a repository the user's GitHub App installation can read, for an @ file mention. Paths containing query (case ignored), at most 50, in tree order. An empty repository returns []. 409 GITHUB_NOT_CONNECTED without an installation, 404 when the installation cannot see the repository.
+         */
+        get: operations["getIntegrationsGithubRepoFiles"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5887,6 +5985,44 @@ export interface components {
             mode: "MANUAL_RECORD" | "ADAPTER";
             payloadHash: string;
         };
+        CodeSession: {
+            approvalId: string | null;
+            conversationId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Model the session runs on. null for sessions made before models were stored. */
+            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1") | null;
+            path: string;
+            prUrl: string | null;
+            repoFullName: string | null;
+            /** @enum {string} */
+            status: "idle" | "running" | "waiting_input" | "completed" | "failed";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        CodeSessionDetail: {
+            approvalId: string | null;
+            conversationId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            events: unknown[];
+            /** Format: uuid */
+            id: string;
+            messages: unknown[];
+            /** @description Model the session runs on. null for sessions made before models were stored. */
+            model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1") | null;
+            path: string;
+            prUrl: string | null;
+            repoFullName: string | null;
+            /** @enum {string} */
+            status: "idle" | "running" | "waiting_input" | "completed" | "failed";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         Comment: {
             author: {
                 /** @description The author's profile avatar */
@@ -7121,6 +7257,11 @@ export interface components {
         ProjectRunDetail: {
             evidence: components["schemas"]["CareerProjectEvidence"][];
             run: components["schemas"]["ProjectRun"];
+        };
+        RepoFile: {
+            /** @enum {string} */
+            kind: "file" | "dir";
+            path: string;
         };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
@@ -9923,6 +10064,167 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getCodeSessions: {
+        parameters: {
+            query?: {
+                /** @description 1-100, default 50 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeSession"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1";
+                    repoFullName?: string | null;
+                    text?: string;
+                    title?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Idempotent replay */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeSession"];
+                    };
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeSession"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCodeSessionsById: {
+        parameters: {
+            query?: {
+                limit?: number;
+                after?: number;
+                before?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeSessionDetail"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCodeSessionsByIdFiles: {
+        parameters: {
+            query?: {
+                /** @description Part of a path, at most 200 characters */
+                query?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RepoFile"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdMessagesStream: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "anthropic/claude-opus-5-5" | "anthropic/claude-fable-5-1";
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Run events. Events: event. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getCompaniesInvitesByToken: {
         parameters: {
             query?: never;
@@ -12201,6 +12503,34 @@ export interface operations {
                             installUrl: string;
                             state: string;
                         };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithubRepoFiles: {
+        parameters: {
+            query?: {
+                /** @description owner/name */
+                repo?: string;
+                /** @description Part of a path, at most 200 characters */
+                query?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["RepoFile"][];
                     };
                 };
             };

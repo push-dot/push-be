@@ -300,6 +300,51 @@ export const githubWebhook = async (ctx: Ctx): Promise<Response> => {
   return data(202, { received: true }, ctx.rid);
 };
 
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REPO_FILES_MAX = 50;
+
+/**
+ * Files and folders of one repository the user's GitHub App installation can read, for an @ file mention.
+ * Default branch, whole tree, paths containing `query` (case ignored), at most 50 in tree order.
+ */
+export const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
+  const repo = ctx.url.searchParams.get("repo") ?? "";
+  if (!REPO_NAME.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
+    throw new HttpError(400, "VALIDATION_ERROR", "repo must be owner/name", { field: "repo" });
+  }
+  const needle = (ctx.url.searchParams.get("query") ?? "").trim().toLowerCase();
+  if (needle.length > 200) {throw new HttpError(400, "VALIDATION_ERROR", "query must be at most 200 characters", { field: "query" });}
+  const installation = await one(ctx.deps.query, SELECT, [ctx.user.id]);
+  const installationId = Number(installation?.installation_id);
+  if (!installation || !Number.isSafeInteger(installationId) || installationId <= 0) {
+    throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
+  }
+  const token = await installationToken(ctx, installationId);
+  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "push-core",
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  // 409 is an empty repository: no commit, so no files.
+  if (res.status === 409) {return data(200, [], ctx.rid);}
+  if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository files");}
+  const tree = asObject(await res.json()).tree;
+  const files: Array<{ path: string; kind: "file" | "dir" }> = [];
+  for (const item of Array.isArray(tree) ? tree : []) {
+    if (files.length >= REPO_FILES_MAX) {break;}
+    const entry = asObject(item);
+    const path = typeof entry.path === "string" ? entry.path : "";
+    const kind = entry.type === "blob" ? "file" : entry.type === "tree" ? "dir" : null;
+    if (!path || !kind || (needle && !path.toLowerCase().includes(needle))) {continue;}
+    files.push({ path, kind });
+  }
+  return data(200, files, ctx.rid);
+};
+
 export const isGithubCallback = (method: string, path: string): boolean => method === "GET" && path === CALLBACK;
 export const isGithubWebhook = (method: string, path: string): boolean => method === "POST" && path === WEBHOOK;
 
@@ -308,6 +353,7 @@ export const dispatchGithub = async (ctx: Ctx, path: string): Promise<Response |
   if (path === BASE && method === "GET") {return githubStatus(ctx);}
   if (path === BASE && method === "DELETE") {return githubDisconnect(ctx);}
   if (path === BASE + "/install" && method === "POST") {return githubInstall(ctx);}
+  if (path === BASE + "/repo-files" && method === "GET") {return githubRepoFiles(ctx);}
   if (isGithubCallback(method, path)) {return githubCallback(ctx);}
   if (isGithubWebhook(method, path)) {return githubWebhook(ctx);}
   return null;

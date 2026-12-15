@@ -118,13 +118,13 @@ export class SessionRuntime {
     const userId = parseUuid(request.headers.get("x-push-act-as") || "") || "";
     const sessionId = parseUuid(request.headers.get("x-code-session") || "") || "";
     if (request.method === "POST" && url.pathname === "/start") {
-      const text = textField(await request.json().catch(() => null));
-      await this.begin(sessionId, userId, text, false);
+      const body: unknown = await request.json().catch(() => null);
+      await this.begin(sessionId, userId, textField(body), modelField(body), false);
       return data(202, { id: sessionId, status: "running" }, rid);
     }
     if (request.method === "POST" && url.pathname === "/message") {
-      const text = textField(await request.json().catch(() => null));
-      return this.begin(sessionId, userId, text, true, rid);
+      const body: unknown = await request.json().catch(() => null);
+      return this.begin(sessionId, userId, textField(body), modelField(body), true, rid);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
@@ -158,13 +158,14 @@ export class SessionRuntime {
     }
   }
 
-  private async begin(sessionId: string, userId: string, text: string, stream: boolean, rid = ""): Promise<Response> {
-    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text));
+  private async begin(sessionId: string, userId: string, text: string, model: string | null, stream: boolean, rid = ""): Promise<Response> {
+    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
     return this.sse(sessionId, startSeq, rid);
   }
 
-  private async admit(sessionId: string, userId: string, text: string): Promise<number> {
+  /** `model` was checked against the plan by the handler. Null keeps the session's model. */
+  private async admit(sessionId: string, userId: string, text: string, model: string | null): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     this.ended.delete(sessionId);
@@ -176,13 +177,14 @@ export class SessionRuntime {
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
     try {
+      if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
       await this.store.addMessage({ id: crypto.randomUUID(), sessionId, role: "user", body: prompt, at });
       await this.store.setStatus(sessionId, "running", at);
     } catch (error) {
       this.aborts.delete(sessionId);
       throw error;
     }
-    const task = this.execute(sessionId, userId, prompt, ac);
+    const task = this.execute(sessionId, userId, prompt, model ?? session.model, ac);
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
@@ -191,11 +193,11 @@ export class SessionRuntime {
     return startSeq;
   }
 
-  private async execute(sessionId: string, userId: string, prompt: string, ac: AbortController): Promise<void> {
+  private async execute(sessionId: string, userId: string, prompt: string, model: string | null, ac: AbortController): Promise<void> {
     const tokens: Array<string> = [];
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
-      const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, plugins, ac.signal), async (event) => {
+      const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, model, plugins, ac.signal), async (event) => {
         const kept = await this.record(sessionId, event.kind, event.payload);
         if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
       }, ac.signal);
@@ -266,8 +268,8 @@ export class SessionRuntime {
     await this.store.setStatus(sessionId, "idle", this.now().toISOString());
   }
 
-  private runInput(sessionId: string, userId: string, prompt: string, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
-    const input: RunInput = { sessionId, userId, prompt, plugins };
+  private runInput(sessionId: string, userId: string, prompt: string, model: string | null, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
+    const input: RunInput = { sessionId, userId, prompt, model, plugins };
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
@@ -402,4 +404,9 @@ export function localHost(runtime: SessionRuntime): SessionHost {
 function textField(value: unknown): string {
   if (!isJsonObject(value)) {return "";}
   return typeof value.text === "string" ? value.text : "";
+}
+
+function modelField(value: unknown): string | null {
+  if (!isJsonObject(value)) {return null;}
+  return typeof value.model === "string" && value.model ? value.model : null;
 }
