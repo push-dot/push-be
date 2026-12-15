@@ -54,8 +54,8 @@ export const emailTaken = (row: Row): HttpError => {
   const employer = asBool(row.is_employer);
   const accountType = employer ? "EMPLOYER" : "PERSONAL";
   const message = employer
-    ? "이 이메일은 기업 계정으로 가입되어 있어요"
-    : "이 이메일은 개인 계정으로 가입되어 있어요";
+    ? "이 이메일로 가입한 기업 계정이 있어요"
+    : "이 이메일로 가입한 개인 계정이 있어요";
   return new HttpError(409, "EMAIL_TAKEN", message, { accountType });
 };
 

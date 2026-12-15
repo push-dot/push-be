@@ -562,7 +562,7 @@ test("signup reports the existing account type", async () => {
   assert.equal(personal.status, 409);
   assert.equal(at(personalBody, "error", "code"), "EMAIL_TAKEN");
   assert.equal(at(personalBody, "error", "details", "accountType"), "PERSONAL");
-  assert.equal(at(personalBody, "error", "message"), "이 이메일은 개인 계정으로 가입되어 있어요");
+  assert.equal(at(personalBody, "error", "message"), "이 이메일로 가입한 개인 계정이 있어요");
 
   resetLimits();
   db.users[0].is_employer = true;
@@ -575,7 +575,7 @@ test("signup reports the existing account type", async () => {
   assert.equal(employer.status, 409);
   assert.equal(at(employerBody, "error", "code"), "EMAIL_TAKEN");
   assert.equal(at(employerBody, "error", "details", "accountType"), "EMPLOYER");
-  assert.equal(at(employerBody, "error", "message"), "이 이메일은 기업 계정으로 가입되어 있어요");
+  assert.equal(at(employerBody, "error", "message"), "이 이메일로 가입한 기업 계정이 있어요");
   assert.equal(sent.length, 0);
   assert.equal(calls(db, "INSERT INTO users").length, 0);
 });

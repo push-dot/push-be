@@ -39,7 +39,7 @@ GitHub 링크가 없더라도 `_workspace/01_parsed_resume.json` 또는 `_worksp
 {
   "status": "needs_user_input",
   "missing_inputs": {"github_url": true},
-  "message": "이력서에 GitHub 항목이 있지만 URL이 없습니다. GitHub 프로필이나 레포 링크를 제공받아야 저장소 탐색을 진행할 수 있습니다."
+  "message": "이력서에 GitHub 항목이 있지만 URL이 없어요. GitHub 프로필이나 저장소 링크를 주시면 저장소를 탐색할 수 있어요."
 }
 ```
 
