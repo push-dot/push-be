@@ -338,9 +338,9 @@ const sendInvite = async (ctx: Ctx, email: string, raw: string): Promise<void> =
   const url = `${originOf(ctx)}/invites/${raw}`;
   await mailerOf(ctx).send({
     to: email,
-    subject: "회사 초대",
-    text: url,
-    html: `<p><a href="${url}">${url}</a></p>`,
+    subject: "[Push] 회사 초대",
+    text: `회사 멤버로 초대받았어요. 아래 링크를 열어 초대를 수락해 주세요.\n${url}`,
+    html: `<p>회사 멤버로 초대받았어요. 아래 링크를 열어 초대를 수락해 주세요.</p><p><a href="${url}">${url}</a></p>`,
     idempotencyKey: raw,
   });
 };
