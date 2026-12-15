@@ -1,6 +1,7 @@
 /**
  * Models a Code session may run on, by plan. Each plan includes every model of the plans above it in this list.
- * New tiers (a personal BASIC) and new models (Luna, Terra, Astera) are added here only.
+ * New tiers (a personal BASIC) and new models are added here only. Luna (PRO) and Terra (ULTRA) wait for their ids.
+ * Fable and Astera are not offered in Code.
  */
 
 import { HttpError, fieldError } from "./http.ts";
@@ -13,8 +14,8 @@ interface Tier {
 
 const TIERS: ReadonlyArray<Tier> = [
   { plan: "FREE", models: ["deepseek/deepseek-v4.1-flash-1017", "anthropic/claude-haiku-5-5"], defaultModel: "deepseek/deepseek-v4.1-flash-1017" },
-  { plan: "PRO", models: ["anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"], defaultModel: "anthropic/claude-opus-5-5" },
-  { plan: "ULTRA", models: ["anthropic/claude-fable-5-1"], defaultModel: "anthropic/claude-fable-5-1" },
+  { plan: "PRO", models: ["anthropic/claude-sonnet-5-5"], defaultModel: "anthropic/claude-sonnet-5-5" },
+  { plan: "ULTRA", models: ["anthropic/claude-opus-5-5"], defaultModel: "anthropic/claude-opus-5-5" },
 ];
 
 const tierIndex = (plan: string): number => TIERS.findIndex((tier) => tier.plan === plan.trim().toUpperCase());

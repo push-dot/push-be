@@ -290,9 +290,9 @@ test("a session takes the plan default model and the latest message model wins",
   const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Models" })));
   assert.equal(created.status, 201);
   const session = (await read<{ data: { id: string; model: string | null } }>(created)).data;
-  assert.equal(session.model, "anthropic/claude-opus-5-5");
+  assert.equal(session.model, "anthropic/claude-sonnet-5-5");
   await text(await api.call(await signedRequest("POST", `/api/v1/code/sessions/${session.id}/messages/stream`, JSON.stringify({ text: "start" }))));
-  assert.equal(mock.seen[0]?.model, "anthropic/claude-opus-5-5");
+  assert.equal(mock.seen[0]?.model, "anthropic/claude-sonnet-5-5");
 
   const stream = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${session.id}/messages/stream`, JSON.stringify({ text: "next", model: "anthropic/claude-haiku-5-5" })));
   await text(stream);
@@ -305,17 +305,17 @@ test("a session takes the plan default model and the latest message model wins",
   assert.equal(mock.seen[2]?.model, "anthropic/claude-haiku-5-5");
 });
 
-test("ULTRA defaults to fable and a model can be chosen on create", async () => {
+test("ULTRA defaults to opus and a model can be chosen on create", async () => {
   const api = app();
   const ultra = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "U" }), { plan: "ULTRA" }));
-  assert.equal((await read<{ data: { model: string } }>(ultra)).data.model, "anthropic/claude-fable-5-1");
+  assert.equal((await read<{ data: { model: string } }>(ultra)).data.model, "anthropic/claude-opus-5-5");
   const picked = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "P", model: "anthropic/claude-sonnet-5-5" })));
   assert.equal((await read<{ data: { model: string } }>(picked)).data.model, "anthropic/claude-sonnet-5-5");
 });
 
 test("a model above the plan is 403 MODEL_NOT_ALLOWED and an unknown model is 400", async () => {
   const api = app();
-  const above = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "A", model: "anthropic/claude-fable-5-1" })));
+  const above = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "A", model: "anthropic/claude-opus-5-5" })));
   assert.equal(above.status, 403);
   const error = (await read<{ error: { code: string; details: { requiredPlan: string } } }>(above)).error;
   assert.equal(error.code, "MODEL_NOT_ALLOWED");
@@ -325,10 +325,12 @@ test("a model above the plan is 403 MODEL_NOT_ALLOWED and an unknown model is 40
 
   const unknown = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "B", model: "luna" })));
   assert.equal(unknown.status, 400);
+  const dropped = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "B", model: "anthropic/claude-fable-5-1" }), { plan: "ULTRA" }));
+  assert.equal(dropped.status, 400);
 
   const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "C" })));
   const id = (await read<{ data: { id: string } }>(created)).data.id;
-  const message = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "x", model: "anthropic/claude-fable-5-1" })));
+  const message = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "x", model: "anthropic/claude-opus-5-5" })));
   assert.equal(message.status, 403);
   assert.equal((await read<{ error: { code: string } }>(message)).error.code, "MODEL_NOT_ALLOWED");
 });

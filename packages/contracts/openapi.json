@@ -4243,8 +4243,7 @@
                   "deepseek/deepseek-v4.1-flash-1017",
                   "anthropic/claude-haiku-5-5",
                   "anthropic/claude-sonnet-5-5",
-                  "anthropic/claude-opus-5-5",
-                  "anthropic/claude-fable-5-1"
+                  "anthropic/claude-opus-5-5"
                 ],
                 "type": "string"
               },
@@ -4357,8 +4356,7 @@
                   "deepseek/deepseek-v4.1-flash-1017",
                   "anthropic/claude-haiku-5-5",
                   "anthropic/claude-sonnet-5-5",
-                  "anthropic/claude-opus-5-5",
-                  "anthropic/claude-fable-5-1"
+                  "anthropic/claude-opus-5-5"
                 ],
                 "type": "string"
               },
@@ -17790,7 +17788,7 @@
         "x-owner": "gateway"
       },
       "post": {
-        "description": "Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. Without model the session takes the plan default: FREE deepseek/deepseek-v4.1-flash-1017, PRO anthropic/claude-opus-5-5, ULTRA anthropic/claude-fable-5-1. text, when set, starts the first run.",
+        "description": "Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5; ULTRA adds anthropic/claude-opus-5-5. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. Without model the session takes the plan default: FREE deepseek/deepseek-v4.1-flash-1017, PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run.",
         "operationId": "postCodeSessions",
         "parameters": [
           {
@@ -17807,8 +17805,7 @@
                       "deepseek/deepseek-v4.1-flash-1017",
                       "anthropic/claude-haiku-5-5",
                       "anthropic/claude-sonnet-5-5",
-                      "anthropic/claude-opus-5-5",
-                      "anthropic/claude-fable-5-1"
+                      "anthropic/claude-opus-5-5"
                     ],
                     "type": "string"
                   },
@@ -18011,7 +18008,7 @@
     },
     "/api/v1/code/sessions/{id}/messages/stream": {
       "post": {
-        "description": "Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5 and anthropic/claude-opus-5-5; ULTRA adds anthropic/claude-fable-5-1. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model.",
+        "description": "Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5; ULTRA adds anthropic/claude-opus-5-5. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model.",
         "operationId": "postCodeSessionsByIdMessagesStream",
         "parameters": [
           {
@@ -18034,8 +18031,7 @@
                       "deepseek/deepseek-v4.1-flash-1017",
                       "anthropic/claude-haiku-5-5",
                       "anthropic/claude-sonnet-5-5",
-                      "anthropic/claude-opus-5-5",
-                      "anthropic/claude-fable-5-1"
+                      "anthropic/claude-opus-5-5"
                     ],
                     "type": "string"
                   },
