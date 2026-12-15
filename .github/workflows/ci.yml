@@ -724,6 +724,7 @@ jobs:
               if [ "$STAGE" != staging ] || [ "$rc" -ne 255 ] || [ "$attempt" -eq 3 ]; then
                 return "$rc"
               fi
+              echo "::warning::ssh_vps: attempt $attempt failed with exit 255; retrying (#580)" >&2
               sleep "$((attempt * 10))"
             done
           }
