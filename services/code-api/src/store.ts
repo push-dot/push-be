@@ -35,6 +35,7 @@ export class MemoryStore implements SessionStore {
       conversationId: row.conversationId,
       approvalId: row.approvalId,
       botId: row.botId,
+      model: row.model,
       idempotencyKey: row.idempotencyKey,
       createdAt: isoTimestamp(row.at),
       updatedAt: isoTimestamp(row.at),
@@ -70,6 +71,15 @@ export class MemoryStore implements SessionStore {
       if (this.events[i]?.sessionId === id) {this.events.splice(i, 1);}
     }
     this.seq.delete(id);
+    return Promise.resolve();
+  }
+
+  setModel(id: string, model: string, at: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (session) {
+      session.model = model;
+      session.updatedAt = at;
+    }
     return Promise.resolve();
   }
 

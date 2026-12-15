@@ -21,6 +21,8 @@ export interface RunInput {
   sessionId: string;
   userId: string;
   prompt: string;
+  /** Model id from models.ts. Null for a session made before models were stored. */
+  model: string | null;
   plugins: Array<ResolvedPlugin>;
   /**
    * Present when Push App is enabled and core calls are configured. Bound to the session user.

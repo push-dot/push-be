@@ -22,7 +22,7 @@ function runtime(store: MemoryStore, runner: AgentRunner): SessionRuntime {
 async function sessionId(store: MemoryStore, userId = USER): Promise<string> {
   const id = crypto.randomUUID();
   await store.insertSession({
-    id, ownerUserId: userId, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, idempotencyKey: null, at: AT,
+    id, ownerUserId: userId, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
   });
   return id;
 }
@@ -369,7 +369,7 @@ test("an AbortError is stored as cancelled and the mock stops between emits", as
   const ac = new AbortController();
   const kinds: Array<string> = [];
   const outcome = await mock.run(
-    { sessionId: id, userId: USER, prompt: "hello", plugins: [] },
+    { sessionId: id, userId: USER, prompt: "hello", model: null, plugins: [] },
     async (event) => {
       kinds.push(event.kind);
       if (event.kind === "token") {ac.abort();}

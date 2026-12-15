@@ -59,11 +59,12 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     const plan = rows[0]?.plan;
     return typeof plan === "string" ? plan : null;
   };
+  const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)
-    : localHost(new SessionRuntime(store, runner, now, toolEnv(env, globalThis.fetch.bind(globalThis), nowMs), ctx?.waitUntil));
+    : localHost(new SessionRuntime(store, runner, now, tools, ctx?.waitUntil));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, nonces });
+  return handle(request, env, { store, host, now, nowMs, planOf, nonces, tools });
 }
 
 const worker = {

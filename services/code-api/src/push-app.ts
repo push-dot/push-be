@@ -43,6 +43,7 @@ export const PUSH_APP_TOOLS: ReadonlyArray<PushAppTool> = [
   { name: "get_my_profile", description: "내 프로필을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/profile" },
   { name: "search_profiles", description: "허브 프로필을 찾아요", tier: "READ", method: "GET", path: "/api/v1/profiles", query: ["q"] },
   { name: "list_posts", description: "글을 봐요", tier: "READ", method: "GET", path: "/api/v1/posts" },
+  { name: "list_repo_files", description: "저장소 파일을 찾아요", tier: "READ", method: "GET", path: "/api/v1/integrations/github/repo-files", query: ["repo", "query"] },
   { name: "bookmark_posting", description: "공고를 저장해요", tier: "SAFE_WRITE", method: "POST", path: "/api/v1/postings/{posting_id}/bookmark", pathParams: ["posting_id"] },
   { name: "unbookmark_posting", description: "저장한 공고에서 빼요", tier: "SAFE_WRITE", method: "DELETE", path: "/api/v1/postings/{posting_id}/bookmark", pathParams: ["posting_id"] },
   { name: "create_calendar_event", description: "일정을 추가해요", tier: "SAFE_WRITE", method: "POST", path: "/api/v1/calendar/events" },
