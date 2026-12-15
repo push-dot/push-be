@@ -461,12 +461,25 @@ def test_chat_ending_variety_flags_only_repeated_haeyo():
     sample = next(item for item in _samples() if item["id"] == "chat_ending")
     assert chat_issues(sample["before"])
     assert not chat_issues(sample["after"])
-    assert not chat_issues("공고 요건을 정리했어요. 경력도 정리했어요. 다음도 정리했어요.")
+    assert chat_issues("공고 요건을 정리했어요. 경력도 정리했어요. 다음도 정리했어요.")
     assert chat_issues(
         "공고 요건을 정리했어요. 경력도 정리했어요. 이력서도 봤어요. 다음: 포트폴리오"
     )
     mixed = "공고 요건을 정리했어요. 경력은 React죠. 결제 경험은 없네요. 다음: 포트폴리오"
     assert not chat_issues(mixed)
+
+
+def test_chat_ending_repetition_compares_full_endings_in_a_row():
+    assert chat_issues("정리했어요. 확인했어요. 보냈어요.")
+    assert chat_issues("정리해요. 확인해요. 마무리해요.")
+    assert not chat_issues("정리해요. 확인했어요. 보냈어요.")
+    assert not chat_issues("정리했어요. 확인했어요. 경력은 React죠.")
+    assert not chat_issues("정리했어요. 확인했어요.")
+
+
+def test_staging_live_reply_has_no_repeated_full_endings():
+    reply = (FIXTURES / "staging_chat_reply.txt").read_text()
+    assert not chat_issues(reply)
 
 
 def test_chat_formal_endings_are_flagged_in_haeyo_replies():

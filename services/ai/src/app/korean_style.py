@@ -8,7 +8,6 @@ rules without copying the whole guide.
 from __future__ import annotations
 
 import re
-from collections import Counter
 from collections.abc import Iterator
 
 REPLY_STYLE = (
@@ -39,8 +38,7 @@ PLAN_STYLE = (
 MAX_PLAN_BULLETS_PER_SECTION = 4
 MAX_PLAN_BULLETS_TOTAL = 15
 MAX_PLAN_BULLET_CHARS = 60
-CHAT_ENDING_MIN_SENTENCES = 4
-CHAT_ENDING_MAX_SHARE = 0.70
+CHAT_ENDING_RUN = 3
 DOCUMENT_SURFACES = frozenset({"document", "resume", "cover_letter", "cover-letter"})
 
 _BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+(.+?)\s*$")
@@ -51,17 +49,14 @@ _POLITE_END = (
 _FORMAL_END = r"(?:니다|니까|ㅂ니다|ㅂ니까|십시오)"
 _PLAIN_END = r"(?:한다|된다|했다|였다|이다|있다|없다|같다|싶다|는다|구나|는구나)"
 _SENTENCE_END = re.compile(rf"(?:{_POLITE_END}|{_FORMAL_END}|{_PLAIN_END})$")
-_CHAT_ENDINGS = (
-    (re.compile(rf"{_FORMAL_END}$"), "습니다"),
-    (re.compile(r"(?:죠|지요)$"), "죠"),
-    (re.compile(r"네요$"), "네요"),
-    (re.compile(r"(?:는군요|군요)$"), "군요"),
-    (re.compile(r"(?:까요|나요|인가요|ㄹ까요|을까요)$"), "까요"),
-    (re.compile(r"(?:ㄹ게요|을게요)$"), "ㄹ게요"),
-    (re.compile(r"(?:ㄹ래요|을래요)$"), "ㄹ래요"),
-    (re.compile(rf"{_POLITE_END}$"), "요"),
-    (re.compile(r"(?:는구나|구나)$"), "구나"),
-    (re.compile(rf"{_PLAIN_END}$"), "다"),
+_FULL_END = re.compile(
+    r"(?:"
+    r"이에요|예요|에요|아요|어요|여요|해요|돼요|되요|세요|셔요|려요|와요|줘요|쳐요|켜요|"
+    r"펴요|워요|봐요|내요|서요|죠|지요|네요|군요|까요|나요|인가요|은가요|는가요|ㄴ가요|게요|래요|"
+    r"겠어요|[가-힣]까요|[가-힣]게요|[가-힣]래요|"
+    r"습니다|합니다|됩니다|입니다|습니까|합니까|됩니까|입니까|십시오|니다|"
+    r"한다|된다|했다|였다|이다|있다|없다|같다|싶다|는다|는구나|구나"
+    r")$"
 )
 _CHAT_HEADINGS = frozenset({"만든 것", "대신 정한 것", "확인이 필요한 점", "다음"})
 _HAEYO_SLIP_END = re.compile(r"니다$")
@@ -138,11 +133,18 @@ def _chat_sentences(text: str) -> Iterator[str]:
 
 
 def _chat_ending(sentence: str) -> str:
-    trimmed = _trim_end(sentence)
-    for pattern, label in _CHAT_ENDINGS:
-        if pattern.search(trimmed):
-            return label
-    return trimmed.rsplit(maxsplit=1)[-1] if trimmed else ""
+    found = _FULL_END.search(_trim_end(sentence))
+    return found.group(0) if found else ""
+
+
+def _longest_ending_run(endings: list[str]) -> tuple[str, int]:
+    best_ending, best_run, current, run = "", 0, "", 0
+    for ending in endings:
+        run = run + 1 if ending == current else 1
+        current = ending
+        if ending and run > best_run:
+            best_ending, best_run = ending, run
+    return best_ending, best_run
 
 
 def formal_ending_issues(text: str) -> list[str]:
@@ -160,7 +162,7 @@ def formal_ending_issues(text: str) -> list[str]:
 
 
 def chat_issues(text: str, *, surface: str = "chat") -> list[str]:
-    """Chat/Code reply problems: 합니다체 slips and one ending repeated across four+ sentences.
+    """Chat/Code reply problems: 합니다체 slips and the same full ending three times in a row.
 
     Document, resume, and cover-letter bodies keep 합니다체 on purpose, so those surfaces skip
     the chat rules.
@@ -168,12 +170,10 @@ def chat_issues(text: str, *, surface: str = "chat") -> list[str]:
     if surface in DOCUMENT_SURFACES:
         return []
     issues = formal_ending_issues(text)
-    endings = [ending for sentence in _chat_sentences(text) if (ending := _chat_ending(sentence))]
-    if len(endings) < CHAT_ENDING_MIN_SENTENCES:
-        return issues
-    ending, count = Counter(endings).most_common(1)[0]
-    if count / len(endings) > CHAT_ENDING_MAX_SHARE:
-        issues.append(f"종결 반복: {ending} {count}/{len(endings)}")
+    endings = [_chat_ending(sentence) for sentence in _chat_sentences(text)]
+    ending, run = _longest_ending_run(endings)
+    if run >= CHAT_ENDING_RUN:
+        issues.append(f"종결 반복: {ending} {run}연속")
     return issues
 
 
