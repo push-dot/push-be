@@ -3,7 +3,8 @@ import { test } from "node:test";
 
 import { HttpError } from "../src/http.ts";
 import type { AgentRunner, RunInput } from "../src/runner.ts";
-import { MockRunner, pluginSnapshot } from "../src/runner.ts";
+import { pluginSnapshot } from "../src/runner.ts";
+import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
@@ -369,7 +370,7 @@ test("an AbortError is stored as cancelled and the mock stops between emits", as
   const ac = new AbortController();
   const kinds: Array<string> = [];
   const outcome = await mock.run(
-    { sessionId: id, userId: USER, prompt: "hello", model: null, plugins: [] },
+    { sessionId: id, userId: USER, prompt: "hello", model: null, plugins: [], repoFullName: null, prUrl: null },
     async (event) => {
       kinds.push(event.kind);
       if (event.kind === "token") {ac.abort();}

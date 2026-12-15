@@ -23,6 +23,7 @@ import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
 import { dispatchProjects } from "./routes/projects.ts";
 import { dispatchIntegrations, isGoogleCallback } from "./routes/integrations.ts";
+import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
 import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
@@ -124,6 +125,13 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     }
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    // Code run routes hand out a model key and a repository token: code-api only, never a user's bearer token.
+    if (path === CODE_RUNS || path.startsWith(CODE_RUNS + "/")) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeRuns(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
     const acted = await actAs(request, env, deps.query);
     if (acted) {

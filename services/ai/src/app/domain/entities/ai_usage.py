@@ -55,12 +55,18 @@ MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
     # fireworks/us 0.45 / 1.80 USD
     "deepseek/deepseek-v4.1-flash": (450_000, 1_800_000),
     "deepseek/deepseek-v4.1-flash-1017": (450_000, 1_800_000),
+    # anthropic 0.10 / 0.50 USD
+    "anthropic/claude-haiku-5-5": (100_000, 500_000),
     # anthropic 2 / 10 USD
     "anthropic/claude-sonnet-5-5": (2_000_000, 10_000_000),
     # anthropic 4 / 20 USD
     "anthropic/claude-opus-5-5": (4_000_000, 20_000_000),
     # anthropic 10 / 50 USD
     "anthropic/claude-fable-5-1": (10_000_000, 50_000_000),
+    # openai 0.10 / 0.50 USD
+    "openai/gpt-6-luna": (100_000, 500_000),
+    # openai 1 / 5 USD
+    "openai/gpt-6.1-terra": (1_000_000, 5_000_000),
     # openai 0.02 USD input only
     "openai/text-embedding-3-small": (20_000, 0),
 }

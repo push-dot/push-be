@@ -184,7 +184,7 @@ export class SessionRuntime {
       this.aborts.delete(sessionId);
       throw error;
     }
-    const task = this.execute(sessionId, userId, prompt, model ?? session.model, ac);
+    const task = this.execute(session, prompt, model ?? session.model, ac);
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
@@ -193,11 +193,13 @@ export class SessionRuntime {
     return startSeq;
   }
 
-  private async execute(sessionId: string, userId: string, prompt: string, model: string | null, ac: AbortController): Promise<void> {
+  private async execute(session: Session, prompt: string, model: string | null, ac: AbortController): Promise<void> {
+    const sessionId = session.id;
+    const userId = session.ownerUserId;
     const tokens: Array<string> = [];
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
-      const outcome = await this.runner.run(this.runInput(sessionId, userId, prompt, model, plugins, ac.signal), async (event) => {
+      const outcome = await this.runner.run(this.runInput(session, prompt, model, plugins, ac.signal), async (event) => {
         const kept = await this.record(sessionId, event.kind, event.payload);
         if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
       }, ac.signal);
@@ -268,8 +270,15 @@ export class SessionRuntime {
     await this.store.setStatus(sessionId, "idle", this.now().toISOString());
   }
 
-  private runInput(sessionId: string, userId: string, prompt: string, model: string | null, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
-    const input: RunInput = { sessionId, userId, prompt, model, plugins };
+  private runInput(session: Session, prompt: string, model: string | null, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
+    const sessionId = session.id;
+    const userId = session.ownerUserId;
+    const input: RunInput = {
+      sessionId, userId, prompt, model, plugins,
+      repoFullName: session.repoFullName,
+      prUrl: session.prUrl,
+      setPrUrl: (url) => this.store.setPrUrl(sessionId, url, this.now().toISOString()),
+    };
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();

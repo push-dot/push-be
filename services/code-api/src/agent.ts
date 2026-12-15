@@ -1,0 +1,517 @@
+/**
+ * The Code runner. Each run:
+ * 1. core reserves credits and issues an OpenRouter key capped at them, plus a GitHub installation
+ *    token when the session has a repository (core-runs.ts);
+ * 2. the session's container clones the repository onto the session branch push/code-<id>;
+ * 3. OpenCode (`opencode run --format json`) works on the prompt with the session's model, editing
+ *    files and running commands inside the container; its JSON events stream out as token, tool and
+ *    status events;
+ * 4. the runner commits, pushes the branch and opens the pull request through core, and stores its link;
+ * 5. core settles the tokens at the model's price and revokes the key, whatever the run's end.
+ *
+ * The GitHub token only reaches the git commands that need it (as an env value of that one command)
+ * and the model key only the agent process. Both are scrubbed from every event before it is stored.
+ */
+
+import { HttpError, isJsonObject } from "./http.ts";
+import type { Json, JsonObject } from "./http.ts";
+import type { CoreRuns, RunUsage } from "./core-runs.ts";
+import type { ResolvedPlugin } from "./plugins.ts";
+import { pluginSnapshot } from "./runner.ts";
+import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
+import { SandboxError } from "./sandbox.ts";
+import type { Sandbox, SandboxProcess } from "./sandbox.ts";
+
+/** models.ts ids to the ids OpenRouter serves them under. */
+export const OPENROUTER_MODEL: ReadonlyMap<string, string> = new Map([
+  ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"],
+  ["anthropic/claude-haiku-5-5", "anthropic/claude-haiku-5.5"],
+  ["anthropic/claude-sonnet-5-5", "anthropic/claude-sonnet-5.5"],
+  ["openai/gpt-6-luna", "openai/gpt-6-luna"],
+  ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5.5"],
+  ["openai/gpt-6.1-terra", "openai/gpt-6.1-terra"],
+]);
+
+export interface RunLimits {
+  /** Whole run, clone to pull request. */
+  wallMs: number;
+  /** The agent printed nothing for this long: it is stuck. */
+  silentMs: number;
+}
+
+export const DEFAULT_LIMITS: RunLimits = { wallMs: 30 * 60_000, silentMs: 10 * 60_000 };
+
+const WORKSPACE = "/workspace";
+const MAX_TEXT = 4000;
+const MAX_FILE_PATCH = 32_000;
+const MAX_FILES = 40;
+const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+export class RunError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Removes the run's secrets, and anything shaped like a key or token, from text that leaves the sandbox. */
+export function redactor(secrets: Array<string>): (text: string) => string {
+  const exact = secrets.filter((secret) => secret.length >= 8);
+  return (text) => {
+    let out = text;
+    for (const secret of exact) {out = out.split(secret).join("[redacted]");}
+    return out
+      .replaceAll(/sk-or-v1-[A-Za-z0-9]+/g, "[redacted]")
+      .replaceAll(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
+      .replaceAll(/x-access-token:[^@\s]+@/g, "x-access-token:[redacted]@");
+  };
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+const emptyUsage = (): RunUsage => ({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+
+function count(value: Json | undefined): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function objectOf(value: unknown): JsonObject {
+  return isJsonObject(value) ? value : {};
+}
+
+/** The tool input fields worth showing. File contents and long arguments stay in the sandbox. */
+const TOOL_FIELDS = ["filePath", "path", "pattern", "command", "url", "description"];
+
+export interface AgentLine {
+  events: Array<RunnerEvent>;
+  usage?: RunUsage;
+  error?: string;
+  text?: string;
+  agentSession?: string;
+}
+
+/** One line of `opencode run --format json` as runner events. Lines that are not events give nothing. */
+export function parseAgentLine(line: string, scrub: (text: string) => string): AgentLine {
+  let raw: unknown;
+  try { raw = JSON.parse(line); } catch { return { events: [] }; }
+  const event = objectOf(raw);
+  const type = event.type;
+  const part = objectOf(event.part);
+  const agentSession = typeof event.sessionID === "string" ? event.sessionID : undefined;
+  if (type === "text") {
+    const text = typeof part.text === "string" ? scrub(part.text) : "";
+    if (!text.trim()) {return { events: [], agentSession };}
+    return { events: [{ kind: "token", payload: { text } }], text, agentSession };
+  }
+  if (type === "tool_use") {
+    const state = objectOf(part.state);
+    const input = objectOf(state.input);
+    const shown: JsonObject = {};
+    for (const key of TOOL_FIELDS) {
+      if (typeof input[key] === "string") {shown[key] = clip(scrub(input[key]), 500);}
+    }
+    const payload: JsonObject = {
+      name: typeof part.tool === "string" ? part.tool : "tool",
+      status: state.status === "error" ? "error" : "completed",
+      input: shown,
+    };
+    if (typeof state.title === "string" && state.title) {payload.title = clip(scrub(state.title), 200);}
+    if (state.status === "error" && typeof state.error === "string") {payload.error = clip(scrub(state.error), 500);}
+    return { events: [{ kind: "tool", payload }], agentSession };
+  }
+  if (type === "step_finish") {
+    const tokens = objectOf(part.tokens);
+    const cache = objectOf(tokens.cache);
+    return {
+      events: [],
+      usage: {
+        input: count(tokens.input), output: count(tokens.output), reasoning: count(tokens.reasoning),
+        cacheRead: count(cache.read), cacheWrite: count(cache.write),
+      },
+      agentSession,
+    };
+  }
+  if (type === "error") {
+    const error = objectOf(event.error);
+    const data = objectOf(error.data);
+    const message = typeof data.message === "string" ? data.message : typeof error.name === "string" ? error.name : "agent error";
+    return { events: [], error: clip(scrub(message), 500), agentSession };
+  }
+  return { events: [], agentSession };
+}
+
+export function addUsage(into: RunUsage, add: RunUsage): void {
+  into.input += add.input;
+  into.output += add.output;
+  into.reasoning += add.reasoning;
+  into.cacheRead += add.cacheRead;
+  into.cacheWrite += add.cacheWrite;
+}
+
+/** OpenCode's config: one OpenRouter provider holding the Code models. The key comes from the env, not this text. */
+export function opencodeConfig(model: string): string {
+  return JSON.stringify({
+    $schema: "https://opencode.ai/config.json",
+    autoupdate: false,
+    share: "disabled",
+    model: `push/${model}`,
+    provider: {
+      push: {
+        npm: "@openrouter/ai-sdk-provider",
+        name: "Push",
+        options: { apiKey: "{env:OPENROUTER_API_KEY}" },
+        models: Object.fromEntries([...OPENROUTER_MODEL.values()].map((id) => [id, { name: id }])),
+      },
+    },
+    permission: { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" },
+  });
+}
+
+/** `git diff` output as one diff event per file. */
+export function diffEvents(patch: string, scrub: (text: string) => string): Array<RunnerEvent> {
+  const files = patch.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
+  const events: Array<RunnerEvent> = [];
+  for (const chunk of files.slice(0, MAX_FILES)) {
+    const header = /^diff --git a\/(.+?) b\/(.+)$/m.exec(chunk);
+    const path = header ? header[2] : "";
+    if (!path) {continue;}
+    const truncated = chunk.length > MAX_FILE_PATCH;
+    const payload: JsonObject = { path, patch: scrub(truncated ? chunk.slice(0, MAX_FILE_PATCH) : chunk) };
+    if (truncated) {payload.truncated = true;}
+    events.push({ kind: "diff", payload });
+  }
+  if (files.length > MAX_FILES) {events.push({ kind: "status", payload: { phase: "diff", moreFiles: files.length - MAX_FILES } });}
+  return events;
+}
+
+/** OpenCode's global config folder in the container. It reads skills, agents and commands from here. */
+const AGENT_CONFIG = "/home/agent/.config/opencode";
+
+/**
+ * Enabled plugin bundles as files under the agent's config folder, one subfolder per plugin, so
+ * OpenCode finds `skills/**\/SKILL.md` and `agents/**\/*.md` the way it finds its own. Push App ships
+ * tools, not files: they are bot actions that need approval cards, and the coding agent does not get them.
+ */
+export function pluginFiles(plugins: Array<ResolvedPlugin>): Array<{ path: string; body: string }> {
+  const files: Array<{ path: string; body: string }> = [];
+  for (const plugin of plugins) {
+    for (const part of plugin.bundle?.parts ?? []) {
+      const segments = part.path.split("/").filter(Boolean);
+      if (segments.length < 2 || segments.some((segment) => segment === "." || segment === "..")) {continue;}
+      files.push({ path: [segments[0], plugin.id, ...segments.slice(1)].join("/"), body: part.body });
+    }
+  }
+  return files;
+}
+
+/** Replaces the config folder with the given files. Reads them as JSON from stdin. */
+const INSTALL_PLUGINS = `const fs = require("fs"), path = require("path");
+const root = ${JSON.stringify(AGENT_CONFIG)};
+let text = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.mkdirSync(root, { recursive: true });
+  for (const file of JSON.parse(text)) {
+    const target = path.resolve(root, file.path);
+    if (!target.startsWith(root + "/")) continue;
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, file.body);
+  }
+});`;
+
+export function branchOf(sessionId: string): string {
+  return `push/code-${sessionId.replaceAll("-", "").slice(0, 8).toLowerCase()}`;
+}
+
+function titleOf(prompt: string): string {
+  const line = prompt.split("\n").map((part) => part.trim()).find(Boolean) ?? "Code changes";
+  return clip(line, 72);
+}
+
+/** git reads the token from this env value through the credential helper, so no URL or file holds it. */
+function gitAuthEnv(token: string) {
+  return {
+    PUSH_GIT_TOKEN: token,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "credential.helper",
+    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "credential.helper",
+    GIT_CONFIG_VALUE_1: "!f() { test \"$1\" = get && echo username=x-access-token && echo \"password=$PUSH_GIT_TOKEN\"; }; f",
+  };
+}
+
+const PREPARE_REPO = `set -euo pipefail
+cd ${WORKSPACE}
+if [ ! -d repo/.git ]; then git clone --quiet --no-tags "https://github.com/$PUSH_REPO.git" repo; fi
+cd repo
+git fetch --quiet --no-tags origin
+if git rev-parse --verify --quiet "refs/heads/$PUSH_BRANCH" >/dev/null; then
+  git checkout --quiet "$PUSH_BRANCH"
+elif git rev-parse --verify --quiet "refs/remotes/origin/$PUSH_BRANCH" >/dev/null; then
+  git checkout --quiet -b "$PUSH_BRANCH" "origin/$PUSH_BRANCH"
+else
+  git checkout --quiet -b "$PUSH_BRANCH"
+fi
+echo "base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"`;
+
+const PREPARE_SCRATCH = `set -euo pipefail
+mkdir -p ${WORKSPACE}/scratch
+cd ${WORKSPACE}/scratch
+if [ ! -d .git ]; then git init --quiet; fi
+echo "base="`;
+
+const COMMIT = `set -euo pipefail
+git add -A
+if ! git diff --cached --quiet; then git commit --quiet -m "$PUSH_MESSAGE"; fi
+if git rev-parse --verify --quiet "refs/remotes/origin/$PUSH_BRANCH" >/dev/null; then
+  echo "ahead=$(git rev-list --count "origin/$PUSH_BRANCH..HEAD")"
+elif [ -n "$PUSH_BASE" ]; then
+  echo "ahead=$(git rev-list --count "origin/$PUSH_BASE..HEAD")"
+else
+  echo "ahead=$(git rev-list --count HEAD 2>/dev/null || echo 0)"
+fi`;
+
+const GIT_IDENTITY = {
+  GIT_AUTHOR_NAME: "Push Code",
+  GIT_AUTHOR_EMAIL: "code@push.app",
+  GIT_COMMITTER_NAME: "Push Code",
+  GIT_COMMITTER_EMAIL: "code@push.app",
+};
+
+interface Collected {
+  lines: Array<string>;
+  exitCode: number;
+}
+
+export interface ContainerRunnerDeps {
+  sandbox: Sandbox;
+  core: (userId: string) => CoreRuns;
+  limits?: RunLimits;
+}
+
+export class ContainerRunner implements AgentRunner {
+  private readonly sandbox: Sandbox;
+  private readonly core: (userId: string) => CoreRuns;
+  private readonly limits: RunLimits;
+  /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
+  private agentSession: string | null = null;
+
+  constructor(deps: ContainerRunnerDeps) {
+    this.sandbox = deps.sandbox;
+    this.core = deps.core;
+    this.limits = deps.limits ?? DEFAULT_LIMITS;
+  }
+
+  async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome> {
+    const model = input.model ?? "";
+    const routed = OPENROUTER_MODEL.get(model);
+    if (!routed) {
+      await emit({ kind: "error", payload: { code: "MODEL_REQUIRED", message: "choose a model for this session" } });
+      return "failed";
+    }
+    const core = this.core(input.userId);
+    const runId = crypto.randomUUID();
+    const usage = emptyUsage();
+    const wall = AbortSignal.timeout(this.limits.wallMs);
+    const stop = AbortSignal.any([signal, wall]);
+    let scrub = redactor([]);
+    let started = false;
+    try {
+      await emit({ kind: "status", payload: { phase: "preparing", model } });
+      const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName });
+      started = true;
+      scrub = redactor([grant.openrouterKey, grant.githubToken ?? ""]);
+      const fresh = await this.ready(stop);
+      if (fresh) {this.agentSession = null;}
+      const branch = branchOf(input.sessionId);
+      const repo = input.repoFullName;
+      const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
+      const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
+        cwd: WORKSPACE,
+        env: grant.githubToken
+          ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: branch, ...gitAuthEnv(grant.githubToken) }
+          : { PATH, PUSH_REPO: "", PUSH_BRANCH: branch },
+        signal: stop,
+      }, scrub);
+      if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
+      const base = valueOf(prepared.lines, "base");
+      await this.installPlugins(input.plugins, stop, scrub);
+      if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
+      const running: JsonObject = { phase: "running", model };
+      if (repo) {running.branch = branch;}
+      await emit({ kind: "status", payload: running });
+      const texts: Array<string> = [];
+      const agentError = await this.agent(input.prompt, routed, grant.openrouterKey, cwd, stop, scrub, usage, texts, emit);
+      if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
+      const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
+      const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
+      for (const event of changes) {await emit(event);}
+      let prUrl = input.prUrl;
+      if (repo && grant.githubToken) {
+        prUrl = await this.publish(input, { runId, branch, base, cwd, token: grant.githubToken, model, core, stop, scrub, emit });
+      }
+      const summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
+      const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
+      if (prUrl) {done.prUrl = prUrl;}
+      await emit({ kind: "done", payload: done });
+      return "completed";
+    } catch (error) {
+      if (signal.aborted) {return "cancelled";}
+      const failure = failureOf(error, wall.aborted, scrub);
+      console.error(`code run ${runId} failed: ${failure.code}`);
+      await emit({ kind: "error", payload: failure });
+      return "failed";
+    } finally {
+      if (started) {
+        await core.settle(runId, usage).catch((error: unknown) => {
+          // core settles it from the key's own spend on the user's next run.
+          console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
+        });
+      }
+    }
+  }
+
+  /** True when the container was (re)started, so its workspace and agent session are new. */
+  private async ready(signal: AbortSignal): Promise<boolean> {
+    const probe = await this.sandbox.exec(["test", "-d", `${WORKSPACE}/.push`], { env: { PATH }, signal }).catch(() => null);
+    const known = probe ? await probe.exitCode.catch(() => 1) === 0 : false;
+    if (known) {return false;}
+    await this.sandbox.ready(signal);
+    const mark = await this.sandbox.exec(["mkdir", "-p", `${WORKSPACE}/.push`], { env: { PATH }, signal });
+    await mark.exitCode;
+    return true;
+  }
+
+  private async agent(
+    prompt: string, model: string, key: string, cwd: string, stop: AbortSignal, scrub: (text: string) => string,
+    usage: RunUsage, texts: Array<string>, emit: (event: RunnerEvent) => Promise<void>,
+  ): Promise<string | null> {
+    const silent = new AbortController();
+    const signal = AbortSignal.any([stop, silent.signal]);
+    const argv = ["opencode", "run", "--format", "json", "--model", `push/${model}`, "--dangerously-skip-permissions"];
+    if (this.agentSession) {argv.push("--session", this.agentSession);}
+    argv.push("--", prompt);
+    const proc = await this.sandbox.exec(argv, {
+      cwd,
+      env: {
+        PATH,
+        HOME: "/home/agent",
+        CI: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        OPENROUTER_API_KEY: key,
+        OPENCODE_CONFIG_CONTENT: opencodeConfig(model),
+        OPENCODE_DISABLE_AUTOUPDATE: "1",
+        OPENCODE_DISABLE_MODELS_FETCH: "1",
+        // The repository's own opencode.json must not reroute the model or the key.
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+        ...GIT_IDENTITY,
+      },
+      signal,
+    });
+    let timer = setTimeout(() => silent.abort(), this.limits.silentMs);
+    const onStop = (): void => proc.kill();
+    signal.addEventListener("abort", onStop, { once: true });
+    let error: string | null = null;
+    try {
+      for await (const line of proc.lines) {
+        clearTimeout(timer);
+        timer = setTimeout(() => silent.abort(), this.limits.silentMs);
+        const parsed = parseAgentLine(line, scrub);
+        if (parsed.agentSession) {this.agentSession = parsed.agentSession;}
+        if (parsed.usage) {addUsage(usage, parsed.usage);}
+        if (parsed.error) {error = parsed.error;}
+        if (parsed.text) {texts.push(parsed.text);}
+        for (const event of parsed.events) {await emit(event);}
+        if (signal.aborted) {break;}
+      }
+      const code = await proc.exitCode.catch(() => -1);
+      if (silent.signal.aborted && !stop.aborted) {throw new RunError("AGENT_STALLED", "the agent stopped responding");}
+      if (stop.aborted) {throw stop.reason ?? new DOMException("The operation was aborted", "AbortError");}
+      if (code !== 0) {return error ?? `the agent exited with ${code}`;}
+      return error;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onStop);
+      proc.kill();
+    }
+  }
+
+  private async publish(input: RunInput, run: {
+    runId: string; branch: string; base: string; cwd: string; token: string; model: string; core: CoreRuns;
+    stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>;
+  }): Promise<string | null> {
+    const title = titleOf(input.prompt);
+    const committed = await this.collect(["bash", "-c", COMMIT], {
+      cwd: run.cwd,
+      env: { PATH, PUSH_BRANCH: run.branch, PUSH_BASE: run.base, PUSH_MESSAGE: `${title}\n\nModel: ${run.model}`, ...GIT_IDENTITY },
+      signal: run.stop,
+    }, run.scrub);
+    if (committed.exitCode !== 0) {throw new RunError("COMMIT_FAILED", lastLines(committed.lines));}
+    if (Number(valueOf(committed.lines, "ahead")) <= 0) {return input.prUrl;}
+    const pushed = await this.collect(["git", "push", "--quiet", "origin", `HEAD:refs/heads/${run.branch}`], {
+      cwd: run.cwd, env: { PATH, ...gitAuthEnv(run.token) }, signal: run.stop,
+    }, run.scrub);
+    if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
+    await run.emit({ kind: "status", payload: { phase: "pushed", branch: run.branch } });
+    if (input.prUrl) {return input.prUrl;}
+    if (!run.base) {
+      await run.emit({ kind: "status", payload: { phase: "pull_request_skipped", reason: "NO_BASE_BRANCH", branch: run.branch } });
+      return null;
+    }
+    const body = [
+      run.scrub(clip(input.prompt, 4000)),
+      "",
+      `Model: ${run.model}`,
+      `Push Code session: ${input.sessionId}`,
+    ].join("\n");
+    const url = await run.core.openPullRequest(run.runId, { head: run.branch, base: run.base, title, body });
+    await input.setPrUrl?.(url);
+    await run.emit({ kind: "status", payload: { phase: "pull_request", url } });
+    return url;
+  }
+
+  private async installPlugins(plugins: Array<ResolvedPlugin>, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
+    const proc = await this.sandbox.exec(["node", "-e", INSTALL_PLUGINS], {
+      cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify(pluginFiles(plugins)),
+    });
+    const lines: Array<string> = [];
+    for await (const line of proc.lines) {lines.push(scrub(line));}
+    if (await proc.exitCode !== 0) {throw new RunError("PLUGIN_INSTALL_FAILED", lastLines(lines));}
+  }
+
+  private async collect(
+    argv: Array<string>, options: { cwd: string; env: Record<string, string>; signal: AbortSignal }, scrub: (text: string) => string,
+  ): Promise<Collected> {
+    const proc: SandboxProcess = await this.sandbox.exec(argv, options);
+    const lines: Array<string> = [];
+    let size = 0;
+    for await (const line of proc.lines) {
+      if (size > 2_000_000) {continue;}
+      size += line.length;
+      lines.push(scrub(line));
+    }
+    return { lines, exitCode: await proc.exitCode };
+  }
+}
+
+function valueOf(lines: Array<string>, key: string): string {
+  const prefix = `${key}=`;
+  const line = [...lines].reverse().find((item) => item.startsWith(prefix));
+  return line ? line.slice(prefix.length).trim() : "";
+}
+
+function lastLines(lines: Array<string>): string {
+  return clip(lines.slice(-5).join("\n"), 500);
+}
+
+function failureOf(error: unknown, timedOut: boolean, scrub: (text: string) => string): JsonObject {
+  if (timedOut) {return { code: "RUN_TIMEOUT", message: "the run took longer than 30 minutes" };}
+  if (error instanceof RunError || error instanceof SandboxError) {return { code: error.code, message: scrub(error.message) };}
+  if (error instanceof HttpError) {return { code: error.code, message: scrub(error.message) };}
+  return { code: "RUN_FAILED", message: "the run failed" };
+}

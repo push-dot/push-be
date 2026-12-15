@@ -14,7 +14,6 @@ test("production without the session binding fails closed", async () => {
   const res = await worker.fetch(new Request("https://code-api.internal/api/v1/code/sessions"), {
     DATABASE_URL: "postgres://example",
     APP_ENV: "production",
-    CODE_RUNNER: "mock",
     CODE_HMAC_SECRET: "secret",
   });
   assert.equal(res.status, 500);
@@ -35,7 +34,6 @@ test("the worker re-reads users.plan and returns PLAN_REQUIRED when it is no lon
     {
       DATABASE_URL: "postgres://example",
       APP_ENV: "development",
-      CODE_RUNNER: "mock",
       CODE_HMAC_SECRET: SECRET,
     },
     undefined,

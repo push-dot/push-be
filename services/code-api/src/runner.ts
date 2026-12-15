@@ -1,8 +1,6 @@
 /**
- * The coding-agent backend is not chosen yet. Runners implement this
- * interface. The mock emits a realistic stream so the API and the app can
- * be built against it. `[[wait]]` in the prompt ends in waiting_input.
- * `[[fail]]` ends in failed. `[[throw]]` throws inside the run.
+ * What the session runtime asks of a coding agent. agent.ts is the runner: OpenCode in the session's
+ * container. Tests drive the runtime with their own runner (test/mock-runner.ts).
  */
 
 import type { Json, JsonObject } from "./http.ts";
@@ -23,6 +21,12 @@ export interface RunInput {
   prompt: string;
   /** Model id from models.ts. Null for a session made before models were stored. */
   model: string | null;
+  /** owner/name the run works on, or null for a session without a repository. */
+  repoFullName: string | null;
+  /** The session's pull request, once a run opened it. Later runs push to the same branch. */
+  prUrl: string | null;
+  /** Stores the pull request a run opened on the session. */
+  setPrUrl?: (url: string) => Promise<void>;
   plugins: Array<ResolvedPlugin>;
   /**
    * Present when Push App is enabled and core calls are configured. Bound to the session user.
@@ -46,42 +50,10 @@ export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject
   });
 }
 
-export function runnerFrom(name: string | undefined): AgentRunner {
-  const picked = (name || "mock").trim();
-  if (picked === "mock") {return new MockRunner();}
-  throw new Error(`unknown CODE_RUNNER ${picked}`);
-}
-
-async function emitStep(signal: AbortSignal, emit: (event: RunnerEvent) => Promise<void>, event: RunnerEvent): Promise<boolean> {
-  if (signal.aborted) {return false;}
-  await emit(event);
-  return !signal.aborted;
-}
-
-export class MockRunner implements AgentRunner {
-  readonly seen: Array<RunInput> = [];
-
-  async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome> {
-    this.seen.push(input);
-    const step = (event: RunnerEvent): Promise<boolean> => emitStep(signal, emit, event);
-    if (!await step({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } })) {return "cancelled";}
-    if (input.prompt.includes("[[wait]]")) {
-      if (!await step({ kind: "status", payload: { phase: "waiting_input", text: "어떤 파일을 바꿀까요?" } })) {return "cancelled";}
-      return "waiting_input";
-    }
-    if (input.prompt.includes("[[fail]]")) {
-      if (!await step({ kind: "error", payload: { message: "mock failure" } })) {return "cancelled";}
-      return "failed";
-    }
-    if (input.prompt.includes("[[throw]]")) {
-      throw new Error("mock runner exploded: SELECT secret FROM users");
-    }
-    if (!await step({ kind: "status", payload: { phase: "planning", text: "계획을 세우는 중" } })) {return "cancelled";}
-    if (!await step({ kind: "token", payload: { text: "요청을 반영하고 있어요." } })) {return "cancelled";}
-    if (!await step({ kind: "tool", payload: { name: "edit_file", input: { path: "src/example.ts" } } })) {return "cancelled";}
-    if (!await step({ kind: "diff", payload: { path: "src/example.ts", patch: "@@ -1 +1 @@\n-old\n+new\n" } })) {return "cancelled";}
-    if (!await step({ kind: "token", payload: { text: "\n\n반영했어요." } })) {return "cancelled";}
-    if (!await step({ kind: "done", payload: { summary: "mock runner finished" } })) {return "cancelled";}
-    return "completed";
-  }
-}
+/** The runner where no sandbox is bound (a worker without the CodeSession container). Every run fails with SANDBOX_UNAVAILABLE. */
+export const NO_SANDBOX: AgentRunner = {
+  async run(_input, emit) {
+    await emit({ kind: "error", payload: { code: "SANDBOX_UNAVAILABLE", message: "code runs are not available here" } });
+    return "failed";
+  },
+};
