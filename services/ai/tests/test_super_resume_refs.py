@@ -7,12 +7,15 @@ _ROOT = Path(__file__).resolve().parents[1] / "src" / "app" / "resources" / "sup
 _SHA = "225e303689f3986b01dff16323c31d37c867400a"
 _PUSH_EDITS = frozenset({
     "orchestrator.md",
+    "references/writing-voice.md",
     "skills/approach-selector.md",
     "skills/blueprint-generator.md",
+    "skills/content-craft.md",
     "skills/github-explorer.md",
     "skills/input-collector.md",
     "skills/job-analyzer.md",
     "skills/pdf-publisher.md",
+    "skills/quality-review.md",
     "skills/result-presenter.md",
     "skills/resume-designer.md",
     "skills/resume-parser.md",
@@ -26,11 +29,8 @@ _MATCH = {
     "references/experience-blueprints.md": "8a0774f4fa3be7eaecf7a0626af6c1a72c6bdf0491efa499e8ad49b45f327451",
     "references/portfolio.md": "d21970e232d076d79fea9ede73c01ad01c514564df7e8f3373ef05bb37f60430",
     "references/projects.md": "18b1fa21e28e4bf4bb85c56220f82ba3d6d606ace8263aef3d179180eadf1dc1",
-    "references/writing-voice.md": "772e8eca9b24f5aad9ec7e982d3c8ef572453382ecd4c50cc16dd7dcd2d944af",
     "skills/bottleneck-validator.md": "c6dade1dd2064bc4045650da72ba0d06258e204cf88228e1efeccc013fc72a23",
-    "skills/content-craft.md": "c9ae1c005ff20475c9805e5739444e54f6129ef8e77a29ee30356d813ba2e690",
     "skills/content-strategy.md": "2858e710f5c6bc34e3ea90d04ee5d1e1765dda64f298f0d123eedca2ccb9362d",
-    "skills/quality-review.md": "50fd25b1eabf3257b80ef3b1b806fb8cdc0fef66166b88562af0252a9d9b8c77",
 }
 
 
