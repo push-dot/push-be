@@ -533,7 +533,7 @@ test("PRO invite stores a hash and mails the raw token", async () => {
   assert.equal(insert.params.includes(WEEK), true);
   assert.match(insert.sql, /role = 'MEMBER'/);
   assert.match(insert.sql, /company_invites/);
-  assert.equal(sent[0].html.includes(sent[0].text), true);
+  assert.equal(sent[0].html.includes(sent[0].text.split("\n")[1]), true);
 });
 
 test("an invite insert that loses the seat check is SEAT_LIMIT", async () => {
@@ -1161,7 +1161,7 @@ test("POST invite resends a pending invite and records the inviter on insert", a
   assert.deepEqual(await res.json(), { data: { email: "m@push.app" } });
   assert.equal(seen.some((call) => call.sql.startsWith("INSERT INTO company_invites")), false);
   assert.equal(sent.length, 1);
-  const token = sent[0].text.slice("http://localhost:5174/invites/".length);
+  const token = sent[0].text.split("http://localhost:5174/invites/")[1];
   const hash = await sha256Hex(token);
   const update = seen.find((call) => call.sql.startsWith("UPDATE company_invites"));
   assert.ok(update);
@@ -1215,7 +1215,7 @@ test("POST invite resends a pending invite and records the inviter on insert", a
   assert.equal(insert.params.includes(USER), true);
   assert.equal(insert.params.includes("new@push.app"), true);
   assert.equal(insert.params.includes(WEEK), true);
-  const raw = insertSent[0].text.slice("http://localhost:5174/invites/".length);
+  const raw = insertSent[0].text.split("http://localhost:5174/invites/")[1];
   assert.equal(insert.params.includes(raw), false);
   assert.equal(insert.params.includes(await sha256Hex(raw)), true);
 
@@ -1408,8 +1408,8 @@ test("RESEND_API_KEY uses the invite token as the idempotency key", async () => 
     assert.equal(request.headers.get("authorization"), "Bearer re_invite_secret");
     assert.equal(body.from, "Push <no-reply@push.app>");
     assert.equal(body.to, "m@push.app");
-    assert.match(body.text, /^http:\/\/localhost:5174\/invites\/[^/]+$/);
-    assert.equal(request.headers.get("idempotency-key"), body.text.slice("http://localhost:5174/invites/".length));
+    assert.match(body.text, /\nhttp:\/\/localhost:5174\/invites\/[^/\s]+$/);
+    assert.equal(request.headers.get("idempotency-key"), body.text.split("http://localhost:5174/invites/")[1]);
   } finally {
     globalThis.fetch = original;
   }
@@ -1523,7 +1523,7 @@ test("POST /companies/me/invites/{id}/resend claims the seat and cooldown in one
   assert.ok(lookup);
   assert.match(lookup.sql, /accepted_at IS NULL/);
   assert.deepEqual(lookup.params, [INVITE_ID, COMPANY]);
-  const token = sent[0].text.slice("http://localhost:5174/invites/".length);
+  const token = sent[0].text.split("http://localhost:5174/invites/")[1];
   const update = seen.find((call) => call.sql.startsWith("UPDATE company_invites"));
   assert.ok(update);
   assert.match(update.sql, /accepted_at IS NULL AND expires_at <= \$5\s+AND \(expires_at > \$6 OR \(/);
