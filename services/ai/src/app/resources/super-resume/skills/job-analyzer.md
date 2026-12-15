@@ -37,7 +37,7 @@ description: >
 
 ```json
 {
-  "prompt": "지원 동기와 입사 후 기여를 작성해 주세요.",
+  "prompt": "지원 동기와 입사 후 기여를 써 주세요.",
   "character_limit": 500,
   "source_id": "job-01"
 }

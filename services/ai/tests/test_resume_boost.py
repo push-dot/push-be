@@ -126,7 +126,7 @@ async def test_boost_loop_stops_at_five_cycles(monkeypatch):
         assert _cycle(snap) is None
         assert snap.values["boost_stopped"] == "max"
         assert any(
-            event.get("token") == "적합도 5.4 → 5.5 (+0.1) — 최대 5번까지 올렸어요."
+            event.get("token") == "적합도 5.4 → 5.5 (+0.1). 최대 5번까지 올렸어요."
             for event in events
         )
         assert snap.values["phase"] == "review"
@@ -149,7 +149,7 @@ async def test_boost_loop_stops_on_stall(monkeypatch):
         assert _cycle(snap) is None
         assert snap.values["boost_stopped"] == "stall"
         assert any(
-            event.get("token") == "적합도 4.0 → 4.0 (+0.0) — 더 올리기 어려워서 여기서 멈출게요."
+            event.get("token") == "적합도 4.0 → 4.0 (+0.0). 더 올리기 어려워서 여기서 멈출게요."
             for event in events
         )
         assert not any(event.get("type") == "choice" for event in events)
@@ -252,7 +252,7 @@ async def test_bypass_auto_continues_without_a_boost_interrupt(monkeypatch):
         assert [event.get("auto") for event in boosts] == [True]
         assert boosts[0]["detail"] == "적합도 4.0 → 4.0 (+0.0)"
         assert any(
-            event.get("token") == "적합도 4.0 → 4.0 (+0.0) — 더 올리기 어려워서 여기서 멈출게요."
+            event.get("token") == "적합도 4.0 → 4.0 (+0.0). 더 올리기 어려워서 여기서 멈출게요."
             for event in events
         )
         assert _cycle(snap) is None

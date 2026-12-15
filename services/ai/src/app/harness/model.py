@@ -20,9 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def stub_reply(text: str) -> str:
-    if len(text) > 80:
-        text = text[:80]
-    return f"(로컬 스텁) 메시지를 받았습니다: {text}"
+    return "(로컬 스텁) 메시지를 받았어요."
 
 # Whole-call ceiling; long reasoning drafts can stream for minutes but never forever.
 _CALL_TIMEOUT_SECONDS: Final = 180

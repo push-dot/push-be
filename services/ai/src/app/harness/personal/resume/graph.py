@@ -2534,13 +2534,13 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 if stopped == "stall"
                 else "최대 5번까지 올렸어요."
             )
-            emit({"token": f"{detail} — {note}"})
+            emit({"token": f"{detail}. {note}"})
             return await _finish_boost(state, outcome, stopped)
         auto = not _must_stop(state, "boost")
         capped = auto and (state.get("access_mode") or "AUTO") == "AUTO"
         budget = budget_for(await user_plan(state))
         if capped and pending["cycle"] >= max(1, budget.boost_cycles):
-            emit({"token": f"{detail} — 이번에는 여기까지 올렸어요."})
+            emit({"token": f"{detail}. 이번에는 여기까지 올렸어요."})
             return await _finish_boost(state, outcome, "budget")
         if auto:
             _emit_auto(_choice(state, "boost", auto=True, cycle=pending["cycle"], detail=detail))
