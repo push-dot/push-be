@@ -489,6 +489,10 @@ def test_formal_endings_in_quotes_and_code_blocks_are_not_flagged():
     assert not chat_issues("> 일정 확인도 못 했습니다")
 
 
+def test_formal_endings_in_corner_bracket_quotes_are_not_flagged():
+    assert not chat_issues("『일정 확인도 못 했습니다』")
+
+
 def test_resume_and_cover_letter_bodies_keep_formal_endings():
     body = "주문 API를 만들어 결제 실패율을 낮췄습니다. 팀과 함께 문제를 해결했습니다."
     assert chat_issues(body)
