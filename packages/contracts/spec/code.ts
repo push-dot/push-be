@@ -6,10 +6,12 @@ const codeModel = enumOf(
   "deepseek/deepseek-v4.1-flash-1017",
   "anthropic/claude-haiku-5-5",
   "anthropic/claude-sonnet-5-5",
+  "openai/gpt-6-luna",
   "anthropic/claude-opus-5-5",
+  "openai/gpt-6.1-terra",
 );
 
-const MODEL_RULE = "Optional model. FREE may pick deepseek/deepseek-v4.1-flash-1017 or anthropic/claude-haiku-5-5; PRO adds anthropic/claude-sonnet-5-5; ULTRA adds anthropic/claude-opus-5-5. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR.";
+const MODEL_RULE = "Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR.";
 
 export const routes: Array<Route> = [
   get("gateway", "/api/v1/code/sessions", {
@@ -21,7 +23,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions", {
     tag: "code",
     summary: "Create a Code session",
-    description: `${MODEL_RULE} Without model the session takes the plan default: FREE deepseek/deepseek-v4.1-flash-1017, PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run.`,
+    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run.`,
     body: body(obj({ title: str, repoFullName: nullable(str), text: str, model: codeModel }, [])),
     responses: { 200: ok(ref("CodeSession"), "Idempotent replay"), 201: ok(ref("CodeSession"), "Created") },
   }),

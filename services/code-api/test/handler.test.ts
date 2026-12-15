@@ -309,8 +309,10 @@ test("ULTRA defaults to opus and a model can be chosen on create", async () => {
   const api = app();
   const ultra = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "U" }), { plan: "ULTRA" }));
   assert.equal((await read<{ data: { model: string } }>(ultra)).data.model, "anthropic/claude-opus-5-5");
-  const picked = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "P", model: "anthropic/claude-sonnet-5-5" })));
-  assert.equal((await read<{ data: { model: string } }>(picked)).data.model, "anthropic/claude-sonnet-5-5");
+  const picked = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "P", model: "openai/gpt-6-luna" })));
+  assert.equal((await read<{ data: { model: string } }>(picked)).data.model, "openai/gpt-6-luna");
+  const terra = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "T", model: "openai/gpt-6.1-terra" }), { plan: "ULTRA" }));
+  assert.equal((await read<{ data: { model: string } }>(terra)).data.model, "openai/gpt-6.1-terra");
 });
 
 test("a model above the plan is 403 MODEL_NOT_ALLOWED and an unknown model is 400", async () => {
@@ -327,6 +329,9 @@ test("a model above the plan is 403 MODEL_NOT_ALLOWED and an unknown model is 40
   assert.equal(unknown.status, 400);
   const dropped = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "B", model: "anthropic/claude-fable-5-1" }), { plan: "ULTRA" }));
   assert.equal(dropped.status, 400);
+  const terra = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "T", model: "openai/gpt-6.1-terra" })));
+  assert.equal(terra.status, 403);
+  assert.equal((await read<{ error: { details: { requiredPlan: string } } }>(terra)).error.details.requiredPlan, "ULTRA");
 
   const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "C" })));
   const id = (await read<{ data: { id: string } }>(created)).data.id;

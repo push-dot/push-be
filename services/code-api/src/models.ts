@@ -1,7 +1,8 @@
 /**
  * Models a Code session may run on, by plan. Each plan includes every model of the plans above it in this list.
- * New tiers (a personal BASIC) and new models are added here only. Luna (PRO) and Terra (ULTRA) wait for their ids.
- * Fable and Astera are not offered in Code.
+ * Code is PRO and ULTRA only (plan.ts), so FREE has no tier here. New tiers and models are added here only.
+ * Fable and Astera are not offered in Code. Ids use the hyphen form services/ai config.py uses; OpenRouter resolves
+ * it to its dotted id (anthropic/claude-sonnet-5-5 -> anthropic/claude-sonnet-5.5), checked 2026-12-16.
  */
 
 import { HttpError, fieldError } from "./http.ts";
@@ -13,9 +14,12 @@ interface Tier {
 }
 
 const TIERS: ReadonlyArray<Tier> = [
-  { plan: "FREE", models: ["deepseek/deepseek-v4.1-flash-1017", "anthropic/claude-haiku-5-5"], defaultModel: "deepseek/deepseek-v4.1-flash-1017" },
-  { plan: "PRO", models: ["anthropic/claude-sonnet-5-5"], defaultModel: "anthropic/claude-sonnet-5-5" },
-  { plan: "ULTRA", models: ["anthropic/claude-opus-5-5"], defaultModel: "anthropic/claude-opus-5-5" },
+  {
+    plan: "PRO",
+    models: ["deepseek/deepseek-v4.1-flash-1017", "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-6-luna"],
+    defaultModel: "anthropic/claude-sonnet-5-5",
+  },
+  { plan: "ULTRA", models: ["anthropic/claude-opus-5-5", "openai/gpt-6.1-terra"], defaultModel: "anthropic/claude-opus-5-5" },
 ];
 
 const tierIndex = (plan: string): number => TIERS.findIndex((tier) => tier.plan === plan.trim().toUpperCase());
