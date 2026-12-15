@@ -110,7 +110,7 @@ export interface CodeEnv {
   INTERNAL_API_SECRET?: string;
   /** Gateway origin. Push App tools are HMAC-signed to it, the same path core_client.py uses. */
   CORE_ORIGIN?: string;
-  /** Private binding to core-api. Used only when CORE_ORIGIN is unset. Sends x-push-internal-secret. */
+  /** Private binding to core-api. Used before CORE_ORIGIN when both are set. Sends x-push-internal-secret. */
   CORE?: { fetch(input: Request): Promise<Response> };
   CODE_SESSIONS?: SessionNamespace;
   /** One object, named "replay", holding nonces for the signature window. */

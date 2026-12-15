@@ -25,6 +25,11 @@
     { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
     { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
   ],
+  // Push App tools and the files route call core-api through this binding. A fetch from
+  // this worker to the gateway's workers.dev host does not reach it, so CORE_ORIGIN is a fallback only.
+  "services": [
+    { "binding": "CORE", "service": "push-be-core" }
+  ],
   // Secrets, set with `wrangler secret put` (never here):
   // CODE_HMAC_SECRET — shared with the gateway and core-api. Requests without a valid HMAC are rejected.
   // DATABASE_URL — Neon connection string for the `code` schema (same database as core).
@@ -47,6 +52,9 @@
       "migrations": [
         { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
         { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
+      ],
+      "services": [
+        { "binding": "CORE", "service": "push-be-core-staging" }
       ],
       "vars": {
         "APP_ENV": "development",
