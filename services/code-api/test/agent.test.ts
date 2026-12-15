@@ -307,7 +307,12 @@ test("every Code model is routed to OpenRouter and declared in the agent config 
     assert.ok(isJsonObject(config) && isJsonObject(config.provider) && isJsonObject(config.provider.push));
     const push = config.provider.push;
     assert.equal(config.model, `push/${routed}`, model);
-    assert.ok(isJsonObject(push.models) && routed in push.models);
+    assert.ok(isJsonObject(push.models));
+    const declared = push.models[routed];
+    assert.ok(isJsonObject(declared) && isJsonObject(declared.limit) && isJsonObject(declared.modalities), routed);
+    assert.equal(declared.tool_call, true);
+    assert.ok(Number(declared.limit.output) > 0 && Number(declared.limit.context) >= 1_000_000, routed);
+    assert.deepEqual(declared.modalities.input, ["text", "image"]);
     assert.ok(isJsonObject(push.options) && push.options.apiKey === "{env:OPENROUTER_API_KEY}");
   }
 });

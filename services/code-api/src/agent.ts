@@ -22,7 +22,11 @@ import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "./runner.ts
 import { SandboxError } from "./sandbox.ts";
 import type { Sandbox, SandboxProcess } from "./sandbox.ts";
 
-/** models.ts ids to the ids OpenRouter serves them under. */
+/**
+ * models.ts ids to the ids OpenRouter serves them under, with their context window (OpenRouter
+ * /api/v1/models, 2026-12-16). OpenCode gives a model it does not know a 0 output limit and text-only
+ * input, so each one is declared with its limits, tool calling, and image input (all six take images).
+ */
 export const OPENROUTER_MODEL: ReadonlyMap<string, string> = new Map([
   ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"],
   ["anthropic/claude-haiku-5-5", "anthropic/claude-haiku-5.5"],
@@ -31,6 +35,18 @@ export const OPENROUTER_MODEL: ReadonlyMap<string, string> = new Map([
   ["anthropic/claude-opus-5-5", "anthropic/claude-opus-5.5"],
   ["openai/gpt-6.1-terra", "openai/gpt-6.1-terra"],
 ]);
+
+const CONTEXT: ReadonlyMap<string, number> = new Map([
+  ["deepseek/deepseek-v4.1-flash-1017", 1_048_576],
+  ["anthropic/claude-haiku-5.5", 1_000_000],
+  ["anthropic/claude-sonnet-5.5", 1_000_000],
+  ["openai/gpt-6-luna", 1_050_000],
+  ["anthropic/claude-opus-5.5", 1_000_000],
+  ["openai/gpt-6.1-terra", 1_050_000],
+]);
+
+/** The most a single model reply may write. */
+const OUTPUT_TOKENS = 32_000;
 
 export interface RunLimits {
   /** Whole run, clone to pull request. */
@@ -164,7 +180,13 @@ export function opencodeConfig(model: string): string {
         npm: "@openrouter/ai-sdk-provider",
         name: "Push",
         options: { apiKey: "{env:OPENROUTER_API_KEY}" },
-        models: Object.fromEntries([...OPENROUTER_MODEL.values()].map((id) => [id, { name: id }])),
+        models: Object.fromEntries([...OPENROUTER_MODEL.values()].map((id) => [id, {
+          name: id,
+          tool_call: true,
+          attachment: true,
+          modalities: { input: ["text", "image"], output: ["text"] },
+          limit: { context: CONTEXT.get(id) ?? 200_000, output: OUTPUT_TOKENS },
+        }])),
       },
     },
     permission: { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" },
