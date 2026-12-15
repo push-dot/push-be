@@ -691,14 +691,41 @@ jobs:
           printf '%s %s\n' "$VPS_HOST" "$VPS_SSH_HOST_KEY" > ~/.ssh/known_hosts
           # The deploy key is pinned to push-deploy on the VPS; each call is one verb.
           ssh_vps() {
-            ssh -i ~/.ssh/id_vps \
-              -o IdentitiesOnly=yes \
-              -o BatchMode=yes \
-              -o StrictHostKeyChecking=yes \
-              -o ControlMaster=auto \
-              -o ControlPath="$HOME/.ssh/cm-%C" \
-              -o ControlPersist=300 \
-              "deploy@${VPS_HOST}" "$@"
+            local stdin_file=
+            if [ "${1:-}" = "--stdin" ]; then
+              stdin_file=$2
+              shift 2
+            fi
+            local -a opts=(
+              -i ~/.ssh/id_vps
+              -o IdentitiesOnly=yes
+              -o BatchMode=yes
+              -o StrictHostKeyChecking=yes
+              -o ControlMaster=auto
+              -o ControlPath="$HOME/.ssh/cm-%C"
+              -o ControlPersist=300
+            )
+            if [ "$STAGE" = staging ]; then
+              # A GitHub-hosted runner's first SYN to the VPS is occasionally
+              # dropped on the network path (#580); the VPS logs no connection
+              # attempt. Fail fast and retry connection failures (ssh exit 255)
+              # only, so a lost SYN does not fail the deploy.
+              opts+=(-o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3)
+            fi
+            local attempt rc
+            for attempt in 1 2 3; do
+              rc=0
+              if [ -n "$stdin_file" ]; then
+                ssh "${opts[@]}" "deploy@${VPS_HOST}" "$@" <"$stdin_file" || rc=$?
+              else
+                ssh "${opts[@]}" "deploy@${VPS_HOST}" "$@" || rc=$?
+              fi
+              [ "$rc" -eq 0 ] && return 0
+              if [ "$STAGE" != staging ] || [ "$rc" -ne 255 ] || [ "$attempt" -eq 3 ]; then
+                return "$rc"
+              fi
+              sleep "$((attempt * 10))"
+            done
           }
           # /opt/push-be/.env is rebuilt from GitHub on every deploy (0600, owned
           # by deploy). Values are written single-quoted and never printed.
@@ -723,8 +750,18 @@ jobs:
           # push-deploy takes "staging" before the verb for the test server.
           stage_arg=()
           [ "$STAGE" = "staging" ] && stage_arg=(staging)
-          git archive --format=tar HEAD | ssh_vps "${stage_arg[@]}" release "$GITHUB_SHA"
-          ssh_vps "${stage_arg[@]}" env < "$env_file"
+          if [ "$STAGE" = staging ]; then
+            # The retry re-reads stdin, so the release tar and env file must be
+            # seekable files, not a pipe.
+            archive="$RUNNER_TEMP/push-be-release.tar"
+            git archive --format=tar HEAD >"$archive"
+            ssh_vps --stdin "$archive" "${stage_arg[@]}" release "$GITHUB_SHA"
+            rm -f "$archive"
+            ssh_vps --stdin "$env_file" "${stage_arg[@]}" env
+          else
+            git archive --format=tar HEAD | ssh_vps "${stage_arg[@]}" release "$GITHUB_SHA"
+            ssh_vps "${stage_arg[@]}" env < "$env_file"
+          fi
           if ! ssh_vps "${stage_arg[@]}" up "$GITHUB_SHA"; then
             ssh_vps "${stage_arg[@]}" logs || true
             exit 1
