@@ -102,18 +102,20 @@ test("a mock run streams plugin input, tool, diff, and done, then can be read ba
   const messages = await store.listMessages(id);
   assert.equal(messages[0]?.role, "user");
   assert.equal(messages[1]?.role, "assistant");
-  // Two sentences, each on its own paragraph: no "요청 텍스트바꿨어요." run-on.
-  assert.equal(messages[1]?.body, '"add a handler" 요청한 대로 바꿀게요.\n\n바꿨어요.');
+  // Fixed ack and completion ending, each on its own paragraph: no "요청 텍스트반영했어요." run-on.
+  assert.equal(messages[1]?.body, "요청을 반영하고 있어요.\n\n반영했어요.");
 });
 
-test("the mock quotes only the first line of a long brief", async () => {
+test("the mock reply does not quote a long request", async () => {
   const store = new MemoryStore();
   const rt = runtime(store, new MockRunner());
   const id = await sessionId(store);
-  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "# 미리캔버스 포트폴리오\n\n## 공고 요건\n- React" })));
+  const longRequest = "미리캔버스 포트폴리오를 Next.js와 TypeScript로 다시 만들고 싶어요. ".repeat(3).trim();
+  assert.ok(longRequest.length > 80);
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: longRequest })));
   const answer = (await store.listMessages(id))[1]?.body ?? "";
-  assert.ok(answer.startsWith('"미리캔버스 포트폴리오" 요청한 대로 바꿀게요.'), answer);
-  assert.doesNotMatch(answer, /공고 요건/);
+  assert.equal(answer, "요청을 반영하고 있어요.\n\n반영했어요.");
+  assert.equal(answer.includes(longRequest.slice(0, 80)), false);
 });
 
 test("installed skills are injected and a disabled Push App is not", async () => {
@@ -423,7 +425,7 @@ test("a later message stream starts after the previous run", async () => {
   assert.ok(seqs.length > 0);
   assert.ok((seqs[0] ?? 0) > previous);
   assert.equal(seqs.some((seq) => seq <= previous), false);
-  assert.match(third, /third run/);
+  assert.match(third, /요청을 반영하고 있어요\./);
   assert.doesNotMatch(third, /first run/);
 });
 
