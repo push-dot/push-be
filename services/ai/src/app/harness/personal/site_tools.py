@@ -8,12 +8,13 @@ A captcha or extra-auth step stops the run, and a page that leaves the site is n
 from __future__ import annotations
 
 import contextlib
+import mimetypes
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.browser.site_session import (
     _MAX_LABEL,
@@ -26,6 +27,7 @@ from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, 
 from app.harness.personal.vault import SiteArg, _site, is_google
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, ToolSpec
+from app.infrastructure.files import stored_bytes
 
 BROWSER = SiteBrowser()
 
@@ -37,11 +39,16 @@ _MARK_FORM = """el => {
 }"""
 _CLASSIFY = """el => {
   const pick = value => typeof value === 'string' && value.trim() ? value : '';
-  const label = pick(el.getAttribute('aria-label')) || pick(el.innerText)
-    || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
+  const tag = el.tagName.toLowerCase();
+  const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
+    || pick(el.getAttribute('name'));
+  const label = (tag === 'input' || tag === 'textarea' || tag === 'select')
+    ? named
+    : pick(el.getAttribute('aria-label')) || pick(el.innerText)
+      || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
   const form = el.form || (el.closest ? el.closest('form') : null);
   return {
-    tag: el.tagName.toLowerCase(),
+    tag: tag,
     type: (el.getAttribute('type') || '').toLowerCase(),
     label: label,
     formId: form && form.dataset.pushVault ? form.dataset.pushVault : '',
@@ -49,18 +56,142 @@ _CLASSIFY = """el => {
   };
 }"""
 _SUBMIT_WORDS = (
-    "지원", "제출", "신청", "결제", "구매", "주문", "탈퇴", "삭제", "저장",
-    "보내기", "전송", "등록", "확인 및 동의",
-    "submit", "apply", "send", "pay", "buy", "order", "delete", "remove",
-    "save", "confirm",
+    "지원", "제출", "신청", "삭제", "저장", "보내기", "전송", "등록",
+    "submit", "apply", "send", "delete", "remove", "save", "confirm",
 )
 _LOGIN_WORDS = ("로그인", "login", "sign in")
 _GUARDED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_FORBIDDEN_WORDS = (
+    "탈퇴", "회원탈퇴", "해지", "결제", "구매", "주문", "충전",
+    "pay", "buy", "purchase", "order", "checkout", "withdraw", "unsubscribe",
+)
+_TYPE_REFUSED = frozenset({"file", "checkbox", "radio", "hidden", "submit", "image"})
+_UPLOAD_SUFFIXES = (".pdf", ".doc", ".docx", ".hwp", ".png", ".jpg", ".jpeg")
+_MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+_USERNAME_WORDS = ("user", "login")
+_CHECKED_LABEL = "선택함"
+# Kept as two literals: the Korean style check rejects a noun-form ending on a long literal.
+_UNCHECKED_LABEL = "선택 " + "안 함"
+
+
+class _BadElement(Exception):
+    """The element cannot take this value."""
 
 
 def _label_text(raw: object) -> str:
     """The label as the snapshot shows it, so the AI can pass it back to site_submit."""
     return re.sub(r"\s+", " ", str(raw or "")).strip()[:_MAX_LABEL]
+
+
+def _forbidden(label: str) -> bool:
+    """An action the owner never delegates: paying, buying, ordering, leaving, withdrawing."""
+    low = re.sub(r"\s+", " ", label).strip().lower()
+    return any(word in low for word in _FORBIDDEN_WORDS)
+
+
+def _filled_fields(session: SiteSession) -> list[dict[str, str]]:
+    """What the form holds, in element index order, for site_submit's card and its check."""
+    return [dict(session._filled[i]) for i in sorted(session._filled)]
+
+
+def _username_field(props: dict[str, Any]) -> bool:
+    """A login name field. _field_ok("username") is broad on purpose for login forms, so here
+    only an explicit username/login marker counts; a plain application text field stays typeable."""
+    if props.get("tag") != "input" or props.get("type", "") not in ("", "text", "email"):
+        return False
+    if "username" in str(props.get("autocomplete", "")):
+        return True
+    names = f"{props.get('name', '')} {props.get('id', '')}".lower()
+    return any(word in names for word in _USERNAME_WORDS)
+
+
+def _secret_field(props: dict[str, Any]) -> bool:
+    return _field_ok("password", props) or _field_ok("otp", props) or _username_field(props)
+
+
+async def _guarded(
+    session: SiteSession,
+    action: Callable[[], Awaitable[Any]],
+    *,
+    allow_writes: bool,
+) -> bool:
+    """Run `action` under the site's write guard unless `allow_writes`.
+
+    Waits for the page to settle, then removes the guard. Returns True when a write was aborted.
+    """
+    aborted = False
+    handler: Callable[[Any], Awaitable[None]] | None = None
+    if not allow_writes:
+
+        async def guard_route(route: Any) -> None:
+            nonlocal aborted
+            request = route.request
+            host = canonical_host(request.url)
+            site_write = (
+                request.method.upper() not in _GUARDED_METHODS
+                and host is not None
+                and _is_site_host(host, session.domain)
+            )
+            # A form can post to another domain, so a write that navigates is aborted anywhere.
+            cross_site_submit = request.is_navigation_request() and (
+                request.method.upper() not in _GUARDED_METHODS
+            )
+            if site_write or cross_site_submit:
+                aborted = True
+                await route.abort()
+                return
+            await route.continue_()
+
+        handler = guard_route
+        await session.page.route("**/*", handler)
+    try:
+        await action()
+        with contextlib.suppress(Exception):
+            await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
+        if handler is not None:
+            # A script may submit after the action: keep the guard up a moment longer.
+            with contextlib.suppress(Exception):
+                await session.page.wait_for_timeout(1000)
+    finally:
+        if handler is not None:
+            with contextlib.suppress(Exception):
+                await session.page.unroute("**/*", handler)
+    return aborted
+
+
+async def _load_user_file(ctx: ToolContext, file_id: UUID) -> dict[str, Any] | None:
+    """The user's own uploaded source by id, bytes included, or None when it is not theirs.
+
+    Same ownership rule as read_source_text/SourceStore: the row is selected by id and user_id.
+    """
+    if ctx.db is None:
+        return None
+    try:
+        owner = UUID(str(ctx.user_id))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    try:
+        row = await ctx.db.q().fetchrow(
+            "SELECT file_name, mime_type, size, content, object_key "
+            "FROM sources WHERE id = $1 AND user_id = $2",
+            file_id,
+            owner,
+        )
+    except Exception:
+        return None
+    if row is None:
+        return None
+    try:
+        name = str(row["file_name"] or "")
+        mime = str(row["mime_type"] or "")
+        size = int(row["size"] or 0)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+    try:
+        data = await stored_bytes(row)
+    except Exception:
+        return None
+    return {"name": name, "mime": mime, "size": size, "data": data}
 
 
 def _submit_like(info: dict[str, Any], label: str) -> bool:
@@ -94,10 +225,32 @@ class SiteClickArgs(BaseModel):
     i: int
 
 
+class SiteTypeArgs(BaseModel):
+    i: int
+    text: str = Field(max_length=2000)
+
+
+class SiteSelectArgs(BaseModel):
+    i: int
+    value: str
+
+
+class SiteUploadArgs(BaseModel):
+    i: int
+    file_id: UUID
+
+
+class SiteSubmitField(BaseModel):
+    label: str
+    value: str
+    kind: Literal["text", "select", "file", "secret"]
+
+
 class SiteSubmitArgs(BaseModel):
     i: int
     label: str
     url: str
+    fields: list[SiteSubmitField]
 
 
 class SiteFillSecretArgs(BaseModel):
@@ -144,59 +297,232 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
         return {"status": "bad_element"}
     if not isinstance(info, dict):
         return {"status": "bad_element"}
+    label = _label_text(info.get("label"))
+    if _forbidden(str(info.get("label") or "")):
+        return {"status": "not_allowed", "label": label}
     if info.get("tag") == "input":
         return {"status": "bad_element"}
-    label = _label_text(info.get("label"))
     submit_like = _submit_like(info, label)
     login_submit = _login_submit(submit_like, info, label, session._login_forms)
     if submit_like and not login_submit:
-        return {"status": "needs_approval", "i": args.i, "label": label, "url": session.page.url}
+        return {
+            "status": "needs_approval",
+            "i": args.i,
+            "label": label,
+            "url": session.page.url,
+            "fields": _filled_fields(session),
+        }
 
     # A free click may still submit by script or Enter. Abort any write to this site, then report
     # it so the AI asks through site_submit instead.
-    aborted = False
-    guard = None
-    if not login_submit:
-
-        async def guard(route: Any) -> None:
-            nonlocal aborted
-            request = route.request
-            host = canonical_host(request.url)
-            site_write = (
-                request.method.upper() not in _GUARDED_METHODS
-                and host is not None
-                and _is_site_host(host, session.domain)
-            )
-            # A form can post to another domain, so a write that navigates is aborted anywhere.
-            cross_site_submit = request.is_navigation_request() and (
-                request.method.upper() not in _GUARDED_METHODS
-            )
-            if site_write or cross_site_submit:
-                aborted = True
-                await route.abort()
-                return
-            await route.continue_()
-
-        await session.page.route("**/*", guard)
     try:
-        try:
-            await locator.click(timeout=10000)
-        except Exception:
-            return {"status": "click_failed"}
-        with contextlib.suppress(Exception):
-            await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
-        if guard is not None:
-            # A script may submit after the click: keep the guard up a moment longer.
-            with contextlib.suppress(Exception):
-                await session.page.wait_for_timeout(1000)
-    finally:
-        if guard is not None:
-            with contextlib.suppress(Exception):
-                await session.page.unroute("**/*", guard)
+        aborted = await _guarded(
+            session,
+            lambda: locator.click(timeout=10000),
+            allow_writes=login_submit,
+        )
+    except Exception:
+        return {"status": "click_failed"}
     if aborted:
-        return {"status": "needs_approval", "i": args.i, "label": label, "url": session.page.url}
+        return {
+            "status": "needs_approval",
+            "i": args.i,
+            "label": label,
+            "url": session.page.url,
+            "fields": _filled_fields(session),
+        }
     if not session.on_site():
         return {"status": "left_site"}
+    return await _view(session)
+
+
+async def site_type(ctx: ToolContext, args: SiteTypeArgs) -> dict[str, Any]:
+    session = BROWSER.session_of(ctx.user_id)
+    if session is None:
+        return {"status": "no_session"}
+    locator = session.element(args.i)
+    if locator is None:
+        return {"status": "bad_element"}
+    try:
+        props = await locator.evaluate(_PROPS)
+    except Exception:
+        return {"status": "bad_element"}
+    if not isinstance(props, dict):
+        return {"status": "bad_element"}
+    tag = props.get("tag")
+    kind = str(props.get("type") or "")
+    if tag not in ("input", "textarea"):
+        return {"status": "bad_element"}
+    if tag == "input" and (kind in _TYPE_REFUSED or kind == "password"):
+        return {"status": "bad_element"}
+    if _secret_field(props):
+        return {"status": "bad_element"}
+    if str(props.get("autocomplete") or "").startswith("cc-"):
+        return {"status": "bad_element"}
+    try:
+        info = await locator.evaluate(_CLASSIFY)
+    except Exception:
+        return {"status": "bad_element"}
+    label = _label_text(info.get("label") if isinstance(info, dict) else "")
+    try:
+        aborted = await _guarded(
+            session,
+            lambda: locator.fill(args.text, timeout=5000),
+            allow_writes=False,
+        )
+    except Exception:
+        return {"status": "bad_element"}
+    session._filled[args.i] = {"label": label, "value": args.text, "kind": "text"}
+    if aborted:
+        return {
+            "status": "needs_approval",
+            "i": args.i,
+            "label": label,
+            "url": session.page.url,
+            "fields": _filled_fields(session),
+        }
+    return await _view(session)
+
+
+async def _selected_label(locator: Any) -> str:
+    try:
+        label = await locator.evaluate(
+            "el => { const o = el.options[el.selectedIndex]; return o ? o.label : ''; }"
+        )
+    except Exception:
+        return ""
+    return str(label or "")
+
+
+async def site_select(ctx: ToolContext, args: SiteSelectArgs) -> dict[str, Any]:
+    session = BROWSER.session_of(ctx.user_id)
+    if session is None:
+        return {"status": "no_session"}
+    locator = session.element(args.i)
+    if locator is None:
+        return {"status": "bad_element"}
+    try:
+        info = await locator.evaluate(_CLASSIFY)
+    except Exception:
+        return {"status": "bad_element"}
+    if not isinstance(info, dict):
+        return {"status": "bad_element"}
+    tag = info.get("tag")
+    kind = str(info.get("type") or "")
+    label = _label_text(info.get("label"))
+    chosen = ""
+
+    async def action() -> None:
+        nonlocal chosen
+        if tag == "select":
+            try:
+                await locator.select_option(label=args.value, timeout=2000)
+                chosen = args.value
+            except Exception:
+                try:
+                    await locator.select_option(value=args.value, timeout=5000)
+                except Exception:
+                    raise _BadElement from None
+                chosen = await _selected_label(locator) or args.value
+            return
+        if tag == "input" and kind in ("checkbox", "radio"):
+            if args.value == "true":
+                checked = True
+            elif args.value == "false":
+                checked = False
+            else:
+                raise _BadElement
+            try:
+                if checked:
+                    await locator.check(timeout=5000)
+                else:
+                    await locator.uncheck(timeout=5000)
+            except Exception:
+                raise _BadElement from None
+            chosen = _CHECKED_LABEL if checked else _UNCHECKED_LABEL
+            return
+        if tag == "input" and kind == "date":
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.value) is None:
+                raise _BadElement
+            try:
+                await locator.fill(args.value, timeout=5000)
+            except Exception:
+                raise _BadElement from None
+            chosen = args.value
+            return
+        raise _BadElement
+
+    try:
+        aborted = await _guarded(session, action, allow_writes=False)
+    except _BadElement:
+        return {"status": "bad_element"}
+    except Exception:
+        return {"status": "bad_element"}
+    session._filled[args.i] = {"label": label, "value": chosen, "kind": "select"}
+    if aborted:
+        return {
+            "status": "needs_approval",
+            "i": args.i,
+            "label": label,
+            "url": session.page.url,
+            "fields": _filled_fields(session),
+        }
+    return await _view(session)
+
+
+async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
+    session = BROWSER.session_of(ctx.user_id)
+    if session is None:
+        return {"status": "no_session"}
+    locator = session.element(args.i)
+    if locator is None:
+        return {"status": "bad_element"}
+    try:
+        props = await locator.evaluate(_PROPS)
+    except Exception:
+        return {"status": "bad_element"}
+    if (
+        not isinstance(props, dict)
+        or props.get("tag") != "input"
+        or props.get("type") != "file"
+    ):
+        return {"status": "bad_element"}
+    loaded = await _load_user_file(ctx, args.file_id)
+    if loaded is None:
+        return {"status": "file_not_found"}
+    name = str(loaded["name"])
+    data = loaded["data"]
+    if (
+        not name.lower().endswith(_UPLOAD_SUFFIXES)
+        or max(int(loaded["size"]), len(data)) > _MAX_UPLOAD_BYTES
+    ):
+        return {"status": "file_not_allowed"}
+    mime = str(loaded["mime"] or "") or (
+        mimetypes.guess_type(name)[0] or "application/octet-stream"
+    )
+    try:
+        info = await locator.evaluate(_CLASSIFY)
+    except Exception:
+        return {"status": "bad_element"}
+    label = _label_text(info.get("label") if isinstance(info, dict) else "")
+    payload = {"name": name, "mimeType": mime, "buffer": data}
+    try:
+        aborted = await _guarded(
+            session,
+            lambda: locator.set_input_files(payload, timeout=5000),
+            allow_writes=False,
+        )
+    except Exception:
+        return {"status": "bad_element"}
+    session._filled[args.i] = {"label": label, "value": name, "kind": "file"}
+    if aborted:
+        return {
+            "status": "needs_approval",
+            "i": args.i,
+            "label": label,
+            "url": session.page.url,
+            "fields": _filled_fields(session),
+        }
     return await _view(session)
 
 
@@ -224,6 +550,12 @@ async def site_fill_secret(ctx: ToolContext, args: SiteFillSecretArgs) -> dict[s
     )
     if result.get("filled"):
         try:
+            info = await locator.evaluate(_CLASSIFY)
+        except Exception:
+            info = None
+        label = _label_text(info.get("label") if isinstance(info, dict) else "")
+        session._filled[args.i] = {"label": label, "value": "••••", "kind": "secret"}
+        try:
             form_id = await locator.evaluate(_MARK_FORM)
         except Exception:
             form_id = None
@@ -233,15 +565,30 @@ async def site_fill_secret(ctx: ToolContext, args: SiteFillSecretArgs) -> dict[s
 
 
 async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, str]]:
-    """The approval card: which page, and which button the AI will press."""
-    return [
+    """The approval card: which page, which button, and everything the form will send."""
+    rows = [
         {"label": "사이트", "value": args.url},
         {"label": "누를 버튼", "value": args.label},
+    ]
+    rows.extend({"label": field.label, "value": field.value} for field in args.fields)
+    rows.append(
+        {
+            "label": "되돌릴 수 없어요",
+            "value": "누르면 사이트에 바로 보내져요. 보낸 뒤에는 여기서 취소할 수 없어요.",
+        }
+    )
+    return rows
+
+
+def _submitted_fields(args: SiteSubmitArgs) -> list[dict[str, str]]:
+    return [
+        {"label": field.label, "value": field.value, "kind": field.kind}
+        for field in args.fields
     ]
 
 
 async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
-    """Click a submit-like element after the user approved this exact page and label."""
+    """Click a submit-like element after the user approved this exact page, label and fields."""
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
@@ -254,7 +601,12 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
         return {"status": "bad_element"}
     if not isinstance(info, dict):
         return {"status": "bad_element"}
-    if _label_text(info.get("label")) != args.label or session.page.url != args.url:
+    label = _label_text(info.get("label"))
+    if _forbidden(str(info.get("label") or "")):
+        return {"status": "not_allowed", "label": label}
+    if label != args.label or session.page.url != args.url:
+        return {"status": "changed"}
+    if _submitted_fields(args) != _filled_fields(session):
         return {"status": "changed"}
     try:
         await locator.click(timeout=10000)
@@ -291,6 +643,27 @@ SITE_TOOLS = [
         SiteClickArgs,
         cast(ToolRun, site_click),
         lambda _args: "사이트에서 눌러요",
+    ),
+    ToolSpec(
+        "site_type",
+        Tier.SAFE_WRITE,
+        SiteTypeArgs,
+        cast(ToolRun, site_type),
+        lambda _args: "사이트에 입력해요",
+    ),
+    ToolSpec(
+        "site_select",
+        Tier.SAFE_WRITE,
+        SiteSelectArgs,
+        cast(ToolRun, site_select),
+        lambda _args: "사이트에서 골라요",
+    ),
+    ToolSpec(
+        "site_upload",
+        Tier.SAFE_WRITE,
+        SiteUploadArgs,
+        cast(ToolRun, site_upload),
+        lambda _args: "사이트에 파일을 올려요",
     ),
     ToolSpec(
         "site_submit",

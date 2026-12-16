@@ -751,6 +751,9 @@ def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
 CARD_LABEL = {
     "site_open": "사이트 열기",
     "site_click": "사이트에서 누르기",
+    "site_type": "사이트에 입력",
+    "site_select": "사이트에서 선택",
+    "site_upload": "사이트에 파일 올리기",
     "site_submit": "사이트에서 제출",
     "site_fill_secret": "저장한 정보 넣기",
     "site_close": "사이트 닫기",
