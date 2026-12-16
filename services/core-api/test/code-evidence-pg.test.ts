@@ -90,6 +90,12 @@ test("a published project creates one PENDING PROJECT evidence and one bot card;
   assert.match(String(evidence.source_text), /Added the test\./);
   assert.match(String(evidence.source_text), /ada\/app/);
   assert.match(String(evidence.source_text), /2/);
+  assert.deepEqual(String(evidence.source_text).split("\n"), [
+    "Added the test.",
+    "저장소: ada/app",
+    "PR: https://github.com/ada/app/pull/7",
+    "바뀐 파일 2개: src/a.ts, src/b.ts",
+  ]);
 
   const approval = (await rows(
     "SELECT kind, status, conversation_id, title, options, tool_args, job_id FROM approvals WHERE id = $1::uuid",

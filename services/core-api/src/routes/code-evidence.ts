@@ -65,7 +65,7 @@ export const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Pr
   const sessionTitle = typeof session.title === "string" ? session.title.trim() : "";
   const title = (text(body.title).trim() || sessionTitle || "코드 프로젝트").slice(0, 200);
   const fileFacts = files.length > 0 ? `바뀐 파일 ${files.length}개: ${files.join(", ")}` : "바뀐 파일 없음";
-  const sourceText = [summary, `저장소: ${repo}`, prUrl ? `PR: ${prUrl}` : "", fileFacts].filter(Boolean).join(" ");
+  const sourceText = [summary, `저장소: ${repo}`, prUrl ? `PR: ${prUrl}` : "", fileFacts].filter(Boolean).join("\n");
   const sourceUrl = prUrl ?? `https://github.com/${repo}`;
   const provenance = { codeSessionId: sessionId, publishId, repo, prUrl };
   const now = ctx.now.toISOString();
