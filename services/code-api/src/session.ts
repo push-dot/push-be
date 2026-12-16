@@ -23,6 +23,29 @@ export interface ToolEnv {
   nowMs: () => number;
 }
 
+/** How many Code runs may run at once (CODE_MAX_RUNS_PER_USER, CODE_MAX_RUNS_TOTAL). */
+export interface RunCaps {
+  perUser: number;
+  total: number;
+}
+
+export const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
+
+/** A run lasts at most 30 minutes. A session still marked running after this lost its run and is not counted. */
+const RUNNING_WINDOW_MS = 45 * 60_000;
+
+function positiveOr(raw: string | undefined, fallback: number): number {
+  const value = Number(raw);
+  return raw && Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
+export function capsOf(env: { CODE_MAX_RUNS_PER_USER?: string; CODE_MAX_RUNS_TOTAL?: string }): RunCaps {
+  return {
+    perUser: positiveOr(env.CODE_MAX_RUNS_PER_USER, DEFAULT_CAPS.perUser),
+    total: positiveOr(env.CODE_MAX_RUNS_TOTAL, DEFAULT_CAPS.total),
+  };
+}
+
 export interface SessionHost {
   fetch(request: Request): Promise<Response>;
 }
@@ -92,6 +115,7 @@ export class SessionRuntime {
   private readonly tools: ToolEnv;
   private readonly waitUntil: ((promise: Promise<unknown>) => void) | undefined;
   private readonly bucket: BlobBucket | undefined;
+  private readonly caps: RunCaps;
 
   constructor(
     store: SessionStore,
@@ -101,6 +125,7 @@ export class SessionRuntime {
     waitUntil?: (promise: Promise<unknown>) => void,
     /** R2 bucket with attachment bytes. Without it a message with attachments fails. */
     bucket?: BlobBucket,
+    caps: RunCaps = DEFAULT_CAPS,
   ) {
     this.store = store;
     this.runner = runner;
@@ -108,6 +133,7 @@ export class SessionRuntime {
     this.tools = tools;
     this.waitUntil = waitUntil;
     this.bucket = bucket;
+    this.caps = caps;
   }
 
   fetch(request: Request): Promise<Response> {
@@ -176,6 +202,7 @@ export class SessionRuntime {
   private async admit(sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
+    await this.checkCaps(userId);
     this.ended.delete(sessionId);
     const prompt = text.trim();
     if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
@@ -234,6 +261,18 @@ export class SessionRuntime {
       this.finished.delete(sessionId);
       this.ended.delete(sessionId);
       this.hub.markIdle(sessionId);
+    }
+  }
+
+  /** Two overlapping starts in different sessions can both pass; the caps are a soft limit. */
+  private async checkCaps(userId: string): Promise<void> {
+    const since = new Date(this.now().getTime() - RUNNING_WINDOW_MS).toISOString();
+    const running = await this.store.runningCounts(userId, since);
+    if (running.mine >= this.caps.perUser) {
+      throw new HttpError(429, "CODE_BUSY", "too many Code runs are running for this account", { scope: "user", limit: this.caps.perUser });
+    }
+    if (running.total >= this.caps.total) {
+      throw new HttpError(429, "CODE_BUSY", "Code is busy right now, try again in a few minutes", { scope: "service", limit: this.caps.total });
     }
   }
 

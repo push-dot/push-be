@@ -8,7 +8,7 @@ import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { NO_SANDBOX } from "./runner.ts";
-import { SessionRuntime, localHost } from "./session.ts";
+import { SessionRuntime, capsOf, localHost } from "./session.ts";
 import type { CodeEnv } from "./types.ts";
 
 export { CodeSession, CodeNonce };
@@ -57,7 +57,7 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
-    : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS));
+    : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
   return handle(request, env, { store, host, now, nowMs, planOf, nonces, tools, bucket: env.ATTACHMENTS });
 }

@@ -77,6 +77,11 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
+  runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }> {
+    const running = [...this.sessions.values()].filter((session) => session.status === "running" && session.updatedAt > since);
+    return Promise.resolve({ mine: running.filter((session) => session.ownerUserId === userId).length, total: running.length });
+  }
+
   setModel(id: string, model: string, at: string): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {

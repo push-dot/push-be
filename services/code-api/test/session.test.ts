@@ -5,7 +5,7 @@ import { HttpError } from "../src/http.ts";
 import type { AgentRunner, RunInput } from "../src/runner.ts";
 import { pluginSnapshot } from "../src/runner.ts";
 import { MockRunner } from "./mock-runner.ts";
-import { SessionRuntime } from "../src/session.ts";
+import { SessionRuntime, capsOf } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
 import type { CodeEvent, Session } from "../src/types.ts";
@@ -532,4 +532,45 @@ test("once cancelled is stored, a later done or token is not appended", async ()
   assert.equal(events.filter((event) => event.kind === "cancelled").length, 1);
   assert.equal(events.at(-1)?.kind, "cancelled");
   assert.equal((await store.getSession(id))?.status, "idle");
+});
+
+test("run caps: a user's third run and a run past the service cap answer 429 CODE_BUSY", async () => {
+  const store = new MemoryStore();
+  const held = gateRunner();
+  const rt = new SessionRuntime(store, held.runner, () => new Date(AT), tools, undefined, undefined, { perUser: 2, total: 3 });
+  const first = await sessionId(store);
+  const second = await sessionId(store);
+  const third = await sessionId(store);
+  assert.equal((await call(rt, "/start", "POST", USER, first, JSON.stringify({ text: "one" }))).status, 202);
+  assert.equal((await call(rt, "/start", "POST", USER, second, JSON.stringify({ text: "two" }))).status, 202);
+  const mine = await call(rt, "/start", "POST", USER, third, JSON.stringify({ text: "three" }));
+  assert.equal(mine.status, 429);
+  const mineBody: { error: { code: string; details: { scope: string; limit: number } } } = await mine.json();
+  assert.equal(mineBody.error.code, "CODE_BUSY");
+  assert.deepEqual(mineBody.error.details, { scope: "user", limit: 2 });
+  assert.equal((await store.getSession(third))?.status, "idle");
+  assert.equal((await store.listMessages(third)).length, 0);
+  const other = "22222222-2222-4222-8222-222222222222";
+  const theirs = await sessionId(store, other);
+  assert.equal((await call(rt, "/start", "POST", other, theirs, JSON.stringify({ text: "x" }))).status, 202);
+  const late = await sessionId(store, "33333333-3333-4333-8333-333333333333");
+  const full = await call(rt, "/start", "POST", "33333333-3333-4333-8333-333333333333", late, JSON.stringify({ text: "y" }));
+  assert.equal(full.status, 429);
+  const fullBody: { error: { details: unknown } } = await full.json();
+  assert.deepEqual(fullBody.error.details, { scope: "service", limit: 3 });
+  held.release();
+});
+
+test("run caps: a session left running past the run window does not count", async () => {
+  const store = new MemoryStore();
+  const stale = await sessionId(store);
+  await store.setStatus(stale, "running", "2026-12-11T22:00:00.000Z");
+  assert.deepEqual(await store.runningCounts(USER, "2026-12-11T23:15:00.000Z"), { mine: 0, total: 0 });
+  assert.deepEqual(await store.runningCounts(USER, "2026-12-11T21:00:00.000Z"), { mine: 1, total: 1 });
+});
+
+test("run caps come from the env, falling back to 2 per user and 25 in all", () => {
+  assert.deepEqual(capsOf({}), { perUser: 2, total: 25 });
+  assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "3", CODE_MAX_RUNS_TOTAL: "40" }), { perUser: 3, total: 40 });
+  assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "0", CODE_MAX_RUNS_TOTAL: "x" }), { perUser: 2, total: 25 });
 });

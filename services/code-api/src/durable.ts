@@ -15,7 +15,7 @@ import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
 import { containerSandbox } from "./sandbox.ts";
 import type { ContainerLike } from "./sandbox.ts";
-import { SessionRuntime } from "./session.ts";
+import { SessionRuntime, capsOf } from "./session.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
 import type { CodeEnv, SessionNamespace } from "./types.ts";
 
@@ -58,6 +58,7 @@ export class CodeSession {
         tools,
         (promise) => this.state.waitUntil(promise),
         this.env.ATTACHMENTS,
+        capsOf(this.env),
       );
     }
     return this.runtime.fetch(request);

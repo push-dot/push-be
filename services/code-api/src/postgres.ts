@@ -191,6 +191,14 @@ export function postgresStore(sql: Sql): SessionStore {
     async setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET status = $2, updated_at = $3 WHERE id = $1`, [id, status, at]);
     },
+    async runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }> {
+      const rows = await q(
+        `SELECT count(*) FILTER (WHERE owner_user_id = $1) AS mine, count(*) AS total
+           FROM code.code_sessions WHERE status = 'running' AND updated_at > $2`,
+        [userId, since],
+      );
+      return { mine: Number(rows[0]?.mine ?? 0), total: Number(rows[0]?.total ?? 0) };
+    },
     async setModel(id: string, model: string, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET model = $2, updated_at = $3 WHERE id = $1`, [id, model, at]);
     },
