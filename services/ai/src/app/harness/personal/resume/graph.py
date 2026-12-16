@@ -2274,6 +2274,14 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             )
             update["blueprint_id"] = str(blueprint_id)
             merged = {**merged, "blueprint_id": str(blueprint_id)}
+        if gate_id == "path" and db is not None and update.get("access_path"):
+            from app.harness.personal.code_session import ask_open_code, blueprint_brief
+
+            project = _chosen_project(merged)
+            if project:
+                await ask_open_code(
+                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
+                )
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):
