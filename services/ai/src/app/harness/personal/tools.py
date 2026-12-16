@@ -91,6 +91,33 @@ class CalendarUpdate(_Camel):
     ends_at: str | None = None
 
 
+# APPLIED is left out on purpose: core only reaches it through submissions.
+Stage = Literal[
+    "DISCOVERED", "PREPARING", "READY", "SCREENING", "INTERVIEW", "OFFER",
+    "ACCEPTED", "REJECTED", "WITHDRAWN",
+]
+
+
+class StageArgs(_Camel):
+    application_id: UUID
+    stage: Stage
+    note: str | None = Field(default=None, max_length=500)
+
+
+_STAGE_KO = {
+    "DISCOVERED": "관심",
+    "PREPARING": "준비 중",
+    "READY": "지원 준비 완료",
+    "APPLIED": "지원함",
+    "SCREENING": "서류 심사",
+    "INTERVIEW": "면접",
+    "OFFER": "합격 제안",
+    "ACCEPTED": "입사 확정",
+    "REJECTED": "불합격",
+    "WITHDRAWN": "지원 취소",
+}
+
+
 class EventId(BaseModel):
     event_id: UUID
 
@@ -292,6 +319,44 @@ async def _apply_rows(args, db) -> list[dict]:
             {"label": "첨부 파일", "value": str(names[source_id])}
             for source_id in source_ids if source_id in names
         )
+    return rows
+
+
+_STAGE_APPLICATION = (
+    "SELECT a.stage, coalesce(j.title, p.title, '') AS title "
+    "FROM applications a "
+    "JOIN jobs j ON j.id = a.job_id "
+    "LEFT JOIN job_postings p ON p.id = j.source_posting_id "
+    "WHERE a.id = $1 AND a.user_id = $2"
+)
+
+
+async def _stage_rows(args, db) -> list[dict]:
+    """The application and its old -> new stage for the approval card."""
+    raw = args if isinstance(args, dict) else args.model_dump()
+    application_id = raw.get("application_id") or raw.get("applicationId")
+    stage = raw.get("stage")
+    note = raw.get("note")
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id or application_id is None or stage is None:
+        return []
+    try:
+        application_id = UUID(str(application_id))
+    except ValueError:
+        return []
+    owner = await db.q().fetchrow(_APPLY_OWNER, UUID(str(conversation_id)))
+    if owner is None:
+        return []
+    row = await db.q().fetchrow(_STAGE_APPLICATION, application_id, _cell(owner, "user_id"))
+    if row is None:
+        return []
+    old = str(_cell(row, "stage") or "")
+    rows = [
+        {"label": "지원", "value": str(_cell(row, "title") or "")},
+        {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
+    ]
+    if note:
+        rows.append({"label": "메모", "value": str(note)})
     return rows
 
 
@@ -611,6 +676,29 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return enter_flow("resume_flow", resume=state)
 
 
+_APPLICATION_FOR_STAGE = "SELECT revision, notes FROM applications WHERE id = $1 AND user_id = $2"
+
+
+async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
+    if ctx.db is None:
+        raise CoreError(503, "UNAVAILABLE", "no database")
+    row = await ctx.db.q().fetchrow(_APPLICATION_FOR_STAGE, args.application_id, ctx.user_id)
+    if row is None:
+        raise CoreError(404, "NOT_FOUND", "resource not found")
+    body = {"stage": args.stage, "expectedRevision": int(_cell(row, "revision"))}
+    if args.note:
+        existing = str(_cell(row, "notes") or "")
+        body["notes"] = f"{existing}\n{args.note}" if existing else args.note
+    return await ctx.core.call(
+        "PATCH",
+        f"/api/v1/applications/{args.application_id}",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json=body,
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+
+
 async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict:
     svc = _svc()
     application_svc = getattr(svc, "application_svc", None) if svc else None
@@ -857,6 +945,7 @@ CARD_LABEL = {
     "prepare_interview": "면접 준비",
     "remember": "기억하기",
     "apply_to_posting": "지원하기",
+    "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
     "decline_offer": "제안 거절",
     "send_offer_message": "제안 답장",
@@ -917,6 +1006,8 @@ PERSONAL_TOOLS = [
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,
           card_args=lambda args: args.model_dump(mode="json", by_alias=True)),
+    ToolSpec("update_application_stage", Tier.SAFE_WRITE, StageArgs, _update_stage,
+             lambda _args: "지원 단계를 바꿔요", display=_stage_rows),
     _core("accept_offer", Tier.RISKY_WRITE, OfferId, "제안을 수락해요", "POST",
           lambda args: f"/api/v1/me/offers/{args.offer_id}/accept",
           write=True, drop=("offer_id",)),
