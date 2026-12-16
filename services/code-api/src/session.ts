@@ -10,6 +10,7 @@ import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUr
 import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
 import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
@@ -367,6 +368,7 @@ export class SessionRuntime {
     };
     const bucket = this.bucket;
     if (bucket) {input.savePublish = (draft) => this.savePublish(bucket, session, draft);}
+    if (bucket && session.repoFullName) {input.checkpoint = bucketCheckpoint(bucket, sessionId, this.now);}
     if (session.repoFullName) {input.proposeAction = (draft) => this.propose(sessionId, draft);}
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
@@ -440,9 +442,16 @@ export class SessionRuntime {
       const { prUrl, publishedAs } = result;
       const done: Publish = { ...publish, status: "PUBLISHED", objectKey: null, prUrl, publishedAs, error: null, idempotencyKey: key || null, publishedAt: at };
       await this.store.updatePublish(done, ["PENDING", "FAILED"]);
+      await this.dropCheckpoint(sessionId);
       if (prUrl && prUrl !== session.prUrl) {await this.store.setPrUrl(sessionId, prUrl, at);}
       return data(200, presentPublish(done), rid);
     });
+  }
+
+  /** A decided publish must not come back from the session's checkpoint. Best effort: a failure only logs. */
+  private async dropCheckpoint(sessionId: string): Promise<void> {
+    if (!this.bucket) {return;}
+    await bucketCheckpoint(this.bucket, sessionId, this.now).clear().catch(() => { console.error(`code session ${sessionId} checkpoint clear failed`); });
   }
 
   private async discard(sessionId: string, userId: string, rid: string): Promise<Response> {
@@ -456,6 +465,7 @@ export class SessionRuntime {
       if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
       const discarded: Publish = { ...publish, status: "DISCARDED", objectKey: null };
       await this.store.updatePublish(discarded, open);
+      await this.dropCheckpoint(sessionId);
       return data(200, presentPublish(discarded), rid);
     });
   }

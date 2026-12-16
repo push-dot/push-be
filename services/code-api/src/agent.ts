@@ -20,6 +20,8 @@
  * the user approves or discards. The agent holds no GitHub token and calls nothing itself.
  */
 
+import { changesFiles, Checkpointer, DEFAULT_CHECKPOINT_TIMING } from "./checkpoint.ts";
+import type { CheckpointTiming } from "./checkpoint.ts";
 import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { workspaceName } from "./attachments.ts";
@@ -29,7 +31,7 @@ import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
-import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
+import type { AgentRunner, CheckpointStore, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
@@ -431,9 +433,9 @@ fi
 echo "base=$base"
 echo "head=$(git rev-parse --verify --quiet HEAD || true)"`;
 
-/** Writes the bundle (base64 on stdin) to BUNDLE_FILE, or removes it when stdin is empty. */
-const PLACE_BUNDLE = `const fs = require("fs"), path = require("path");
-const file = ${JSON.stringify(BUNDLE_FILE)};
+/** Writes the bundle (base64 on stdin) to the file, or removes it when stdin is empty. */
+const placeBundleScript = (file: string): string => `const fs = require("fs"), path = require("path");
+const file = ${JSON.stringify(file)};
 let text = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -448,6 +450,45 @@ rm -f "$out"
 git bundle create --quiet "$out" HEAD --not --remotes=origin
 echo "sha=$(git rev-parse HEAD)"
 echo "size=$(wc -c < "$out" | tr -d ' ')"`;
+
+/** Where a checkpoint bundle is written (and, on restore, placed). */
+export const CHECKPOINT_FILE = `${WORKSPACE}/.push/checkpoint.bundle`;
+
+/**
+ * Bundles the working tree as one commit on top of HEAD without touching the agent's branch, index or files:
+ * a temporary index, `git add -A` (so .gitignore'd files stay out), and a ref of its own. Prints the tree; with
+ * the tree unchanged since PUSH_LAST_TREE it stops there, else it prints the parent, commit and bundle size too.
+ */
+export const CHECKPOINT = `set -euo pipefail
+idx=.git/push-checkpoint.index
+if [ -f .git/index ]; then cp .git/index "$idx"; else rm -f "$idx"; fi
+export GIT_INDEX_FILE="$idx"
+git add -A
+tree="$(git write-tree)"
+echo "tree=$tree"
+if [ "$tree" = "\${PUSH_LAST_TREE:-}" ]; then echo "same=1"; exit 0; fi
+parent="$(git rev-parse --verify --quiet HEAD || true)"
+if [ -n "$parent" ]; then commit="$(git commit-tree "$tree" -p "$parent" -m checkpoint)"; else commit="$(git commit-tree "$tree" -m checkpoint)"; fi
+git update-ref refs/push/checkpoint "$commit"
+out="${CHECKPOINT_FILE}"
+rm -f "$out"
+git bundle create --quiet "$out" refs/push/checkpoint --not --remotes=origin
+echo "parent=$parent"
+echo "commit=$commit"
+echo "size=$(wc -c < "$out" | tr -d ' ')"`;
+
+/**
+ * Puts a placed checkpoint back as uncommitted changes on top of PUSH_PARENT, the commit it was taken on. That is
+ * the checkout's HEAD (PUSH_HEAD), or a commit the agent made after it (the bundle carries those commits).
+ * Any other checkpoint is refused. A failure leaves the clean checkout.
+ */
+export const RESTORE = `set -euo pipefail
+trap 'git reset --quiet --hard "$PUSH_HEAD" || true' ERR
+git fetch --quiet "${CHECKPOINT_FILE}" refs/push/checkpoint
+if [ "$PUSH_PARENT" != "$PUSH_HEAD" ] && ! git merge-base --is-ancestor "$PUSH_HEAD" "$PUSH_PARENT"; then echo "refused=1"; exit 0; fi
+git reset --quiet --hard FETCH_HEAD
+git reset --quiet --mixed "$PUSH_PARENT"
+echo "restored=1"`;
 
 /** The empty tree: the diff base of a repository without a default branch. */
 const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -481,6 +522,8 @@ export interface ContainerRunnerDeps {
   core: (userId: string) => CoreRuns;
   limits?: RunLimits;
   nowMs?: () => number;
+  /** How often checkpoints are taken. Tests shorten it. */
+  checkpoint?: CheckpointTiming;
 }
 
 /** Cold-start phases measured in a run, in ms. Null when the run did not reach the phase, or (start, ready) the container was warm. */
@@ -510,6 +553,7 @@ export class ContainerRunner implements AgentRunner {
   private readonly core: (userId: string) => CoreRuns;
   private readonly limits: RunLimits;
   private readonly nowMs: () => number;
+  private readonly checkpointTiming: CheckpointTiming;
   /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
   private agentSession: string | null = null;
 
@@ -518,6 +562,7 @@ export class ContainerRunner implements AgentRunner {
     this.core = deps.core;
     this.limits = deps.limits ?? DEFAULT_LIMITS;
     this.nowMs = deps.nowMs ?? Date.now;
+    this.checkpointTiming = deps.checkpoint ?? DEFAULT_CHECKPOINT_TIMING;
   }
 
   async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome> {
@@ -585,7 +630,16 @@ export class ContainerRunner implements AgentRunner {
         proxied = true;
         await proxy.setKey(openrouterKey);
       }
-      const agentError = await this.agent(prompt, routed, proxy ? PROXIED_KEY : openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent);
+      const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
+      let agentError: string | null = null;
+      let ended = false;
+      try {
+        agentError = await this.agent(prompt, routed, proxy ? PROXIED_KEY : openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+        ended = agentError === null;
+      } finally {
+        // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
+        await checkpointer?.stop(ended ? undefined : AbortSignal.timeout(this.checkpointTiming.finalMs));
+      }
       const agentDone = this.nowMs();
       ms.agent = agentDone - agentAt;
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
@@ -594,6 +648,7 @@ export class ContainerRunner implements AgentRunner {
       for (const event of changes) {await emit(event);}
       const summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
       const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit }) : null;
+      if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
       if (repo) {await this.proposeActions(input, stop, scrub, emit);}
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
@@ -658,6 +713,7 @@ export class ContainerRunner implements AgentRunner {
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     await this.installPlugins(input.plugins, stop, scrub);
     if (repo) {await this.placeActionTool(stop, scrub);}
+    if (repo && input.checkpoint) {await this.restore(input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
     if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
     const files = await this.placeAttachments(input.attachments ?? [], run.cwd, stop, scrub);
     ms.setup = this.nowMs() - cloned;
@@ -682,7 +738,7 @@ export class ContainerRunner implements AgentRunner {
 
   private async agent(
     prompt: string, model: string, key: string, cwd: string, path: string, stop: AbortSignal, scrub: (text: string) => string,
-    usage: RunUsage, texts: Array<string>, emit: (event: RunnerEvent) => Promise<void>,
+    usage: RunUsage, texts: Array<string>, emit: (event: RunnerEvent) => Promise<void>, checkpointer: Checkpointer | null,
   ): Promise<string | null> {
     const silent = new AbortController();
     const signal = AbortSignal.any([stop, silent.signal]);
@@ -718,7 +774,10 @@ export class ContainerRunner implements AgentRunner {
         if (parsed.usage) {addUsage(usage, parsed.usage);}
         if (parsed.error) {error = parsed.error;}
         if (parsed.text) {texts.push(parsed.text);}
-        for (const event of parsed.events) {await emit(event);}
+        for (const event of parsed.events) {
+          await emit(event);
+          if (event.kind === "tool" && changesFiles(event.payload.name)) {checkpointer?.note();}
+        }
         if (signal.aborted) {break;}
       }
       const code = await proc.exitCode.catch(() => -1);
@@ -770,6 +829,55 @@ export class ContainerRunner implements AgentRunner {
       payload: { publishId: saved.id, files: saved.files.map((file) => ({ ...file })), totals: { ...totalsOf(saved.files) } },
     });
     return saved.id;
+  }
+
+  /** Takes a checkpoint now and then while the agent works. `scrub` is read at each use: the run's secrets are not all known at the start. */
+  private checkpointer(store: CheckpointStore, cwd: string, stop: AbortSignal, scrub: () => (text: string) => string): Checkpointer {
+    let lastTree = "";
+    const take = async (signal: AbortSignal): Promise<void> => {
+      const taken = await this.collect(["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal }, scrub());
+      if (taken.exitCode !== 0) {throw new RunError("CHECKPOINT_FAILED", lastLines(taken.lines));}
+      const tree = valueOf(taken.lines, "tree");
+      if (valueOf(taken.lines, "same")) {return;}
+      if (Number(valueOf(taken.lines, "size")) > MAX_BUNDLE) {
+        lastTree = tree;
+        console.error("code checkpoint skipped: CHECKPOINT_TOO_LARGE");
+        return;
+      }
+      const bytes = await this.readBundle(cwd, signal, CHECKPOINT_FILE);
+      await store.put(bytes, { parent: valueOf(taken.lines, "parent") });
+      lastTree = tree;
+    };
+    return new Checkpointer(take, this.checkpointTiming, this.nowMs, stop);
+  }
+
+  /**
+   * Puts the session's checkpoint back as uncommitted changes when it was taken on the commit the checkout is
+   * now on; a checkpoint of another commit (a publish was approved or discarded since) is dropped. A checkpoint
+   * that cannot be restored is only logged: the run starts from the clean checkout.
+   */
+  private async restore(
+    store: CheckpointStore, head: string, cwd: string, stop: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>,
+  ): Promise<void> {
+    try {
+      const found = await store.get();
+      if (!found) {return;}
+      if (!head) {
+        await store.clear();
+        return;
+      }
+      await this.placeBundle(found.bytes, stop, scrub, CHECKPOINT_FILE);
+      const restored = await this.collect(["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_HEAD: head, PUSH_PARENT: found.parent }, signal: stop }, scrub);
+      if (restored.exitCode !== 0) {throw new RunError("CHECKPOINT_RESTORE_FAILED", lastLines(restored.lines));}
+      if (valueOf(restored.lines, "refused")) {
+        await store.clear();
+        return;
+      }
+      await emit({ kind: "status", payload: { phase: "restored", at: found.createdAt } });
+    } catch (error) {
+      if (stop.aborted) {throw error;}
+      console.error(`code checkpoint restore failed: ${error instanceof RunError ? error.code : "error"}`);
+    }
   }
 
   /** Pushes an approved publish: the branch is rebuilt from its bundle, so a container that slept since the run is fine. */
@@ -836,8 +944,8 @@ export class ContainerRunner implements AgentRunner {
     }
   }
 
-  private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
-    const proc = await this.sandbox.exec(["node", "-e", PLACE_BUNDLE], {
+  private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string, file = BUNDLE_FILE): Promise<void> {
+    const proc = await this.sandbox.exec(["node", "-e", placeBundleScript(file)], {
       cwd: WORKSPACE, env: { PATH }, signal, stdin: bundle ? base64Of(bundle) : "",
     });
     const lines: Array<string> = [];
@@ -846,8 +954,8 @@ export class ContainerRunner implements AgentRunner {
   }
 
   /** The packed bundle's bytes. Read raw: base64 has nothing a scrub would match. */
-  private async readBundle(cwd: string, signal: AbortSignal): Promise<Uint8Array> {
-    const proc = await this.sandbox.exec(["base64", `${BUNDLE_FILE}.out`], { cwd, env: { PATH }, signal });
+  private async readBundle(cwd: string, signal: AbortSignal, file = `${BUNDLE_FILE}.out`): Promise<Uint8Array> {
+    const proc = await this.sandbox.exec(["base64", file], { cwd, env: { PATH }, signal });
     const parts: Array<string> = [];
     for await (const line of proc.lines) {parts.push(line.trim());}
     if (await proc.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", "could not read the bundle");}
