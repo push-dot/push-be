@@ -57,6 +57,7 @@ export class CodeSession {
         () => new Date(),
         tools,
         (promise) => this.state.waitUntil(promise),
+        this.env.ATTACHMENTS,
       );
     }
     return this.runtime.fetch(request);

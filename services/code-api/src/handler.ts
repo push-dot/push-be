@@ -6,6 +6,7 @@
  */
 
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
+import type { BlobBucket } from "./blobs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
@@ -29,6 +30,8 @@ export interface CodeDeps {
   nonces?: NonceStore;
   /** Signed calls to core-api as the session user. Needed for the files route. */
   tools?: ToolEnv;
+  /** R2 bucket for attachment bytes. Needed for uploads. */
+  bucket?: BlobBucket;
 }
 
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
@@ -188,7 +191,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return data(200, await disablePlugin(store, verified.userId, id, at), rid);
   }
   if (path === CODE_ATTACHMENTS_PATH && request.method === "POST") {
-    const stored = await storeUpload(store, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now());
+    const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now());
     return data(201, presentAttachment(stored), rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {

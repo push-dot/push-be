@@ -6,7 +6,8 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { PLACE_ATTACHMENTS, promptWithAttachments } from "../src/agent.ts";
-import { ATTACHMENT_MAX_BYTES, classify, workspaceName } from "../src/attachments.ts";
+import { ATTACHMENT_MAX_BYTES, classify, storeUpload, sweepAttachments, workspaceName } from "../src/attachments.ts";
+import { attachmentKey } from "../src/blobs.ts";
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
 import { isJsonObject } from "../src/http.ts";
@@ -14,6 +15,7 @@ import type { JsonObject } from "../src/http.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
+import { MemoryBucket } from "./memory-bucket.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { NOW, SECRET, USER, signedRequest } from "./sign.ts";
 
@@ -21,12 +23,13 @@ const OTHER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PNG = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 73, 72, 68, 82]);
 const PDF = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n");
 
-function app() {
+function app(withBucket = true) {
+  const bucket = withBucket ? new MemoryBucket() : undefined;
   const store = new MemoryStore();
   const runner = new MockRunner();
-  const runtime = new SessionRuntime(store, runner, () => NOW, { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() });
-  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore() };
-  return { store, runner, call: (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET }, deps) };
+  const runtime = new SessionRuntime(store, runner, () => NOW, { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() }, undefined, bucket);
+  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket };
+  return { store, runner, bucket, call: (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET }, deps) };
 }
 
 /** A multipart body built the way a client sends it, with its boundary. */
@@ -181,4 +184,65 @@ test("the placement script writes the files and keeps them out of git", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("an upload puts the bytes in R2 under the owner and keeps only metadata in the store", async () => {
+  const api = app();
+  const id = await uploadedId(api, PNG, "screen.png", "image/png");
+  const key = attachmentKey(USER, id);
+  assert.equal(key, `attachments/${USER}/${id}`);
+  assert.deepEqual(api.bucket?.objects.get(key), { bytes: PNG, contentType: "image/png" });
+  const [row] = await api.store.findAttachments(USER, [id]);
+  assert.equal(row?.objectKey, key);
+  assert.equal(row && "content" in row, false);
+});
+
+test("an upload without the bucket is 503 and stores nothing", async () => {
+  const api = app(false);
+  const res = await upload(api, PNG, "screen.png", "image/png");
+  assert.equal(res.status, 503);
+  assert.deepEqual(await api.store.attachmentUsage(USER), { files: 0, bytes: 0 });
+});
+
+test("when the row cannot be written the R2 object is deleted again", async () => {
+  const store = new MemoryStore();
+  store.insertAttachment = () => Promise.reject(new Error("db down"));
+  const bucket = new MemoryBucket();
+  const form = await multipart(PNG, "screen.png", "image/png");
+  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW), /db down/);
+  assert.equal(bucket.objects.size, 0);
+  assert.equal(bucket.deleted.length, 1);
+});
+
+test("a message whose object is gone fails with ATTACHMENTS_UNAVAILABLE and the runner never starts", async () => {
+  const api = app();
+  const id = await uploadedId(api, PNG, "screen.png", "image/png");
+  api.bucket?.objects.clear();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Gone" })));
+  const sid = String((await dataOf(created)).id);
+  const res = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${sid}/messages/stream`, JSON.stringify({ text: "look", attachments: [id] })));
+  const stream = await res.text();
+  assert.match(stream, /"code":"ATTACHMENTS_UNAVAILABLE"/);
+  assert.equal(api.runner.seen.length, 0);
+  await until(async () => (await api.store.getSession(sid))?.status === "failed");
+});
+
+test("the sweep removes day-old unused uploads and deletes the R2 objects of every removed attachment", async () => {
+  const api = app();
+  const bucket = api.bucket ?? new MemoryBucket();
+  const unused = await uploadedId(api, PNG, "old.png", "image/png");
+  const used = await uploadedId(api, PDF, "spec.pdf", "application/pdf");
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Sweep" })));
+  const sid = String((await dataOf(created)).id);
+  await (await api.call(await signedRequest("POST", `/api/v1/code/sessions/${sid}/messages/stream`, JSON.stringify({ text: "go", attachments: [used] })))).text();
+
+  assert.equal(await sweepAttachments(api.store, bucket, NOW), 0);
+  assert.equal(bucket.objects.size, 2);
+
+  const later = new Date(NOW.getTime() + 25 * 60 * 60_000);
+  assert.equal(await sweepAttachments(api.store, bucket, later), 1);
+  assert.deepEqual([...bucket.objects.keys()], [attachmentKey(USER, used)]);
+  assert.deepEqual(bucket.deleted, [attachmentKey(USER, unused)]);
+  assert.deepEqual(await api.store.pendingPurges(10), []);
+  assert.deepEqual((await api.store.findAttachments(USER, [unused, used])).map((item) => item.id), [used]);
 });

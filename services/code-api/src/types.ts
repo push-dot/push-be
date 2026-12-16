@@ -1,3 +1,4 @@
+import type { BlobBucket } from "./blobs.ts";
 import type { JsonObject } from "./http.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
@@ -72,6 +73,8 @@ export interface AttachmentMeta {
   mediaType: string;
   kind: "image" | "pdf" | "text";
   sizeBytes: number;
+  /** R2 key of the bytes (blobs.ts attachmentKey). */
+  objectKey: string;
   createdAt: string;
 }
 
@@ -103,7 +106,7 @@ export interface SessionStore {
   eventsAfter(sessionId: string, seq: number, page?: EventPage): Promise<Array<CodeEvent>>;
   /** Newest `limit` events, oldest first. */
   recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>>;
-  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; content: Uint8Array; at: string }): Promise<AttachmentMeta>;
+  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; sizeBytes: number; objectKey: string; at: string }): Promise<AttachmentMeta>;
   /** Count and bytes of everything the user has uploaded. */
   attachmentUsage(userId: string): Promise<{ files: number; bytes: number }>;
   /** Removes the user's uploads that no message used and that are older than `before`. */
@@ -112,8 +115,13 @@ export interface SessionStore {
   findAttachments(userId: string, ids: Array<string>): Promise<Array<AttachmentMeta>>;
   /** Ties unused attachments to a message. Returns how many it tied. */
   bindAttachments(sessionId: string, messageId: string, ids: Array<string>): Promise<number>;
-  /** The attachments with their bytes, in the order of `ids`. */
-  attachmentFiles(ids: Array<string>): Promise<Array<AttachmentFile>>;
+  /** The attachments named by `ids`, in that order. */
+  getAttachments(ids: Array<string>): Promise<Array<AttachmentMeta>>;
+  /** Removes every user's uploads that no message used and that are older than `before`. */
+  deleteStaleAttachments(before: string): Promise<void>;
+  /** Object keys of deleted attachments whose R2 objects still have to be removed. */
+  pendingPurges(limit: number): Promise<Array<string>>;
+  clearPurges(keys: Array<string>): Promise<void>;
   /** Every attachment a message of this session used. */
   sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
@@ -146,4 +154,6 @@ export interface CodeEnv {
   /** One object, named "replay", holding nonces for the signature window. */
   CODE_NONCES?: SessionNamespace;
   APP_ENV?: string;
+  /** R2 bucket holding Code attachment bytes. */
+  ATTACHMENTS?: BlobBucket;
 }

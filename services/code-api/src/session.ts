@@ -5,7 +5,8 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
-import { attachmentIds, usableAttachments } from "./attachments.ts";
+import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
+import type { BlobBucket } from "./blobs.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
@@ -90,6 +91,7 @@ export class SessionRuntime {
   private readonly now: () => Date;
   private readonly tools: ToolEnv;
   private readonly waitUntil: ((promise: Promise<unknown>) => void) | undefined;
+  private readonly bucket: BlobBucket | undefined;
 
   constructor(
     store: SessionStore,
@@ -97,12 +99,15 @@ export class SessionRuntime {
     now: () => Date,
     tools: ToolEnv,
     waitUntil?: (promise: Promise<unknown>) => void,
+    /** R2 bucket with attachment bytes. Without it a message with attachments fails. */
+    bucket?: BlobBucket,
   ) {
     this.store = store;
     this.runner = runner;
     this.now = now;
     this.tools = tools;
     this.waitUntil = waitUntil;
+    this.bucket = bucket;
   }
 
   fetch(request: Request): Promise<Response> {
@@ -208,7 +213,15 @@ export class SessionRuntime {
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
       const input = this.runInput(session, prompt, model, plugins, ac.signal);
-      if (attachments.length) {input.attachments = await this.store.attachmentFiles(attachments);}
+      if (attachments.length) {
+        const files = await readAttachments(this.bucket, await this.store.getAttachments(attachments));
+        if (!files || files.length !== attachments.length) {
+          await this.record(sessionId, "error", { code: "ATTACHMENTS_UNAVAILABLE", message: "an attached file could not be read" });
+          await this.finish(sessionId, ac, "failed", tokens);
+          return;
+        }
+        input.attachments = files;
+      }
       const outcome = await this.runner.run(input, async (event) => {
         const kept = await this.record(sessionId, event.kind, event.payload);
         if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
