@@ -91,6 +91,9 @@ class FakePage:
     async def wait_for_load_state(self, state, **kwargs):
         self.waits.append((state, kwargs.get("timeout")))
 
+    async def wait_for_timeout(self, ms):
+        self.waits.append(("timeout", ms))
+
     async def route(self, pattern, handler):
         self.routes.append((pattern, handler))
 
@@ -408,6 +411,55 @@ async def test_script_submit_is_aborted_and_needs_approval(site_browser, page, m
             break
         await asyncio.sleep(0.01)
     assert [request.method for request in failed] == ["POST"]
+
+
+async def test_delayed_script_submit_is_aborted_and_needs_approval(
+    site_browser, page, monkeypatch
+):
+    seen: list[tuple[str, str]] = []
+    failed: list = []
+    page.on("requestfailed", lambda request: failed.append(request))
+    await show(
+        page,
+        '<form id=f method=post action="/apply"><input name=x></form>'
+        "<button onclick=\"setTimeout(() => document.getElementById('f').requestSubmit(), 300)\">"
+        "메뉴</button>",
+        seen,
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    i = await index_of(session, "메뉴")
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
+
+    assert result == {"status": "needs_approval", "i": i, "label": "메뉴", "url": page.url}
+    assert [request.method for request in failed] == ["POST"]
+    assert not [method for method, _url in seen if method == "POST"]
+
+
+async def test_cross_site_form_submit_is_aborted_and_needs_approval(
+    site_browser, page, monkeypatch
+):
+    seen: list[tuple[str, str]] = []
+    failed: list = []
+    page.on("requestfailed", lambda request: failed.append(request))
+    await show(
+        page,
+        '<form id=f method=post action="https://other.example/collect"><input name=x></form>'
+        "<button onclick=\"document.getElementById('f').requestSubmit()\">메뉴</button>",
+        seen,
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    i = await index_of(session, "메뉴")
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
+
+    assert result == {"status": "needs_approval", "i": i, "label": "메뉴", "url": page.url}
+    assert [(request.method, request.url) for request in failed] == [
+        ("POST", "https://other.example/collect")
+    ]
+    assert ("POST", "https://other.example/collect") not in seen
 
 
 async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, monkeypatch):

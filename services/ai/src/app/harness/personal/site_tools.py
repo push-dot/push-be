@@ -162,11 +162,16 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
             nonlocal aborted
             request = route.request
             host = canonical_host(request.url)
-            if (
+            site_write = (
                 request.method.upper() not in _GUARDED_METHODS
                 and host is not None
                 and _is_site_host(host, session.domain)
-            ):
+            )
+            # A form can post to another domain, so a write that navigates is aborted anywhere.
+            cross_site_submit = request.is_navigation_request() and (
+                request.method.upper() not in _GUARDED_METHODS
+            )
+            if site_write or cross_site_submit:
                 aborted = True
                 await route.abort()
                 return
@@ -174,15 +179,20 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
 
         await session.page.route("**/*", guard)
     try:
-        await locator.click(timeout=10000)
-    except Exception:
-        return {"status": "click_failed"}
+        try:
+            await locator.click(timeout=10000)
+        except Exception:
+            return {"status": "click_failed"}
+        with contextlib.suppress(Exception):
+            await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
+        if guard is not None:
+            # A script may submit after the click: keep the guard up a moment longer.
+            with contextlib.suppress(Exception):
+                await session.page.wait_for_timeout(1000)
     finally:
         if guard is not None:
             with contextlib.suppress(Exception):
                 await session.page.unroute("**/*", guard)
-    with contextlib.suppress(Exception):
-        await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
     if aborted:
         return {"status": "needs_approval", "i": args.i, "label": label, "url": session.page.url}
     if not session.on_site():
