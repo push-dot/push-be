@@ -12,6 +12,7 @@ import mimetypes
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -61,6 +62,7 @@ _SUBMIT_WORDS = (
     "submit", "apply", "send", "delete", "remove", "save", "confirm",
 )
 _LOGIN_WORDS = ("로그인", "login", "sign in")
+_GOOGLE_LOGIN_WORDS = ("google", "구글")
 _GUARDED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _FORBIDDEN_WORDS = (
     "탈퇴", "회원탈퇴", "해지", "결제", "구매", "주문", "충전",
@@ -91,6 +93,30 @@ def _label_text(raw: object) -> str:
 def _forbidden(label: str) -> bool:
     """An action the owner never delegates: paying, buying, ordering, leaving, withdrawing."""
     low = re.sub(r"\s+", " ", label).strip().lower()
+    return any(word in low for word in _FORBIDDEN_WORDS)
+
+
+def _google_login(label: str) -> bool:
+    """A 'Sign in with Google' control. Google login is never automated."""
+    low = re.sub(r"\s+", " ", label).strip().lower()
+    return any(word in low for word in _GOOGLE_LOGIN_WORDS) and any(
+        word in low for word in _LOGIN_WORDS
+    )
+
+
+def _forbidden_path(url: str) -> bool:
+    """A destination path for an action the owner never delegates: /checkout, /payment, ..."""
+    text = (url or "").strip()
+    if not text:
+        return False
+    try:
+        if text.startswith("/"):
+            path = urlsplit(text).path
+        else:
+            path = urlsplit(text if "://" in text else f"//{text}").path
+    except ValueError:
+        return False
+    low = path.lower()
     return any(word in low for word in _FORBIDDEN_WORDS)
 
 
@@ -286,9 +312,11 @@ async def _view(session: SiteSession) -> dict[str, Any]:
 
 
 async def _refuse_page(session: SiteSession) -> dict[str, Any] | None:
-    """No element is touched off the site or on a captcha/extra-auth step."""
+    """No element is touched off the site, on a Google page or on a captcha/extra-auth step."""
     if not session.on_site():
         return {"status": "left_site"}
+    if is_google(str(session.page.url)):
+        return {"status": "blocked", "reason": "extra_auth"}
     blocker = await session.blocker()
     if blocker is not None:
         return {"status": "blocked", "reason": blocker}
@@ -297,7 +325,7 @@ async def _refuse_page(session: SiteSession) -> dict[str, Any] | None:
 
 async def site_open(ctx: ToolContext, args: SiteOpenArgs) -> dict[str, Any]:
     site = _site(args.site)
-    if site is None or is_google(site["domain"]):
+    if site is None or is_google(site["domain"]) or _forbidden_path(args.site.domain):
         return {"status": "refused"}
     existing = BROWSER.session_of(ctx.user_id)
     if existing is not None:
@@ -326,7 +354,9 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
     if not isinstance(info, dict):
         return {"status": "bad_element"}
     label = _label_text(info.get("label"))
-    if _forbidden(str(info.get("label") or "")):
+    if _forbidden(str(info.get("label") or "")) or _google_login(label):
+        return {"status": "not_allowed", "label": label}
+    if _forbidden_path(str(info.get("href") or "")):
         return {"status": "not_allowed", "label": label}
     if info.get("tag") == "input":
         return {"status": "bad_element"}
