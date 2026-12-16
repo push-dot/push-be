@@ -3,6 +3,8 @@
 Each row is written with `wrangler r2 object put`, read back, and compared by sha256 before the row changes.
 The row update also checks that its bytes are still the ones copied, so a row edited meanwhile is left alone.
 Rows that already have an object_key are never touched. Safe to run again.
+A binned file (material_bin kind 'file') whose snapshot still carries the bytes gets the same treatment:
+its bytes go to the key the restored source will use, and the snapshot keeps only object_key.
 
 Usage (from the repo root, signed in to wrangler for the account that owns the buckets):
   DATABASE_URL_FILE=<file with the connection string> \
@@ -30,6 +32,12 @@ TABLES = [
     ("upload_images", "key, mime_type", "images", lambda r: f"images/{r['key']}"),
 ]
 WHERE = {"workspace_files": "conversation_id = $1 AND name = $2", "upload_images": "key = $1"}
+# A binned source: to_jsonb(sources row) stored the bytea as a "\\x<hex>" string.
+BIN_PENDING = "kind = 'file' AND snapshot->>'content' IS NOT NULL AND snapshot->>'object_key' IS NULL"
+
+
+def snapshot_bytes(text: str) -> bytes | None:
+    return bytes.fromhex(text[2:]) if text.startswith("\\x") else None
 
 
 def r2(*args: str) -> subprocess.CompletedProcess:
@@ -79,6 +87,25 @@ async def main() -> None:
                     done += changed == "UPDATE 1"
             after = await db.fetchval(f"SELECT count(*) FROM {table} WHERE {pending}")
             print(f"{table}: rows with bytes and no key before={before} copied={done} after={after}")
+        before = await db.fetchval(f"SELECT count(*) FROM material_bin WHERE {BIN_PENDING}")
+        done = 0
+        if args.apply:
+            rows = await db.fetch(f"SELECT user_id, id, snapshot->>'content' AS content, snapshot->>'mime_type' AS mime "
+                                  f"FROM material_bin WHERE {BIN_PENDING}")
+            for row in rows:
+                content = snapshot_bytes(row["content"])
+                key = f"sources/{row['user_id']}/{row['id']}"
+                if content is None or not copy(buckets["files"], key, content, row["mime"] or "application/pdf"):
+                    failed += 1
+                    print(f"material_bin {row['id']}: copy failed, row left as is")
+                    continue
+                changed = await db.execute(
+                    "UPDATE material_bin SET snapshot = (snapshot - 'content') || jsonb_build_object('object_key', $3::text) "
+                    "WHERE user_id = $1 AND kind = 'file' AND id = $2 AND snapshot->>'object_key' IS NULL "
+                    "AND snapshot->>'content' = $4", row["user_id"], row["id"], key, row["content"])
+                done += changed == "UPDATE 1"
+        after = await db.fetchval(f"SELECT count(*) FROM material_bin WHERE {BIN_PENDING}")
+        print(f"material_bin: binned files with bytes and no key before={before} copied={done} after={after}")
     finally:
         await db.close()
     if failed:
