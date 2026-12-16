@@ -28,13 +28,13 @@ const setup = async () => {
   return { user, register };
 };
 
-const sendAs = async (userId: string, type: string, title: string) => {
+const sendAs = async (userId: string, type: string, title: string, target: Record<string, string>) => {
   const sent: Array<string> = [];
   const ctx = ctxFor({
     query: db!.pg.query,
     fetch: async (_input, init) => { sent.push(String(init?.body ?? "")); return new Response("{}"); },
   }, { APP_ENV: "production", EXPO_ACCESS_TOKEN: "expo-secret" });
-  const id = await sendNotification(ctx, { userId, type, title, body: "", target: { kind: "bot", id: "b" } });
+  const id = await sendNotification(ctx, { userId, type, title, body: "", target });
   const messages = sent.flatMap((body) => parseJson<Array<{ to: string; data: { navigate?: string } }>>(body));
   const recipients = messages.map((m) => m.to).sort();
   const navigate = Object.fromEntries(messages.map((m) => [m.to, m.data.navigate ?? null]));
@@ -52,13 +52,13 @@ test("a device registers without app as push, and re-registering moves it to the
   assert.equal((await register("t", "ipad")).status, 422);
 });
 
-test("a Bot notification reaches both apps and a Push notification only the Push app", async (t) => {
+test("a Bot notification reaches only push-bot and a Push notification only the Push app", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const { user } = await setup();
-  const bot = await sendAs(user.id, "AI_DONE", "bot");
-  assert.deepEqual(bot.recipients, [BOT_TOKEN, PUSH_TOKEN]);
-  assert.deepEqual(bot.navigate, { [BOT_TOKEN]: "/bots/b", [PUSH_TOKEN]: null });
-  const push = await sendAs(user.id, "OFFER", "push");
+  const bot = await sendAs(user.id, "AI_DONE", "bot", { kind: "bot", id: "b" });
+  assert.deepEqual(bot.recipients, [BOT_TOKEN]);
+  assert.deepEqual(bot.navigate, { [BOT_TOKEN]: "/bots/b" });
+  const push = await sendAs(user.id, "OFFER", "push", { kind: "posting", id: "p" });
   assert.deepEqual(push.recipients, [PUSH_TOKEN]);
   const sources = (await db.pg.query("SELECT title, source FROM notifications WHERE user_id = $1::uuid ORDER BY title", [user.id])).rows
     .map((r) => `${r.title}:${r.source}`);
@@ -68,8 +68,8 @@ test("a Bot notification reaches both apps and a Push notification only the Push
 test("notification list and unread count filter by source", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const { user } = await setup();
-  await sendAs(user.id, "AI_DONE", "bot");
-  await sendAs(user.id, "OFFER", "push");
+  await sendAs(user.id, "AI_DONE", "bot", { kind: "bot", id: "b" });
+  await sendAs(user.id, "OFFER", "push", { kind: "posting", id: "p" });
   const titles = async (query: string) => {
     const { data } = (await db!.call(user, "GET", `/me/notifications${query}`)).body;
     return parseJson<Array<{ title: string }>>(JSON.stringify(data)).map((n) => n.title);

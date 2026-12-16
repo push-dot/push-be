@@ -55,7 +55,7 @@ const threadFor = async (user: Person, botId: string): Promise<string> => {
     "INSERT INTO messages (id, user_id, conversation_id, role, text) VALUES ($1::uuid, $2::uuid, $3::uuid, 'ASSISTANT', $4)",
     [crypto.randomUUID(), user.id, id, PREVIEW]);
   await db!.pg.query(
-    "INSERT INTO user_devices (user_id, token, platform) VALUES ($1::uuid, $2, 'ios')",
+    "INSERT INTO user_devices (user_id, token, platform, app) VALUES ($1::uuid, $2, 'ios', 'push-bot')",
     [user.id, "ExponentPushToken[s7]"]);
   return id;
 };
