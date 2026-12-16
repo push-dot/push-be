@@ -5,6 +5,8 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
+import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUrl } from "./actions.ts";
+import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
 import { presentPublish, publishKey } from "./publish.ts";
@@ -14,7 +16,7 @@ import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
-import type { AgentRunner, PublishResult, RunInput, RunOutcome } from "./runner.ts";
+import type { AgentRunner, Proposal, PublishResult, RunInput, RunOutcome } from "./runner.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
 export interface ToolEnv {
@@ -175,6 +177,13 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/publish/discard") {
       return this.discard(sessionId, userId, rid);
+    }
+    if (request.method === "POST" && (url.pathname === "/actions/approve" || url.pathname === "/actions/discard")) {
+      const body: unknown = await request.json().catch(() => null);
+      const actionId = parseUuid(isJsonObject(body) && typeof body.actionId === "string" ? body.actionId : "") || "";
+      if (url.pathname === "/actions/discard") {return this.discardAction(sessionId, userId, actionId, rid);}
+      const key = isJsonObject(body) && typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
+      return this.approveAction(sessionId, userId, actionId, key, rid);
     }
     return errorResponse(404, "NOT_FOUND", "resource not found", rid);
   }
@@ -354,6 +363,7 @@ export class SessionRuntime {
     };
     const bucket = this.bucket;
     if (bucket) {input.savePublish = (draft) => this.savePublish(bucket, session, draft);}
+    if (session.repoFullName) {input.proposeAction = (draft) => this.propose(sessionId, draft);}
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
@@ -443,6 +453,93 @@ export class SessionRuntime {
       const discarded: Publish = { ...publish, status: "DISCARDED", objectKey: null };
       await this.store.updatePublish(discarded, open);
       return data(200, presentPublish(discarded), rid);
+    });
+  }
+
+  /**
+   * Stores what a run proposed as a pending action, or names why it cannot be one. A proposal that
+   * repeats a pending action is that action (created false). Reads GitHub (through core) only for a
+   * merge, to show its state; writes nothing there.
+   */
+  private async propose(sessionId: string, draft: ActionDraft): Promise<Proposal> {
+    const session = await this.store.getSession(sessionId);
+    const repo = session?.repoFullName;
+    if (!session || !repo) {return { refused: "REPO_REQUIRED" };}
+    const title = draft.title?.trim() ? draft.title.trim().slice(0, MAX_TITLE) : null;
+    const body = draft.body?.trim() ? draft.body.slice(0, MAX_BODY) : null;
+    const prNumber = Number(/\/pull\/(\d+)/.exec(session.prUrl ?? "")?.[1]) || null;
+    let target: ActionTarget;
+    if (draft.type === "issue") {
+      if (!title) {return { refused: "TITLE_REQUIRED" };}
+      target = { kind: "repo", number: null, url: null };
+    } else if (draft.type === "comment") {
+      if (!body) {return { refused: "BODY_REQUIRED" };}
+      const to = draft.target ?? (prNumber ? { kind: "pull_request" as const, number: prNumber } : null);
+      if (!to) {return { refused: "TARGET_REQUIRED" };}
+      target = { kind: to.kind, number: to.number, url: targetUrl(repo, to.kind, to.number) };
+    } else {
+      if (!prNumber || (draft.target && draft.target.number !== prNumber)) {return { refused: "PR_NOT_FROM_SESSION" };}
+      target = { kind: "pull_request", number: prNumber, url: targetUrl(repo, "pull_request", prNumber) };
+    }
+    const pending = await this.store.listActions(sessionId, "PENDING");
+    const repeated = pending.find((action) => sameProposal(action, draft.type, target, title, body));
+    if (repeated) {return { action: repeated, created: false };}
+    let merge: MergeDetails | null = null;
+    if (draft.type === "merge" && target.number) {
+      try {
+        const state = await coreActions(this.tools, session.ownerUserId).pullState(sessionId, target.number);
+        merge = { pr: { number: target.number, url: state.url || (target.url ?? "") }, method: "squash", mergeable: state.mergeable, checks: state.checks };
+      } catch (error) {
+        return { refused: error instanceof HttpError ? error.code : "GITHUB_CALL_FAILED" };
+      }
+    }
+    const action: Action = {
+      id: crypto.randomUUID(), sessionId, type: draft.type, status: "PENDING", repo, target, title: draft.type === "comment" ? null : title, body, merge,
+      result: null, actedAs: null, error: null, idempotencyKey: null, createdAt: this.now().toISOString(), decidedAt: null,
+    };
+    await this.store.insertAction(action);
+    return { action, created: true };
+  }
+
+  /**
+   * Runs an approved action once, under the session lock. A replay of the approve that ran it answers the
+   * stored action. A refusal before GitHub acted (not connected, not mergeable, checks, protection, a missing
+   * permission) leaves it PENDING; a failed GitHub call marks it FAILED.
+   */
+  private async approveAction(sessionId: string, userId: string, actionId: string, key: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      await this.owned(sessionId, userId);
+      const action = actionId ? await this.store.getAction(sessionId, actionId) : null;
+      if (!action) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+      if (action.status === "DONE" && key && action.idempotencyKey === key) {return data(200, presentAction(action), rid);}
+      if (action.status !== "PENDING") {throw new HttpError(409, "ACTION_NOT_PENDING", "this action was already decided");}
+      let done;
+      try {
+        done = await coreActions(this.tools, userId).run(action);
+      } catch (error) {
+        if (error instanceof HttpError && (error.status < 500 || error.code === "NOT_CONFIGURED")) {throw error;}
+        const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? error.message.slice(0, 500) : "the GitHub call failed" };
+        await this.store.updateAction({ ...action, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: this.now().toISOString() }, ["PENDING"]);
+        throw new HttpError(502, "GITHUB_CALL_FAILED", failure.message);
+      }
+      const next: Action = {
+        ...action, status: "DONE", result: done.result, actedAs: done.as, error: null, idempotencyKey: key || null, decidedAt: this.now().toISOString(),
+      };
+      await this.store.updateAction(next, ["PENDING"]);
+      return data(200, presentAction(next), rid);
+    });
+  }
+
+  private async discardAction(sessionId: string, userId: string, actionId: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      await this.owned(sessionId, userId);
+      const action = actionId ? await this.store.getAction(sessionId, actionId) : null;
+      if (!action) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+      const next: Action = { ...action, status: "DISCARDED", decidedAt: this.now().toISOString() };
+      if (action.status !== "PENDING" || !await this.store.updateAction(next, ["PENDING"])) {
+        throw new HttpError(409, "ACTION_NOT_PENDING", "this action was already decided");
+      }
+      return data(200, presentAction(next), rid);
     });
   }
 

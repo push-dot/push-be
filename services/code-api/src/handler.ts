@@ -5,6 +5,8 @@
  * in production and an in-process runtime in tests.
  */
 
+import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
+import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
@@ -224,6 +226,8 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   }
   const publish = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/publish(?:\/(approve|discard))?$/);
   if (publish) {return publishRoute(request, deps, verified, publish[1] ?? "", publish[2] ?? "", rid);}
+  const actions = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/actions(?:\/([^/]+)\/(approve|discard))?$/);
+  if (actions) {return actionsRoute(request, url, deps, verified, actions, rid);}
   const cancel = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/cancel$/);
   if (cancel && request.method === "POST") {
     const id = parseUuid(cancel[1] ?? "");
@@ -251,6 +255,44 @@ async function publishRoute(request: Request, deps: CodeDeps, verified: Verified
   }
   if (action === "discard" && request.method === "POST") {return forward(deps.host, id, verified.userId, "/publish/discard", "POST");}
   return errorResponse(404, "NOT_FOUND", "resource not found", rid);
+}
+
+/** GET lists the session's actions; approve and discard go to the session object, which runs one at a time. */
+async function actionsRoute(request: Request, url: URL, deps: CodeDeps, verified: VerifiedCodeCall, match: RegExpMatchArray, rid: string): Promise<Response> {
+  const id = parseUuid(match[1] ?? "");
+  if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  const decision = match[3] ?? "";
+  if (!decision && request.method === "GET") {
+    const session = await deps.store.getSession(id);
+    if (!session || session.ownerUserId !== verified.userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    const raw = url.searchParams.get("status");
+    const status = ACTION_STATUSES.find((item) => item === raw);
+    if (raw !== null && !status) {throw fieldError("status", "must be PENDING, DONE, DISCARDED or FAILED");}
+    const listed = await deps.store.listActions(id, status);
+    return data(200, (await refreshMerges(deps, verified.userId, listed)).map(presentAction), rid);
+  }
+  const actionId = parseUuid(match[2] ?? "");
+  if (!decision || !actionId || request.method !== "POST") {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (decision === "discard") {return forward(deps.host, id, verified.userId, "/actions/discard", "POST", JSON.stringify({ actionId }));}
+  if (!verified.idempotencyKey) {throw fieldError("Idempotency-Key", "is required");}
+  if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
+  return forward(deps.host, id, verified.userId, "/actions/approve", "POST", JSON.stringify({ actionId, idempotencyKey: verified.idempotencyKey }));
+}
+
+/** Pending merges show the pull request as it is now. Best effort: a failed read keeps the state from the proposal. */
+async function refreshMerges(deps: CodeDeps, userId: string, listed: Array<Action>): Promise<Array<Action>> {
+  const tools = deps.tools;
+  if (!tools || !listed.some((action) => action.status === "PENDING" && action.merge)) {return listed;}
+  const core = coreActions(tools, userId);
+  return Promise.all(listed.map(async (action) => {
+    if (action.status !== "PENDING" || !action.merge) {return action;}
+    try {
+      const state = await core.pullState(action.sessionId, action.merge.pr.number);
+      return { ...action, merge: { ...action.merge, mergeable: state.mergeable, checks: state.checks } };
+    } catch {
+      return action;
+    }
+  }));
 }
 
 function limitOf(url: URL): number {

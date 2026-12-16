@@ -1321,6 +1321,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/code/sessions/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the GitHub actions a run proposed
+         * @description Merges of the session's pull request, new issues and comments the agent proposed (stream event action_pending {actionId, actionType, repo, target, title}). Nothing reaches GitHub until one is approved. Newest first; none is [] (200). A PENDING merge shows mergeable and checks as they are now; the stored proposal keeps the state it was made with. A later run never changes an action; a proposal repeating a PENDING one (merge of the same pull request, comment on the same target with the same body, issue with the same title) is that action, with no new event. 400 VALIDATION_ERROR for an unknown status.
+         */
+        get: operations["getCodeSessionsByIdActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/actions/{actionId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a proposed GitHub action
+         * @description Needs an Idempotency-Key (400 without one). Runs the action once, as the user when they authorized the GitHub App (actedAs user) or else with an installation token scoped to the session's repository and to what the action needs (actedAs app). The same Idempotency-Key again returns the stored action. Conditions are checked again now. These leave the action PENDING, to approve again once the cause is fixed: 409 GITHUB_NOT_CONNECTED, 409 PR_NOT_FROM_SESSION, 409 PR_NOT_MERGEABLE (dirty, behind, draft, unknown, closed or merged; or the head moved), 409 CHECKS_FAILING (a check failed or is pending, or GitHub refused for a required check), 409 BRANCH_PROTECTED (protection or a required review), 403 GITHUB_PERMISSION_REQUIRED (the GitHub App lacks a permission the action needs; details.permissions names the scope asked for), 403 GITHUB_REPO_NOT_ALLOWED. Any other GitHub error is 502 GITHUB_CALL_FAILED with GitHub's message, scrubbed, and marks the action FAILED. 409 ACTION_NOT_PENDING when it is already DONE (with another key), DISCARDED or FAILED. 404 NOT_FOUND for an unknown action.
+         */
+        post: operations["postCodeSessionsByIdActionsByActionIdApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/actions/{actionId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard a proposed GitHub action
+         * @description Marks a PENDING action DISCARDED without reaching GitHub. 409 ACTION_NOT_PENDING when it was already decided. 404 NOT_FOUND for an unknown action.
+         */
+        post: operations["postCodeSessionsByIdActionsByActionIdDiscard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/code/sessions/{id}/files": {
         parameters: {
             query?: never;
@@ -6047,6 +6107,59 @@ export interface components {
             mode: "MANUAL_RECORD" | "ADAPTER";
             payloadHash: string;
         };
+        CodeAction: {
+            actedAs: ("user" | "app") | null;
+            /** @description merge: the commit message. issue: the issue body. comment: the comment. */
+            body: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            decidedAt: string | null;
+            error: {
+                code: string;
+                message: string;
+            } | null;
+            /** Format: uuid */
+            id: string;
+            merge: {
+                checks: {
+                    failed: number;
+                    passed: number;
+                    pending: number;
+                    /** @enum {string} */
+                    state: "success" | "failure" | "pending" | "none";
+                };
+                /** @enum {string} */
+                mergeable: "clean" | "blocked" | "dirty" | "unstable" | "behind" | "draft" | "unknown";
+                /** @enum {string} */
+                method: "squash";
+                pr: {
+                    number: number;
+                    url: string;
+                };
+            } | null;
+            /** @description owner/name, the session's repository */
+            repo: string;
+            /** @description Set once DONE. merge: the pull request url and number and the merge commit sha. issue: the new issue url and number. comment: the comment url, the target number and commentId. */
+            result: {
+                commentId: number | null;
+                number: number | null;
+                sha: string | null;
+                url: string;
+            } | null;
+            /** @enum {string} */
+            status: "PENDING" | "DONE" | "DISCARDED" | "FAILED";
+            /** @description merge: the session's pull request. issue: {kind: repo, number: null, url: null}. comment: the pull request or issue commented on. */
+            target: {
+                /** @enum {string} */
+                kind: "pull_request" | "issue" | "repo";
+                number: number | null;
+                url: string | null;
+            };
+            /** @description merge: the squash commit title (null: GitHub's default). issue: the issue title. comment: null. */
+            title: string | null;
+            /** @enum {string} */
+            type: "merge" | "issue" | "comment";
+        };
         CodeAttachment: {
             /** Format: date-time */
             createdAt: string;
@@ -10286,6 +10399,92 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["CodeSessionDetail"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCodeSessionsByIdActions: {
+        parameters: {
+            query?: {
+                /** @description Only actions with this status */
+                status?: "PENDING" | "DONE" | "DISCARDED" | "FAILED";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdActionsByActionIdApprove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                actionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdActionsByActionIdDiscard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                actionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"];
                     };
                 };
             };

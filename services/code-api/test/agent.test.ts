@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ContainerRunner, OPENROUTER_MODEL, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, ContainerRunner, OPENROUTER_MODEL, PUSH_ACTION, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import type { Action, ActionDraft } from "../src/actions.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
 import { DiffTally, presentPublish } from "../src/publish.ts";
@@ -9,7 +10,7 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
-import type { RunInput, RunnerEvent } from "../src/runner.ts";
+import type { Proposal, RunInput, RunnerEvent } from "../src/runner.ts";
 import { linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
@@ -74,6 +75,8 @@ class FakeSandbox implements Sandbox {
   pushExit = 0;
   /** HEAD after the checkout: what a restored bundle leaves. */
   head = "c0ffee1";
+  /** Lines push-action left in the proposals file. */
+  proposals: Array<string> = [];
 
   constructor(agent: Array<string> | ((signal: AbortSignal) => AsyncIterable<string>)) {
     this.agent = Array.isArray(agent) ? async function* () { yield* agent; } : agent;
@@ -101,6 +104,7 @@ class FakeSandbox implements Sandbox {
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
       if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
       if (script.includes("rev-list")) {return finished([`ahead=${this.ahead}`]);}
+      if (script.includes("actions.jsonl")) {return finished(this.proposals);}
     }
     if (argv[0] === "opencode") {
       const signal = options.signal ?? new AbortController().signal;
@@ -643,4 +647,82 @@ test("through the session runtime: a failed push marks the publish FAILED and ap
   sandbox.pushExit = 0;
   assert.equal((await approve(rt, id, "k")).status, 200);
   assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
+});
+
+test("with a repository the agent gets push-action; what it proposed becomes pending actions, scrubbed, after the run", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(10, 10)]);
+  sandbox.proposals = [
+    line({ type: "issue", title: "Flaky test", body: `seen with ${OR_KEY} and ${GH_TOKEN}`, target: null }),
+    line({ type: "merge", title: null, body: null, target: null }),
+    line({ type: "comment", title: null, body: "LGTM", target: { kind: "pull_request", number: 7 } }),
+    line({ type: "comment", title: null, body: "LGTM", target: { kind: "pull_request", number: 7 } }),
+    "not json",
+    line({ type: "deploy", title: "x" }),
+  ];
+  const drafts: Array<ActionDraft> = [];
+  const actions: Array<Action> = [];
+  const proposeAction = (draft: ActionDraft): Promise<Proposal> => {
+    drafts.push(draft);
+    if (draft.type === "merge") {return Promise.resolve({ refused: "PR_NOT_FROM_SESSION" });}
+    const repeat = actions.find((action) => action.type === draft.type && action.body === draft.body);
+    if (repeat) {return Promise.resolve({ action: repeat, created: false });}
+    const action: Action = {
+      id: `act-${actions.length + 1}`, sessionId: SESSION, type: draft.type, status: "PENDING", repo: "ada/app",
+      target: draft.target ? { ...draft.target, url: `https://github.com/ada/app/pull/${draft.target.number}` } : { kind: "repo", number: null, url: null },
+      title: draft.title, body: draft.body, merge: null, result: null, actedAs: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", decidedAt: null,
+    };
+    actions.push(action);
+    return Promise.resolve({ action, created: true });
+  };
+  const logged: Array<string> = [];
+  const original = console.error;
+  console.error = (...args: Array<unknown>) => { logged.push(args.map(String).join(" ")); };
+  let result;
+  try {
+    result = await run(sandbox, new FakeCore(), { proposeAction });
+  } finally {
+    console.error = original;
+  }
+  const { outcome, events } = result;
+  assert.equal(outcome, "completed");
+  assert.deepEqual(drafts.map((draft) => draft.type), ["issue", "merge", "comment", "comment"]);
+  assert.equal(drafts[0]?.body, "seen with [redacted] and [redacted]");
+  const pending = events.filter((event) => event.kind === "action_pending").map((event) => event.payload);
+  assert.deepEqual(pending, [
+    { actionId: "act-1", actionType: "issue", repo: "ada/app", target: { kind: "repo", number: null, url: null }, title: "Flaky test" },
+    { actionId: "act-2", actionType: "comment", repo: "ada/app", target: { kind: "pull_request", number: 7, url: "https://github.com/ada/app/pull/7" }, title: null },
+  ]);
+  assert.ok(events.some((event) => event.kind === "status" && event.payload.phase === "action_refused" && event.payload.code === "PR_NOT_FROM_SESSION"));
+  const kinds = events.map((event) => event.kind);
+  assert.ok(kinds.indexOf("action_pending") < kinds.indexOf("done"), "proposals are shown before the run ends");
+
+  // The tool is installed before the agent starts, reaches the agent through PATH, and carries no secret.
+  const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && String(exec.options.stdin ?? "").includes("push-action"));
+  assert.ok(install, "push-action is installed");
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: ACTION_RULES });
+  assert.ok(sandbox.execs.indexOf(install) < sandbox.execs.findIndex((exec) => exec.argv[0] === "opencode"));
+  const agentEnv = sandbox.envOf("opencode");
+  assert.ok(agentEnv.PATH?.startsWith("/workspace/.push/bin:"));
+  const everything = JSON.stringify({ events, stdin: sandbox.execs.map((exec) => exec.options.stdin ?? ""), agentEnv: { ...agentEnv, OPENROUTER_API_KEY: "" }, logged });
+  for (const secret of [GH_TOKEN, USER_TOKEN]) {assert.ok(!everything.includes(secret), "a GitHub token reached the agent, an event or a log");}
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("without a repository there is no push-action and no proposals are read", async () => {
+  const sandbox = new FakeSandbox([text("Done.")]);
+  sandbox.proposals = [line({ type: "issue", title: "x", body: null, target: null })];
+  const drafts: Array<ActionDraft> = [];
+  const { outcome, events } = await run(sandbox, new FakeCore(), { repoFullName: null, proposeAction: (draft) => { drafts.push(draft); return Promise.resolve({ refused: "REPO_REQUIRED" }); } });
+  assert.equal(outcome, "completed");
+  assert.deepEqual(drafts, []);
+  assert.ok(!events.some((event) => event.kind === "action_pending"));
+  assert.ok(!sandbox.execs.some((exec) => String(exec.options.stdin ?? "").includes("push-action")));
+  assert.ok(!sandbox.envOf("opencode").PATH?.includes(".push/bin"));
+});
+
+test("proposal lines become drafts only when push-action could have written them", () => {
+  assert.deepEqual(actionDraftOf(line({ type: "comment", title: null, body: "x", target: { kind: "issue", number: 3 } })), { type: "comment", title: null, body: "x", target: { kind: "issue", number: 3 } });
+  assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "repo", number: 3 } })), null);
+  assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "issue", number: -1 } })), null);
+  assert.equal(actionDraftOf("[]"), null);
 });

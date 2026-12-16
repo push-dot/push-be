@@ -5,6 +5,7 @@
 
 import type { JsonObject } from "./http.ts";
 import { isoTimestamp } from "./postgres.ts";
+import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
@@ -21,6 +22,7 @@ export class MemoryStore implements SessionStore {
   private readonly dismissals = new Set<string>();
   private readonly attachments = new Map<string, AttachmentMeta>();
   private readonly publishes = new Map<string, Publish>();
+  private readonly actions: Array<Action> = [];
   /** What the code_attachments_purge and code_publishes_purge triggers queue. */
   private readonly purges = new Set<string>();
 
@@ -72,6 +74,9 @@ export class MemoryStore implements SessionStore {
     const publish = this.publishes.get(id);
     if (publish?.objectKey) {this.purges.add(publish.objectKey);}
     this.publishes.delete(id);
+    for (let i = this.actions.length - 1; i >= 0; i -= 1) {
+      if (this.actions[i]?.sessionId === id) {this.actions.splice(i, 1);}
+    }
     for (let i = this.messages.length - 1; i >= 0; i -= 1) {
       if (this.messages[i]?.sessionId === id) {this.messages.splice(i, 1);}
     }
@@ -170,6 +175,29 @@ export class MemoryStore implements SessionStore {
     const current = this.publishes.get(next.sessionId);
     if (!current || current.id !== next.id || !from.includes(current.status)) {return Promise.resolve(false);}
     this.replacePublish(next);
+    return Promise.resolve(true);
+  }
+
+  listActions(sessionId: string, status?: ActionStatus): Promise<Array<Action>> {
+    const rows = this.actions.filter((row) => row.sessionId === sessionId && (!status || row.status === status));
+    return Promise.resolve(rows.reverse().map((row) => structuredClone(row)));
+  }
+
+  getAction(sessionId: string, id: string): Promise<Action | null> {
+    const found = this.actions.find((row) => row.sessionId === sessionId && row.id === id);
+    return Promise.resolve(found ? structuredClone(found) : null);
+  }
+
+  insertAction(row: Action): Promise<void> {
+    this.actions.push(structuredClone(row));
+    return Promise.resolve();
+  }
+
+  updateAction(next: Action, from: Array<ActionStatus>): Promise<boolean> {
+    const index = this.actions.findIndex((row) => row.id === next.id);
+    const current = this.actions[index];
+    if (!current || !from.includes(current.status)) {return Promise.resolve(false);}
+    this.actions[index] = structuredClone(next);
     return Promise.resolve(true);
   }
 
