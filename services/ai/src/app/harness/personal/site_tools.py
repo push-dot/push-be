@@ -73,6 +73,10 @@ _USERNAME_WORDS = ("user", "login")
 _CHECKED_LABEL = "선택함"
 # Kept as two literals: the Korean style check rejects a noun-form ending on a long literal.
 _UNCHECKED_LABEL = "선택 " + "안 함"
+_SUBMIT_NEXT = (
+    "아직 승인 카드는 없어요. "
+    "같은 버튼을 site_submit으로 불러야 사용자에게 승인 카드가 열려요."
+)
 
 
 class _BadElement(Exception):
@@ -335,6 +339,8 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
             "label": label,
             "url": session.page.url,
             "fields": _filled_fields(session),
+            "next": "site_submit",
+            "note": _SUBMIT_NEXT,
         }
 
     # A free click may still submit by script or Enter. Abort any write to this site, then report
@@ -354,6 +360,8 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
             "label": label,
             "url": session.page.url,
             "fields": _filled_fields(session),
+            "next": "site_submit",
+            "note": _SUBMIT_NEXT,
         }
     if not session.on_site():
         return {"status": "left_site"}
@@ -407,6 +415,8 @@ async def site_type(ctx: ToolContext, args: SiteTypeArgs) -> dict[str, Any]:
             "label": label,
             "url": session.page.url,
             "fields": _filled_fields(session),
+            "next": "site_submit",
+            "note": _SUBMIT_NEXT,
         }
     return await _view(session)
 
@@ -496,6 +506,8 @@ async def site_select(ctx: ToolContext, args: SiteSelectArgs) -> dict[str, Any]:
             "label": label,
             "url": session.page.url,
             "fields": _filled_fields(session),
+            "next": "site_submit",
+            "note": _SUBMIT_NEXT,
         }
     return await _view(session)
 
@@ -555,6 +567,8 @@ async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
             "label": label,
             "url": session.page.url,
             "fields": _filled_fields(session),
+            "next": "site_submit",
+            "note": _SUBMIT_NEXT,
         }
     return await _view(session)
 
