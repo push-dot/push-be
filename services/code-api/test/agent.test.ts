@@ -12,10 +12,10 @@ import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
 import type { Proposal, RunInput, RunnerEvent } from "../src/runner.ts";
-import { containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
+import { SandboxError, containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
-import type { ContainerLike, ExecOptions, Instance, ReadyTiming, Sandbox, SandboxProcess } from "../src/sandbox.ts";
+import type { ContainerLike, ExecOptions, Instance, ReadyTiming, KeyProxy, Sandbox, SandboxProcess } from "../src/sandbox.ts";
 import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
@@ -82,6 +82,7 @@ class FakeSandbox implements Sandbox {
   killed = 0;
   agent: (signal: AbortSignal) => AsyncIterable<string>;
   agentExit = 0;
+  keyProxy?: KeyProxy;
   diff: Array<string> = PATCH;
   ahead = 1;
   pushExit = 0;
@@ -692,6 +693,7 @@ test("CODE_INSTANCE picks a size core bills; anything else falls back to standar
       now += 40;
     },
     setInactivityTimeout: async () => undefined,
+    interceptOutboundHttps: async () => undefined,
     exec: async () => {
       probes += 1;
       now += 1500;
@@ -961,4 +963,108 @@ test("core's start answer gives the run its repository token and only the number
   // An answer without a key fails the run: it never runs keyless.
   keyAnswer = { runId: "r" };
   await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
+});
+
+const proxyOf = (keys: Array<string>, fail = false): KeyProxy => ({
+  async setKey(key) {
+    keys.push(key);
+    if (fail && key) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", `no CA for ${key}`);}
+  },
+});
+
+test("key proxy on: the agent gets a dummy key and the CA env, the real key is set for the run and cleared after", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([text(`key ${OR_KEY}`), step(1, 1)]);
+  sandbox.keyProxy = proxyOf(keys);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  const env = sandbox.envOf("opencode");
+  assert.equal(env.OPENROUTER_API_KEY, "push-proxied");
+  assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
+  assert.equal(env.SSL_CERT_FILE, "/etc/ssl/certs/ca-certificates.crt");
+  for (const exec of sandbox.execs) {assert.ok(!JSON.stringify(exec.options.env ?? {}).includes(OR_KEY));}
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("key proxy on: a failed agent run still clears the key", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  sandbox.agentExit = 1;
+  sandbox.keyProxy = proxyOf(keys);
+  const { outcome } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  assert.equal(sandbox.execs.some((exec) => JSON.stringify(exec.options.env ?? {}).includes(OR_KEY)), false);
+});
+
+test("key proxy on: a container that cannot use the proxy fails the run before the agent, and the key is cleared", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.keyProxy = proxyOf(keys, true);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  assert.equal(events.at(-1)?.payload.code, "KEY_PROXY_UNAVAILABLE");
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("key proxy off: the agent gets the real key and no proxy env", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  await run(sandbox, new FakeCore());
+  const env = sandbox.envOf("opencode");
+  assert.equal(env.OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(env.NODE_EXTRA_CA_CERTS, undefined);
+  assert.equal(env.SSL_CERT_FILE, undefined);
+});
+
+/** A container that records the intercepts and what runs as root. `caExit` is what the CA script exits with. */
+function proxiedContainer(running: boolean, caExit: number) {
+  const log: Array<string> = [];
+  const container: ContainerLike = {
+    running,
+    images: { agent: "registry/agent:1" },
+    start: () => { log.push("start"); },
+    setInactivityTimeout: async () => undefined,
+    interceptOutboundHttps: async (addr, binding) => { log.push(`intercept ${addr} ${JSON.stringify(binding)}`); },
+    exec: async (argv, options) => {
+      if (options?.user === "root") {log.push(`root ${argv.join(" ")}`);}
+      return { stdout: null, exitCode: Promise.resolve(options?.user === "root" ? caExit : 0), kill: () => undefined };
+    },
+  };
+  return { container, log };
+}
+const egressStub = (key: string) => ({ key, fetch: async () => new Response() });
+
+test("sandbox with the key proxy: intercept with an empty key before start, then trust the CA as root", async () => {
+  const { container, log } = proxiedContainer(false, 0);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await sandbox.ready(new AbortController().signal);
+  assert.equal(log[0], 'intercept openrouter.ai {"key":""}');
+  assert.equal(log[1], "start");
+  assert.ok(log[2]?.startsWith("root sh -c ") && log[2].includes("update-ca-certificates"));
+});
+
+test("sandbox with the key proxy: setKey re-registers with the key and an empty key clears it", async () => {
+  const { container, log } = proxiedContainer(true, 0);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await sandbox.keyProxy?.setKey(OR_KEY);
+  await sandbox.keyProxy?.setKey("");
+  assert.deepEqual(log.filter((item) => item.startsWith("intercept")), [`intercept openrouter.ai {"key":"${OR_KEY}"}`, 'intercept openrouter.ai {"key":""}']);
+  assert.equal(log.filter((item) => item.startsWith("root")).length, 1);
+});
+
+test("sandbox with the key proxy: a warm container without the CA is a SandboxError", async () => {
+  const { container } = proxiedContainer(true, 3);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await assert.rejects(() => sandbox.keyProxy?.setKey(OR_KEY) ?? Promise.resolve(), (error: unknown) => error instanceof SandboxError && error.code === "KEY_PROXY_UNAVAILABLE");
+});
+
+test("sandbox without the key proxy: no intercept and no root command", async () => {
+  const { container, log } = proxiedContainer(false, 0);
+  const sandbox = containerSandbox(container);
+  await sandbox.ready(new AbortController().signal);
+  assert.equal(sandbox.keyProxy, undefined);
+  assert.deepEqual(log, ["start"]);
 });

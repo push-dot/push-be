@@ -177,6 +177,8 @@ export interface CodeEnv {
   CODE_MAX_RUNS_TOTAL?: string;
   /** Container size of a Code session (sandbox.ts instanceOf): "standard-1" or "standard-2". Default "standard-1". */
   CODE_INSTANCE?: string;
+  /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
+  CODE_KEY_PROXY?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;
 }
