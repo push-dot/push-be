@@ -85,15 +85,15 @@ const base64url = (bytes: Uint8Array): string => {
  */
 export interface TokenScope {
   repo: string;
-  permissions?: Record<string, "read" | "write">;
+  permissions?: Readonly<Record<string, "read" | "write">>;
 }
 
 /** Code runs: push the session branch and open its pull request. */
-export const CODE_PUSH: Record<string, "read" | "write"> = { contents: "write", pull_requests: "write", metadata: "read" };
+export const CODE_PUSH = { contents: "write", pull_requests: "write", metadata: "read" } as const;
 /** Opening a pull request for a branch that is already pushed. */
-export const PULL_REQUEST_WRITE: Record<string, "read" | "write"> = { pull_requests: "write", metadata: "read" };
+export const PULL_REQUEST_WRITE = { pull_requests: "write", metadata: "read" } as const;
 /** Reading files of one repository. */
-export const CONTENTS_READ: Record<string, "read" | "write"> = { contents: "read", metadata: "read" };
+export const CONTENTS_READ = { contents: "read", metadata: "read" } as const;
 
 export const installationToken = async (ctx: Ctx, installationId: number, scope: TokenScope): Promise<string> => {
   if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {throw notConfigured("github app is not configured");}
