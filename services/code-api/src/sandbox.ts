@@ -19,6 +19,18 @@ export function instanceOf(value: string | undefined): Instance {
   return BILLED_INSTANCES.find((item) => item === name) ?? DEFAULT_INSTANCE;
 }
 
+/** Idle sleep bounds (ms): CODE_IDLE_MS is clamped to them. The upper bound is also the default. */
+export const MIN_IDLE_MS = 5 * 60_000;
+export const MAX_IDLE_MS = 10 * 60_000;
+export const DEFAULT_IDLE_MS = MAX_IDLE_MS;
+
+/** CODE_IDLE_MS clamped to MIN_IDLE_MS..MAX_IDLE_MS, or DEFAULT_IDLE_MS when it is unset or not a number. */
+export function idleMsOf(value: string | undefined): number {
+  const ms = Number(value?.trim());
+  if (!value?.trim() || !Number.isFinite(ms)) {return DEFAULT_IDLE_MS;}
+  return Math.min(MAX_IDLE_MS, Math.max(MIN_IDLE_MS, Math.round(ms)));
+}
+
 /** A `ctx.exports.<Class>({ props })` entrypoint stub (workers-types Fetcher). */
 export interface EgressBinding {
   fetch(request: Request): Promise<Response>;
@@ -84,11 +96,17 @@ export interface ReadyTiming {
   readyMs: number;
 }
 
+/** Why a container may start: a run, or the approval of a publish. Logged when ready() really starts it. */
+export interface StartWhy {
+  sessionId: string;
+  reason: "run" | "publish";
+}
+
 export interface Sandbox {
   /** The size the container is started with. */
   readonly instance: Instance;
   /** Starts the container if it is not running and waits until it runs commands. */
-  ready(signal: AbortSignal): Promise<ReadyTiming>;
+  ready(signal: AbortSignal, why: StartWhy): Promise<ReadyTiming>;
   /** Present only when the key proxy is enabled (CODE_KEY_PROXY=1). */
   readonly keyProxy?: KeyProxy;
   exec(argv: Array<string>, options?: ExecOptions): Promise<SandboxProcess>;
@@ -98,8 +116,6 @@ export interface Sandbox {
 export const AGENT_IMAGE = "agent";
 /** Commands run as this user (container/Dockerfile), not root. */
 export const AGENT_USER = "agent";
-/** The container sleeps after this long without a request, and the workspace goes with it. */
-const INACTIVITY_MS = 10 * 60_000;
 const READY_TIMEOUT_MS = 120_000;
 /** A line longer than this is cut. The agent prints one JSON event per line, far below it. */
 const MAX_LINE = 1_000_000;
@@ -165,7 +181,7 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
 }
 
 export function containerSandbox(
-  container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory,
+  container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory, idleMs: number = DEFAULT_IDLE_MS,
 ): Sandbox {
   const run = async (argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> => {
     const proc = await container.exec(argv, {
@@ -204,7 +220,7 @@ export function containerSandbox(
   return {
     instance,
     keyProxy,
-    async ready(signal) {
+    async ready(signal, why) {
       const begun = nowMs();
       const cold = !container.running;
       if (cold) {
@@ -212,9 +228,10 @@ export function containerSandbox(
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
         // Before start(), so Cloudflare writes its CA into the container. The empty key refuses requests until a run sets its own.
         if (egress) {await container.interceptOutboundHttps(PROXIED_HOST, egress(""));}
+        console.info(JSON.stringify({ event: "code_container_start", sessionId: why.sessionId, reason: why.reason, instance }));
         container.start({ image, enableInternet: true, instance });
       }
-      await container.setInactivityTimeout(INACTIVITY_MS);
+      await container.setInactivityTimeout(idleMs);
       const polling = nowMs();
       // start() returns before the container takes commands. Poll with a no-op until it does.
       const deadline = polling + READY_TIMEOUT_MS;

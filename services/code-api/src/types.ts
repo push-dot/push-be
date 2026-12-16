@@ -177,6 +177,8 @@ export interface CodeEnv {
   CODE_MAX_RUNS_TOTAL?: string;
   /** Container size of a Code session (sandbox.ts instanceOf): "standard-1" or "standard-2". Default "standard-1". */
   CODE_INSTANCE?: string;
+  /** Milliseconds a session's container sleeps after its last request (sandbox.ts idleMsOf): 300000 to 600000, clamped. Default 600000. */
+  CODE_IDLE_MS?: string;
   /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
   CODE_KEY_PROXY?: string;
   /** R2 bucket holding Code attachment bytes. */
