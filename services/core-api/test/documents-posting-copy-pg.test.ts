@@ -43,6 +43,12 @@ const versionRow = async (id: unknown) => (await db!.pg.query("SELECT * FROM doc
 const edit = async (user: Person, id: string, body: Row) =>
   db!.call(user, "POST", `/documents/${id}/edits`, body);
 
+const fork = async (user: Person, baseId: string, postingId: string, from = "3년", to = "4년"): Promise<Row> => {
+  const res = await edit(user, baseId, { hunks: hunk(from, to), postingId });
+  assert.equal(res.status, 200, JSON.stringify(res.error));
+  return asRow(res.data.document);
+};
+
 const copyCount = async (baseId: string): Promise<number> => {
   const result = await db!.pg.query("SELECT count(*)::int AS n FROM documents WHERE base_document_id = $1", [baseId]);
   return Number(result.rows[0]?.n);
@@ -147,6 +153,57 @@ test("a job of another user is 404, both targets are 400, and an owned job forks
   const stored = await docRow(String(copy.id));
   assert.equal(stored.job_id, myJob);
   assert.equal(stored.posting_id, null);
+});
+
+test("an archived copy does not block a new copy for the same posting", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const postingId = await db.posting("모아페이");
+  const baseId = await makeDoc(user);
+  const first = await fork(user, baseId, postingId);
+  const firstId = String(first.id);
+
+  const archived = await db.call(user, "POST", `/documents/${firstId}/archive`, { expectedRevision: Number(first.revision) });
+  assert.equal(archived.status, 200, JSON.stringify(archived.error));
+  const second = await fork(user, baseId, postingId);
+
+  assert.notEqual(String(second.id), firstId);
+  assert.equal(second.baseDocumentId, baseId);
+  assert.equal(second.postingId, postingId);
+  assert.equal((await docRow(firstId)).status, "ARCHIVED");
+  const live = await db.pg.query(
+    "SELECT count(*)::int AS n FROM documents WHERE base_document_id = $1 AND status <> 'ARCHIVED'", [baseId]);
+  assert.equal(Number(live.rows[0]?.n), 1);
+});
+
+test("restoring an archived copy over a live copy is a 409 on both restore routes", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const routes = {
+    documents: {
+      archive: (id: string) => db!.call(user, "POST", `/documents/${id}/archive`, { expectedRevision: 2 }),
+      restore: (id: string) => db!.call(user, "POST", `/documents/${id}/restore`, { expectedRevision: 3 }),
+    },
+    materials: {
+      archive: (id: string) => db!.call(user, "DELETE", `/materials/document/${id}`),
+      restore: (id: string) => db!.call(user, "POST", `/materials/document/${id}/restore`),
+    },
+  };
+  const user = await db.person("PRO");
+  for (const [name, route] of Object.entries(routes)) {
+    const postingId = await db.posting("모아페이");
+    const baseId = await makeDoc(user);
+    const first = await fork(user, baseId, postingId);
+    const firstId = String(first.id);
+    assert.equal((await route.archive(firstId)).status, name === "documents" ? 200 : 204, name);
+    const second = await fork(user, baseId, postingId);
+
+    const restored = await route.restore(firstId);
+
+    assert.equal(restored.status, 409, `${name}: ${JSON.stringify(restored.error)}`);
+    assert.equal(restored.error?.code, "REVISION_CONFLICT", name);
+    assert.equal((await docRow(firstId)).status, "ARCHIVED", name);
+    assert.equal((await docRow(String(second.id))).status, "DRAFT", name);
+  }
 });
 
 test("the materials list shows a copy's base and posting title", async (t) => {

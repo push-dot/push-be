@@ -568,12 +568,21 @@ export const archiveDoc = async (ctx: Ctx, id: string, revision: number | null):
  * dropped its search nodes, so it is read again. Its new status, or null when nothing moved, as for `archiveDoc`.
  */
 export const unarchiveDoc = async (ctx: Ctx, id: string, revision: number | null): Promise<string | null> => {
-  const row = await one(ctx.deps.query,
-    `UPDATE documents SET revision = revision + 1,
-       status = CASE WHEN finalized_version_id IS NOT NULL THEN 'FINALIZED' ELSE 'DRAFT' END, updated_at = $3
-     WHERE id = $1 AND user_id = $2 AND status = 'ARCHIVED' AND ($4::bigint IS NULL OR revision = $4)
-     RETURNING status`,
-    [id, ctx.user.id, ts(ctx.now), revision]);
+  let row: Row | null;
+  try {
+    row = await one(ctx.deps.query,
+      `UPDATE documents SET revision = revision + 1,
+         status = CASE WHEN finalized_version_id IS NOT NULL THEN 'FINALIZED' ELSE 'DRAFT' END, updated_at = $3
+       WHERE id = $1 AND user_id = $2 AND status = 'ARCHIVED' AND ($4::bigint IS NULL OR revision = $4)
+       RETURNING status`,
+      [id, ctx.user.id, ts(ctx.now), revision]);
+  } catch (error) {
+    if (isUnique(error)) {
+      const current = await one(ctx.deps.query, "SELECT revision FROM documents WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+      throw conflict(current?.revision ?? revision ?? 0);
+    }
+    throw error;
+  }
   if (!row) {return null;}
   await enqueueIngest(ctx, { documentId: id });
   return String(row.status);
