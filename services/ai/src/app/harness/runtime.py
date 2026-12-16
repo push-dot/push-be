@@ -118,12 +118,30 @@ def _stable_ids(job_id) -> tuple:
     return uuid4(), uuid4(), uuid4()
 
 
+def _user_text(payload: dict[str, Any]) -> str:
+    if payload.get("system_note"):
+        return ""
+    return payload.get("text") or ""
+
+
 def _user_message(payload: dict[str, Any], conversation: Any, now: datetime) -> ent.Message:
     user_msg_id, _, op_id = _stable_ids(payload.get("job_id"))
     return ent.Message(
         id=user_msg_id, user_id=payload["user_id"], conversation_id=conversation.id,
-        role="USER", text=payload.get("text") or "", attachments=[], operation_id=op_id,
+        role="USER", text=_user_text(payload), attachments=[], operation_id=op_id,
         created_at=now)
+
+
+def _evidence_added_note(args: dict) -> str:
+    summary = str(args.get("summary") or "").strip()[:1500]
+    return (
+        "[시스템] 사용자가 방금 Code에서 만든 프로젝트를 경력에 넣었어요. "
+        f"evidenceId={args.get('evidenceId', '')}. 내용: {summary}\n"
+        "이 대화에서 준비하던 공고가 있으면, 그 공고에 맞춘 이력서에 이 프로젝트를 넣는 수정을 "
+        "edit_document로 제안해요(공고 id를 넣어 공고용 사본을 고쳐요). "
+        "이력서가 없거나 공고가 없으면 한두 문장으로 경력에 저장됐다고만 알려요. "
+        "이 안내문은 사용자에게 보이지 않아요. 인용하지 마요."
+    )
 
 
 def _saved_resume(raw) -> dict:
@@ -526,6 +544,13 @@ class HarnessRuntime:
         resume = dict(payload.get("resume") or {})
         text = payload.get("text") or ""
         code_tap = None
+        kind, card_args = await self._stored_card(resume.get("approvalId"))
+        if kind == "EVIDENCE_DRAFT":
+            if spec.id != "personal" or resume.get("optionId") != "add":
+                return
+            text = _evidence_added_note(card_args)
+            payload = {**payload, "text": text, "resume": {}, "system_note": True}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -729,6 +754,30 @@ class HarnessRuntime:
             return str(raw.get("gate") or "")
         return ""
 
+    async def _stored_card(self, approval_id) -> tuple[str, dict]:
+        if not approval_id:
+            return "", {}
+        try:
+            row = await self.svc.db.q().fetchrow(
+                "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
+        except Exception:
+            return "", {}
+        if not row:
+            return "", {}
+        try:
+            kind = row["kind"]
+            raw = row["tool_args"]
+        except (KeyError, TypeError):
+            return "", {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                return "", {}
+        if not isinstance(raw, dict):
+            return "", {}
+        return str(kind or ""), raw
+
     async def _approval_card(self, approval_id: Any) -> tuple[str, list[str]]:
         if not approval_id:
             return "", []
@@ -826,12 +875,14 @@ class HarnessRuntime:
         try:
             await asyncio.wait_for(remember_turn(
                 self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),
-                _stable_ids(payload.get("job_id"))[1], payload.get("text") or "", reply), _REMEMBER_TIMEOUT_S)
+                _stable_ids(payload.get("job_id"))[1], _user_text(payload), reply), _REMEMBER_TIMEOUT_S)
         except Exception:
             # The reply is already saved; a turn left out of memory only recalls less later.
             logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
 
     async def _persist_user_text(self, payload: dict[str, Any]) -> None:
+        if not _user_text(payload):
+            return
         svc = self.svc
         conversation = await svc.conversations.get(payload["user_id"], payload["conversation_id"])
         now = datetime.now(UTC)
@@ -844,7 +895,7 @@ class HarnessRuntime:
         conversation = await svc.conversations.get(user_id, payload["conversation_id"])
         now = datetime.now(timezone.utc)
         user_msg_id, assistant_msg_id, op_id = _stable_ids(payload.get("job_id"))
-        text = payload.get("text") or ""
+        text = _user_text(payload)
         user_msg = _user_message(payload, conversation, now)
         assistant_msg = ent.Message(
             id=assistant_msg_id, user_id=user_id, conversation_id=conversation.id,
