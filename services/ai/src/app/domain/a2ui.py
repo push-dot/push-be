@@ -255,12 +255,12 @@ def _approval(p: dict, resolution):
             parts.append(_text("detail", str(p["summary"])))
         for index, row in enumerate(_list(p.get("rows"))):
             if isinstance(row, dict):
-                parts.append(
-                    _text(
-                        f"row{index}",
-                        f"{row.get('name', '')} · {row.get('from', '')} → {row.get('to', '')}",
-                    )
+                text = (
+                    f"{row.get('label', '')} · {row.get('value', '')}"
+                    if "value" in row
+                    else f"{row.get('name', '')} · {row.get('from', '')} → {row.get('to', '')}"
                 )
+                parts.append(_text(f"row{index}", text))
         if p.get("foot"):
             parts.append(_text("foot", str(p["foot"]), "caption"))
         pair = len(options) == 2

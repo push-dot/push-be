@@ -14,7 +14,7 @@ from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
-from app.harness.tools import HarnessSpec, ToolContext
+from app.harness.tools import HarnessSpec, ToolContext, to_structured_tool
 from tests.fakes import ScriptedChat
 from tests.stubs import FakeDB
 
@@ -141,6 +141,13 @@ def test_personal_tool_tiers():
     assert tools == _TIERS
 
 
+def test_apply_tool_description_names_the_attachment_args():
+    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "apply_to_posting")
+    description = to_structured_tool(tool).description
+    assert "document_ids" in description
+    assert "source_ids" in description
+
+
 @pytest.mark.parametrize("name", sorted(_CORE))
 async def test_core_tool_paths(name):
     args, expected = _CORE[name]
@@ -172,7 +179,8 @@ async def test_core_tool_paths(name):
 
 
 _CORE_FIELDS = {
-    "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline", "message"}
+    "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline",
+    "message", "documentIds", "sourceIds"}
 
 
 async def test_calendar_and_profile_bodies_use_core_names():

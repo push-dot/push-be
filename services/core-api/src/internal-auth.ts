@@ -129,7 +129,7 @@ const asCompany = (tool: string, keys: ReadonlyArray<string>, fields: ReadonlyAr
   async (asked: Asked): Promise<Need> => ((await companyOf(asked)) ? fixed(tool, keys, fields)(asked) : null);
 
 const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
-  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"]) },
+  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"], ["documentIds", "sourceIds"]) },
   { method: "POST", pattern: /^\/api\/v1\/me\/offers\/([^/]+)\/accept$/, need: fixed("accept_offer", ["offer_id"]) },
   { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)\/applicants\/([^/]+)$/, need: fixed("change_applicant_stage", ["posting_id", "application_id"], ["stage"]) },
   { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)$/, need: postingPatch },
