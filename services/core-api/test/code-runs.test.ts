@@ -132,7 +132,11 @@ test("code run routes refuse a user's bearer token and a wrong internal secret",
 test("start reserves the plan cap, issues a key capped at it, and mints the repository token", async () => {
   const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" });
   assert.equal(res.status, 201);
-  assert.deepEqual(json.data, { runId: RUN, reservedMicro: "15000000", openrouterKey: "sk-or-v1-issued", githubToken: "ghs_installation" });
+  const { timingMs, ...grant } = json.data ?? {};
+  assert.deepEqual(grant, { runId: RUN, reservedMicro: "15000000", openrouterKey: "sk-or-v1-issued", githubToken: "ghs_installation" });
+  // Step timings only: numbers, no token.
+  assert.deepEqual(Object.keys(timingMs ?? {}).sort(), ["github", "key", "lookup", "reserve", "stale"]);
+  assert.ok(Object.values(timingMs ?? {}).every((value) => typeof value === "number" && value >= 0));
   const insert = calls.find((item) => item.sql.startsWith("INSERT INTO code_run_credits"));
   assert.deepEqual(insert?.params.slice(0, 5), [RUN, SESSION, USER, "anthropic/claude-sonnet-5-5", "15000000"]);
   const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
@@ -149,6 +153,26 @@ test("start fails with GITHUB_REPO_NOT_ALLOWED when the installation cannot reac
   assert.equal(res.status, 403);
   assert.equal(json.error?.code, "GITHUB_REPO_NOT_ALLOWED");
   assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
+});
+
+test("a mint that fails while credits are reserved revokes the issued key and releases the reservation", async () => {
+  const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", tokenStatus: 500 });
+  assert.equal(res.status, 502);
+  assert.equal(json.error?.code, "GITHUB_API_ERROR");
+  assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/api/v1/keys/hash-1")));
+  assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
+  assert.ok(calls.some((item) => item.sql.includes("SET key_revoked = true") && item.params[0] === RUN));
+  assert.ok(!JSON.stringify(json).includes("sk-or-v1-issued"));
+});
+
+test("a reservation that fails drops the token minted alongside it, whether the mint worked or not", async () => {
+  for (const world of [{ balance: 0 }, { inserted: false }, { balance: 0, tokenStatus: 500 }]) {
+    const { res, json, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", ...world });
+    assert.equal(res.status, world.inserted === false ? 409 : 402);
+    assert.equal(json.error?.code, world.inserted === false ? "RUN_ALREADY_RESERVED" : "INSUFFICIENT_CREDITS");
+    assert.ok(!JSON.stringify(json).includes("ghs_installation"));
+    assert.equal(fetched.some((item) => item.url.endsWith("/api/v1/keys")), false);
+  }
 });
 
 test("start without a repository mints no GitHub token", async () => {

@@ -9,7 +9,7 @@
 export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
 
 /** Used when CODE_INSTANCE is unset or not one core-api can bill. */
-export const DEFAULT_INSTANCE: Instance = "standard-2";
+export const DEFAULT_INSTANCE: Instance = "standard-1";
 /** The sizes core-api prices container time for (core-api code-run-prices.ts CONTAINER_MICRO_PER_100_SECONDS). */
 const BILLED_INSTANCES: ReadonlyArray<Instance> = ["standard-1", "standard-2"];
 
