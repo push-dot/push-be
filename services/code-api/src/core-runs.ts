@@ -24,6 +24,14 @@ export interface RunUsage {
   cacheWrite: number;
 }
 
+/** Whose GitHub token pushes a publish: the user's (they authorized the app) or the app installation's. */
+export type PublishedAs = "user" | "app";
+
+export interface PushGrant {
+  token: string;
+  as: PublishedAs;
+}
+
 export interface PullRequestDraft {
   head: string;
   base: string;
@@ -35,8 +43,8 @@ export interface CoreRuns {
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
   settle(runId: string, usage: RunUsage): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
-  /** A fresh repository token for pushing an approved publish of this run. */
-  pushToken(runId: string): Promise<string>;
+  /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
+  pushToken(runId: string): Promise<PushGrant>;
 }
 
 const BASE = "/api/v1/internal/code-runs";
@@ -77,9 +85,10 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       return url;
     },
     async pushToken(runId) {
-      const token = stringOf((await post(`${BASE}/${runId}/push-token`, {})).githubToken);
+      const answer = await post(`${BASE}/${runId}/push-token`, {});
+      const token = stringOf(answer.githubToken);
       if (!token) {throw new HttpError(502, "GITHUB_API_ERROR", "core did not issue a repository token");}
-      return token;
+      return { token, as: answer.as === "user" ? "user" : "app" };
     },
   };
 }

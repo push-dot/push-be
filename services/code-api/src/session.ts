@@ -14,7 +14,7 @@ import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
-import type { AgentRunner, RunInput, RunOutcome } from "./runner.ts";
+import type { AgentRunner, PublishResult, RunInput, RunOutcome } from "./runner.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
 export interface ToolEnv {
@@ -388,7 +388,7 @@ export class SessionRuntime {
     const row: Publish = {
       id, sessionId: session.id, runId: draft.runId, status: "PENDING", repo: draft.repo, branch: draft.branch,
       baseBranch: draft.baseBranch, commitSha: draft.commitSha, title: draft.title, summary: draft.summary, files: draft.files,
-      diff: draft.diff, diffTruncated: draft.diffTruncated, objectKey: key, prUrl: null, error: null, idempotencyKey: null,
+      diff: draft.diff, diffTruncated: draft.diffTruncated, objectKey: key, prUrl: null, publishedAs: null, error: null, idempotencyKey: null,
       createdAt: this.now().toISOString(), publishedAt: null,
     };
     try {
@@ -412,9 +412,9 @@ export class SessionRuntime {
       const object = publish.objectKey && this.bucket ? await this.bucket.get(publish.objectKey) : null;
       if (!object || !this.runner.publish) {throw new HttpError(503, "PUBLISH_UNAVAILABLE", "publishing is not available here");}
       const bundle = new Uint8Array(await object.arrayBuffer());
-      let prUrl: string | null;
+      let result: PublishResult;
       try {
-        prUrl = await this.runner.publish({ sessionId, userId, publish, bundle, prUrl: session.prUrl }, AbortSignal.timeout(10 * 60_000));
+        result = await this.runner.publish({ sessionId, userId, publish, bundle, prUrl: session.prUrl }, AbortSignal.timeout(10 * 60_000));
       } catch (error) {
         // Not connected, or the app cannot reach the repository: nothing was tried, the publish stays as it was.
         if (error instanceof HttpError && error.status < 500 && error.code !== "NOT_FOUND") {throw error;}
@@ -423,7 +423,8 @@ export class SessionRuntime {
         throw new HttpError(502, "GITHUB_PUSH_FAILED", failure.message, failure);
       }
       const at = this.now().toISOString();
-      const done: Publish = { ...publish, status: "PUBLISHED", objectKey: null, prUrl, error: null, idempotencyKey: key || null, publishedAt: at };
+      const { prUrl, publishedAs } = result;
+      const done: Publish = { ...publish, status: "PUBLISHED", objectKey: null, prUrl, publishedAs, error: null, idempotencyKey: key || null, publishedAt: at };
       await this.store.updatePublish(done, ["PENDING", "FAILED"]);
       if (prUrl && prUrl !== session.prUrl) {await this.store.setPrUrl(sessionId, prUrl, at);}
       return data(200, presentPublish(done), rid);

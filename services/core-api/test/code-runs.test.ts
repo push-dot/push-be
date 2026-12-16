@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro, containerCostMicro } from "../src/code-run-prices.ts";
+import { bytesToBase64, encryptAes, masterKey } from "../src/crypto.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import type { QueryResult } from "../src/db.ts";
@@ -42,7 +43,24 @@ interface World {
   keyUsage?: number;
   pullStatus?: number;
   tokenStatus?: number;
+  /** A stored GitHub user token row; with USER_ENV the publish routes act as the user. */
+  userToken?: Row;
+  env?: CoreEnv;
 }
+
+const USER_TOKEN = "ghu_UserTokenABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
+const USER_ENV: CoreEnv = { ...ENV, GITHUB_APP_CLIENT_ID: "Iv1.client", GITHUB_APP_CLIENT_SECRET: "client-secret", TOKEN_ENCRYPTION_KEY: "enc-key" };
+
+/** A user token row as core stores it, sealed for USER; access expiry as given. */
+const userTokenRow = async (accessExpiresAt: string): Promise<Row> => {
+  const key = await masterKey("enc-key");
+  const access = await encryptAes(key, USER_TOKEN, USER, "github_user");
+  const refresh = await encryptAes(key, "ghr_RefreshABCDEFGHIJKLMNOPQRSTUVWXYZ012345", USER, "github_user");
+  return {
+    github_login: "ada-gh", access_ciphertext: bytesToBase64(access.ciphertext), access_nonce: bytesToBase64(access.nonce), access_expires_at: accessExpiresAt,
+    refresh_ciphertext: bytesToBase64(refresh.ciphertext), refresh_nonce: bytesToBase64(refresh.nonce), refresh_expires_at: "2027-06-01T00:00:00Z",
+  };
+};
 
 const rows = (list: Array<Row>): QueryResult => ({ rows: list, rowCount: list.length });
 
@@ -56,6 +74,7 @@ const answer = (world: World, calls: Array<Call>) => async (sql: string, params:
     return world.sessionRepo === undefined ? rows([]) : rows([{ repo_full_name: world.sessionRepo }]);
   }
   if (sql.startsWith("SELECT installation_id")) {return rows(world.installation === false ? [] : [{ installation_id: "42" }]);}
+  if (sql.startsWith("SELECT github_login")) {return rows(world.userToken ? [world.userToken] : []);}
   if (sql.startsWith("SELECT run_id, model, managed_key_hash FROM code_run_credits")) {return rows(world.stale ?? []);}
   if (sql.includes("FROM billing_ledger")) {return rows([{ balance_after: String(world.balance ?? 50_000_000) }]);}
   if (sql.includes("FROM ai_usage")) {return rows([{ settled: "0" }]);}
@@ -75,6 +94,8 @@ const fetcher = (world: World, fetched: Array<Fetched>) => async (input: Request
   }
   if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
   if (url.includes("/api/v1/keys/") && method === "GET") {return Response.json({ data: { usage: world.keyUsage ?? 0 } });}
+  // The only stored user tokens here are revoked ones: GitHub refuses their refresh.
+  if (url === "https://github.com/login/oauth/access_token") {return Response.json({ error: "bad_refresh_token" });}
   if (url.includes("/access_tokens")) {
     return world.tokenStatus ? Response.json({ message: "no" }, { status: world.tokenStatus }) : Response.json({ token: "ghs_installation" });
   }
@@ -93,7 +114,7 @@ const call = async (path: string, body: unknown, world: World = {}, headers: Rec
   const deps: Deps = { query: answer(world, calls), now: () => new Date(NOW), fetch: fetcher(world, fetched) };
   const res = await handle(new Request(`https://core.internal${path}`, {
     method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
-  }), ENV, deps);
+  }), world.env ?? ENV, deps);
   const json = await readJson<{ data?: Record<string, string | null>; error?: { code: string; details?: { field?: string } } }>(res);
   return { res, json, calls, fetched };
 };
@@ -199,6 +220,7 @@ test("pull-request opens the run's branch against the base, or returns the one a
   const opened = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, { run });
   assert.equal(opened.res.status, 201);
   assert.equal(opened.json.data?.url, "https://github.com/ada/app/pull/9");
+  assert.equal(opened.json.data?.as, "app");
   const posted = opened.fetched.find((item) => item.url === "https://api.github.com/repos/ada/app/pulls");
   assert.deepEqual(JSON.parse(posted?.body ?? "{}"), draft);
   const minted = opened.fetched.find((item) => item.url.includes("/access_tokens"));
@@ -213,7 +235,7 @@ test("push-token mints a token for the run's repository only, and needs a reposi
   const run = { model: "openai/gpt-6-luna", status: "SETTLED", repo_full_name: "ada/app" };
   const minted = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { run });
   assert.equal(minted.res.status, 200);
-  assert.deepEqual(minted.json.data, { githubToken: "ghs_installation" });
+  assert.deepEqual(minted.json.data, { githubToken: "ghs_installation", as: "app" });
   const request = minted.fetched.find((item) => item.url.includes("/access_tokens"));
   assert.deepEqual(JSON.parse(request?.body ?? "{}"), {
     repositories: ["app"], permissions: { contents: "write", pull_requests: "write", metadata: "read" },
@@ -226,6 +248,36 @@ test("push-token mints a token for the run's repository only, and needs a reposi
   assert.equal(missing.res.status, 404);
   const extra = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, { token: "x" }, { run });
   assert.equal(extra.res.status, 400);
+});
+
+test("push-token and pull-request act as the user when they authorized the app, and as the app otherwise", async () => {
+  const run = { model: "openai/gpt-6-luna", status: "SETTLED", repo_full_name: "ada/app" };
+  const world = { run, env: USER_ENV, userToken: await userTokenRow("2026-12-16T08:00:00Z") };
+  const pushed = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, world);
+  assert.deepEqual(pushed.json.data, { githubToken: USER_TOKEN, as: "user" });
+  assert.equal(pushed.fetched.length, 0);
+
+  const draft = { head: "push/code-0f3c2a1b", base: "main", title: "Rename the flag", body: "b" };
+  const opened = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, world);
+  assert.deepEqual(opened.json.data, { url: "https://github.com/ada/app/pull/9", as: "user" });
+  const posted = opened.fetched.find((item) => item.url === "https://api.github.com/repos/ada/app/pulls");
+  assert.ok(posted);
+  assert.equal(opened.fetched.some((item) => item.url.includes("/access_tokens")), false);
+
+  // Refresh refused (revoked): the pair goes and the push falls back to the scoped installation token.
+  const revoked = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { ...world, userToken: await userTokenRow("2026-12-15T00:00:00Z") });
+  assert.deepEqual(revoked.json.data, { githubToken: "ghs_installation", as: "app" });
+  assert.ok(revoked.calls.some((call) => call.sql.startsWith("DELETE FROM github_user_tokens")));
+
+  // Still needs the installation: a user token alone does not publish.
+  const unconnected = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { ...world, installation: false });
+  assert.equal(unconnected.json.error?.code, "GITHUB_NOT_CONNECTED");
+  assert.equal(JSON.stringify(unconnected.json).includes(USER_TOKEN), false);
+});
+
+test("a run start never hands out the user token", async () => {
+  const started = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", env: USER_ENV, userToken: await userTokenRow("2026-12-16T08:00:00Z") });
+  assert.equal(started.json.data?.githubToken, "ghs_installation");
 });
 
 test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {

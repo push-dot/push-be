@@ -398,7 +398,7 @@ test("publish: GET reads the session's publish for its owner, approve needs an I
     id: "9b2f1c3d-0000-4000-8000-000000000001", sessionId: id, runId: "9b2f1c3d-0000-4000-8000-000000000002", status: "PENDING",
     repo: "push/app", branch: "push/code-0f3c2a1b", baseBranch: "main", commitSha: "c0ffee1", title: "t", summary: "s",
     files: [{ path: "a.ts", status: "modified", added: 2, removed: 1 }], diff: "diff --git a/a.ts b/a.ts\n", diffTruncated: false,
-    objectKey: "k", prUrl: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
+    objectKey: "k", prUrl: null, publishedAs: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
   });
   const found = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}/publish`, ""));
   assert.equal(found.status, 200);

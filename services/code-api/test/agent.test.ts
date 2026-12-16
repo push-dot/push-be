@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ContainerRunner, OPENROUTER_MODEL, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
-import type { CoreRuns, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
+import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
 import { DiffTally, presentPublish } from "../src/publish.ts";
 import type { Publish, PublishDraft } from "../src/publish.ts";
@@ -20,6 +20,8 @@ const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
 const USER = "12345678-1234-4678-9234-567812345678";
 const OR_KEY = "sk-or-v1-0123456789abcdef0123456789abcdef";
 const GH_TOKEN = "ghs_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+/** A GitHub App user-to-server token, as core hands it out when the user authorized the app. */
+const USER_TOKEN = "ghu_UserTokenABCDEFGHIJKLMNOPQRSTUVWXYZ0123";
 
 const line = (value: unknown): string => JSON.stringify(value);
 const text = (value: string): string => line({ type: "text", sessionID: "ses_1", part: { type: "text", text: value, time: { start: 1, end: 2 } } });
@@ -89,7 +91,8 @@ class FakeSandbox implements Sandbox {
       return finished([]);
     }
     if (argv[0] === "node") {return finished([]);}
-    if (argv[0] === "git" && argv[1] === "push") {return finished(this.pushExit ? ["fatal: could not push"] : [], this.pushExit);}
+    // A failing push echoes the credential, as a misconfigured remote can: the scrub must catch it.
+    if (argv[0] === "git" && argv[1] === "push") {return finished(this.pushExit ? [`fatal: could not push with ${options.env?.PUSH_GIT_TOKEN ?? ""}`] : [], this.pushExit);}
     if (argv[0] === "git" && argv.includes("diff")) {return finished(this.diff);}
     if (argv[0] === "base64") {return finished([btoa("bundle-1")]);}
     if (argv[0] === "bash") {
@@ -146,11 +149,12 @@ class FakeCore implements CoreRuns {
 
   pushTokens: Array<string> = [];
   failPush: HttpError | null = null;
+  pushAs: PublishedAs = "app";
 
   pushToken(runId: string) {
     if (this.failPush) {return Promise.reject(this.failPush);}
     this.pushTokens.push(runId);
-    return Promise.resolve(GH_TOKEN);
+    return Promise.resolve({ token: this.pushAs === "user" ? USER_TOKEN : GH_TOKEN, as: this.pushAs });
   }
 }
 
@@ -159,7 +163,7 @@ const keep = (drafts: Array<PublishDraft>) => (draft: PublishDraft): Promise<Pub
   drafts.push(draft);
   const { bundle: _bundle, ...rest } = draft;
   return Promise.resolve({
-    ...rest, id: "pub-1", sessionId: SESSION, status: "PENDING", objectKey: "k", prUrl: null, error: null, idempotencyKey: null,
+    ...rest, id: "pub-1", sessionId: SESSION, status: "PENDING", objectKey: "k", prUrl: null, publishedAs: null, error: null, idempotencyKey: null,
     createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
   });
 };
@@ -353,23 +357,48 @@ test("the unapproved commits of the session are unpacked before the run and the 
 const PUBLISH: Publish = {
   id: "pub-1", sessionId: SESSION, runId: "run-1", status: "PENDING", repo: "ada/app", branch: branchOf(SESSION), baseBranch: "main",
   commitSha: "c0ffee1", title: "Rename the old flag", summary: "Renamed it.", files: [], diff: "", diffTruncated: false,
-  objectKey: "k", prUrl: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
+  objectKey: "k", prUrl: null, publishedAs: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
 };
 
 test("an approved publish is restored from its bundle, pushed to the session branch only, and opens the pull request", async () => {
   const sandbox = new FakeSandbox([]);
   const core = new FakeCore();
   const runner = new ContainerRunner({ sandbox, core: () => core });
-  const url = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new TextEncoder().encode("b"), prUrl: null }, new AbortController().signal);
-  assert.equal(url, "https://github.com/ada/app/pull/7");
+  const result = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new TextEncoder().encode("b"), prUrl: null }, new AbortController().signal);
+  assert.deepEqual(result, { prUrl: "https://github.com/ada/app/pull/7", publishedAs: "app" });
   assert.deepEqual(core.pushTokens, ["run-1"]);
   const push = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv[1] === "push");
   assert.deepEqual(push?.argv, ["git", "push", "--quiet", "origin", `c0ffee1:refs/heads/${branchOf(SESSION)}`]);
   assert.equal(push?.options.env?.PUSH_GIT_TOKEN, GH_TOKEN);
   assert.deepEqual(core.pulls[0], { head: branchOf(SESSION), base: "main", title: "Rename the old flag", body: `Renamed it.\n\nPush Code session: ${SESSION}` });
   const again = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new Uint8Array(1), prUrl: "https://github.com/ada/app/pull/3" }, new AbortController().signal);
-  assert.equal(again, "https://github.com/ada/app/pull/3");
+  assert.deepEqual(again, { prUrl: "https://github.com/ada/app/pull/3", publishedAs: "app" });
   assert.equal(core.pulls.length, 1);
+});
+
+test("a publish pushes with the user's token when core hands one out, and the token never shows in a failure", async () => {
+  const core = new FakeCore();
+  core.pushAs = "user";
+  const sandbox = new FakeSandbox([]);
+  const job = { sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new Uint8Array(1), prUrl: null };
+  const result = await new ContainerRunner({ sandbox, core: () => core }).publish(job, new AbortController().signal);
+  assert.deepEqual(result, { prUrl: "https://github.com/ada/app/pull/7", publishedAs: "user" });
+  const push = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv[1] === "push");
+  assert.equal(push?.options.env?.PUSH_GIT_TOKEN, USER_TOKEN);
+  assert.equal(JSON.stringify(push?.argv).includes(USER_TOKEN), false);
+
+  const rejected = new FakeSandbox([]);
+  rejected.pushExit = 1;
+  const failure = await new ContainerRunner({ sandbox: rejected, core: () => core }).publish(job, new AbortController().signal).then(() => null, (error: unknown) => error);
+  assert.ok(failure instanceof Error);
+  assert.match(failure.message, /could not push with \[redacted\]/);
+  assert.equal(failure.message.includes(USER_TOKEN), false);
+});
+
+test("the scrub removes GitHub user and refresh tokens even when it was not told about them", () => {
+  const scrub = redactor([]);
+  assert.equal(scrub(`a ${USER_TOKEN} b ghr_RefreshTokenABCDEFGHIJKLMNOPQRSTUVWXYZ c`), "a [redacted] b [redacted] c");
+  assert.equal(redactor(["opaque-user-token-1"])("x opaque-user-token-1 y"), "x [redacted] y");
 });
 
 test("approve refuses the base branch, a bundle that does not restore, and a push GitHub rejects", async () => {
@@ -516,6 +545,21 @@ test("through the session runtime: /cancel stops the agent, the session goes idl
 
 const approve = (rt: SessionRuntime, session: string, key: string): Promise<Response> => post(rt, "/publish/approve", session, JSON.stringify({ idempotencyKey: key }));
 
+test("through the session runtime: a publish pushed with the user's token is stored and shown as the user's", async () => {
+  const store = new MemoryStore();
+  const core = new FakeCore();
+  core.pushAs = "user";
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox: new FakeSandbox([text("Done."), step(1, 1)]), core: () => core }), () => new Date(AT), { secret: "s", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, new MemoryBucket());
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "add a test" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  const approved = await approve(rt, id, "key-1");
+  const body: { data: { status: string; publishedAs: string | null } } = await approved.json();
+  assert.deepEqual([body.data.status, body.data.publishedAs], ["PUBLISHED", "user"]);
+  assert.equal((await store.getPublish(id))?.publishedAs, "user");
+  assert.equal(JSON.stringify(body).includes(USER_TOKEN), false);
+});
+
 test("through the session runtime: a run leaves a pending publish; approve pushes it and stores the pull request", async () => {
   const store = new MemoryStore();
   const bucket = new MemoryBucket();
@@ -542,6 +586,7 @@ test("through the session runtime: a run leaves a pending publish; approve pushe
   assert.equal(body.data.status, "PUBLISHED");
   assert.deepEqual(body.data.pullRequest, { number: 7, url: "https://github.com/ada/app/pull/7" });
   assert.equal(body.data.publishedAs, "app");
+  assert.equal((await store.getPublish(id))?.publishedAs, "app");
   assert.equal((await store.getSession(id))?.prUrl, "https://github.com/ada/app/pull/7");
   assert.equal(sandbox.execs.filter((exec) => exec.argv[1] === "push").length, 1);
   assert.deepEqual(await store.pendingPurges(10), [key]);

@@ -51,11 +51,16 @@ test("github status reports the connection and whether the app is configured", a
     (sql) => (sql.startsWith("SELECT installation_id") ? [{ installation_id: "42", account_login: "ada", created_at: "2026-12-01T00:00:00Z" }] : null));
   assert.equal(connected.res.status, 200);
   assert.deepEqual(await connected.res.json(), {
-    data: { enabled: true, connected: true, installationId: 42, accountLogin: "ada", connectedAt: "2026-12-01T00:00:00Z" },
+    data: {
+      enabled: true, connected: true, installationId: 42, accountLogin: "ada", connectedAt: "2026-12-01T00:00:00Z",
+      userAuthorized: false, userLogin: null,
+    },
   });
 
   const empty = await run(new Request("https://core.example/api/v1/integrations/github", { headers: AUTH }));
-  assert.deepEqual((await empty.res.json()).data, { enabled: true, connected: false, installationId: null, accountLogin: null, connectedAt: null });
+  assert.deepEqual((await empty.res.json()).data, {
+    enabled: true, connected: false, installationId: null, accountLogin: null, connectedAt: null, userAuthorized: false, userLogin: null,
+  });
 });
 
 test("github install issues a state and the app installation url", async () => {
@@ -75,25 +80,39 @@ test("github callback stores the installation and redirects to the app", async (
     `https://core.example/api/v1/integrations/github/app/callback?state=${STATE}&installation_id=42&setup_action=install`,
   ), ENV, acceptedState);
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), "push://integrations/github/callback?status=connected");
+  assert.equal(res.headers.get("location"), `push://integrations/github/callback?status=connected&state=${STATE}`);
   const upsert = calls.find((call) => call.sql.startsWith("INSERT INTO github_installations"));
   assert.ok(upsert);
   assert.deepEqual(upsert.params, [USER, 42, null, "2026-12-07T00:00:00Z"]);
   assert.ok(upsert.sql.includes("ON CONFLICT (installation_id) DO UPDATE"));
 });
 
-test("github callback rejects an unknown or expired state", async () => {
+test("github callback sends an unknown or expired state back to the app as an error, storing nothing", async () => {
   const missing = await run(new Request(
     `https://core.example/api/v1/integrations/github/app/callback?state=${STATE}&installation_id=42&setup_action=install`,
   ));
-  assert.equal(missing.res.status, 401);
+  assert.equal(missing.res.status, 302);
+  assert.equal(missing.res.headers.get("location"), `push://integrations/github/callback?status=error&reason=invalid_state&state=${STATE}`);
+  assert.equal(missing.calls.some((call) => call.sql.startsWith("INSERT INTO github_installations")), false);
 
   const expired = await run(new Request(
     `https://core.example/api/v1/integrations/github/app/callback?state=${STATE}&installation_id=42&setup_action=install`,
   ), ENV, (sql) => (sql.startsWith("DELETE FROM oauth_states")
     ? [{ state: STATE, expires_at: "2026-01-01T00:00:00Z", user_id: USER, purpose: "GITHUB_APP" }]
     : null));
-  assert.equal(expired.res.status, 401);
+  assert.equal(expired.res.headers.get("location"), `push://integrations/github/callback?status=error&reason=state_expired&state=${STATE}`);
+  assert.equal(expired.calls.some((call) => call.sql.startsWith("INSERT INTO github_installations")), false);
+});
+
+test("github callback without an installation id, or after an update, redirects with the state", async () => {
+  const missing = await run(new Request(
+    `https://core.example/api/v1/integrations/github/app/callback?state=${STATE}&setup_action=install`,
+  ), ENV, acceptedState);
+  assert.equal(missing.res.headers.get("location"), `push://integrations/github/callback?status=error&reason=missing_installation&state=${STATE}`);
+  const updated = await run(new Request(
+    `https://core.example/api/v1/integrations/github/app/callback?state=${STATE}&installation_id=42&setup_action=update`,
+  ), ENV, acceptedState);
+  assert.equal(updated.res.headers.get("location"), `push://integrations/github/callback?status=updated&state=${STATE}`);
 });
 
 test("github callback reads the account login with the app private key", async () => {
