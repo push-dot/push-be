@@ -35,18 +35,6 @@ _MASK_SELECTORS = (
 _CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
 _CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
 _EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
-_GOOGLE_ACCOUNTS = "accounts.google.com"
-_GOOGLE_LOGIN_SELECTOR = (
-    '.g_id_signin, #g_id_onload, [data-client_id][data-login_uri], div[id^="gsi_"]'
-)
-_GOOGLE_LOGIN_TEXTS = (
-    "google로 로그인",
-    "google 계정으로 로그인",
-    "google로 계속",
-    "sign in with google",
-    "continue with google",
-    "log in with google",
-)
 _IFRAME_SRCS = """() => Array.from(document.querySelectorAll('iframe'))
   .map(frame => frame.getAttribute('src') || '')"""
 _PAGE_TEXT = """() => {
@@ -237,34 +225,6 @@ class SiteSession:
         host = _url_host(self._page.url)
         return host is not None and _is_site_host(host, self.domain)
 
-    async def has_google_login(self) -> bool:
-        """A Google sign-in button or link is on the page. Never clicks or navigates."""
-        self._touch()
-        for frame in self._page.frames:
-            try:
-                if await frame.locator(_GOOGLE_LOGIN_SELECTOR).count():
-                    return True
-                for selector, attr in (
-                    ("a[href]", "href"),
-                    ("form[action]", "action"),
-                    ("iframe[src]", "src"),
-                ):
-                    values = await frame.locator(selector).evaluate_all(
-                        "(els, attr) => els.map(el => el.getAttribute(attr) || '')", attr
-                    )
-                    if any(canonical_host(value) == _GOOGLE_ACCOUNTS for value in values):
-                        return True
-                texts = await frame.locator("a, button").evaluate_all(
-                    "els => els.map(el => el.innerText || '')"
-                )
-                for text in texts:
-                    normalized = re.sub(r"\s+", " ", text).strip().lower()
-                    if any(phrase in normalized for phrase in _GOOGLE_LOGIN_TEXTS):
-                        return True
-            except Exception:
-                continue
-        return False
-
 
 class SiteBrowser:
     """One lazily launched Chromium for the process, and the open sessions on it.
@@ -279,20 +239,23 @@ class SiteBrowser:
         self._browser: Any = None
         self._playwright: Any = None
         self._lock = asyncio.Lock()
+        self._launch_lock = asyncio.Lock()
         self._reaper: asyncio.Task[None] | None = None
 
     async def _ensure_browser(self) -> Any:
-        if self._browser is None:
+        async with self._launch_lock:
+            if self._browser is not None:
+                return self._browser
             from playwright.async_api import async_playwright
 
             self._playwright = await async_playwright().start()
             try:
                 self._browser = await self._playwright.chromium.launch(headless=True)
-            except Exception:
+            except BaseException:
                 await self._playwright.stop()
                 self._playwright = None
                 raise
-        return self._browser
+            return self._browser
 
     async def _new_context(self, storage: dict[str, Any]) -> Any:
         browser = await self._ensure_browser()
@@ -328,13 +291,13 @@ class SiteBrowser:
                 await page.goto(
                     f"https://{host}/", wait_until="domcontentloaded", timeout=_GOTO_TIMEOUT_MS
                 )
-            except Exception:
+            except BaseException:
                 await context.close()
                 raise
             session = SiteSession(
                 self, user_id=user_id, domain=host, core=core, context=context, page=page
             )
-        except Exception:
+        except BaseException:
             async with self._lock:
                 self._reserved.discard(user_id)
             raise

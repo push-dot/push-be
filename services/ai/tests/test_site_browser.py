@@ -185,6 +185,50 @@ async def test_open_does_not_hold_the_lock_during_goto(site_browser, monkeypatch
     assert set(site_browser._sessions) == {"u1", "u2", "u3"}
 
 
+async def test_concurrent_opens_share_one_chromium(site_browser, monkeypatch):
+    await route_open(site_browser, monkeypatch)
+    barrier = asyncio.Barrier(2)
+    original_load = site_browser._load
+
+    async def synced_load(user_id, domain, core):
+        await barrier.wait()
+        return await original_load(user_id, domain, core)
+
+    monkeypatch.setattr(site_browser, "_load", synced_load)
+    first, second = await asyncio.gather(
+        site_browser.open("u1", "a.example.test", FakeCore()),
+        site_browser.open("u2", "b.example.test", FakeCore()),
+    )
+    assert first._context.browser is second._context.browser
+
+
+async def test_cancelled_open_releases_the_user(site_browser, monkeypatch):
+    await route_open(site_browser, monkeypatch)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    original_load = site_browser._load
+
+    async def blocking_load(user_id, domain, core):
+        started.set()
+        await release.wait()
+        return await original_load(user_id, domain, core)
+
+    monkeypatch.setattr(site_browser, "_load", blocking_load)
+    task = asyncio.create_task(site_browser.open("u1", "a.example.test", FakeCore()))
+    await asyncio.wait_for(started.wait(), timeout=5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert site_browser._reserved == set()
+
+    monkeypatch.setattr(site_browser, "_load", original_load)
+    session = await asyncio.wait_for(
+        site_browser.open("u1", "a.example.test", FakeCore()), timeout=5
+    )
+    assert session.on_site()
+    assert set(site_browser._sessions) == {"u1"}
+
+
 async def test_save_filters_foreign_and_google_cookies_and_origins(site_browser):
     context = await site_browser._new_context({"cookies": [], "origins": []})
     await context.add_cookies(
@@ -256,41 +300,6 @@ async def test_mask_locators_reach_iframe_fields(site_browser, page):
     for locator in await session._mask_locators():
         masked_ids.update(await locator.evaluate_all("els => els.map(el => el.id)"))
     assert {"fp", "fo"} <= masked_ids
-
-
-async def test_has_google_login_detects_buttons_and_links(site_browser, page):
-    session = session_for(site_browser, page)
-    await page.set_content(
-        '<a href="https://accounts.google.com/o/oauth2/v2/auth?client_id=x">Google로 로그인</a>'
-    )
-    assert await session.has_google_login()
-    await page.set_content('<div class="g_id_signin"></div>')
-    assert await session.has_google_login()
-    await page.set_content("<button>Continue with Google</button>")
-    assert await session.has_google_login()
-    await page.set_content('<iframe src="https://accounts.google.com/gsi/button"></iframe>')
-    assert await session.has_google_login()
-    await page.set_content(
-        "<form><input id=u type=text name=user><input id=p type=password name=pw></form>"
-        '<a href="https://support.google.com/">고객센터</a>'
-    )
-    assert not await session.has_google_login()
-
-
-async def test_has_google_login_reaches_iframes(site_browser, page):
-    await page.set_content("<html><body><iframe></iframe></body></html>")
-    await page.evaluate(
-        """html => { document.querySelector('iframe').srcdoc = html; }""",
-        '<a href="https://accounts.google.com/o/oauth2/v2/auth?client_id=x">Google로 로그인</a>',
-    )
-    for _ in range(100):
-        if len(page.frames) > 1:
-            break
-        await asyncio.sleep(0.01)
-    frame = page.frames[1]
-    await frame.locator("a").wait_for()
-    session = session_for(site_browser, page)
-    assert await session.has_google_login()
 
 
 async def test_blocker_detects_captcha_frames_and_text(site_browser, page):
