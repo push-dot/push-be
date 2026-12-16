@@ -160,6 +160,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 | 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
 | `DATABASE_URL` | Neon에서 역할 비밀번호를 재설정한다. 이전 값은 그 즉시 막힌다. 바로 위 방법으로 배포한다 |
 | `TOKEN_ENCRYPTION_KEY` | core만 쓴다. 값을 바꾸면 저장된 Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키를 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
+| `VAULT_MASTER_KEY` | core만 쓴다. 사용자별 보안 입력 데이터 키를 감싸는 키다. 지금은 staging에만 넣는다. VPS에는 넣지 않는다. 값을 바꾸면 저장된 보안 입력을 복호화할 수 없으니 재암호화 없이 바꾸지 않는다 |
 | CI 배포 키 | `ssh-keygen -t ed25519 -C push-deploy-<날짜>`로 새 키를 만든다 → `keys/push-deploy.pub`를 바꾼다 → 콘솔에서 `harden.sh --deploy-key <새 .pub> --admin-key …`를 다시 실행한다(이전 키는 지워진다) → `VPS_SSH_KEY` 시크릿을 새 개인 키로 바꾼다 |
 | 관리자 키 | `harden.sh`를 새 `--admin-key`로 다시 실행한다. 빼면 그 키는 지워진다 |
 | VPS 재설치 | 새 VPS 준비를 처음부터 한다. 호스트 키가 바뀌므로 `VPS_SSH_HOST_KEY`도 바꾼다 |

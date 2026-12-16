@@ -31,6 +31,8 @@ export interface CoreEnv {
   DEV_USER_ID?: string;
   MANAGED_AI?: string;
   TOKEN_ENCRYPTION_KEY?: string;
+  /** Wraps each user's vault data key. Separate from TOKEN_ENCRYPTION_KEY. Empty: the vault routes answer 503. */
+  VAULT_MASTER_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_GMAIL_BETA_ENABLED?: string;

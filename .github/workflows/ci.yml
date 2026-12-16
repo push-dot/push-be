@@ -880,6 +880,8 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+          # Vault data-key wrapper. Set on staging first; an empty value is skipped below and the vault routes answer 503.
+          VAULT_MASTER_KEY: ${{ secrets.VAULT_MASTER_KEY }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
@@ -904,7 +906,7 @@ jobs:
           umask 077
           file="$RUNNER_TEMP/secrets-core.json"
           jq -n 'env
-                 | {DATABASE_URL, TOKEN_ENCRYPTION_KEY, AI_SHARED_SECRET, DISPATCH_SECRET, INTERNAL_API_SECRET,
+                 | {DATABASE_URL, TOKEN_ENCRYPTION_KEY, VAULT_MASTER_KEY, AI_SHARED_SECRET, DISPATCH_SECRET, INTERNAL_API_SECRET,
                     CODE_HMAC_SECRET, INTERNAL_JOB_TOKEN,
                     GOOGLE_CLIENT_SECRET,
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,

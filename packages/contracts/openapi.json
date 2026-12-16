@@ -10355,6 +10355,81 @@
         ],
         "type": "object"
       },
+      "SaveVaultSecretBody": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "identityConsent": {
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "login",
+              "otp",
+              "secret"
+            ],
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "persistent",
+              "ephemeral"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "domain"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "kind",
+          "mode",
+          "fields"
+        ],
+        "type": "object"
+      },
       "SearchResult": {
         "description": "Posting for type=postings, Profile for type=people, Post for type=posts.",
         "oneOf": [
@@ -11550,6 +11625,347 @@
           "defaultTone",
           "allowAiReadMyFiles",
           "aiAccessMode"
+        ],
+        "type": "object"
+      },
+      "VaultLoginMethodAnswered": {
+        "properties": {
+          "method": {
+            "enum": [
+              "google",
+              "password"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "method"
+        ],
+        "type": "object"
+      },
+      "VaultLoginMethodBody": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "google",
+              "password"
+            ],
+            "type": "string"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "method"
+        ],
+        "type": "object"
+      },
+      "VaultRequestAnswered": {
+        "properties": {
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "canceled",
+              "approved",
+              "denied"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VaultRequestBody": {
+        "additionalProperties": false,
+        "properties": {
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId"
+        ],
+        "type": "object"
+      },
+      "VaultRequestFrame": {
+        "additionalProperties": true,
+        "description": "A stream frame of an open request without seq, at and turn: request_secure_input, request_login_method or request_secret_use. status is pending.",
+        "properties": {
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending"
+            ],
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "request_secure_input",
+              "request_login_method",
+              "request_secret_use"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "requestId",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VaultRequestList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VaultRequestFrame"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "VaultSecretItem": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "login",
+              "otp",
+              "secret"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "enum": [
+              "persistent",
+              "ephemeral"
+            ],
+            "type": "string"
+          },
+          "secretRef": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "site": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VaultSite"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "secretRef",
+          "kind",
+          "label",
+          "site",
+          "mode",
+          "createdAt",
+          "lastUsedAt"
+        ],
+        "type": "object"
+      },
+      "VaultSecretList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VaultSecretItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "VaultSecretSaved": {
+        "properties": {
+          "secretRef": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "saved"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "secretRef",
+          "status"
+        ],
+        "type": "object"
+      },
+      "VaultSecretUseBody": {
+        "additionalProperties": false,
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "requestId": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "approved"
+        ],
+        "type": "object"
+      },
+      "VaultSite": {
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "name"
+        ],
+        "type": "object"
+      },
+      "VaultSiteList": {
+        "properties": {
+          "googleConnected": {
+            "type": "boolean"
+          },
+          "googleEmail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VaultSiteLogin"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "googleConnected",
+          "googleEmail",
+          "items"
+        ],
+        "type": "object"
+      },
+      "VaultSiteLogin": {
+        "properties": {
+          "connectedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "lastLoginAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "method": {
+            "enum": [
+              "google",
+              "password"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain",
+          "name",
+          "method",
+          "connectedAt",
+          "lastLoginAt"
+        ],
+        "type": "object"
+      },
+      "VaultSiteMethodBody": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "google",
+              "password"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "method"
         ],
         "type": "object"
       }
@@ -36025,6 +36441,433 @@
         "summary": "Follow a user",
         "tags": [
           "social"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/login-method": {
+      "post": {
+        "description": "Stores the user's choice for the site and resumes the run with optionId google or password. google needs a connected Google account (409 GOOGLE_NOT_CONNECTED). 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.",
+        "operationId": "postVaultLoginMethod",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultLoginMethodBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultLoginMethodAnswered"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Answer a login-method card",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/requests": {
+      "get": {
+        "description": "status=pending only (400 otherwise). Each item is the stream frame of an open request without seq, at and turn. Answered cards are not replayed.",
+        "operationId": "getVaultRequests",
+        "parameters": [
+          {
+            "description": "Only pending is supported",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultRequestList"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List the open secure cards after a reload",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/secret-use": {
+      "post": {
+        "description": "Sent after device authentication succeeded when approved is true. The run resumes with optionId approved or denied; an approval lets the AI's browser step read the secret for 5 minutes. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.",
+        "operationId": "postVaultSecretUse",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultSecretUseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultRequestAnswered"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Answer a secret-use card",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/secrets": {
+      "get": {
+        "description": "Labels and sites only; no route returns a value to the app. Newest first, at most 200. Ephemeral secrets past their 10 minutes are left out.",
+        "operationId": "getVaultSecrets",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultSecretList"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List the saved secrets",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). 400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). 403 IDENTITY_CONSENT_REQUIRED when the card asks for an identity document and identityConsent is not true. A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.",
+        "operationId": "postVaultSecrets",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveVaultSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultSecretSaved"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Save what the user typed into a secure card",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/secrets/cancel": {
+      "post": {
+        "description": "The run resumes with optionId canceled. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.",
+        "operationId": "postVaultSecretsCancel",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultRequestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultRequestAnswered"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Cancel an open secure card or login-method card",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/secrets/{secretRef}": {
+      "delete": {
+        "description": "204 also when it is already gone.",
+        "operationId": "deleteVaultSecretsBySecretRef",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "secretRef",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete one saved secret",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/sites": {
+      "get": {
+        "description": "googleEmail is the address of the user's Google sign-in; it is null when the Google account was connected from another sign-in.",
+        "operationId": "getVaultSites",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultSiteList"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List the sites the user logs in to",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/vault/sites/{domain}": {
+      "delete": {
+        "description": "In one transaction: the site's login method, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.",
+        "operationId": "deleteVaultSitesByDomain",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "domain",
+            "required": true,
+            "schema": {
+              "description": "A site domain as GET /vault/sites lists it, such as saramin.co.kr.",
+              "maxLength": 253,
+              "minLength": 3,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Disconnect a site",
+        "tags": [
+          "vault"
+        ],
+        "x-owner": "core"
+      },
+      "patch": {
+        "description": "404 NOT_FOUND for a site the user has not connected. 409 GOOGLE_NOT_CONNECTED for google without a Google account.",
+        "operationId": "patchVaultSitesByDomain",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "domain",
+            "required": true,
+            "schema": {
+              "description": "A site domain as GET /vault/sites lists it, such as saramin.co.kr.",
+              "maxLength": 253,
+              "minLength": 3,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultSiteMethodBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/VaultSiteLogin"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change the login method of a site",
+        "tags": [
+          "vault"
         ],
         "x-owner": "core"
       }
