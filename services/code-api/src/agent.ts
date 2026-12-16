@@ -1,8 +1,10 @@
 /**
  * The Code runner. Each run:
- * 1. core reserves credits and issues an OpenRouter key capped at them, plus a GitHub installation
- *    token when the session has a repository (core-runs.ts);
- * 2. the session's container clones the repository onto the session branch push/code-<id>;
+ * 1. core reserves credits, and mints a GitHub installation token when the session has a repository
+ *    (core-runs.ts). A refused reservation ends the run before any container work;
+ * 2. in parallel: core issues an OpenRouter key capped at the reservation, and the session's container
+ *    starts, clones the repository onto the session branch push/code-<id> and is set up. The agent
+ *    launches only when both are done; either failing stops the other and the run settles;
  * 3. OpenCode (`opencode run --format json`) works on the prompt with the session's model, editing
  *    files and running commands inside the container; its JSON events stream out as token, tool and
  *    status events;
@@ -480,15 +482,18 @@ export interface ContainerRunnerDeps {
 
 /** Cold-start phases measured in a run, in ms. Null when the run did not reach the phase, or (start, ready) the container was warm. */
 type PhaseMs = {
+  /** core's credit reservation (and repository token). */
   grant: number | null;
-  /** core's own steps inside grant (lookup, stale, reserve, key, github; github overlaps reserve and key). */
+  /** core's own steps inside grant (lookup, stale, reserve, github; github overlaps reserve). */
   grantSteps: JsonObject | null;
+  /** core issuing the run's OpenRouter key, alongside warmCheck through setup. */
+  key: number | null;
   /** The probe that tells a warm container from a new one, before start. */
   warmCheck: number | null;
   start: number | null;
   ready: number | null;
   clone: number | null;
-  /** After the checkout until the agent launches: plugins, push-action, attachments and their status events. */
+  /** After the checkout: plugins, push-action, attachments and the plugins status event. The agent launches after this and key. */
   setup: number | null;
   firstOutput: number | null;
   /** The agent process, launch to exit. */
@@ -528,12 +533,11 @@ export class ContainerRunner implements AgentRunner {
     let started = false;
     const began = this.nowMs();
     const ms: PhaseMs = {
-      grant: null, grantSteps: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
+      grant: null, grantSteps: null, key: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
     };
-    let coldStart = false;
     /** Logs the run's timing as one line (code_run_timing) and returns it for the run's last event. Holds no secret or prompt. */
     const timing = (): JsonObject => {
-      const record: JsonObject = { instance: this.sandbox.instance, coldStart, ms: { ...ms, total: this.nowMs() - began } };
+      const record: JsonObject = { instance: this.sandbox.instance, coldStart: ms.start !== null, ms: { ...ms, total: this.nowMs() - began } };
       console.info(JSON.stringify({ event: "code_run_timing", sessionId: input.sessionId, runId, ...record }));
       return record;
     };
@@ -543,46 +547,36 @@ export class ContainerRunner implements AgentRunner {
       ms.grant = this.nowMs() - began;
       ms.grantSteps = grant.timing ?? null;
       started = true;
-      scrub = redactor([grant.openrouterKey, grant.githubToken ?? ""]);
-      const { boot, checkMs } = await this.ready(stop);
-      ms.warmCheck = checkMs;
-      if (boot) {
-        this.agentSession = null;
-        coldStart = true;
-        ms.start = boot.startMs;
-        ms.ready = boot.readyMs;
-      }
+      scrub = redactor([grant.githubToken ?? ""]);
       const branch = branchOf(input.sessionId);
       const repo = input.repoFullName;
       const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
-      const cloning = this.nowMs();
-      if (repo) {await this.placeBundle(input.pending ?? null, stop, scrub);}
-      const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
-        cwd: WORKSPACE,
-        env: grant.githubToken
-          ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: branch, ...gitAuthEnv(grant.githubToken) }
-          : { PATH, PUSH_REPO: "", PUSH_BRANCH: branch },
-        signal: stop,
-      }, scrub);
-      const cloned = this.nowMs();
-      ms.clone = cloned - cloning;
-      if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
-      const base = valueOf(prepared.lines, "base");
-      await this.installPlugins(input.plugins, stop, scrub);
-      if (repo) {await this.placeActionTool(stop, scrub);}
-      if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
+      // The key and the container are made ready together. A failed key stops the container work at once
+      // (core has released the reservation); a failed container waits for the key so settle revokes it.
+      const keyAt = this.nowMs();
+      const keying = core.key(runId).finally(() => { ms.key = this.nowMs() - keyAt; });
+      const halt = new AbortController();
+      keying.catch(() => halt.abort());
+      const [keyed, prepared] = await Promise.allSettled([
+        keying,
+        this.prepare(input, { githubToken: grant.githubToken, branch, cwd }, AbortSignal.any([stop, halt.signal]), scrub, emit, ms),
+      ]);
+      if (keyed.status === "rejected") {throw keyed.reason;}
+      const openrouterKey = keyed.value;
+      scrub = redactor([openrouterKey, grant.githubToken ?? ""]);
+      if (prepared.status === "rejected") {throw prepared.reason;}
+      const { base, files } = prepared.value;
       const running: JsonObject = { phase: "running", model };
       if (repo) {running.branch = branch;}
       await emit({ kind: "status", payload: running });
-      const prompt = promptWithAttachments(input.prompt, await this.placeAttachments(input.attachments ?? [], cwd, stop, scrub));
+      const prompt = promptWithAttachments(input.prompt, files);
       const texts: Array<string> = [];
       const agentAt = this.nowMs();
-      ms.setup = agentAt - cloned;
       const emitAgent = (event: RunnerEvent): Promise<void> => {
         ms.firstOutput ??= this.nowMs() - agentAt;
         return emit(event);
       };
-      const agentError = await this.agent(prompt, routed, grant.openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent);
+      const agentError = await this.agent(prompt, routed, openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent);
       const agentDone = this.nowMs();
       ms.agent = agentDone - agentAt;
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
@@ -617,6 +611,42 @@ export class ContainerRunner implements AgentRunner {
         });
       }
     }
+  }
+
+  /**
+   * Starts (or reuses) the container, checks out the session branch, and places plugins, push-action and
+   * attachments: everything before the agent that needs no model key. Records warmCheck through setup.
+   */
+  private async prepare(
+    input: RunInput, run: { githubToken: string | null; branch: string; cwd: string },
+    stop: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>, ms: PhaseMs,
+  ): Promise<{ base: string; files: Array<{ name: string; mediaType: string; kind: string; path: string }> }> {
+    const { boot, checkMs } = await this.ready(stop);
+    ms.warmCheck = checkMs;
+    if (boot) {
+      this.agentSession = null;
+      ms.start = boot.startMs;
+      ms.ready = boot.readyMs;
+    }
+    const repo = input.repoFullName;
+    const cloning = this.nowMs();
+    if (repo) {await this.placeBundle(input.pending ?? null, stop, scrub);}
+    const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
+      cwd: WORKSPACE,
+      env: run.githubToken
+        ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: run.branch, ...gitAuthEnv(run.githubToken) }
+        : { PATH, PUSH_REPO: "", PUSH_BRANCH: run.branch },
+      signal: stop,
+    }, scrub);
+    const cloned = this.nowMs();
+    ms.clone = cloned - cloning;
+    if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
+    await this.installPlugins(input.plugins, stop, scrub);
+    if (repo) {await this.placeActionTool(stop, scrub);}
+    if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
+    const files = await this.placeAttachments(input.attachments ?? [], run.cwd, stop, scrub);
+    ms.setup = this.nowMs() - cloned;
+    return { base: valueOf(prepared.lines, "base"), files };
   }
 
   /**
