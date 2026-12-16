@@ -32,7 +32,7 @@ import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
 import type { AgentRunner, CheckpointStore, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
-import { CA_SOURCE, SandboxError } from "./sandbox.ts";
+import { CA_ENV, CA_SOURCE, SandboxError } from "./sandbox.ts";
 import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
 
@@ -43,6 +43,9 @@ import type { AttachmentFile } from "./types.ts";
  */
 /** What the agent gets as OPENROUTER_API_KEY when the key proxy adds the real one. */
 export const PROXIED_KEY = "push-proxied";
+/** A host name the status event may carry, and how many a run reports. */
+const HOST_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+const MAX_BLOCKED_HOSTS = 20;
 
 export const OPENROUTER_MODEL: ReadonlyMap<string, string> = new Map([
   ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"],
@@ -556,6 +559,8 @@ export class ContainerRunner implements AgentRunner {
   private readonly checkpointTiming: CheckpointTiming;
   /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
   private agentSession: string | null = null;
+  /** The running run's event sink and the hosts it already reported as blocked. Null between runs. */
+  private blocks: { emit: (event: RunnerEvent) => Promise<void>; hosts: Set<string> } | null = null;
 
   constructor(deps: ContainerRunnerDeps) {
     this.sandbox = deps.sandbox;
@@ -563,6 +568,19 @@ export class ContainerRunner implements AgentRunner {
     this.limits = deps.limits ?? DEFAULT_LIMITS;
     this.nowMs = deps.nowMs ?? Date.now;
     this.checkpointTiming = deps.checkpoint ?? DEFAULT_CHECKPOINT_TIMING;
+  }
+
+  /** One status event per distinct blocked host per run (at most MAX_BLOCKED_HOSTS: the container picks the names). Dropped between runs. */
+  async networkBlocked(host: string): Promise<void> {
+    const blocks = this.blocks;
+    if (!blocks || !HOST_NAME.test(host) || blocks.hosts.has(host) || blocks.hosts.size >= MAX_BLOCKED_HOSTS) {return;}
+    blocks.hosts.add(host);
+    await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host, message: `${host}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
+  }
+
+  /** The CA settings every network tool needs when the container reaches the internet only through the gate. */
+  private net(): Record<string, string> {
+    return this.sandbox.allowlist ? { ...CA_ENV } : {};
   }
 
   async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome> {
@@ -581,6 +599,7 @@ export class ContainerRunner implements AgentRunner {
     let started = false;
     let proxied = false;
     const began = this.nowMs();
+    this.blocks = { emit, hosts: new Set() };
     const ms: PhaseMs = {
       grant: null, grantSteps: null, key: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
     };
@@ -668,6 +687,7 @@ export class ContainerRunner implements AgentRunner {
       await emit({ kind: "error", payload: failure });
       return "failed";
     } finally {
+      this.blocks = null;
       // A finished run's key must not stay usable through the container's intercept.
       if (proxied) {
         await this.sandbox.keyProxy?.setKey("").catch((error: unknown) => {
@@ -704,8 +724,8 @@ export class ContainerRunner implements AgentRunner {
     const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
       cwd: WORKSPACE,
       env: run.githubToken
-        ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: run.branch, ...gitAuthEnv(run.githubToken) }
-        : { PATH, PUSH_REPO: "", PUSH_BRANCH: run.branch },
+        ? { PATH, PUSH_REPO: repo ?? "", PUSH_BRANCH: run.branch, ...this.net(), ...gitAuthEnv(run.githubToken) }
+        : { PATH, PUSH_REPO: "", PUSH_BRANCH: run.branch, ...this.net() },
       signal: stop,
     }, scrub);
     const cloned = this.nowMs();
@@ -759,7 +779,9 @@ export class ContainerRunner implements AgentRunner {
         ...GIT_IDENTITY,
     };
     // Bun (opencode) honours NODE_EXTRA_CA_CERTS: the proxy's TLS is signed by Cloudflare's CA.
-    const env = key === PROXIED_KEY ? { ...base, NODE_EXTRA_CA_CERTS: CA_SOURCE, SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : base;
+    const env = this.sandbox.allowlist
+      ? { ...base, ...CA_ENV }
+      : key === PROXIED_KEY ? { ...base, NODE_EXTRA_CA_CERTS: CA_SOURCE, SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : base;
     const proc = await this.sandbox.exec(argv, { cwd, env, signal });
     let timer = setTimeout(() => silent.abort(), this.limits.silentMs);
     const onStop = (): void => proc.kill();
@@ -893,12 +915,12 @@ export class ContainerRunner implements AgentRunner {
     await this.placeBundle(job.bundle, signal, scrub);
     const cwd = `${WORKSPACE}/repo`;
     const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {
-      cwd: WORKSPACE, env: { PATH, PUSH_REPO: publish.repo, PUSH_BRANCH: publish.branch, ...gitAuthEnv(token) }, signal,
+      cwd: WORKSPACE, env: { PATH, PUSH_REPO: publish.repo, PUSH_BRANCH: publish.branch, ...this.net(), ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     if (valueOf(prepared.lines, "head") !== publish.commitSha) {throw new RunError("PUBLISH_STALE", "the approved commits could not be restored");}
     const pushed = await this.collect(["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
-      cwd, env: { PATH, ...gitAuthEnv(token) }, signal,
+      cwd, env: { PATH, ...this.net(), ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
     if (job.prUrl) {return { prUrl: job.prUrl, publishedAs: as };}

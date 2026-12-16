@@ -25,6 +25,7 @@ function tripwire() {
     start: () => { touched.push("start"); throw new Error("container.start was called"); },
     setInactivityTimeout: hit("setInactivityTimeout"),
     interceptOutboundHttps: hit("interceptOutboundHttps"),
+    interceptAllOutboundHttp: hit("interceptAllOutboundHttp"),
     exec: hit("exec"),
   };
   return { container, touched };
@@ -50,6 +51,7 @@ test("ready() sets the configured idle time and logs why a container starts, onc
     start() { running = true; },
     setInactivityTimeout: async (ms) => { idle.push(ms); },
     interceptOutboundHttps: async () => undefined,
+    interceptAllOutboundHttp: async () => undefined,
     exec: async () => ({ stdout: null, exitCode: Promise.resolve(0), kill: () => undefined }),
   };
   const sandbox = containerSandbox(container, "standard-2", Date.now, undefined, 300_000);
