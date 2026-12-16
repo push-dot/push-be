@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 
 import type { JsonObject } from "../src/http.ts";
 import type { CodeEvent } from "../src/types.ts";
@@ -12,6 +13,7 @@ import { MemoryStore } from "../src/store.ts";
 const USER = "12345678-1234-5678-1234-567812345678";
 const AT = "2026-12-12T00:00:00.000Z";
 const ACTION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const PUBLISH = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 /** Ends each way by a tag in the prompt. `[[gate]]` holds the end until `open()` is called. */
 class Scripted implements AgentRunner {
@@ -28,7 +30,7 @@ class Scripted implements AgentRunner {
       await emit({ kind: "action_pending", payload: { actionId: ACTION, actionType: "merge" } });
       await this.tick();
     }
-    await emit({ kind: "done", payload: has("[[publish]]") ? { summary: "ok", publishId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" } : { summary: "ok" } });
+    await emit({ kind: "done", payload: has("[[publish]]") ? { summary: "ok", publishId: PUBLISH } : { summary: "ok" } });
     return "completed";
   }
 }
@@ -90,6 +92,105 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
 }
 
 const bodies = (sent: Array<Sent>) => sent.map((item) => item.body);
+
+/** A run that emits one status, waits for `release()`, then ends with or without a publish. */
+class QuietRun implements AgentRunner {
+  private readonly gate: Promise<void>;
+  private open: () => void = () => undefined;
+  private readonly withPublish: boolean;
+  constructor(withPublish = true) {
+    this.withPublish = withPublish;
+    this.gate = new Promise((resolve) => { this.open = resolve; });
+  }
+  release(): void { this.open(); }
+  async run(_input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
+    await emit({ kind: "status", payload: { phase: "running" } });
+    await this.gate;
+    await emit({ kind: "done", payload: this.withPublish ? { summary: "ok", publishId: PUBLISH } : { summary: "ok" } });
+    return "completed";
+  }
+}
+
+/**
+ * Opens a stream on a quiet run, takes the first event, then advances `seconds`
+ * with no events. `pull` reads each keepalive ping; otherwise the reader stops.
+ */
+async function quiet(t: TestContext, options: {
+  pull: boolean;
+  seconds: number;
+  watchIntervals?: boolean;
+  publish?: boolean;
+  inspect?: (state: { reader: ReadableStreamDefaultReader<Uint8Array>; runtime: SessionRuntime; id: string; active: () => number }) => Promise<void>;
+}) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let active = 0;
+  if (options.watchIntervals) {
+    const realSet = globalThis.setInterval;
+    const realClear = globalThis.clearInterval;
+    t.mock.method(globalThis, "setInterval", (...args: Parameters<typeof setInterval>): ReturnType<typeof setInterval> => {
+      active += 1;
+      return realSet(...args);
+    });
+    t.mock.method(globalThis, "clearInterval", (...args: Parameters<typeof clearInterval>): void => {
+      active -= 1;
+      realClear(...args);
+    });
+  }
+  const sent: Array<Sent> = [];
+  const tasks: Array<Promise<unknown>> = [];
+  const tools: ToolEnv = {
+    secret: "s3cret", origin: "", fetchImpl: fetch, nowMs: () => Date.parse(AT),
+    binding: {
+      fetch: async (request: Request) => {
+        sent.push({ path: new URL(request.url).pathname, user: request.headers.get("x-push-act-as") ?? "", body: await request.json() });
+        return Response.json({ data: { id: "n" } }, { status: 201 });
+      },
+    },
+  };
+  const runner = new QuietRun(options.publish);
+  const store = new MemoryStore();
+  await resolveEnabled(store, USER, AT);
+  let clock = Date.parse(AT);
+  const runtime = new SessionRuntime(store, runner, () => new Date(clock), tools, (task) => { tasks.push(task); });
+  const id = crypto.randomUUID();
+  await store.insertSession({
+    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
+  });
+  const res = await runtime.fetch(new Request("https://code-session/message", {
+    method: "POST",
+    headers: { "x-push-act-as": USER, "x-code-session": id, "content-type": "application/json" },
+    body: JSON.stringify({ text: "go" }),
+  }));
+  assert.equal(res.status, 200);
+  const reader = res.body?.getReader();
+  assert.ok(reader);
+  assert.equal((await reader.read()).done, false);
+  for (let elapsed = 0; elapsed < options.seconds; elapsed += 5) {
+    clock += 5000;
+    t.mock.timers.tick(5000);
+    if (options.pull) {assert.equal((await reader.read()).done, false);}
+  }
+  if (options.inspect) {await options.inspect({ reader, runtime, id, active: () => active });}
+  const live = active;
+  runner.release();
+  if (options.pull) {
+    const decoder = new TextDecoder();
+    let body = "";
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) {break;}
+      body += decoder.decode(chunk.value, { stream: true });
+    }
+    assert.match(body, /"type":"done"/);
+  }
+  // Let the run end and the push decision happen before cleaning up a reader that stopped.
+  for (let seen = 0; seen < tasks.length;) {
+    seen = tasks.length;
+    await Promise.allSettled(tasks);
+  }
+  if (!options.pull) {await reader.cancel();}
+  return { sent, id, store, live, active: () => active };
+}
 
 test("done with a publish pushes once, as the session owner", async () => {
   const { sent, id } = await run("go [[publish]]");
@@ -160,5 +261,42 @@ test("a stream nobody reads for over 15 s is dropped, so the push goes out", asy
 
 test("a reader that drained a full queue is not dropped by an old stall", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "drained" });
+  assert.deepEqual(sent, []);
+});
+
+test("a reader that stops pulling is dropped by the keepalive after a quiet stretch", async (t) => {
+  const { sent } = await quiet(t, { pull: false, seconds: 25 });
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
+});
+
+test("a reader that keeps pulling through a quiet stretch stays counted", async (t) => {
+  const { sent } = await quiet(t, { pull: true, seconds: 60 });
+  assert.deepEqual(sent, []);
+});
+
+test("stop clears the keepalive interval", async (t) => {
+  const { live, active } = await quiet(t, { pull: true, seconds: 0, watchIntervals: true });
+  assert.equal(live, 1);
+  assert.equal(active(), 0);
+});
+
+test("a stalled stream closes itself when the run ends with no push", async (t) => {
+  const { sent } = await quiet(t, {
+    pull: false,
+    seconds: 25,
+    publish: false,
+    watchIntervals: true,
+    inspect: async ({ reader, runtime, id, active }) => {
+      // The keepalive closes a gone reader on its own: no done, no push, no probe.
+      assert.equal(active(), 0);
+      assert.equal(runtime["hub"].watchers(id), 0);
+      let done = false;
+      for (let i = 0; i < 10; i += 1) {
+        const chunk = await reader.read();
+        if (chunk.done) { done = true; break; }
+      }
+      assert.equal(done, true);
+    },
+  });
   assert.deepEqual(sent, []);
 });

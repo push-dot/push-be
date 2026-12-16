@@ -59,8 +59,10 @@ export interface SessionHost {
 }
 
 const encoder = new TextEncoder();
-/** The comment line a probe writes. Clients ignore it; a write to a gone client fails. */
+/** The comment line the keepalive writes. Clients ignore it; a write to a gone client fails. */
 const PING = ": ping\n\n";
+/** A quiet run emits nothing for minutes, so the open stream is pinged this often to see whether its reader still pulls. */
+const KEEPALIVE_MS = 5000;
 /** A stream whose reader has not pulled for this long counts as gone: the client hung up without a cancel reaching us. */
 const STALL_MS = 15_000;
 
@@ -657,6 +659,7 @@ export class SessionRuntime {
     let offIdle: () => void = noop;
     let closed = false;
     let drained: () => void = noop;
+    let keepalive: ReturnType<typeof setInterval> | null = null;
     const stream = new ReadableStream<Uint8Array>({
       // The reader took a chunk: it is alive, so any earlier full queue no longer counts.
       pull: () => { drained(); },
@@ -667,6 +670,7 @@ export class SessionRuntime {
         const stop = (): void => {
           if (closed) {return;}
           closed = true;
+          if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
           unsub();
           offIdle();
           signal?.removeEventListener("abort", stop);
@@ -701,14 +705,22 @@ export class SessionRuntime {
             return true;
           }
           stalledAt = null;
+          return true;
+        };
+        // A quiet run emits nothing for minutes. Ping so a reader that left fills the queue
+        // within one interval, instead of only being noticed when the run ends.
+        keepalive = setInterval(() => {
+          if (closed) {return;}
           try {
+            const at = this.now().getTime();
             controller.enqueue(encoder.encode(PING));
-            return true;
+            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= at;}
+            // A run can end with no push, so nothing would probe this listener: close it here.
+            if (stalledAt !== null && at - stalledAt > STALL_MS) {stop();}
           } catch {
             stop();
-            return false;
           }
-        };
+        }, KEEPALIVE_MS);
         unsub = this.hub.subscribe(sessionId, (event) => {
           if (replaying) {buffered.push(event);}
           else {send(event);}
@@ -732,9 +744,15 @@ export class SessionRuntime {
           if (!session || session.status !== "running") {stop();}
         }).catch((error: unknown) => {
           if (!closed) {controller.error(error);}
+          stop();
         });
       },
-      cancel: () => { unsub(); offIdle(); closed = true; },
+      cancel: () => {
+        if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
+        unsub();
+        offIdle();
+        closed = true;
+      },
     }, { highWaterMark: 1 });
     return new Response(stream, {
       status: 200,
