@@ -19,7 +19,7 @@ import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
 import type { AgentRunner, Proposal, PublishResult, RunInput, RunOutcome } from "./runner.ts";
-import { notifyCode } from "./core-runs.ts";
+import { notifyCode, notifyPublished } from "./core-runs.ts";
 import type { CodePush } from "./core-runs.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
@@ -458,6 +458,21 @@ export class SessionRuntime {
       await this.store.updatePublish(done, ["PENDING", "FAILED"]);
       await this.dropCheckpoint(sessionId);
       if (prUrl && prUrl !== session.prUrl) {await this.store.setPrUrl(sessionId, prUrl, at);}
+      const project = {
+        sessionId,
+        publishId: done.id,
+        repo: done.repo,
+        prUrl: done.prUrl,
+        title: done.title,
+        summary: done.summary,
+        files: done.files.map((file) => file.path).slice(0, 20),
+      };
+      const task = notifyPublished(this.tools, session.ownerUserId, project)
+        .then(() => console.info(JSON.stringify({ event: "code_evidence_draft", sessionId, publishId: done.id, result: "sent" })))
+        .catch((error: unknown) => {
+          console.error(`code evidence draft failed: ${error instanceof HttpError ? error.code : "error"}`);
+        });
+      this.waitUntil?.(task);
       return data(200, presentPublish(done), rid);
     });
   }

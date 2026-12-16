@@ -487,7 +487,9 @@
        "start": 0,
        "end": 5,
        "unit": "CODE_POINT"
-      }
+      },
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -507,7 +509,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -546,7 +550,9 @@
        "start": 0,
        "end": 5,
        "unit": "CODE_POINT"
-      }
+      },
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -599,7 +605,9 @@
        "start": 0,
        "end": 5,
        "unit": "CODE_POINT"
-      }
+      },
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -619,7 +627,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -658,7 +668,9 @@
        "start": 0,
        "end": 5,
        "unit": "CODE_POINT"
-      }
+      },
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -696,7 +708,9 @@
       "start": 0,
       "end": 5,
       "unit": "CODE_POINT"
-     }
+     },
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": false,
@@ -722,7 +736,9 @@
      "sourceId": null,
      "projectEvidenceId": null,
      "contentHash": "",
-     "sourceLocation": null
+     "sourceLocation": null,
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": true,
@@ -762,7 +778,9 @@
      "sourceId": null,
      "projectEvidenceId": null,
      "contentHash": "efa7b6e0d0b4a6b5331a09a49cbc2d6af4ee5acde0b3bdb017ccbea6ed4f33f2",
-     "sourceLocation": null
+     "sourceLocation": null,
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": false,
@@ -788,7 +806,9 @@
      "sourceId": null,
      "projectEvidenceId": null,
      "contentHash": "d9aa89fdd15ad5c41d9c128feffe9e07dc828b83f85296f7f42bda506821300e",
-     "sourceLocation": null
+     "sourceLocation": null,
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": false,
@@ -814,7 +834,9 @@
      "sourceId": null,
      "projectEvidenceId": null,
      "contentHash": "d9aa89fdd15ad5c41d9c128feffe9e07dc828b83f85296f7f42bda506821300e",
-     "sourceLocation": null
+     "sourceLocation": null,
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": "f0000000-0000-4000-8000-000000000001",
     "archived": false,
@@ -957,7 +979,9 @@
       "start": 0,
       "end": 5,
       "unit": "CODE_POINT"
-     }
+     },
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": true,
@@ -990,7 +1014,9 @@
       "start": 0,
       "end": 5,
       "unit": "CODE_POINT"
-     }
+     },
+     "codeSessionId": null,
+     "prUrl": null
     },
     "supersedesId": null,
     "archived": true,
@@ -1029,7 +1055,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "d9aa89fdd15ad5c41d9c128feffe9e07dc828b83f85296f7f42bda506821300e",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": "f0000000-0000-4000-8000-000000000001",
      "archived": false,
@@ -1049,7 +1077,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "d9aa89fdd15ad5c41d9c128feffe9e07dc828b83f85296f7f42bda506821300e",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -1071,7 +1101,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "efa7b6e0d0b4a6b5331a09a49cbc2d6af4ee5acde0b3bdb017ccbea6ed4f33f2",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,
@@ -1091,7 +1123,9 @@
       "sourceId": null,
       "projectEvidenceId": null,
       "contentHash": "",
-      "sourceLocation": null
+      "sourceLocation": null,
+      "codeSessionId": null,
+      "prUrl": null
      },
      "supersedesId": null,
      "archived": false,

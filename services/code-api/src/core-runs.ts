@@ -93,6 +93,22 @@ export async function notifyCode(tools: ToolEnv, userId: string, push: CodePush)
   await postCore(tools, userId, "/api/v1/internal/notifications/code", { userId, ...push });
 }
 
+/** The published project core files as a career evidence draft and, in a bot thread, a card. */
+export interface PublishedProject {
+  sessionId: string;
+  publishId: string;
+  repo: string;
+  prUrl: string | null;
+  title: string;
+  summary: string;
+  files: Array<string>;
+}
+
+/** Tells core a publish is live. Fire and forget: a failure never fails the approve. */
+export async function notifyPublished(tools: ToolEnv, userId: string, project: PublishedProject): Promise<void> {
+  await postCore(tools, userId, `/api/v1/internal/code-sessions/${project.sessionId}/published`, { userId, ...project });
+}
+
 export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
   const post = (path: string, body: JsonObject): Promise<JsonObject> => postCore(tools, userId, path, body);
   return {
