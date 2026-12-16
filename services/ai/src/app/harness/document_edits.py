@@ -14,17 +14,25 @@ def env_core() -> CoreClient:
     return CoreClient(os.environ.get("CORE_ORIGIN", ""), os.environ.get("INTERNAL_API_SECRET", ""))
 
 
-async def apply_edit(core: CoreClient, user_id, diff: dict) -> dict:
+async def apply_edit(core: CoreClient, user_id, diff: dict, target: dict | None = None) -> dict:
     """Apply chat diff hunks through core (POST /documents/{id}/edits), the only writer of document versions."""
     try:
         document_id = UUID(str(diff.get("documentId")))
     except ValueError:
         raise DomainError(400, "VALIDATION_ERROR", "documentId must be a UUID") from None
-    key = str(uuid5(NAMESPACE_URL, "push:doc-edit:" + str(user_id) + ":" + json.dumps(diff, sort_keys=True, ensure_ascii=False)))
+    key_material = (
+        "push:doc-edit:" + str(user_id) + ":"
+        + json.dumps(diff, sort_keys=True, ensure_ascii=False)
+    )
+    body = {"revisionId": diff.get("revisionId"), "hunks": diff.get("hunks") or []}
+    if target is not None:
+        key_material += json.dumps(target, sort_keys=True)
+        body = {**body, **target}
+    key = str(uuid5(NAMESPACE_URL, key_material))
     try:
         return await core.call(
             "POST", f"/api/v1/documents/{document_id}/edits", user_id=str(user_id),
-            json={"revisionId": diff.get("revisionId"), "hunks": diff.get("hunks") or []},
+            json=body,
             idempotency_key=key)
     except CoreError as err:
         raise DomainError(err.status, err.code, err.message)

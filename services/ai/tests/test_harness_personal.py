@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -339,20 +340,25 @@ async def test_edit_document_without_a_change_shows_no_card():
 
 EDIT_USER = "99999999-9999-4999-8999-999999999999"
 DOC_ID = "12121212-1212-4212-8212-121212121212"
+COPY_ID = "78787878-7878-4787-8787-787878787878"
+POSTING_ID = "34343434-3434-4343-8343-343434343434"
+JOB_ID = "56565656-5656-4565-8565-565656565656"
 
 
 class _CoreEdits:
     """Stands in for core's POST /documents/{id}/edits."""
 
-    def __init__(self, error: str | None = None):
+    def __init__(self, error: str | None = None, document_id: str = DOC_ID):
         self.requests = []
         self.error = error
+        self.document_id = document_id
 
     def handler(self, request):
         self.requests.append(request)
         if self.error:
             return httpx.Response(409, json={"error": {"code": self.error, "message": "resource was modified"}})
-        return httpx.Response(200, json={"data": {"document": {"id": DOC_ID}, "version": {"id": "v2"}}})
+        return httpx.Response(
+            200, json={"data": {"document": {"id": self.document_id}, "version": {"id": "v2"}}})
 
     def client(self):
         return CoreClient("http://core.test", "secret", httpx.MockTransport(self.handler))
@@ -371,6 +377,51 @@ async def test_edit_document_auto_applies_the_edit_through_core():
     assert json.loads(request.content)["hunks"] == [
         {"line": None, "sign": "-", "text": "이전"}, {"line": None, "sign": "+", "text": "이후"}]
     assert not any(event.get("type") == "approval" for event in events)
+
+
+async def test_edit_document_for_a_posting_edits_the_copy():
+    core = _CoreEdits(document_id=COPY_ID)
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client(), args={
+        "document_id": DOC_ID, "before": "이전", "after": "이후", "posting_id": POSTING_ID,
+    }), "AUTO")
+    body = json.loads(core.requests[0].content)
+    assert body["postingId"] == POSTING_ID
+    assert "jobId" not in body
+    assert body["hunks"] == [
+        {"line": None, "sign": "-", "text": "이전"}, {"line": None, "sign": "+", "text": "이후"}]
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"]["documentId"] == COPY_ID
+    assert tool["result"]["note"] == (
+        "공고용 사본을 고쳤어요. 원본은 그대로예요. 다음 수정과 지원에는 이 documentId를 써요.")
+
+
+async def test_edit_document_without_a_posting_keeps_the_core_body_unchanged():
+    core = _CoreEdits()
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client()), "AUTO")
+    body = json.loads(core.requests[0].content)
+    assert "postingId" not in body
+    assert "jobId" not in body
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"]["documentId"] == DOC_ID
+    assert "note" not in tool["result"]
+
+
+async def test_edit_document_with_both_posting_and_job_is_rejected():
+    core = _CoreEdits()
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client(), args={
+        "document_id": DOC_ID, "before": "이전", "after": "이후",
+        "posting_id": POSTING_ID, "job_id": JOB_ID,
+    }), "AUTO")
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"] == {"error": "ONE_POSTING_ONLY"}
+    assert core.requests == []
+
+
+def test_prompt_sends_posting_edits_to_the_copy():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "공고용 사본을 document_ids로 넣어요" in prompt
 
 
 async def test_edit_document_conflict_is_a_tool_error():

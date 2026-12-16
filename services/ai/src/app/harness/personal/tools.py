@@ -135,6 +135,12 @@ class EditDocumentArgs(BaseModel):
     before: str = ""
     after: str = ""
     instruction: str = ""
+    posting_id: UUID | None = Field(
+        default=None,
+        description="이 공고에 맞춘 수정이면 공고 id. 원본은 두고 공고용 사본을 고쳐요.")
+    job_id: UUID | None = Field(
+        default=None,
+        description="사용자가 저장한 공고(jobs)에 맞춘 수정이면 그 id.")
 
 
 class SourcesArgs(BaseModel):
@@ -458,6 +464,8 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
 
 
 async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
+    if args.posting_id and args.job_id:
+        return {"error": "ONE_POSTING_ONLY"}
     if args.before == args.after:
         return {"error": "NOTHING_TO_CHANGE"}
     # A number in the new text must come from the old text, the document or what the user said.
@@ -490,12 +498,28 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
         if answer.get("option_id") != "apply":
             return {"skipped": True}
     diff = _diff(args)
+    target = (
+        {"postingId": str(args.posting_id)} if args.posting_id
+        else {"jobId": str(args.job_id)} if args.job_id
+        else None
+    )
     try:
-        applied = await apply_edit(ctx.core, ctx.user_id, diff)
+        applied = await apply_edit(ctx.core, ctx.user_id, diff, target=target)
     except DomainError as err:
         return {"error": err.code}
     emit(diff)
-    return {"diff": diff, "versionId": str((applied.get("version") or {}).get("id") or "")}
+    document_id = str((applied.get("document") or {}).get("id") or args.document_id)
+    result = {
+        "diff": diff,
+        "versionId": str((applied.get("version") or {}).get("id") or ""),
+        "documentId": document_id,
+    }
+    if document_id != str(args.document_id):
+        result["note"] = (
+            "공고용 사본을 고쳤어요. 원본은 그대로예요. "
+            "다음 수정과 지원에는 이 documentId를 써요."
+        )
+    return result
 
 
 async def _resume_row(ctx: ToolContext):
