@@ -6,6 +6,7 @@ import { one } from "./db.ts";
 import type { Query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { planTier } from "./jobs/config.ts";
+import { employerPlanOf } from "./routes/billing.ts";
 
 /** Sources and employer conversation attachments. */
 export const DOCUMENT_MAX_BYTES = 20 << 20;
@@ -18,6 +19,8 @@ export const declaredTooLarge = (request: Request, maxFileBytes: number): boolea
 
 /** Bytes one person may keep, by plan. BASIC is an employer tier and gets PRO's room. */
 export const STORAGE_QUOTA_BYTES = { FREE: 200 << 20, BASIC: 1 << 30, PRO: 1 << 30, ULTRA: 5 * 2 ** 30 } as const;
+/** Bytes a company's conversation attachments may take: any paid plan (BASIC, PRO, ULTRA) or none. */
+export const COMPANY_STORAGE_QUOTA_BYTES = { PAID: 5 * 2 ** 30, UNPAID: 200 << 20 } as const;
 
 const ascii = (bytes: Uint8Array, from: number, to: number): string => String.fromCharCode(...bytes.subarray(from, to));
 
@@ -70,8 +73,8 @@ export const sniffDocument = (b: Uint8Array, declared: string): string | null =>
 };
 
 // One person's bytes: their sources, the application files and bin snapshots that point at them,
-// their images, the employer attachments they uploaded and their Code attachments. Rows sharing an
-// object key (or, before R2, copies of the same source) count once.
+// their images and their Code attachments. Rows sharing an object key (or, before R2, copies of the
+// same source) count once. Employer conversation attachments count against the company instead.
 const STORAGE_USAGE = `WITH owned (k, bytes) AS (
     SELECT COALESCE(s.object_key, 'source:' || s.id), s.size FROM sources s WHERE s.user_id = $1
     UNION ALL SELECT COALESCE(f.object_key, 'source:' || COALESCE(f.source_id, f.id)), f.size
@@ -80,8 +83,6 @@ const STORAGE_USAGE = `WITH owned (k, bytes) AS (
       FROM material_bin b WHERE b.user_id = $1 AND b.kind = 'file'
     UNION ALL SELECT COALESCE(i.object_key, 'image:' || i.key), COALESCE(i.size, octet_length(i.content))
       FROM upload_images i WHERE i.user_id = $1
-    UNION ALL SELECT COALESCE(c.object_key, 'attachment:' || c.id), COALESCE(c.size, octet_length(c.content))
-      FROM conversation_attachments c WHERE c.uploaded_by = $1
     UNION ALL SELECT x.object_key, x.size_bytes FROM code.code_attachments x WHERE x.owner_user_id = $1)
   SELECT (SELECT plan FROM users WHERE id = $1) AS plan,
     (SELECT COALESCE(sum(bytes), 0) FROM (SELECT max(bytes) AS bytes FROM owned GROUP BY k) d)::bigint AS used_bytes`;
@@ -96,10 +97,29 @@ export const storageUsage = async (q: Query, userId: string): Promise<StorageUsa
   return { limitBytes: STORAGE_QUOTA_BYTES[planTier(row?.plan)], usedBytes: Number(row?.used_bytes ?? 0) };
 };
 
-/** 413 STORAGE_QUOTA_EXCEEDED when `incomingBytes` more would pass the person's quota. */
-export const assertStorageRoom = async (q: Query, userId: string, incomingBytes: number): Promise<void> => {
-  const usage = await storageUsage(q, userId);
+// companies.plan is NULL once a subscription lapses (toss-billing.ts), so a set plan means paid.
+const COMPANY_USAGE = `SELECT (SELECT plan FROM companies WHERE id = $1) AS plan,
+    (SELECT COALESCE(sum(bytes), 0) FROM (SELECT max(COALESCE(c.size, octet_length(c.content))) AS bytes
+      FROM conversation_attachments c WHERE c.company_id = $1 GROUP BY COALESCE(c.object_key, 'attachment:' || c.id)) d)::bigint AS used_bytes`;
+
+export const companyStorageUsage = async (q: Query, companyId: string): Promise<StorageUsage> => {
+  const row = await one(q, COMPANY_USAGE, [companyId]);
+  const limitBytes = employerPlanOf(row?.plan) === null ? COMPANY_STORAGE_QUOTA_BYTES.UNPAID : COMPANY_STORAGE_QUOTA_BYTES.PAID;
+  return { limitBytes, usedBytes: Number(row?.used_bytes ?? 0) };
+};
+
+const assertRoom = (usage: StorageUsage, incomingBytes: number): void => {
   if (usage.usedBytes + incomingBytes > usage.limitBytes) {
     throw new HttpError(413, "STORAGE_QUOTA_EXCEEDED", "storage quota exceeded", { limitBytes: usage.limitBytes, usedBytes: usage.usedBytes });
   }
+};
+
+/** 413 STORAGE_QUOTA_EXCEEDED when `incomingBytes` more would pass the person's quota. */
+export const assertStorageRoom = async (q: Query, userId: string, incomingBytes: number): Promise<void> => {
+  assertRoom(await storageUsage(q, userId), incomingBytes);
+};
+
+/** 413 STORAGE_QUOTA_EXCEEDED when `incomingBytes` more would pass the company's attachment pool. */
+export const assertCompanyStorageRoom = async (q: Query, companyId: string, incomingBytes: number): Promise<void> => {
+  assertRoom(await companyStorageUsage(q, companyId), incomingBytes);
 };

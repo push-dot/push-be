@@ -12,7 +12,7 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
-import { DOCUMENT_MAX_BYTES, assertStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
+import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { rejectArchived } from "./documents.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -503,7 +503,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
   }
   const mime = "application/pdf";
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, content.byteLength);
+  await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), content.byteLength);
   const id = crypto.randomUUID();
   // With the FILES bucket bound the bytes go to R2 and the row keeps the key; without it (production today) they stay in the row.
   const bucket = ctx.env.FILES;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { HttpError } from "../src/http.ts";
-import { STORAGE_QUOTA_BYTES, assertStorageRoom, sniffDocument, sniffImage, storageUsage } from "../src/upload-rules.ts";
+import { COMPANY_STORAGE_QUOTA_BYTES, STORAGE_QUOTA_BYTES, assertStorageRoom, companyStorageUsage, sniffDocument, sniffImage, storageUsage } from "../src/upload-rules.ts";
 import { recorder } from "../test-support/recorder.ts";
 
 const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -47,4 +47,21 @@ test("an upload that would pass the quota is a 413 STORAGE_QUOTA_EXCEEDED with t
     assert.deepEqual(error.details, { limitBytes: 1 << 30, usedBytes: (1 << 30) - 10 });
     return true;
   });
+});
+
+const companyUsageOf = async (plan: string | null) =>
+  companyStorageUsage(recorder((sql) => (sql.includes("AS used_bytes") ? [{ plan, used_bytes: 7 }] : null)).query, "c");
+
+test("a company's attachment pool is 5 GiB on any paid plan and 200 MiB without one", async () => {
+  for (const plan of ["BASIC", "PRO", "ULTRA"]) {
+    assert.deepEqual(await companyUsageOf(plan), { limitBytes: 5 * 2 ** 30, usedBytes: 7 }, plan);
+  }
+  assert.equal((await companyUsageOf(null)).limitBytes, 200 << 20);
+  assert.equal((await companyUsageOf("FREE")).limitBytes, COMPANY_STORAGE_QUOTA_BYTES.UNPAID);
+});
+
+test("the personal usage query leaves employer attachments out", async () => {
+  const { calls, query } = recorder();
+  await storageUsage(query, "u");
+  assert.doesNotMatch(calls[0]?.sql ?? "", /conversation_attachments/);
 });

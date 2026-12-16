@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import { sweepOrphans } from "../src/files.ts";
-import { storageUsage } from "../src/upload-rules.ts";
+import { companyStorageUsage, storageUsage } from "../src/upload-rules.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
@@ -54,9 +54,29 @@ test("a person's usage counts every kind once, however many rows share the bytes
     "INSERT INTO code.code_attachments (id, owner_user_id, name, media_type, kind, size_bytes, object_key, created_at) VALUES (gen_random_uuid(), $1, 'a.txt', 'text/plain', 'text', 500, $2, now())",
     [user.id, `attachments/${user.id}/${crypto.randomUUID()}`]);
 
-  // 1000 (shared key) + 30 (legacy source and its copy) + 200 + 3 + 4000 (the attachment this person uploaded) + 500.
-  assert.deepEqual(await storageUsage(pg.query, user.id), { limitBytes: 1 << 30, usedBytes: 5733 });
-  assert.deepEqual(await storageUsage(pg.query, boss.id), { limitBytes: 200 << 20, usedBytes: 0 }, "the attachment counts against its uploader");
+  // 1000 (shared key) + 30 (legacy source and its copy) + 200 + 3 + 500; the attachment belongs to the company.
+  assert.deepEqual(await storageUsage(pg.query, user.id), { limitBytes: 1 << 30, usedBytes: 1733 });
+  assert.deepEqual(await storageUsage(pg.query, boss.id), { limitBytes: 200 << 20, usedBytes: 0 });
+});
+
+test("a company's pool counts its attachments once per object, and the plan sets its size", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const boss = await db.employer(`Pool ${crypto.randomUUID()}`, `pool-${crypto.randomUUID()}@example.com`);
+  const companyId = boss.companyId ?? "";
+  const conv = crypto.randomUUID();
+  await pg.query("INSERT INTO conversations (id, user_id, title, company_id) VALUES ($1, $2, 't', $3)", [conv, boss.id, companyId]);
+  const key = `attachments/${conv}/${crypto.randomUUID()}`;
+  const attach = (objectKey: string | null, size: number | null, content: string | null) => pg.query(
+    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, content, uploaded_by) VALUES (gen_random_uuid(), $1, $2, 'a.pdf', 'application/pdf', $3, $4, decode($5, 'hex'), $6)",
+    [conv, companyId, objectKey, size, content, boss.id]);
+  await attach(key, 4000, null);
+  await attach(key, 4000, null);
+  await attach(null, null, "0102");
+  assert.deepEqual(await companyStorageUsage(pg.query, companyId), { limitBytes: 200 << 20, usedBytes: 4002 });
+  await pg.query("UPDATE companies SET plan = 'BASIC' WHERE id = $1", [companyId]);
+  assert.equal((await companyStorageUsage(pg.query, companyId)).limitBytes, 5 * 2 ** 30);
+  assert.equal((await storageUsage(pg.query, boss.id)).usedBytes, 0, "the uploader's own quota is untouched");
 });
 
 test("the sweep queues an unreferenced object older than a day and leaves the rest", { skip: URL_ ? false : SKIP }, async () => {
