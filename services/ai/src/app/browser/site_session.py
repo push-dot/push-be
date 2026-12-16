@@ -35,6 +35,16 @@ _MASK_SELECTORS = (
 _CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
 _CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
 _EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
+_ELEMENT_SELECTOR = "a, button, input, [role=button]"
+_MAX_ELEMENTS = 60
+_MAX_LABEL = 80
+_MAX_TEXT = 4000
+_ELEMENT_TAG = "el => el.tagName.toLowerCase()"
+_ELEMENT_LABEL = """el => {
+  const pick = value => typeof value === 'string' && value.trim() ? value : '';
+  return pick(el.getAttribute('aria-label')) || pick(el.innerText)
+    || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
+}"""
 _IFRAME_SRCS = """() => Array.from(document.querySelectorAll('iframe'))
   .map(frame => frame.getAttribute('src') || '')"""
 _PAGE_TEXT = """() => {
@@ -128,6 +138,13 @@ class SiteSession:
         self.last_used = time.monotonic()
         self.closed = False
         self._closing = False
+        self._elements: list[Any] = []
+        # Ids of forms site_fill_secret filled, so their login submit stays a free click.
+        self._login_forms: set[str] = set()
+
+    @property
+    def page(self) -> Any:
+        return self._page
 
     def _touch(self) -> None:
         self.last_used = time.monotonic()
@@ -174,6 +191,65 @@ class SiteSession:
     async def _page_text(self) -> str:
         text = await self._page.evaluate(_PAGE_TEXT)
         return re.sub(r"\s+", " ", text or "").strip()
+
+    async def snapshot(self) -> dict[str, Any]:
+        """The page as the model sees it: url, title, text and the first visible elements.
+
+        Locators are kept by index for site_click and site_fill_secret. An input's value is never
+        read: only its label and the field kind are."""
+        self._touch()
+        elements: list[dict[str, Any]] = []
+        locators: list[Any] = []
+        for frame in self._page.frames:
+            try:
+                found = frame.locator(_ELEMENT_SELECTOR)
+                count = await found.count()
+            except Exception:
+                continue
+            for index in range(count):
+                if len(elements) >= _MAX_ELEMENTS:
+                    break
+                candidate = found.nth(index)
+                try:
+                    if not await candidate.is_visible():
+                        continue
+                    tag = await candidate.evaluate(_ELEMENT_TAG)
+                    role = "link" if tag == "a" else "input" if tag == "input" else "button"
+                    label = await candidate.evaluate(_ELEMENT_LABEL)
+                    entry: dict[str, Any] = {
+                        "i": len(elements),
+                        "role": role,
+                        "label": re.sub(r"\s+", " ", str(label or "")).strip()[:_MAX_LABEL],
+                    }
+                    if role == "input":
+                        props = await candidate.evaluate(_PROPS)
+                        if _field_ok("password", props):
+                            entry["field"] = "password"
+                        elif _field_ok("username", props):
+                            entry["field"] = "username"
+                        elif _field_ok("otp", props):
+                            entry["field"] = "otp"
+                        else:
+                            entry["field"] = "other"
+                except Exception:
+                    continue
+                elements.append(entry)
+                locators.append(candidate)
+            if len(elements) >= _MAX_ELEMENTS:
+                break
+        self._elements = locators
+        return {
+            "url": self._page.url,
+            "title": await self._page.title(),
+            "text": (await self._page_text())[:_MAX_TEXT],
+            "elements": elements,
+        }
+
+    def element(self, i: int) -> Any | None:
+        """The locator snapshot stored for index `i`, or None when there is none."""
+        if 0 <= i < len(self._elements):
+            return self._elements[i]
+        return None
 
     async def screenshot_for_ai(self) -> tuple[bytes, str]:
         """JPEG with every secret field masked, plus the page text without input values."""
@@ -311,6 +387,11 @@ class SiteBrowser:
         async with self._lock:
             if self._sessions.get(session.user_id) is session:
                 del self._sessions[session.user_id]
+
+    def session_of(self, user_id: str) -> SiteSession | None:
+        """The user's open session, if any."""
+        session = self._sessions.get(user_id)
+        return session if session is not None and not session.closed else None
 
     def _ensure_reaper(self) -> None:
         if self._reaper is None or self._reaper.done():
