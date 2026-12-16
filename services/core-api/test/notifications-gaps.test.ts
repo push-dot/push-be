@@ -222,9 +222,9 @@ const runRoute = async (
   state: RunState,
   opts: {
     now?: Date;
-    briefingDeadlines?: (sql: string) => Array<Row>;
-    briefingInterviews?: (sql: string) => Array<Row>;
-    dueDeadlines?: (state: RunState) => Array<Row>;
+    briefingDeadlines?: (sql: string, params: Array<unknown>) => Array<Row>;
+    briefingInterviews?: (sql: string, params: Array<unknown>) => Array<Row>;
+    dueDeadlines?: (state: RunState, params: Array<unknown>) => Array<Row>;
   } = {},
 ): Promise<Response> => handle(new Request("https://core.example/api/v1/internal/notifications/run", {
   method: "POST",
@@ -238,15 +238,15 @@ const runRoute = async (
   query: async (sql, params = []) => {
     state.seen.push({ sql, params });
     if (sql.includes("JOIN bookmarks")) {
-      const rows = opts.briefingDeadlines?.(sql) ?? [];
+      const rows = opts.briefingDeadlines?.(sql, params) ?? [];
       return { rows, rowCount: rows.length };
     }
     if (sql.includes("JOIN calendar_events")) {
-      const rows = opts.briefingInterviews?.(sql) ?? [];
+      const rows = opts.briefingInterviews?.(sql, params) ?? [];
       return { rows, rowCount: rows.length };
     }
     if (sql.includes("FROM bookmarks")) {
-      const rows = opts.dueDeadlines?.(state) ?? [];
+      const rows = opts.dueDeadlines?.(state, params) ?? [];
       return { rows, rowCount: rows.length };
     }
     if (sql.includes("FROM calendar_events") || sql.includes("FROM bots b JOIN job_postings")) {return empty;}
@@ -339,6 +339,64 @@ test("a second briefing run on the same Korea day sends nothing new", async () =
   assert.equal(state.messages.length, 1);
   assert.equal(state.notices.length, 1);
   assert.equal(state.pushes.length, 1);
+});
+
+test("the briefing claims the Korea deadline day, so the next UTC day's deadline run cannot push the posting again", async () => {
+  resetLimits();
+  const state = runState();
+  const briefingDays: Array<unknown> = [];
+  const deadlineDays: Array<unknown> = [];
+  const kstDeadline = "2026-10-25";
+  const opts = {
+    now: new Date("2026-10-21T23:30:00.000Z"),
+    briefingDeadlines: (_sql: string, params: Array<unknown>) => {
+      briefingDays.push(params[0]);
+      return [briefingDeadlineRow()];
+    },
+    dueDeadlines: (current: RunState, params: Array<unknown>) => {
+      deadlineDays.push(params[0]);
+      if (params[0] !== kstDeadline) {return [];}
+      return current.claimed.has(`deadline:${USER}:${POST}:${kstDeadline}`)
+        ? []
+        : [{ user_id: USER, id: POST, title: "백엔드 개발자" }];
+    },
+  };
+  const first = await runRoute(state, opts);
+  assert.equal(first.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(first)).data, { briefings: 1, deadlines: 0, reminders: 0, watched: 0 });
+  assert.deepEqual(briefingDays, ["2026-10-25"]);
+  assert.deepEqual(deadlineDays, ["2026-10-24"], "at 23:30 UTC the deadline step still looks at the UTC day");
+  assert.equal(state.claimed.has(`briefing:${USER}:2026-10-22`), true);
+  assert.equal(state.claimed.has(`deadline:${USER}:${POST}:${kstDeadline}`), true);
+  assert.equal(state.notices.length, 1);
+
+  resetLimits();
+  const second = await runRoute(state, { ...opts, now: new Date("2026-10-22T00:30:00.000Z") });
+  assert.equal(second.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(second)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+  assert.deepEqual(deadlineDays, ["2026-10-24", "2026-10-25"]);
+  assert.equal(state.notices.length, 1, "the later UTC run must not push the same posting again");
+  assert.equal(state.messages.length, 1);
+});
+
+test("two conversations on the Push Bot still get one message with each item once", async () => {
+  resetLimits();
+  const state = runState();
+  const otherThread = "abababab-abab-4aba-8aba-abababababab";
+  const onePerBot = (sql: string, row: Row): Array<Row> => (sql.includes("LEFT JOIN LATERAL")
+    ? [row]
+    : [row, { ...row, conversation_id: otherThread }]);
+  const res = await runRoute(state, {
+    briefingDeadlines: (sql) => onePerBot(sql, briefingDeadlineRow()),
+    briefingInterviews: (sql) => onePerBot(sql, briefingInterviewRow()),
+  });
+  assert.equal(res.status, 200);
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0][2], THREAD);
+  assert.equal(state.messages[0][3], "오늘 챙길 일이에요.\n\n마감 3일 전\n- 백엔드 개발자\n\n내일 면접\n- 10:00 기술 면접");
+  const queries = state.seen.filter((call) => call.sql.includes("JOIN bookmarks") || call.sql.includes("JOIN calendar_events"));
+  assert.equal(queries.length, 2);
+  assert.ok(queries.every((call) => call.sql.includes("LEFT JOIN LATERAL")));
 });
 
 test("a muted push bot or notify_deadline false keeps the briefing out of the thread and the push", async () => {

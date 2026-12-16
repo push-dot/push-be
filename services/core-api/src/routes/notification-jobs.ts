@@ -106,7 +106,9 @@ const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, pb.id AS bot_id, c.
     JOIN bots pb ON pb.user_id = x.user_id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
     JOIN users u ON u.id = x.user_id AND u.deletion_requested_at IS NULL
     LEFT JOIN user_settings s ON s.user_id = x.user_id
-    LEFT JOIN conversations c ON c.bot_id = pb.id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
     WHERE COALESCE(s.notify_deadline, true)`;
 
 const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id AS bot_id, c.id AS conversation_id
@@ -115,7 +117,9 @@ const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id
       AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
     JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
     LEFT JOIN user_settings s ON s.user_id = u.id
-    LEFT JOIN conversations c ON c.bot_id = pb.id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
     WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)`;
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
@@ -137,7 +141,6 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
   if (kstNow.getUTCHours() < 8) {return 0;}
   const kstDay = utcDay(kstNow, 0);
   const deadlineDay = utcDay(kstNow, 3);
-  const deadlineKeyDay = utcDay(ctx.now, 3);
   const tomorrow = new Date(`${kstDay}T00:00:00+09:00`).getTime() + DAY_MS;
   const nowIso = ctx.now.toISOString();
   const [deadlines, interviews] = await Promise.all([
@@ -172,7 +175,7 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
       const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
       if (!claim) {continue;}
       for (const posting of briefing.deadlines) {
-        await one(q, CLAIM, [`deadline:${userId}:${posting.id}:${deadlineKeyDay}`, nowIso]);
+        await one(q, CLAIM, [`deadline:${userId}:${posting.id}:${deadlineDay}`, nowIso]);
       }
       const parts: Array<string> = [];
       if (briefing.deadlines.length) {
