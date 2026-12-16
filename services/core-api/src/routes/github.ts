@@ -20,7 +20,7 @@ const STATE_TTL_MS = 600_000;
 const SELECT = "SELECT installation_id, account_login, created_at FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1";
 const UPSERT = "INSERT INTO github_installations (user_id, installation_id, account_login, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT (installation_id) DO UPDATE SET user_id = EXCLUDED.user_id, account_login = COALESCE(EXCLUDED.account_login, github_installations.account_login), deleted_at = NULL";
 const DISCONNECT = "UPDATE github_installations SET deleted_at = $2 WHERE user_id = $1 AND deleted_at IS NULL";
-const INSERT_STATE = "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1, 'github', '', 'push://integrations/github/callback', NULL, $2, $3, $4, 'GITHUB_APP')";
+const INSERT_STATE = "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1, 'github', '', 'push://integrations/github/callback', '', $2, $3, $4, 'GITHUB_APP')";
 const TAKE_STATE = "DELETE FROM oauth_states WHERE state = $1 RETURNING state, expires_at, user_id, purpose";
 const INSTALL_CREATED = "UPDATE github_installations SET account_login = COALESCE($2, account_login), deleted_at = NULL WHERE installation_id = $1";
 const INSTALL_DELETED = "UPDATE github_installations SET deleted_at = $2 WHERE installation_id = $1";
