@@ -22,9 +22,11 @@ export interface CheckpointTiming {
   debounceMs: number;
   /** A checkpoint is taken at least this often while anything changed. */
   everyMs: number;
+  /** The last checkpoint of a run that ended badly gets this long. */
+  finalMs: number;
 }
 
-export const DEFAULT_CHECKPOINT_TIMING: CheckpointTiming = { debounceMs: 30_000, everyMs: 180_000 };
+export const DEFAULT_CHECKPOINT_TIMING: CheckpointTiming = { debounceMs: 30_000, everyMs: 180_000, finalMs: 20_000 };
 
 /**
  * Schedules `take`: after a file-changing tool event, at most once per debounceMs, and at least every everyMs
@@ -38,16 +40,16 @@ export class Checkpointer {
   private readonly every: ReturnType<typeof setInterval>;
   private stopped = false;
 
-  private readonly take: () => Promise<void>;
+  private readonly take: (signal: AbortSignal) => Promise<void>;
+  private readonly signal: AbortSignal;
   private readonly timing: CheckpointTiming;
   private readonly now: () => number;
-  private readonly aborted: () => boolean;
 
-  constructor(take: () => Promise<void>, timing: CheckpointTiming, now: () => number, aborted: () => boolean) {
+  constructor(take: (signal: AbortSignal) => Promise<void>, timing: CheckpointTiming, now: () => number, signal: AbortSignal) {
     this.take = take;
+    this.signal = signal;
     this.timing = timing;
     this.now = now;
-    this.aborted = aborted;
     this.every = setInterval(() => { this.fire(); }, timing.everyMs);
   }
 
@@ -66,24 +68,39 @@ export class Checkpointer {
     }
     this.dirty = false;
     this.last = this.now();
-    this.running = this.take()
-      .catch((error: unknown) => {
-        if (this.aborted()) {return;}
-        const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "error";
-        console.error(`code checkpoint failed: ${code}`);
-      })
+    this.running = this.attempt(this.signal)
       .finally(() => {
         this.running = null;
         this.fire();
       });
   }
 
-  /** No more checkpoints; waits for the one in flight. */
-  async stop(): Promise<void> {
+  /** Takes one checkpoint. A failure only logs, and leaves the work marked as not yet checkpointed. */
+  private async attempt(signal: AbortSignal): Promise<void> {
+    try {
+      await this.take(signal);
+    } catch (error) {
+      // The run was stopped under it: the last checkpoint takes it again.
+      if (this.signal.aborted) {this.dirty = true;}
+      if (signal === this.signal && this.signal.aborted) {return;}
+      const code = error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "error";
+      console.error(`code checkpoint failed: ${code}`);
+    }
+  }
+
+  /**
+   * No more scheduled checkpoints; waits for the one in flight. With `last` (the run ended badly) it then takes
+   * one more if anything changed since, under that signal instead of the run's own, which is over.
+   */
+  async stop(last?: AbortSignal): Promise<void> {
     this.stopped = true;
     clearInterval(this.every);
     if (this.later) {clearTimeout(this.later);}
     await this.running;
+    if (last && this.dirty) {
+      this.dirty = false;
+      await this.attempt(last);
+    }
   }
 }
 

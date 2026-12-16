@@ -449,14 +449,14 @@ echo "sha=$(git rev-parse HEAD)"
 echo "size=$(wc -c < "$out" | tr -d ' ')"`;
 
 /** Where a checkpoint bundle is written (and, on restore, placed). */
-const CHECKPOINT_FILE = `${WORKSPACE}/.push/checkpoint.bundle`;
+export const CHECKPOINT_FILE = `${WORKSPACE}/.push/checkpoint.bundle`;
 
 /**
  * Bundles the working tree as one commit on top of HEAD without touching the agent's branch, index or files:
  * a temporary index, `git add -A` (so .gitignore'd files stay out), and a ref of its own. Prints the tree; with
  * the tree unchanged since PUSH_LAST_TREE it stops there, else it prints the parent, commit and bundle size too.
  */
-const CHECKPOINT = `set -euo pipefail
+export const CHECKPOINT = `set -euo pipefail
 idx=.git/push-checkpoint.index
 if [ -f .git/index ]; then cp .git/index "$idx"; else rm -f "$idx"; fi
 export GIT_INDEX_FILE="$idx"
@@ -474,10 +474,15 @@ echo "parent=$parent"
 echo "commit=$commit"
 echo "size=$(wc -c < "$out" | tr -d ' ')"`;
 
-/** Puts a placed checkpoint back as uncommitted changes on top of PUSH_PARENT (the current HEAD). A failure leaves the clean checkout. */
-const RESTORE = `set -euo pipefail
-trap 'git reset --quiet --hard "$PUSH_PARENT" || true' ERR
+/**
+ * Puts a placed checkpoint back as uncommitted changes on top of PUSH_PARENT, the commit it was taken on. That is
+ * the checkout's HEAD (PUSH_HEAD), or a commit the agent made after it (the bundle carries those commits).
+ * Any other checkpoint is refused. A failure leaves the clean checkout.
+ */
+export const RESTORE = `set -euo pipefail
+trap 'git reset --quiet --hard "$PUSH_HEAD" || true' ERR
 git fetch --quiet "${CHECKPOINT_FILE}" refs/push/checkpoint
+if [ "$PUSH_PARENT" != "$PUSH_HEAD" ] && ! git merge-base --is-ancestor "$PUSH_HEAD" "$PUSH_PARENT"; then echo "refused=1"; exit 0; fi
 git reset --quiet --hard FETCH_HEAD
 git reset --quiet --mixed "$PUSH_PARENT"
 echo "restored=1"`;
@@ -617,11 +622,14 @@ export class ContainerRunner implements AgentRunner {
         return emit(event);
       };
       const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
-      let agentError: string | null;
+      let agentError: string | null = null;
+      let ended = false;
       try {
         agentError = await this.agent(prompt, routed, openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+        ended = agentError === null;
       } finally {
-        await checkpointer?.stop();
+        // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
+        await checkpointer?.stop(ended ? undefined : AbortSignal.timeout(this.checkpointTiming.finalMs));
       }
       const agentDone = this.nowMs();
       ms.agent = agentDone - agentAt;
@@ -812,8 +820,8 @@ export class ContainerRunner implements AgentRunner {
   /** Takes a checkpoint now and then while the agent works. `scrub` is read at each use: the run's secrets are not all known at the start. */
   private checkpointer(store: CheckpointStore, cwd: string, stop: AbortSignal, scrub: () => (text: string) => string): Checkpointer {
     let lastTree = "";
-    const take = async (): Promise<void> => {
-      const taken = await this.collect(["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal: stop }, scrub());
+    const take = async (signal: AbortSignal): Promise<void> => {
+      const taken = await this.collect(["bash", "-c", CHECKPOINT], { cwd, env: { PATH, PUSH_LAST_TREE: lastTree, ...GIT_IDENTITY }, signal }, scrub());
       if (taken.exitCode !== 0) {throw new RunError("CHECKPOINT_FAILED", lastLines(taken.lines));}
       const tree = valueOf(taken.lines, "tree");
       if (valueOf(taken.lines, "same")) {return;}
@@ -822,11 +830,11 @@ export class ContainerRunner implements AgentRunner {
         console.error("code checkpoint skipped: CHECKPOINT_TOO_LARGE");
         return;
       }
-      const bytes = await this.readBundle(cwd, stop, CHECKPOINT_FILE);
+      const bytes = await this.readBundle(cwd, signal, CHECKPOINT_FILE);
       await store.put(bytes, { parent: valueOf(taken.lines, "parent") });
       lastTree = tree;
     };
-    return new Checkpointer(take, this.checkpointTiming, this.nowMs, () => stop.aborted);
+    return new Checkpointer(take, this.checkpointTiming, this.nowMs, stop);
   }
 
   /**
@@ -840,13 +848,17 @@ export class ContainerRunner implements AgentRunner {
     try {
       const found = await store.get();
       if (!found) {return;}
-      if (!head || found.parent !== head) {
+      if (!head) {
         await store.clear();
         return;
       }
       await this.placeBundle(found.bytes, stop, scrub, CHECKPOINT_FILE);
-      const restored = await this.collect(["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_PARENT: head }, signal: stop }, scrub);
+      const restored = await this.collect(["bash", "-c", RESTORE], { cwd, env: { PATH, PUSH_HEAD: head, PUSH_PARENT: found.parent }, signal: stop }, scrub);
       if (restored.exitCode !== 0) {throw new RunError("CHECKPOINT_RESTORE_FAILED", lastLines(restored.lines));}
+      if (valueOf(restored.lines, "refused")) {
+        await store.clear();
+        return;
+      }
       await emit({ kind: "status", payload: { phase: "restored", at: found.createdAt } });
     } catch (error) {
       if (stop.aborted) {throw error;}
