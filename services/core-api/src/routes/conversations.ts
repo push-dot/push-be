@@ -3,6 +3,7 @@ import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
+import { attachmentObjectKey, objectKeyOf, readFile } from "../files.ts";
 import { HttpError, asBool, codePoints, data, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
@@ -503,9 +504,18 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   }
   const content = new Uint8Array(await file.arrayBuffer());
   const id = crypto.randomUUID();
-  await query(ctx.deps.query,
-    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content) VALUES ($1,$2,$3,$4,$5,$6)",
-    [id, conversationId, String(row.company_id), file.name, file.type, content]);
+  // With the FILES bucket bound the bytes go to R2 and the row keeps the key; without it (production today) they stay in the row.
+  const bucket = ctx.env.FILES;
+  const key = bucket ? attachmentObjectKey(conversationId, id) : null;
+  if (bucket && key) {await bucket.put(key, content, { httpMetadata: { contentType: file.type } });}
+  try {
+    await query(ctx.deps.query,
+      "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content, object_key, size) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+      [id, conversationId, String(row.company_id), file.name, file.type, key ? null : content, key, content.byteLength]);
+  } catch (error) {
+    if (bucket && key) {await bucket.delete(key).catch(() => undefined);}
+    throw error;
+  }
   return data(201, { id, fileName: file.name, mimeType: file.type, size: content.byteLength }, ctx.rid);
 };
 
@@ -640,7 +650,7 @@ const artifactName = (raw: string): string => {
   return name;
 };
 
-const ARTIFACT_SQL = "SELECT encode(COALESCE(content, convert_to(body, 'UTF8')), 'base64') AS content FROM workspace_files"
+const ARTIFACT_SQL = "SELECT object_key, encode(COALESCE(content, convert_to(body, 'UTF8')), 'base64') AS content FROM workspace_files"
   + " WHERE conversation_id = $1 AND name = $3 AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR ("
   + memberOfCaller("c.company_id", "$2") + ")))";
 
@@ -649,8 +659,10 @@ export const getArtifact = async (ctx: Ctx, idRaw: string, nameRaw: string): Pro
   const id = requireUuid(idRaw, "id");
   const name = artifactName(nameRaw);
   const row = await one(ctx.deps.query, ARTIFACT_SQL, [id, ctx.user.id, name]);
-  if (!row || (row.content === null || row.content === undefined)) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const bytes = base64ToBytes(String(row.content).replaceAll(/\s+/g, ""));
+  const key = objectKeyOf(row?.object_key);
+  const stored = key ? await readFile(ctx.env.FILES, key) : null;
+  if (!row || (!stored && (row.content === null || row.content === undefined))) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  const bytes = stored ?? base64ToBytes(String(row.content).replaceAll(/\s+/g, ""));
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
   const ascii = name.replaceAll(/[^\u0020-\u007e]|["\\]/g, "_");
   return new Response(new Uint8Array(bytes), {

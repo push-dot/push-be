@@ -354,7 +354,7 @@ async function storedFiles(deps: Deps, conversationId: string, messages: Array<R
   if (ids.size) {
     try {
       const rows = await deps.query(
-        "SELECT id, file_name, octet_length(content) AS size FROM conversation_attachments WHERE conversation_id = $1::uuid AND id = ANY($2::uuid[])",
+        "SELECT id, file_name, COALESCE(size, octet_length(content)) AS size FROM conversation_attachments WHERE conversation_id = $1::uuid AND id = ANY($2::uuid[])",
         [conversationId, [...ids]],
       );
       for (const row of rows) {files.set(String(row.id), { fileName: String(row.file_name), size: Number(row.size) });}

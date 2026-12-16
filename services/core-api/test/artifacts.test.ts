@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
 const OWNER = "12345678-1234-5678-1234-567812345678";
 const OTHER = "87654321-4321-4321-8321-876543218765";
@@ -77,4 +78,26 @@ test("traversal and hidden names are rejected before any read", async () => {
 test("artifacts are served with nosniff", async () => {
   const res = await get("05_final_resume.md");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+});
+
+test("an artifact kept in R2 is read from the FILES bucket; a missing object is 404", async () => {
+  const bucket = new MemoryBucket();
+  await bucket.put(`workspace/${CONV}/06_r2.pdf`, PDF);
+  const r2Query: Deps["query"] = async (sql, params = []) => {
+    if (sql.includes("FROM workspace_files")) {
+      const key = `workspace/${CONV}/${String(params[2])}`;
+      return rows(params[1] === OWNER ? [{ object_key: key, content: null }] : []);
+    }
+    return query(OWNER)(sql, params);
+  };
+  const read = (name: string) => {
+    resetLimits();
+    return handle(new Request(`https://core.example/api/v1/conversations/${CONV}/artifacts/${name}`, {
+      headers: { authorization: "Bearer t" },
+    }), { ...env(), FILES: bucket }, { query: r2Query, now: () => new Date("2026-10-22T00:00:00Z") });
+  };
+  const found = await read("06_r2.pdf");
+  assert.equal(found.status, 200);
+  assert.deepEqual(new Uint8Array(await found.arrayBuffer()), PDF);
+  assert.equal((await read("07_gone.pdf")).status, 404);
 });
