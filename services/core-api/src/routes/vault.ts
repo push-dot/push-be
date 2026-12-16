@@ -19,6 +19,7 @@ import { dataKeyOf, openFields, openJson, sealFields, sealJson, secretAad, siteS
 import type { SecretFields } from "../vault/crypto.ts";
 import { VAULT_KINDS, normalizeDomain, payloadAsksForRefused, refusedValue, urlMatchesDomain } from "../vault/guards.ts";
 import { forbidExtra } from "./conversations.ts";
+import { vaultVerificationCode } from "./integrations.ts";
 import { isJsonObject, readObject, textOf } from "./recruiting-shared.ts";
 
 const SECRETS = "/api/v1/vault/secrets";
@@ -584,6 +585,8 @@ export const dispatchVaultInternal = async (ctx: Ctx, path: string): Promise<Res
   if (method === "GET" && status) {return secretStatus(ctx, status[1]);}
   const reveal = path.match(/^\/api\/v1\/internal\/vault\/secrets\/([^/]+)\/reveal$/);
   if (method === "POST" && reveal) {return revealSecret(ctx, reveal[1]);}
+const verification = path.match(/^\/api\/v1\/internal\/vault\/sites\/([^/]+)\/verification-code$/);
+  if (method === "POST" && verification) {return vaultVerificationCode(ctx, verification[1]);}
   const siteSession = path.match(/^\/api\/v1\/internal\/vault\/site-sessions\/([^/]+)$/);
   if (siteSession) {
     if (method === "PUT") {return saveSiteSession(ctx, siteSession[1]);}

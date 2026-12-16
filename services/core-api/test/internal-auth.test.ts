@@ -131,6 +131,12 @@ test("act-as may apply chat edits to a document but not touch its other writes",
   }
 });
 
+test("act-as may fetch a Google-method site's verification code, but only with POST", () => {
+  assert.equal(actAsAllowed("POST", "/api/v1/internal/vault/sites/saramin.co.kr/verification-code"), true);
+  assert.equal(actAsAllowed("GET", "/api/v1/internal/vault/sites/saramin.co.kr/verification-code"), false);
+  assert.equal(actAsAllowed("POST", "/api/v1/internal/vault/sites/saramin.co.kr/other"), false);
+});
+
 test("act-as may list repository files for Code but not change the GitHub connection", () => {
   assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repo-files"), true);
   assert.equal(actAsAllowed("DELETE", "/api/v1/integrations/github"), false);
