@@ -1927,6 +1927,28 @@ def _quality_pending(state: dict) -> bool:
     )
 
 
+async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
+    """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
+    pasted = str(text or "").strip()
+    bag = state if isinstance(state, dict) else {}
+    inputs = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
+    if not pasted or inputs.get("postingId"):
+        return None
+    analysis = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
+    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
+    title = str(jobs.get("title") or "").strip()
+    if not title:
+        title = next((line.strip() for line in pasted.splitlines() if line.strip()), "")
+    body = {
+        "company": str(jobs.get("company") or "").strip() or title,
+        "title": title,
+        "required": jobs.get("required") or [],
+        "preferred": jobs.get("preferred") or [],
+        "keywords": jobs.get("keywords") or [],
+    }
+    return await save_posting(db, str(user_id or ""), {_PASTED_POSTING: pasted}, body)
+
+
 def build_resume_graph(checkpointer, *, model=None, db=None):
     def current_of(state: ResumeGraphState) -> dict:
         return ResumeState.model_validate(state).model_dump()
@@ -2683,6 +2705,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         pages[_PASTED_POSTING] = text
         inputs["pages"] = pages
         inputs.pop("read_intent", None)
+        await _remember_pasted_posting(
+            db, current.get("user_id"), {**current, "inputs": inputs}, text
+        )
         return {
             "inputs": inputs,
             "gate_epoch": int(current.get("gate_epoch") or 0) + 1,

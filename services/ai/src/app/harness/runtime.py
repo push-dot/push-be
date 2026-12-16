@@ -29,7 +29,12 @@ from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
 from app.harness.personal.code_session import (
     OPEN_CODE_GATE, code_build_card_request, code_session_request)
-from app.harness.personal.resume.graph import DECISION_GATES, merge_inputs
+from app.harness.personal.resume.graph import (
+    DECISION_GATES,
+    _pasted_material,
+    _remember_pasted_posting,
+    merge_inputs,
+)
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
 from app.harness.personal.resume.turn_intent import (
     _ANSWER_WORDS, about_flow, obvious_flow_reply,
@@ -638,6 +643,11 @@ class HarnessRuntime:
                     and not code_request and not other):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
                 state["steer"] = text
+                if _pasted_material("analyze", text):
+                    await _remember_pasted_posting(
+                        self.svc.db, str(payload.get("user_id") or ""),
+                        (snapshot.values or {}).get("resume"), text,
+                    )
             if spec.id == "personal" and not flowing:
                 saved = _saved_resume(conversation.get("resume_state"))
                 context = payload.get("context") if isinstance(payload.get("context"), dict) else {}

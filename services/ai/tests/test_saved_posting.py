@@ -1,8 +1,22 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
+
+from app.harness.personal.resume.graph import (
+    _remember_pasted_posting,
+    build_resume_graph,
+)
 from app.harness.personal.resume.saved_posting import save_posting
+from app.harness.registry import REGISTRY
+from app.harness.runtime import HarnessRuntime
+from tests.harness_fakes import CONV, USER, Rows, service
+from tests.test_harness_resume import _Approvals, _base, _config
+from tests.test_read_failure import _VALID_POSTING, _Reread
+from tests.test_resume_flow_decisions import _events
 
 
 class _FakeQuery:
@@ -102,3 +116,142 @@ async def test_db_raising_on_fetchrow_returns_none():
 
     assert await save_posting(db, str(uuid4()), {"https://jobs.example/1": "공고"}, _body()) is None
     assert db.executed == []
+
+
+class _JobsDb:
+    """The jobs table's two dedupe lookups, so a second save of one text finds the first row."""
+
+    def __init__(self):
+        self.jobs: list[dict] = []
+        self.executed: list[tuple[str, tuple]] = []
+
+    def q(self):
+        return self
+
+    async def fetchrow(self, sql, *args):
+        if "source_url = $2" in sql:
+            found = next((row for row in self.jobs if row["source_url"] == args[1]), None)
+        else:
+            found = next(
+                (row for row in self.jobs
+                 if row["source_kind"] == "TEXT" and row["source_text"] == args[1]),
+                None,
+            )
+        return {"id": found["id"]} if found else None
+
+    async def execute(self, sql, *args):
+        self.executed.append((sql, args))
+        self.jobs.append({
+            "id": args[0],
+            "source_kind": args[4],
+            "source_url": args[5],
+            "source_text": args[6],
+        })
+        return "INSERT 0 1"
+
+
+async def test_pasted_text_uses_the_first_line_as_title():
+    db = _JobsDb()
+    text = "예시랩 백엔드 채용\n주요 업무\n- 결제 API"
+
+    job_id = await _remember_pasted_posting(
+        db, str(uuid4()), {"inputs": {}, "analysis": {}}, text
+    )
+
+    assert job_id is not None
+    _, args = db.executed[0]
+    assert args[3] == "예시랩 백엔드 채용"
+    assert args[4:7] == ("TEXT", None, text)
+
+
+async def test_pasted_text_with_posting_id_is_not_saved():
+    db = _JobsDb()
+    state = {"inputs": {"postingId": str(uuid4())}, "analysis": {}}
+
+    assert await _remember_pasted_posting(db, str(uuid4()), state, "공고\n본문") is None
+    assert db.executed == []
+
+
+async def test_same_pasted_text_twice_inserts_one_row():
+    db = _JobsDb()
+    user_id = str(uuid4())
+    state = {"inputs": {}, "analysis": {}}
+    text = "예시랩 백엔드 채용\n주요 업무"
+
+    first = await _remember_pasted_posting(db, user_id, state, text)
+    second = await _remember_pasted_posting(db, user_id, state, text)
+
+    assert first == second
+    assert len(db.executed) == 1
+
+
+async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(), next=())
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    async def stream(self, graph, state, config, stream_mode):
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    runtime = HarnessRuntime(service(rows))
+    payload = {
+        "text": text,
+        "user_id": str(USER),
+        "conversation_id": str(CONV),
+        "job_id": str(uuid4()),
+        "access_mode": "ALWAYS_ASK",
+        "ai": None,
+        "context": {},
+    }
+    _ = [
+        item
+        async for item in runtime._chat_turn(
+            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
+            REGISTRY["personal"],
+        )
+    ]
+    return rows
+
+
+async def test_first_message_pasted_posting_is_saved_once(monkeypatch):
+    text = "예시랩 백엔드 채용\n주요 업무\n- 결제 API\n이 공고로 이력서 분석해 줘"
+    rows = await _steer_rows(
+        monkeypatch,
+        resume={"status": "active", "phase": "analyze", "inputs": {}},
+        text=text,
+    )
+
+    inserts = [(sql, args) for sql, args in rows.executed if "INSERT INTO jobs" in sql]
+    assert len(inserts) == 1
+    _, args = inserts[0]
+    assert args[4:7] == ("TEXT", None, text)
+
+
+async def test_pasted_answer_to_read_failed_gate_is_saved_once():
+    db = _Approvals()
+    graph = build_resume_graph(MemorySaver(), model=_Reread(), db=db)
+    config = _config()
+    user_id = str(uuid4())
+    state = _base(
+        phase="analyze",
+        inputs={"pages": {"https://moapay.kr/jobs/1": "blocked"}},
+        user_id=user_id,
+    )
+    await _events(graph, state, config)
+
+    await _events(graph, Command(resume={"text": _VALID_POSTING}), config)
+
+    inserts = [(sql, args) for sql, args in db.calls if "INSERT INTO jobs" in sql]
+    assert len(inserts) == 1
+    _, args = inserts[0]
+    assert args[1] == UUID(user_id)
+    assert args[2:7] == ("모아페이", "백엔드 엔지니어", "TEXT", None, _VALID_POSTING)
