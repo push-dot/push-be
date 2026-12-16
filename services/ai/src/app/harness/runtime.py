@@ -209,6 +209,9 @@ def _without_flow(snapshot):
 
 def _gate_answer(resume: dict) -> dict:
     answer = {"option_id": resume.get("optionId")}
+    # A vault card's answer carries the id of the secret it saved, never a value.
+    if isinstance(resume.get("secretRef"), str):
+        answer["secret_ref"] = resume["secretRef"]
     ids = resume.get("optionIds")
     if isinstance(ids, list) and ids:
         answer["option_ids"] = [str(item) for item in ids]

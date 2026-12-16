@@ -43,6 +43,9 @@ _LIVE_EVENT_TYPES = frozenset(
         "status",
         "notice",
         "codeSession",
+        "request_secure_input",
+        "request_login_method",
+        "request_secret_use",
     }
 )
 
