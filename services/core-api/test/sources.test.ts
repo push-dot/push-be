@@ -18,6 +18,7 @@ const readJson = async <T>(res: Response): Promise<T> => {
 const USER = "12345678-1234-5678-1234-567812345678";
 const KEY = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const NOW = new Date("2026-10-22T00:00:00Z");
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 
 type Call = { sql: string; params: Array<unknown> };
 
@@ -116,7 +117,7 @@ test("source upload keeps the python validation errors", async () => {
   const noFile = await handle(upload(null), env, deps([]));
   assert.deepEqual((await readJson<{ error: { details: unknown } }>(noFile)).error.details, { field: "file" });
   resetLimits();
-  const image = await handle(upload(new File(["x"], "a.png", { type: "image/png" })), env, deps([]));
+  const image = await handle(upload(new File([PNG], "a.png", { type: "image/png" })), env, deps([]));
   const err = (await readJson<{ error: { code: string; message: string } }>(image)).error;
   assert.equal(image.status, 400);
   assert.equal(err.message, "unsupported file type image/png");
@@ -370,7 +371,7 @@ test("a raw upload rejects a missing or malformed X-File-Name, a missing kind an
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%0A" }), "X-File-Name"],
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "caf\u00e9.txt" }), "X-File-Name"],
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "a.txt" }, "https://core.example/api/v1/sources"), "kind"],
-    [rawUpload("x", { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
+    [rawUpload(PNG, { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
   ];
   for (const [request, field] of cases) {
     resetLimits();
@@ -386,7 +387,9 @@ test("a raw upload accepts exactly 20 MiB and refuses one byte more with the sam
   const limit = 20 << 20;
   resetLimits();
   const seen: Array<Call> = [];
-  const ok = await handle(rawUpload(new Uint8Array(limit), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
+  const pdf = new Uint8Array(limit);
+  pdf.set(new TextEncoder().encode("%PDF-1.7"));
+  const ok = await handle(rawUpload(pdf, { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
   assert.equal(ok.status, 201);
   assert.equal(Number((await readJson<{ data: JsonObject }>(ok)).data.size), limit);
   resetLimits();
@@ -555,4 +558,13 @@ test("source content is 404 when the object is gone and 503 when no bucket is bo
   assert.equal((await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps(row))).status, 404);
   resetLimits();
   assert.equal((await handle(contentRequest(KEY), env, contentDeps(row))).status, 503);
+});
+
+test("a source's type comes from its bytes: a PDF sent as octet-stream is stored as a PDF", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(rawUpload(new TextEncoder().encode("%PDF-1.7 cv"), { "content-type": "application/octet-stream", "x-file-name": "cv" }), env, deps(seen));
+  assert.equal(res.status, 201);
+  assert.equal((await readJson<{ data: JsonObject }>(res)).data.mimeType, "application/pdf");
+  assert.equal(stored(seen)?.params[3], "application/pdf");
 });

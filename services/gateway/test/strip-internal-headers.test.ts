@@ -5,7 +5,7 @@ import { handle, resetLimits } from '../src/handler.ts';
 import type { Deps, FrontEnv } from '../src/handler.ts';
 import { ownerOf } from "../src/routes/owner.ts";
 import { sha256Hex } from "../src/http.ts";
-import { signInternal } from "../src/routes/proxy.ts";
+import { MAX_BODY_BYTES, signInternal } from "../src/routes/proxy.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
@@ -166,7 +166,7 @@ test("an unsigned or badly signed call never reads the body, however large", asy
     { "x-push-internal-sig": "abc" },
     { "x-push-internal-sig": "0".repeat(64) },
     { "x-push-body-sha256": "0".repeat(64) },
-    { "content-length": String((20 << 20) + 1), "x-push-internal-sig": "0".repeat(64) },
+    { "content-length": String(MAX_BODY_BYTES + 1), "x-push-internal-sig": "0".repeat(64) },
   ];
   for (const extra of cases) {
     pulls = 0;
@@ -398,13 +398,13 @@ test("AI_ORIGIN replaces a client secret and refuses plain HTTP or a missing sec
   assert.equal(sent.length, 1);
 });
 
-test("a declared body over 20 MiB is refused before it is read or forwarded", async () => {
+test("a declared body over 20 MiB plus the multipart overhead is refused before it is read or forwarded", async () => {
   resetLimits();
   const { seen, binding } = capture();
   const env = { CORE: binding, APP_ENV: "production" } as FrontEnv;
   const deps = { query: async () => [] } as Deps;
   const big = await handle(new Request("https://push-be.example/api/v1/sources", {
-    method: "POST", headers: { "content-length": String((20 << 20) + 1) }, body: "x",
+    method: "POST", headers: { "content-length": String(MAX_BODY_BYTES + 1) }, body: "x",
   }), env, deps);
   assert.equal(big.status, 413);
   assert.equal((await jsonOf<{ error: { code: string } }>(big)).error.code, "PAYLOAD_TOO_LARGE");
@@ -445,11 +445,29 @@ test("a chunked body over 20 MB is not forwarded", async () => {
   const big = await handle(chunked(21), env, deps);
   assert.equal(big.status, 413);
   assert.equal((await jsonOf<{ error: { code: string } }>(big)).error.code, "PAYLOAD_TOO_LARGE");
-  assert.ok(read <= 20 * MB, `forwarded ${read} bytes`);
+  assert.ok(read <= MAX_BODY_BYTES, `forwarded ${read} bytes`);
   read = 0;
   const fits = await handle(chunked(20), env, deps);
   assert.equal(fits.status, 200);
   assert.equal(read, 20 * MB);
+});
+
+test("a 20 MiB file in a multipart form passes the gateway", async () => {
+  resetLimits();
+  const { seen, binding } = capture();
+  const env = { CORE: binding, APP_ENV: "production" } as FrontEnv;
+  const deps = { query: async () => [] } as Deps;
+  const form = new FormData();
+  form.set("kind", "RESUME");
+  form.set("file", new File([new Uint8Array(20 << 20)], "cv.pdf", { type: "application/pdf" }));
+  const body = new Uint8Array(await new Response(form).arrayBuffer());
+  assert.ok(body.byteLength > 20 << 20 && body.byteLength <= MAX_BODY_BYTES);
+  const res = await handle(new Request("https://push-be.example/api/v1/sources", {
+    method: "POST", headers: { "content-length": String(body.byteLength) }, body,
+  }), env, deps);
+  assert.equal(res.status, 200);
+  assert.equal(seen.length, 1);
+  assert.equal((await seen[0].arrayBuffer()).byteLength, body.byteLength);
 });
 
 const postWith = (extra: Record<string, string>) => new Request("https://push-be.example/api/v1/ai/generate", {

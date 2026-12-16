@@ -1,12 +1,12 @@
-import type { FileObject, FilesBucket } from "../src/files.ts";
+import type { FileObject, FilesBucket, ObjectList } from "../src/files.ts";
 
 /** An in-memory stand-in for the FILES R2 bucket. */
 export class MemoryBucket implements FilesBucket {
-  readonly objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
+  readonly objects = new Map<string, { bytes: Uint8Array; contentType: string; uploaded: Date }>();
   readonly deleted: Array<string> = [];
 
   put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<object | null> {
-    this.objects.set(key, { bytes: value.slice(), contentType: options?.httpMetadata?.contentType ?? "" });
+    this.objects.set(key, { bytes: value.slice(), contentType: options?.httpMetadata?.contentType ?? "", uploaded: new Date() });
     return Promise.resolve(null);
   }
 
@@ -23,5 +23,15 @@ export class MemoryBucket implements FilesBucket {
       this.deleted.push(key);
     }
     return Promise.resolve();
+  }
+
+  /** Keys in order, like R2; the cursor is the last key returned. */
+  list(options: { limit?: number; cursor?: string; startAfter?: string }): Promise<ObjectList> {
+    const after = options.cursor ?? options.startAfter ?? "";
+    const keys = [...this.objects.keys()].filter((key) => key > after).sort();
+    const page = keys.slice(0, options.limit ?? 1000);
+    const truncated = page.length < keys.length;
+    const objects = page.map((key) => ({ key, uploaded: this.objects.get(key)?.uploaded ?? new Date(0) }));
+    return Promise.resolve(truncated ? { objects, truncated, cursor: page.at(-1) } : { objects, truncated });
   }
 }

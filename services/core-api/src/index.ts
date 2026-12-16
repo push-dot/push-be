@@ -8,7 +8,7 @@ import type { CoreEnv } from './handler.ts';
 import { requestIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
-import { purgeFiles } from "./files.ts";
+import { purgeFiles, sweepOrphans } from "./files.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -21,6 +21,8 @@ const readCache = new ReadCache<QueryResult>();
 const authCache = new AuthCache();
 
 const SERVICE = "core-api";
+/** Must match the daily cron in wrangler.jsonc; every other trigger runs the hourly jobs. */
+const DAILY_CRON = "45 3 * * *";
 
 interface WorkerContext {
   waitUntil?: (promise: Promise<unknown>) => void;
@@ -59,8 +61,14 @@ const worker = {
     logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
     return response;
   },
-  async scheduled(_event: unknown, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
+  async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
+    if (event.cron === DAILY_CRON) {
+      ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
+        console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
+      }));
+      return;
+    }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}
     for (const path of ["notifications/run", "billing/toss-renew"]) {
       const request = new Request(`https://core.internal/api/v1/internal/${path}`, {

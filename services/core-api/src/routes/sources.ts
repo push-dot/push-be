@@ -6,23 +6,12 @@ import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { assertUploadQuota, declaredTooLarge } from "./images.ts";
+import { DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, sniffDocument } from "../upload-rules.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
-const MAX_SOURCE_BYTES = 20 << 20;
-export const SOURCE_UPLOAD_BODY_CAP = MAX_SOURCE_BYTES + (64 << 10);
-export const SOURCE_QUOTA = { files: 100, bytes: 300 << 20 };
-const SOURCE_USAGE = "SELECT count(*)::int AS files, COALESCE(sum(size), 0)::bigint AS bytes FROM sources WHERE user_id = $1";
-
-const ALLOWED_SOURCE_MIME = new Set([
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "text/plain",
-  "text/markdown",
-  "application/octet-stream",
-]);
+export const SOURCE_UPLOAD_BODY_CAP = DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES;
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -35,15 +24,15 @@ const base64 = (bytes: Uint8Array): string => {
 type SourceUpload = { kind: string; fileName: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
 
 const readMultipart = async (request: Request): Promise<SourceUpload> => {
-  if (declaredTooLarge(request, MAX_SOURCE_BYTES)) {throw tooLarge();}
+  if (declaredTooLarge(request, DOCUMENT_MAX_BYTES)) {throw tooLarge();}
   const form = await request.formData();
   const kind = form.get("kind");
   if (!kind || typeof kind !== "string") {throw fieldError("kind", "required");}
   const file = form.get("file");
   if (!(file instanceof File)) {throw fieldError("file", "required");}
-  if (file.size > MAX_SOURCE_BYTES) {throw tooLarge();}
+  if (file.size > DOCUMENT_MAX_BYTES) {throw tooLarge();}
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.length > MAX_SOURCE_BYTES) {throw tooLarge();}
+  if (bytes.length > DOCUMENT_MAX_BYTES) {throw tooLarge();}
   return { kind, fileName: file.name, mime: mimeBody(file.type), bytes };
 };
 
@@ -51,13 +40,14 @@ const readRaw = async (request: Request): Promise<SourceUpload> => {
   const kind = new URL(request.url).searchParams.get("kind");
   if (!kind) {throw fieldError("kind", "required");}
   const fileName = fileNameHeader(request);
-  return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, MAX_SOURCE_BYTES) };
+  return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, DOCUMENT_MAX_BYTES) };
 };
 
 export const createSource = async (ctx: Ctx): Promise<Response> => {
-  const { kind, fileName, mime, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
-  if (!ALLOWED_SOURCE_MIME.has(mime)) {throw fieldError("file", "unsupported file type " + mime);}
-  await assertUploadQuota(ctx, SOURCE_USAGE, SOURCE_QUOTA, bytes.length);
+  const { kind, fileName, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const mime = sniffDocument(bytes, declared);
+  if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, bytes.length);
   const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;

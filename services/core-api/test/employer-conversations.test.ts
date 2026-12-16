@@ -269,7 +269,7 @@ test("with the FILES bucket a pdf upload goes to R2 and the row keeps only its k
   assert.equal(res.status, 201);
   const id = (await readJson<{ data: { id: string } }>(res)).data.id;
   const key = `attachments/${CONV}/${id}`;
-  assert.deepEqual(params.slice(5), [null, key, bytes.byteLength]);
+  assert.deepEqual(params.slice(5), [null, key, bytes.byteLength, authRow.id]);
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
   assert.equal(bucket.objects.get(key)?.contentType, "application/pdf");
 });
@@ -820,7 +820,7 @@ test("an oversized pdf upload is 413 before the form is parsed", async () => {
   const sqls: Array<string> = [];
   const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", "x", {
     "content-type": "multipart/form-data; boundary=b",
-    "content-length": String(11 * 1024 * 1024),
+    "content-length": String(21 * 1024 * 1024),
     "idempotency-key": "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeed",
   }), env(), deps(async (sql) => {
     sqls.push(sql);
@@ -831,5 +831,36 @@ test("an oversized pdf upload is 413 before the form is parsed", async () => {
     return { rows: [], rowCount: 0 };
   }));
   assert.equal(res.status, 413);
+  assert.equal(sqls.some((sql) => sql.includes("INSERT INTO conversation_attachments")), false);
+});
+
+const ultraConversation = (sqls: Array<string>, usedBytes = 0) => deps(async (sql) => {
+  sqls.push(sql);
+  if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
+  if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+  if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-rules" }], rowCount: 1 };}
+  if (sql.includes("AS used_bytes")) {return { rows: [{ plan: "FREE", used_bytes: usedBytes }], rowCount: 1 };}
+  if (sql.includes("FROM conversations")) {return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };}
+  return { rows: [], rowCount: 0 };
+});
+
+test("a pdf attachment is judged by its bytes, not its declared type", async () => {
+  resetLimits();
+  const sqls: Array<string> = [];
+  const form = new FormData();
+  form.append("file", new File(["not a pdf"], "cv.pdf", { type: "application/pdf" }));
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env(), ultraConversation(sqls));
+  assert.equal(res.status, 400);
+  assert.equal(sqls.some((sql) => sql.includes("INSERT INTO conversation_attachments")), false);
+});
+
+test("an attachment over the uploader's storage quota is 413 STORAGE_QUOTA_EXCEEDED", async () => {
+  resetLimits();
+  const sqls: Array<string> = [];
+  const form = new FormData();
+  form.append("file", new File(["%PDF-1.4"], "cv.pdf", { type: "application/octet-stream" }));
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env(), ultraConversation(sqls, 200 << 20));
+  assert.equal(res.status, 413);
+  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "STORAGE_QUOTA_EXCEEDED");
   assert.equal(sqls.some((sql) => sql.includes("INSERT INTO conversation_attachments")), false);
 });

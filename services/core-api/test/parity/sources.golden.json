@@ -408,15 +408,11 @@
  },
  {
   "name": "image upload mismatch",
-  "status": 400,
+  "status": 201,
   "body": {
-   "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "unsupported image type",
-    "requestId": "parity",
-    "details": {
-     "field": "file"
-    }
+   "data": {
+    "key": "<new-key>.jpg",
+    "url": "/api/v1/uploads/images/<new-key>.jpg"
    }
   }
  },
