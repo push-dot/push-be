@@ -258,6 +258,41 @@ async def test_mask_locators_reach_iframe_fields(site_browser, page):
     assert {"fp", "fo"} <= masked_ids
 
 
+async def test_has_google_login_detects_buttons_and_links(site_browser, page):
+    session = session_for(site_browser, page)
+    await page.set_content(
+        '<a href="https://accounts.google.com/o/oauth2/v2/auth?client_id=x">Google로 로그인</a>'
+    )
+    assert await session.has_google_login()
+    await page.set_content('<div class="g_id_signin"></div>')
+    assert await session.has_google_login()
+    await page.set_content("<button>Continue with Google</button>")
+    assert await session.has_google_login()
+    await page.set_content('<iframe src="https://accounts.google.com/gsi/button"></iframe>')
+    assert await session.has_google_login()
+    await page.set_content(
+        "<form><input id=u type=text name=user><input id=p type=password name=pw></form>"
+        '<a href="https://support.google.com/">고객센터</a>'
+    )
+    assert not await session.has_google_login()
+
+
+async def test_has_google_login_reaches_iframes(site_browser, page):
+    await page.set_content("<html><body><iframe></iframe></body></html>")
+    await page.evaluate(
+        """html => { document.querySelector('iframe').srcdoc = html; }""",
+        '<a href="https://accounts.google.com/o/oauth2/v2/auth?client_id=x">Google로 로그인</a>',
+    )
+    for _ in range(100):
+        if len(page.frames) > 1:
+            break
+        await asyncio.sleep(0.01)
+    frame = page.frames[1]
+    await frame.locator("a").wait_for()
+    session = session_for(site_browser, page)
+    assert await session.has_google_login()
+
+
 async def test_blocker_detects_captcha_frames_and_text(site_browser, page):
     session = session_for(site_browser, page)
     await page.set_content(

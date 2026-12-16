@@ -35,6 +35,18 @@ _MASK_SELECTORS = (
 _CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
 _CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
 _EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
+_GOOGLE_ACCOUNTS = "accounts.google.com"
+_GOOGLE_LOGIN_SELECTOR = (
+    '.g_id_signin, #g_id_onload, [data-client_id][data-login_uri], div[id^="gsi_"]'
+)
+_GOOGLE_LOGIN_TEXTS = (
+    "google로 로그인",
+    "google 계정으로 로그인",
+    "google로 계속",
+    "sign in with google",
+    "continue with google",
+    "log in with google",
+)
 _IFRAME_SRCS = """() => Array.from(document.querySelectorAll('iframe'))
   .map(frame => frame.getAttribute('src') || '')"""
 _PAGE_TEXT = """() => {
@@ -224,6 +236,34 @@ class SiteSession:
         self._touch()
         host = _url_host(self._page.url)
         return host is not None and _is_site_host(host, self.domain)
+
+    async def has_google_login(self) -> bool:
+        """A Google sign-in button or link is on the page. Never clicks or navigates."""
+        self._touch()
+        for frame in self._page.frames:
+            try:
+                if await frame.locator(_GOOGLE_LOGIN_SELECTOR).count():
+                    return True
+                for selector, attr in (
+                    ("a[href]", "href"),
+                    ("form[action]", "action"),
+                    ("iframe[src]", "src"),
+                ):
+                    values = await frame.locator(selector).evaluate_all(
+                        "(els, attr) => els.map(el => el.getAttribute(attr) || '')", attr
+                    )
+                    if any(canonical_host(value) == _GOOGLE_ACCOUNTS for value in values):
+                        return True
+                texts = await frame.locator("a, button").evaluate_all(
+                    "els => els.map(el => el.innerText || '')"
+                )
+                for text in texts:
+                    normalized = re.sub(r"\s+", " ", text).strip().lower()
+                    if any(phrase in normalized for phrase in _GOOGLE_LOGIN_TEXTS):
+                        return True
+            except Exception:
+                continue
+        return False
 
 
 class SiteBrowser:
