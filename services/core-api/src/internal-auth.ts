@@ -30,9 +30,9 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],
   // Code session @ file mentions: code-api lists the session user's repository files.
   [/^\/api\/v1\/integrations\/github\/repo-files$/, new Set(["GET"])],
-  // Code runs: code-api reserves and settles credits and opens the run's pull request (routes/code-runs.ts).
+  // Code runs: code-api reserves and settles credits, mints the token to push an approved publish, and opens the run's pull request (routes/code-runs.ts).
   [/^\/api\/v1\/internal\/code-runs$/, new Set(["POST"])],
-  [/^\/api\/v1\/internal\/code-runs\/[^/]+\/(settle|pull-request)$/, new Set(["POST"])],
+  [/^\/api\/v1\/internal\/code-runs\/[^/]+\/(settle|pull-request|push-token)$/, new Set(["POST"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],

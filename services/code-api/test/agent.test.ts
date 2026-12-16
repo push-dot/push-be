@@ -4,6 +4,8 @@ import { test } from "node:test";
 import { ContainerRunner, OPENROUTER_MODEL, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { CoreRuns, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
+import { DiffTally, presentPublish } from "../src/publish.ts";
+import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
@@ -12,6 +14,7 @@ import { linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
 import type { ExecOptions, Sandbox, SandboxProcess } from "../src/sandbox.ts";
+import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
 const USER = "12345678-1234-4678-9234-567812345678";
@@ -67,6 +70,8 @@ class FakeSandbox implements Sandbox {
   diff: Array<string> = PATCH;
   ahead = 1;
   pushExit = 0;
+  /** HEAD after the checkout: what a restored bundle leaves. */
+  head = "c0ffee1";
 
   constructor(agent: Array<string> | ((signal: AbortSignal) => AsyncIterable<string>)) {
     this.agent = Array.isArray(agent) ? async function* () { yield* agent; } : agent;
@@ -85,10 +90,13 @@ class FakeSandbox implements Sandbox {
     }
     if (argv[0] === "node") {return finished([]);}
     if (argv[0] === "git" && argv[1] === "push") {return finished(this.pushExit ? ["fatal: could not push"] : [], this.pushExit);}
+    if (argv[0] === "git" && argv.includes("diff")) {return finished(this.diff);}
+    if (argv[0] === "base64") {return finished([btoa("bundle-1")]);}
     if (argv[0] === "bash") {
       const script = argv[2] ?? "";
-      if (script.includes("git clone") || script.includes("git init")) {return finished(["base=main"]);}
+      if (script.includes("git clone") || script.includes("git init")) {return finished(["base=main", `head=${this.head}`]);}
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
+      if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
       if (script.includes("rev-list")) {return finished([`ahead=${this.ahead}`]);}
     }
     if (argv[0] === "opencode") {
@@ -135,7 +143,26 @@ class FakeCore implements CoreRuns {
     this.pulls.push(draft);
     return Promise.resolve("https://github.com/ada/app/pull/7");
   }
+
+  pushTokens: Array<string> = [];
+  failPush: HttpError | null = null;
+
+  pushToken(runId: string) {
+    if (this.failPush) {return Promise.reject(this.failPush);}
+    this.pushTokens.push(runId);
+    return Promise.resolve(GH_TOKEN);
+  }
 }
+
+/** What the session runtime does with a draft, kept for the test. */
+const keep = (drafts: Array<PublishDraft>) => (draft: PublishDraft): Promise<Publish> => {
+  drafts.push(draft);
+  const { bundle: _bundle, ...rest } = draft;
+  return Promise.resolve({
+    ...rest, id: "pub-1", sessionId: SESSION, status: "PENDING", objectKey: "k", prUrl: null, error: null, idempotencyKey: null,
+    createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
+  });
+};
 
 const input = (over: Partial<RunInput> = {}): RunInput => ({
   sessionId: SESSION,
@@ -151,12 +178,13 @@ const input = (over: Partial<RunInput> = {}): RunInput => ({
 const run = async (sandbox: FakeSandbox, core: FakeCore, over: Partial<RunInput> = {}, signal = new AbortController().signal, limits = { wallMs: 60_000, silentMs: 60_000 }) => {
   const events: Array<RunnerEvent> = [];
   const stored: Array<string> = [];
+  const drafts: Array<PublishDraft> = [];
   const runner = new ContainerRunner({ sandbox, core: () => core, limits });
-  const outcome = await runner.run(input({ setPrUrl: async (url) => { stored.push(url); }, ...over }), async (event) => { events.push(event); }, signal);
-  return { outcome, events, stored, runner };
+  const outcome = await runner.run(input({ setPrUrl: async (url) => { stored.push(url); }, savePublish: keep(drafts), ...over }), async (event) => { events.push(event); }, signal);
+  return { outcome, events, stored, runner, drafts };
 };
 
-test("a run clones the repo, streams the agent, commits, pushes, opens the pull request, and settles the tokens", async () => {
+test("a run clones the repo, streams the agent, commits, keeps the commits for approval without pushing, and settles the tokens", async () => {
   const sandbox = new FakeSandbox([
     text("Looking at the flag."),
     tool("edit", { filePath: "src/app.ts", oldString: "secret file body" }),
@@ -165,20 +193,32 @@ test("a run clones the repo, streams the agent, commits, pushes, opens the pull 
     step(800, 200),
   ]);
   const core = new FakeCore();
-  const { outcome, events, stored } = await run(sandbox, core);
+  const { outcome, events, stored, drafts } = await run(sandbox, core);
   assert.equal(outcome, "completed");
   const kinds = events.map((event) => `${event.kind}:${String(event.payload.phase ?? event.payload.name ?? "")}`);
   assert.deepEqual(kinds, [
-    "status:preparing", "status:running", "token:", "tool:edit", "token:", "diff:", "status:pushed", "status:pull_request", "done:",
+    "status:preparing", "status:running", "token:", "tool:edit", "token:", "diff:", "publish_pending:", "done:",
   ]);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "git" && exec.argv[1] === "push"), false);
+  assert.equal(core.pulls.length, 0);
+  assert.deepEqual(stored, []);
+  const draft = drafts[0];
+  assert.equal(draft?.branch, branchOf(SESSION));
+  assert.equal(draft?.baseBranch, "main");
+  assert.equal(draft?.commitSha, "c0ffee1");
+  assert.equal(draft?.title, "Rename the old flag");
+  assert.equal(new TextDecoder().decode(draft?.bundle), "bundle-1");
+  assert.deepEqual(draft?.files, [{ path: "src/app.ts", status: "modified", added: 1, removed: 1 }]);
+  const diffCall = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv.includes("diff"));
+  assert.equal(diffCall?.argv.at(-1), "origin/main...HEAD");
+  assert.deepEqual(events.find((event) => event.kind === "publish_pending")?.payload, {
+    publishId: "pub-1", files: [{ path: "src/app.ts", status: "modified", added: 1, removed: 1 }], totals: { files: 1, added: 1, removed: 1 },
+  });
   assert.deepEqual(core.started, [{ runId: core.settled[0]?.runId, sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" }]);
   assert.deepEqual(core.settled[0]?.usage, { input: 2000, output: 500, reasoning: 50, cacheRead: 4000, cacheWrite: 100 });
-  assert.deepEqual(stored, ["https://github.com/ada/app/pull/7"]);
-  assert.equal(core.pulls[0]?.head, branchOf(SESSION));
-  assert.equal(core.pulls[0]?.base, "main");
-  assert.equal(core.pulls[0]?.title, "Rename the old flag");
   const done = events.at(-1)?.payload ?? {};
-  assert.equal(done.prUrl, "https://github.com/ada/app/pull/7");
+  assert.equal(done.prUrl, undefined);
+  assert.equal(done.publishId, "pub-1");
   assert.equal(done.model, "anthropic/claude-sonnet-5-5");
   assert.equal(done.filesChanged, 1);
   assert.deepEqual(events.find((event) => event.kind === "tool")?.payload.input, { filePath: "src/app.ts" });
@@ -199,7 +239,7 @@ test("secrets stay out of events and each reaches only the command that needs it
   assert.doesNotMatch(agentEnv.OPENCODE_CONFIG_CONTENT ?? "", /sk-or-v1-/);
   for (const exec of sandbox.execs) {
     const values = Object.values(exec.options.env ?? {}).join(" ") + exec.argv.join(" ");
-    const needsToken = exec.argv[0] === "git" || (exec.argv[2] ?? "").includes("git clone");
+    const needsToken = (exec.argv[0] === "git" && exec.argv[1] === "push") || (exec.argv[2] ?? "").includes("git clone");
     assert.equal(values.includes(GH_TOKEN), needsToken, exec.argv.join(" "));
     if (exec.argv[0] !== "opencode") {assert.equal(values.includes(OR_KEY), false);}
   }
@@ -278,7 +318,7 @@ test("a session without a repository works in a scratch folder and opens no pull
   assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
 });
 
-test("a follow-up pushes to the open pull request instead of opening another, and keeps the agent session", async () => {
+test("a follow-up keeps the open pull request link and the agent session", async () => {
   const sandbox = new FakeSandbox([text("again"), step(1, 1)]);
   const core = new FakeCore();
   const first = await run(sandbox, core, { prUrl: "https://github.com/ada/app/pull/3" });
@@ -292,12 +332,83 @@ test("a follow-up pushes to the open pull request instead of opening another, an
   assert.equal(sandbox.readied, 1);
 });
 
-test("a push that fails ends the run failed with PUSH_FAILED", async () => {
-  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
-  sandbox.pushExit = 1;
-  const { outcome, events } = await run(sandbox, new FakeCore());
-  assert.equal(outcome, "failed");
-  assert.equal(events.at(-1)?.payload.code, "PUSH_FAILED");
+test("no new commits leave no publish", async () => {
+  const sandbox = new FakeSandbox([text("nothing to change"), step(1, 1)]);
+  sandbox.ahead = 0;
+  const { outcome, events, drafts } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  assert.equal(drafts.length, 0);
+  assert.equal(events.some((event) => event.kind === "publish_pending"), false);
+});
+
+test("the unapproved commits of the session are unpacked before the run and the checkout starts from them", async () => {
+  const sandbox = new FakeSandbox([text("more"), step(1, 1)]);
+  await run(sandbox, new FakeCore(), { pending: new TextEncoder().encode("old-bundle") });
+  const placed = sandbox.execs.find((exec) => exec.argv[0] === "node" && (exec.argv[2] ?? "").includes("pending.bundle"));
+  assert.equal(placed?.options.stdin, btoa("old-bundle"));
+  const order = sandbox.execs.map((exec) => exec.argv[0] === "node" ? "node" : (exec.argv[2] ?? "").includes("git clone") ? "prepare" : "");
+  assert.ok(order.indexOf("node") < order.indexOf("prepare"));
+});
+
+const PUBLISH: Publish = {
+  id: "pub-1", sessionId: SESSION, runId: "run-1", status: "PENDING", repo: "ada/app", branch: branchOf(SESSION), baseBranch: "main",
+  commitSha: "c0ffee1", title: "Rename the old flag", summary: "Renamed it.", files: [], diff: "", diffTruncated: false,
+  objectKey: "k", prUrl: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
+};
+
+test("an approved publish is restored from its bundle, pushed to the session branch only, and opens the pull request", async () => {
+  const sandbox = new FakeSandbox([]);
+  const core = new FakeCore();
+  const runner = new ContainerRunner({ sandbox, core: () => core });
+  const url = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new TextEncoder().encode("b"), prUrl: null }, new AbortController().signal);
+  assert.equal(url, "https://github.com/ada/app/pull/7");
+  assert.deepEqual(core.pushTokens, ["run-1"]);
+  const push = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv[1] === "push");
+  assert.deepEqual(push?.argv, ["git", "push", "--quiet", "origin", `c0ffee1:refs/heads/${branchOf(SESSION)}`]);
+  assert.equal(push?.options.env?.PUSH_GIT_TOKEN, GH_TOKEN);
+  assert.deepEqual(core.pulls[0], { head: branchOf(SESSION), base: "main", title: "Rename the old flag", body: `Renamed it.\n\nPush Code session: ${SESSION}` });
+  const again = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new Uint8Array(1), prUrl: "https://github.com/ada/app/pull/3" }, new AbortController().signal);
+  assert.equal(again, "https://github.com/ada/app/pull/3");
+  assert.equal(core.pulls.length, 1);
+});
+
+test("approve refuses the base branch, a bundle that does not restore, and a push GitHub rejects", async () => {
+  const core = new FakeCore();
+  const job = { sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new Uint8Array(1), prUrl: null };
+  const signal = new AbortController().signal;
+  const base = new ContainerRunner({ sandbox: new FakeSandbox([]), core: () => core });
+  await assert.rejects(base.publish({ ...job, publish: { ...PUBLISH, branch: "main" } }, signal), { code: "PROTECTED_BRANCH" });
+  const stale = new FakeSandbox([]);
+  stale.head = "other";
+  await assert.rejects(new ContainerRunner({ sandbox: stale, core: () => core }).publish(job, signal), { code: "PUBLISH_STALE" });
+  assert.equal(stale.execs.some((exec) => exec.argv[1] === "push"), false);
+  const rejected = new FakeSandbox([]);
+  rejected.pushExit = 1;
+  await assert.rejects(new ContainerRunner({ sandbox: rejected, core: () => core }).publish(job, signal), { code: "PUSH_FAILED" });
+});
+
+test("the diff tally counts every file and line but keeps only the first MiB of text", () => {
+  const tally = new DiffTally();
+  for (const line of [
+    "diff --git a/new.ts b/new.ts", "new file mode 100644", "--- /dev/null", "+++ b/new.ts", "@@ -0,0 +1,2 @@", "+a", "+--b",
+    "diff --git a/old.ts b/old.ts", "deleted file mode 100644", "--- a/old.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-x",
+    "diff --git a/a.ts b/b.ts", "similarity index 90%", "rename from a.ts", "rename to b.ts",
+    "diff --git a/bin.png b/bin.png", "Binary files a/bin.png and b/bin.png differ",
+  ]) {tally.add(line);}
+  assert.deepEqual(tally.files, [
+    { path: "new.ts", status: "added", added: 2, removed: 0 },
+    { path: "old.ts", status: "deleted", added: 0, removed: 1 },
+    { path: "b.ts", status: "renamed", added: 0, removed: 0 },
+    { path: "bin.png", status: "modified", added: 0, removed: 0 },
+  ]);
+  assert.equal(tally.truncated, false);
+  const big = new DiffTally();
+  big.add("diff --git a/f b/f");
+  big.add("@@ -1 +1 @@");
+  for (let i = 0; i < 20_000; i++) {big.add(`+${"x".repeat(99)}`);}
+  assert.equal(big.truncated, true);
+  assert.ok(big.diff.length <= 1024 * 1024);
+  assert.equal(big.files[0]?.added, 20_000);
 });
 
 test("every Code model is routed to OpenRouter and declared in the agent config without a key", () => {
@@ -403,18 +514,88 @@ test("through the session runtime: /cancel stops the agent, the session goes idl
   assert.equal(core.started[0]?.model, "anthropic/claude-haiku-5-5");
 });
 
-test("through the session runtime: a finished run stores the pull request and the answer on the session", async () => {
+const approve = (rt: SessionRuntime, session: string, key: string): Promise<Response> => post(rt, "/publish/approve", session, JSON.stringify({ idempotencyKey: key }));
+
+test("through the session runtime: a run leaves a pending publish; approve pushes it and stores the pull request", async () => {
   const store = new MemoryStore();
+  const bucket = new MemoryBucket();
   const sandbox = new FakeSandbox([text("Added the test."), step(10, 5)]);
   const core = new FakeCore();
-  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "", origin: "", fetchImpl: fetch, nowMs: () => 0 });
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "s", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
   const id = await liveSession(store);
   await post(rt, "/start", id, JSON.stringify({ text: "add a test", model: "openai/gpt-6-luna" }));
   await until(async () => (await store.getSession(id))?.status === "completed");
-  const session = await store.getSession(id);
-  assert.equal(session?.prUrl, "https://github.com/ada/app/pull/7");
-  assert.equal(core.started[0]?.model, "openai/gpt-6-luna");
   const messages = await store.listMessages(id);
-  assert.equal(messages.at(-1)?.role, "assistant");
   assert.equal(messages.at(-1)?.body, "Added the test.");
+  const pending = await store.getPublish(id);
+  assert.equal(pending?.status, "PENDING");
+  assert.equal(pending?.summary, "Added the test.");
+  const key = pending?.objectKey ?? "";
+  assert.equal(key, `publishes/${USER}/${id}/${pending?.id}.bundle`);
+  assert.equal(new TextDecoder().decode(bucket.objects.get(key)?.bytes), "bundle-1");
+  assert.equal((await store.getSession(id))?.prUrl, null);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[1] === "push"), false);
+
+  const approved = await approve(rt, id, "key-1");
+  assert.equal(approved.status, 200);
+  const body: { data: { status: string; pullRequest: { number: number; url: string } | null; publishedAs: string | null } } = await approved.json();
+  assert.equal(body.data.status, "PUBLISHED");
+  assert.deepEqual(body.data.pullRequest, { number: 7, url: "https://github.com/ada/app/pull/7" });
+  assert.equal(body.data.publishedAs, "app");
+  assert.equal((await store.getSession(id))?.prUrl, "https://github.com/ada/app/pull/7");
+  assert.equal(sandbox.execs.filter((exec) => exec.argv[1] === "push").length, 1);
+  assert.deepEqual(await store.pendingPurges(10), [key]);
+  const retried = await approve(rt, id, "key-1");
+  assert.equal(retried.status, 200);
+  assert.equal(sandbox.execs.filter((exec) => exec.argv[1] === "push").length, 1);
+  const other = await approve(rt, id, "key-2");
+  assert.equal(other.status, 409);
+});
+
+test("through the session runtime: discard drops the commits; the next run starts without them", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => new FakeCore() }), () => new Date(AT), { secret: "s", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+  const id = await liveSession(store);
+  assert.equal((await post(rt, "/publish/discard", id)).status, 404);
+  await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  await post(rt, "/start", id, JSON.stringify({ text: "second" }));
+  await until(async () => (await store.getSession(id))?.status === "completed" && sandbox.execs.filter((exec) => exec.argv[0] === "opencode").length === 2);
+  const bundles = sandbox.execs.filter((exec) => exec.argv[0] === "node" && (exec.argv[2] ?? "").includes("pending.bundle"));
+  assert.equal(bundles[0]?.options.stdin, "");
+  assert.equal(bundles[1]?.options.stdin, btoa("bundle-1"));
+  const discarded = await post(rt, "/publish/discard", id);
+  assert.equal(discarded.status, 200);
+  assert.equal((await store.getPublish(id))?.status, "DISCARDED");
+  assert.equal((await store.getPublish(id))?.objectKey, null);
+  assert.equal((await post(rt, "/publish/discard", id)).status, 409);
+  assert.equal((await approve(rt, id, "k")).status, 409);
+});
+
+test("through the session runtime: a failed push marks the publish FAILED and approve can be retried", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
+  const core = new FakeCore();
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "s", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  core.failPush = new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
+  const unconnected = await approve(rt, id, "k");
+  assert.equal(unconnected.status, 409);
+  assert.equal((await store.getPublish(id))?.status, "PENDING");
+  core.failPush = null;
+  sandbox.pushExit = 1;
+  const failed = await approve(rt, id, "k");
+  assert.equal(failed.status, 502);
+  const failedBody: { error: { code: string } } = await failed.json();
+  assert.equal(failedBody.error.code, "GITHUB_PUSH_FAILED");
+  assert.equal((await store.getPublish(id))?.status, "FAILED");
+  assert.equal((await store.getPublish(id))?.error?.code, "PUSH_FAILED");
+  sandbox.pushExit = 0;
+  assert.equal((await approve(rt, id, "k")).status, 200);
+  assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
 });

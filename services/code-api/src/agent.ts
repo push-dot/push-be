@@ -6,7 +6,8 @@
  * 3. OpenCode (`opencode run --format json`) works on the prompt with the session's model, editing
  *    files and running commands inside the container; its JSON events stream out as token, tool and
  *    status events;
- * 4. the runner commits, pushes the branch and opens the pull request through core, and stores its link;
+ * 4. the runner commits, but pushes nothing: the new commits go to R2 as a git bundle with their diff, and
+ *    wait for the user to approve them (publish.ts). Approve pushes the branch and opens the pull request;
  * 5. core settles the tokens at the model's price and revokes the key, whatever the run's end.
  *
  * The GitHub token only reaches the git commands that need it (as an env value of that one command)
@@ -19,7 +20,8 @@ import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
-import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
+import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
+import type { AgentRunner, PublishJob, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { SandboxError } from "./sandbox.ts";
 import type { Sandbox, SandboxProcess } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
@@ -309,19 +311,55 @@ function gitAuthEnv(token: string) {
   };
 }
 
+/** Where the session's unapproved commits are unpacked (a git bundle), if it has any. */
+const BUNDLE_FILE = `${WORKSPACE}/.push/pending.bundle`;
+
+/**
+ * Puts the session branch where the user left it: the pushed branch (or the base branch), then the
+ * unapproved commits from the bundle on top. Commits and edits a discarded publish left are dropped.
+ */
 const PREPARE_REPO = `set -euo pipefail
 cd ${WORKSPACE}
 if [ ! -d repo/.git ]; then git clone --quiet --no-tags "https://github.com/$PUSH_REPO.git" repo; fi
 cd repo
 git fetch --quiet --no-tags origin
-if git rev-parse --verify --quiet "refs/heads/$PUSH_BRANCH" >/dev/null; then
-  git checkout --quiet "$PUSH_BRANCH"
-elif git rev-parse --verify --quiet "refs/remotes/origin/$PUSH_BRANCH" >/dev/null; then
-  git checkout --quiet -b "$PUSH_BRANCH" "origin/$PUSH_BRANCH"
+base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"
+git reset --quiet --hard 2>/dev/null || true
+git clean -fdq
+if git rev-parse --verify --quiet "refs/remotes/origin/$PUSH_BRANCH" >/dev/null; then
+  git checkout --quiet -B "$PUSH_BRANCH" "origin/$PUSH_BRANCH"
+elif [ -n "$base" ]; then
+  git checkout --quiet -B "$PUSH_BRANCH" "origin/$base"
 else
-  git checkout --quiet -b "$PUSH_BRANCH"
+  git checkout --quiet -B "$PUSH_BRANCH"
 fi
-echo "base=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"`;
+if [ -s "${BUNDLE_FILE}" ]; then
+  git fetch --quiet "${BUNDLE_FILE}" HEAD
+  git reset --quiet --hard FETCH_HEAD
+fi
+echo "base=$base"
+echo "head=$(git rev-parse --verify --quiet HEAD || true)"`;
+
+/** Writes the bundle (base64 on stdin) to BUNDLE_FILE, or removes it when stdin is empty. */
+const PLACE_BUNDLE = `const fs = require("fs"), path = require("path");
+const file = ${JSON.stringify(BUNDLE_FILE)};
+let text = "";
+process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (text) fs.writeFileSync(file, Buffer.from(text, "base64"));
+  else fs.rmSync(file, { force: true });
+});`;
+
+/** Packs the commits the remote does not have into BUNDLE_FILE.out and prints their head and size. */
+const PACK = `set -euo pipefail
+out="${BUNDLE_FILE}.out"
+rm -f "$out"
+git bundle create --quiet "$out" HEAD --not --remotes=origin
+echo "sha=$(git rev-parse HEAD)"
+echo "size=$(wc -c < "$out" | tr -d ' ')"`;
+
+/** The empty tree: the diff base of a repository without a default branch. */
+const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 const PREPARE_SCRATCH = `set -euo pipefail
 mkdir -p ${WORKSPACE}/scratch
@@ -329,16 +367,11 @@ cd ${WORKSPACE}/scratch
 if [ ! -d .git ]; then git init --quiet; fi
 echo "base="`;
 
+/** Commits the run's edits. "ahead" counts the commits the remote does not have, this run's and earlier unapproved ones. */
 const COMMIT = `set -euo pipefail
 git add -A
 if ! git diff --cached --quiet; then git commit --quiet -m "$PUSH_MESSAGE"; fi
-if git rev-parse --verify --quiet "refs/remotes/origin/$PUSH_BRANCH" >/dev/null; then
-  echo "ahead=$(git rev-list --count "origin/$PUSH_BRANCH..HEAD")"
-elif [ -n "$PUSH_BASE" ]; then
-  echo "ahead=$(git rev-list --count "origin/$PUSH_BASE..HEAD")"
-else
-  echo "ahead=$(git rev-list --count HEAD 2>/dev/null || echo 0)"
-fi`;
+echo "ahead=$(git rev-list --count HEAD --not --remotes=origin 2>/dev/null || echo 0)"`;
 
 const GIT_IDENTITY = {
   GIT_AUTHOR_NAME: "Push Code",
@@ -395,6 +428,7 @@ export class ContainerRunner implements AgentRunner {
       const branch = branchOf(input.sessionId);
       const repo = input.repoFullName;
       const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
+      if (repo) {await this.placeBundle(input.pending ?? null, stop, scrub);}
       const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
         cwd: WORKSPACE,
         env: grant.githubToken
@@ -416,13 +450,11 @@ export class ContainerRunner implements AgentRunner {
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
       for (const event of changes) {await emit(event);}
-      let prUrl = input.prUrl;
-      if (repo && grant.githubToken) {
-        prUrl = await this.publish(input, { runId, branch, base, cwd, token: grant.githubToken, model, core, stop, scrub, emit });
-      }
       const summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
+      const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit }) : null;
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
-      if (prUrl) {done.prUrl = prUrl;}
+      if (input.prUrl) {done.prUrl = input.prUrl;}
+      if (publishId) {done.publishId = publishId;}
       await emit({ kind: "done", payload: done });
       return "completed";
     } catch (error) {
@@ -506,38 +538,92 @@ export class ContainerRunner implements AgentRunner {
     }
   }
 
-  private async publish(input: RunInput, run: {
-    runId: string; branch: string; base: string; cwd: string; token: string; model: string; core: CoreRuns;
+  /**
+   * Commits the run's edits and leaves them for approval: a bundle of the commits the remote lacks, and
+   * their diff against the base branch. Pushes nothing. Returns the publish id, or null with no new commits.
+   */
+  private async stage(input: RunInput, run: {
+    runId: string; repo: string; branch: string; base: string; cwd: string; model: string; summary: string;
     stop: AbortSignal; scrub: (text: string) => string; emit: (event: RunnerEvent) => Promise<void>;
   }): Promise<string | null> {
     const title = titleOf(input.prompt);
     const committed = await this.collect(["bash", "-c", COMMIT], {
       cwd: run.cwd,
-      env: { PATH, PUSH_BRANCH: run.branch, PUSH_BASE: run.base, PUSH_MESSAGE: `${title}\n\nModel: ${run.model}`, ...GIT_IDENTITY },
+      env: { PATH, PUSH_MESSAGE: `${title}\n\nModel: ${run.model}`, ...GIT_IDENTITY },
       signal: run.stop,
     }, run.scrub);
     if (committed.exitCode !== 0) {throw new RunError("COMMIT_FAILED", lastLines(committed.lines));}
-    if (Number(valueOf(committed.lines, "ahead")) <= 0) {return input.prUrl;}
-    const pushed = await this.collect(["git", "push", "--quiet", "origin", `HEAD:refs/heads/${run.branch}`], {
-      cwd: run.cwd, env: { PATH, ...gitAuthEnv(run.token) }, signal: run.stop,
-    }, run.scrub);
-    if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
-    await run.emit({ kind: "status", payload: { phase: "pushed", branch: run.branch } });
-    if (input.prUrl) {return input.prUrl;}
-    if (!run.base) {
-      await run.emit({ kind: "status", payload: { phase: "pull_request_skipped", reason: "NO_BASE_BRANCH", branch: run.branch } });
-      return null;
+    if (Number(valueOf(committed.lines, "ahead")) <= 0) {return null;}
+    if (!input.savePublish) {throw new RunError("PUBLISH_UNAVAILABLE", "changes cannot be kept for approval here");}
+    const packed = await this.collect(["bash", "-c", PACK], { cwd: run.cwd, env: { PATH }, signal: run.stop }, run.scrub);
+    if (packed.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", lastLines(packed.lines));}
+    if (Number(valueOf(packed.lines, "size")) > MAX_BUNDLE) {throw new RunError("PUBLISH_TOO_LARGE", "the changes are larger than 10 MiB");}
+    const bundle = await this.readBundle(run.cwd, run.stop);
+    const tally = new DiffTally();
+    const range = run.base ? [`origin/${run.base}...HEAD`] : [EMPTY_TREE, "HEAD"];
+    const diff = await this.sandbox.exec(["git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff", "-M", ...range], {
+      cwd: run.cwd, env: { PATH }, signal: run.stop,
+    });
+    for await (const line of diff.lines) {tally.add(run.scrub(line));}
+    if (await diff.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", "could not compute the diff");}
+    const saved = await input.savePublish({
+      runId: run.runId, repo: run.repo, branch: run.branch, baseBranch: run.base, commitSha: valueOf(packed.lines, "sha"),
+      title, summary: run.summary, files: tally.files, diff: tally.diff, diffTruncated: tally.truncated, bundle,
+    });
+    await run.emit({
+      kind: "publish_pending",
+      payload: { publishId: saved.id, files: saved.files.map((file) => ({ ...file })), totals: { ...totalsOf(saved.files) } },
+    });
+    return saved.id;
+  }
+
+  /** Pushes an approved publish: the branch is rebuilt from its bundle, so a container that slept since the run is fine. */
+  async publish(job: PublishJob, signal: AbortSignal): Promise<string | null> {
+    const { publish } = job;
+    if (!publish.branch.startsWith("push/code-") || publish.branch === publish.baseBranch) {
+      throw new RunError("PROTECTED_BRANCH", "only the session branch can be pushed");
     }
+    const core = this.core(job.userId);
+    const token = await core.pushToken(publish.runId);
+    const scrub = redactor([token]);
+    if (await this.ready(signal)) {this.agentSession = null;}
+    await this.placeBundle(job.bundle, signal, scrub);
+    const cwd = `${WORKSPACE}/repo`;
+    const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {
+      cwd: WORKSPACE, env: { PATH, PUSH_REPO: publish.repo, PUSH_BRANCH: publish.branch, ...gitAuthEnv(token) }, signal,
+    }, scrub);
+    if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
+    if (valueOf(prepared.lines, "head") !== publish.commitSha) {throw new RunError("PUBLISH_STALE", "the approved commits could not be restored");}
+    const pushed = await this.collect(["git", "push", "--quiet", "origin", `${publish.commitSha}:refs/heads/${publish.branch}`], {
+      cwd, env: { PATH, ...gitAuthEnv(token) }, signal,
+    }, scrub);
+    if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
+    if (job.prUrl) {return job.prUrl;}
+    if (!publish.baseBranch) {return null;}
     const body = [
-      run.scrub(clip(input.prompt, 4000)),
+      scrub(clip(publish.summary || publish.title, 4000)),
       "",
-      `Model: ${run.model}`,
-      `Push Code session: ${input.sessionId}`,
+      `Push Code session: ${job.sessionId}`,
     ].join("\n");
-    const url = await run.core.openPullRequest(run.runId, { head: run.branch, base: run.base, title, body });
-    await input.setPrUrl?.(url);
-    await run.emit({ kind: "status", payload: { phase: "pull_request", url } });
-    return url;
+    return core.openPullRequest(publish.runId, { head: publish.branch, base: publish.baseBranch, title: publish.title, body });
+  }
+
+  private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
+    const proc = await this.sandbox.exec(["node", "-e", PLACE_BUNDLE], {
+      cwd: WORKSPACE, env: { PATH }, signal, stdin: bundle ? base64Of(bundle) : "",
+    });
+    const lines: Array<string> = [];
+    for await (const line of proc.lines) {lines.push(scrub(line));}
+    if (await proc.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(lines));}
+  }
+
+  /** The packed bundle's bytes. Read raw: base64 has nothing a scrub would match. */
+  private async readBundle(cwd: string, signal: AbortSignal): Promise<Uint8Array> {
+    const proc = await this.sandbox.exec(["base64", `${BUNDLE_FILE}.out`], { cwd, env: { PATH }, signal });
+    const parts: Array<string> = [];
+    for await (const line of proc.lines) {parts.push(line.trim());}
+    if (await proc.exitCode !== 0) {throw new RunError("PUBLISH_FAILED", "could not read the bundle");}
+    return Uint8Array.from(atob(parts.join("")), (char) => char.codePointAt(0) ?? 0);
   }
 
   private async placeAttachments(

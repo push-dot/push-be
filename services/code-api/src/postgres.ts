@@ -7,6 +7,7 @@
 
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
+import type { Publish, PublishFile, PublishStatus } from "./publish.ts";
 import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
@@ -75,7 +76,7 @@ function roleOf(value: Json): MessageRole {
 }
 
 function kindOf(value: Json): EventKind {
-  if (value === "token" || value === "status" || value === "tool" || value === "diff" || value === "done" || value === "error" || value === "cancelled") {return value;}
+  if (value === "token" || value === "status" || value === "tool" || value === "diff" || value === "done" || value === "error" || value === "cancelled" || value === "publish_pending") {return value;}
   return "error";
 }
 
@@ -110,6 +111,52 @@ function sessionOf(row: JsonObject): Session {
     idempotencyKey: strOrNull(row, "idempotency_key"),
     createdAt: time(row, "created_at"),
     updatedAt: time(row, "updated_at"),
+  };
+}
+
+function arrayOf(value: Json | undefined): Array<Json> {
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return Array.isArray(parsed) ? rowsOf(parsed) : [];
+    } catch { return []; }
+  }
+  return Array.isArray(value) ? value : [];
+}
+
+function publishStatusOf(value: Json | undefined): PublishStatus {
+  if (value === "PENDING" || value === "PUBLISHED" || value === "DISCARDED" || value === "FAILED") {return value;}
+  return "FAILED";
+}
+
+function publishFileOf(value: Json): PublishFile | null {
+  if (!isJsonObject(value) || typeof value.path !== "string") {return null;}
+  const status = value.status === "added" || value.status === "deleted" || value.status === "renamed" ? value.status : "modified";
+  return { path: value.path, status, added: Number(value.added) || 0, removed: Number(value.removed) || 0 };
+}
+
+function publishOf(row: JsonObject): Publish {
+  const error = row.error === null || row.error === undefined ? null : objectOf(row.error);
+  return {
+    id: str(row, "id"),
+    sessionId: str(row, "session_id"),
+    runId: str(row, "run_id"),
+    status: publishStatusOf(row.status),
+    repo: str(row, "repo_full_name"),
+    branch: str(row, "branch"),
+    baseBranch: str(row, "base_branch"),
+    commitSha: str(row, "commit_sha"),
+    title: str(row, "title"),
+    summary: str(row, "summary"),
+    files: arrayOf(row.files).map(publishFileOf).filter((file): file is PublishFile => file !== null),
+    diff: str(row, "diff"),
+    diffTruncated: row.diff_truncated === true || row.diff_truncated === "t" || row.diff_truncated === "true",
+    objectKey: strOrNull(row, "object_key"),
+    prUrl: strOrNull(row, "pr_url"),
+    error: error ? { code: String(error.code ?? ""), message: String(error.message ?? "") } : null,
+    idempotencyKey: strOrNull(row, "idempotency_key"),
+    createdAt: time(row, "created_at"),
+    publishedAt: strOrNull(row, "published_at") ? time(row, "published_at") : null,
   };
 }
 
@@ -365,6 +412,34 @@ export function postgresStore(sql: Sql): SessionStore {
         [sessionId],
       );
       return rows.map(attachmentOf);
+    },
+    async getPublish(sessionId): Promise<Publish | null> {
+      const rows = await q(`SELECT * FROM code.code_publishes WHERE session_id = $1`, [sessionId]);
+      return rows[0] ? publishOf(rows[0]) : null;
+    },
+    async putPublish(row): Promise<void> {
+      await q(
+        `INSERT INTO code.code_publishes (session_id, id, run_id, status, repo_full_name, branch, base_branch, commit_sha, title, summary,
+           files, diff, diff_truncated, object_key, pr_url, error, idempotency_key, created_at, published_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $14, $15, $16::jsonb, $17, $18, $19)
+         ON CONFLICT (session_id) DO UPDATE SET id = EXCLUDED.id, run_id = EXCLUDED.run_id, status = EXCLUDED.status,
+           repo_full_name = EXCLUDED.repo_full_name, branch = EXCLUDED.branch, base_branch = EXCLUDED.base_branch,
+           commit_sha = EXCLUDED.commit_sha, title = EXCLUDED.title, summary = EXCLUDED.summary, files = EXCLUDED.files,
+           diff = EXCLUDED.diff, diff_truncated = EXCLUDED.diff_truncated, object_key = EXCLUDED.object_key,
+           pr_url = EXCLUDED.pr_url, error = EXCLUDED.error, idempotency_key = EXCLUDED.idempotency_key,
+           created_at = EXCLUDED.created_at, published_at = EXCLUDED.published_at`,
+        [row.sessionId, row.id, row.runId, row.status, row.repo, row.branch, row.baseBranch, row.commitSha, row.title, row.summary,
+          JSON.stringify(row.files), row.diff, row.diffTruncated, row.objectKey, row.prUrl, row.error ? JSON.stringify(row.error) : null,
+          row.idempotencyKey, row.createdAt, row.publishedAt],
+      );
+    },
+    async updatePublish(next, from): Promise<boolean> {
+      const rows = await q(
+        `UPDATE code.code_publishes SET status = $2, object_key = $3, pr_url = $4, error = $5::jsonb, idempotency_key = $6, published_at = $7
+          WHERE id = $1 AND status = ANY($8::text[]) RETURNING id`,
+        [next.id, next.status, next.objectKey, next.prUrl, next.error ? JSON.stringify(next.error) : null, next.idempotencyKey, next.publishedAt, from],
+      );
+      return rows.length > 0;
     },
     async listInstalls(userId: string): Promise<Array<PluginInstall>> {
       const rows = await q(
