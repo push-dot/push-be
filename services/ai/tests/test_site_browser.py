@@ -149,6 +149,42 @@ async def test_caps_are_one_per_user_and_three_total(site_browser, monkeypatch):
     assert (await site_browser.open("u4", "d.example.test", FakeCore())).on_site()
 
 
+async def test_open_does_not_hold_the_lock_during_goto(site_browser, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    original = site_browser._new_context
+
+    async def routed(storage):
+        context = await original(storage)
+
+        async def handler(route):
+            if route.request.url.startswith("https://a.example.test/"):
+                entered.set()
+                await release.wait()
+            await route.fulfill(status=200, content_type="text/html", body=PAGE)
+
+        await context.route("**/*", handler)
+        return context
+
+    monkeypatch.setattr(site_browser, "_new_context", routed)
+    first = asyncio.create_task(site_browser.open("u1", "a.example.test", FakeCore()))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        second = await asyncio.wait_for(
+            site_browser.open("u2", "b.example.test", FakeCore()), timeout=5
+        )
+        assert second.on_site()
+        await site_browser.open("u3", "c.example.test", FakeCore())
+        with pytest.raises(BrowserBusy):
+            await site_browser.open("u4", "d.example.test", FakeCore())
+        with pytest.raises(BrowserBusy):
+            await site_browser.open("u1", "e.example.test", FakeCore())
+    finally:
+        release.set()
+    assert (await asyncio.wait_for(first, timeout=5)).on_site()
+    assert set(site_browser._sessions) == {"u1", "u2", "u3"}
+
+
 async def test_save_filters_foreign_and_google_cookies_and_origins(site_browser):
     context = await site_browser._new_context({"cookies": [], "origins": []})
     await context.add_cookies(
@@ -200,6 +236,26 @@ async def test_screenshot_masks_password_and_otp_and_text_has_no_values(site_bro
             page, jpeg, box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         )
         assert red > 200 and green < 80 and blue > 200, (field_id, red, green, blue)
+
+
+async def test_mask_locators_reach_iframe_fields(site_browser, page):
+    await page.set_content("<html><body><iframe></iframe></body></html>")
+    await page.evaluate(
+        """html => { document.querySelector('iframe').srcdoc = html; }""",
+        '<input id=fp type=password value="hunter2">'
+        '<input id=fo autocomplete="one-time-code" value="123456">',
+    )
+    for _ in range(100):
+        if len(page.frames) > 1:
+            break
+        await asyncio.sleep(0.01)
+    frame = page.frames[1]
+    await frame.locator("#fp").wait_for()
+    session = session_for(site_browser, page)
+    masked_ids = set()
+    for locator in await session._mask_locators():
+        masked_ids.update(await locator.evaluate_all("els => els.map(el => el.id)"))
+    assert {"fp", "fo"} <= masked_ids
 
 
 async def test_blocker_detects_captcha_frames_and_text(site_browser, page):

@@ -154,16 +154,21 @@ class SiteSession:
                 self.closed = True
 
     async def _mask_locators(self) -> list[Any]:
-        locators = [self._page.locator(selector) for selector in _MASK_SELECTORS]
-        inputs = self._page.locator("input")
-        for index in range(await inputs.count()):
-            field = inputs.nth(index)
+        locators: list[Any] = []
+        for frame in self._page.frames:
             try:
-                props = await field.evaluate(_PROPS)
+                locators.extend(frame.locator(selector) for selector in _MASK_SELECTORS)
+                inputs = frame.locator("input")
+                for index in range(await inputs.count()):
+                    field = inputs.nth(index)
+                    try:
+                        props = await field.evaluate(_PROPS)
+                    except Exception:
+                        continue
+                    if _field_ok("otp", props):
+                        locators.append(field)
             except Exception:
                 continue
-            if _field_ok("otp", props):
-                locators.append(field)
         return locators
 
     async def _page_text(self) -> str:
@@ -230,6 +235,7 @@ class SiteBrowser:
         self._idle_ttl = idle_ttl
         self._max_sessions = max_sessions
         self._sessions: dict[str, SiteSession] = {}
+        self._reserved: set[str] = set()
         self._browser: Any = None
         self._playwright: Any = None
         self._lock = asyncio.Lock()
@@ -269,10 +275,12 @@ class SiteBrowser:
         if _GOOGLE_HOST.search(host):
             raise ValueError("a Google site is never opened")
         async with self._lock:
-            if user_id in self._sessions:
+            if user_id in self._sessions or user_id in self._reserved:
                 raise BrowserBusy("this user already has an open site session")
-            if len(self._sessions) >= self._max_sessions:
+            if len(self._sessions) + len(self._reserved) >= self._max_sessions:
                 raise BrowserBusy("too many open site sessions")
+            self._reserved.add(user_id)
+        try:
             storage = await self._load(user_id, host, core)
             context = await self._new_context(storage)
             try:
@@ -286,9 +294,15 @@ class SiteBrowser:
             session = SiteSession(
                 self, user_id=user_id, domain=host, core=core, context=context, page=page
             )
+        except Exception:
+            async with self._lock:
+                self._reserved.discard(user_id)
+            raise
+        async with self._lock:
             self._sessions[user_id] = session
-            self._ensure_reaper()
-            return session
+            self._reserved.discard(user_id)
+        self._ensure_reaper()
+        return session
 
     async def _drop(self, session: SiteSession) -> None:
         async with self._lock:
