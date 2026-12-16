@@ -29,7 +29,7 @@ import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
 import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { SandboxError } from "./sandbox.ts";
-import type { Sandbox, SandboxProcess } from "./sandbox.ts";
+import type { ReadyTiming, Sandbox, SandboxProcess } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
 
 /**
@@ -470,12 +470,23 @@ export interface ContainerRunnerDeps {
   sandbox: Sandbox;
   core: (userId: string) => CoreRuns;
   limits?: RunLimits;
+  nowMs?: () => number;
 }
+
+/** Cold-start phases measured in a run, in ms. Null when the run did not reach the phase, or (start, ready) the container was warm. */
+type PhaseMs = {
+  grant: number | null;
+  start: number | null;
+  ready: number | null;
+  clone: number | null;
+  firstOutput: number | null;
+};
 
 export class ContainerRunner implements AgentRunner {
   private readonly sandbox: Sandbox;
   private readonly core: (userId: string) => CoreRuns;
   private readonly limits: RunLimits;
+  private readonly nowMs: () => number;
   /** OpenCode's own session in this container, so a follow-up message keeps the conversation. */
   private agentSession: string | null = null;
 
@@ -483,6 +494,7 @@ export class ContainerRunner implements AgentRunner {
     this.sandbox = deps.sandbox;
     this.core = deps.core;
     this.limits = deps.limits ?? DEFAULT_LIMITS;
+    this.nowMs = deps.nowMs ?? Date.now;
   }
 
   async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome> {
@@ -499,16 +511,32 @@ export class ContainerRunner implements AgentRunner {
     const stop = AbortSignal.any([signal, wall]);
     let scrub = redactor([]);
     let started = false;
+    const began = this.nowMs();
+    const ms: PhaseMs = { grant: null, start: null, ready: null, clone: null, firstOutput: null };
+    let coldStart = false;
+    /** Logs the run's timing as one line (code_run_timing) and returns it for the run's last event. Holds no secret or prompt. */
+    const timing = (): JsonObject => {
+      const record: JsonObject = { instance: this.sandbox.instance, coldStart, ms: { ...ms, total: this.nowMs() - began } };
+      console.info(JSON.stringify({ event: "code_run_timing", sessionId: input.sessionId, runId, ...record }));
+      return record;
+    };
     try {
       await emit({ kind: "status", payload: { phase: "preparing", model } });
       const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName });
+      ms.grant = this.nowMs() - began;
       started = true;
       scrub = redactor([grant.openrouterKey, grant.githubToken ?? ""]);
-      const fresh = await this.ready(stop);
-      if (fresh) {this.agentSession = null;}
+      const boot = await this.ready(stop);
+      if (boot) {
+        this.agentSession = null;
+        coldStart = true;
+        ms.start = boot.startMs;
+        ms.ready = boot.readyMs;
+      }
       const branch = branchOf(input.sessionId);
       const repo = input.repoFullName;
       const cwd = repo ? `${WORKSPACE}/repo` : `${WORKSPACE}/scratch`;
+      const cloning = this.nowMs();
       if (repo) {await this.placeBundle(input.pending ?? null, stop, scrub);}
       const prepared = await this.collect(["bash", "-c", repo ? PREPARE_REPO : PREPARE_SCRATCH], {
         cwd: WORKSPACE,
@@ -517,6 +545,7 @@ export class ContainerRunner implements AgentRunner {
           : { PATH, PUSH_REPO: "", PUSH_BRANCH: branch },
         signal: stop,
       }, scrub);
+      ms.clone = this.nowMs() - cloning;
       if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
       const base = valueOf(prepared.lines, "base");
       await this.installPlugins(input.plugins, stop, scrub);
@@ -527,7 +556,12 @@ export class ContainerRunner implements AgentRunner {
       await emit({ kind: "status", payload: running });
       const prompt = promptWithAttachments(input.prompt, await this.placeAttachments(input.attachments ?? [], cwd, stop, scrub));
       const texts: Array<string> = [];
-      const agentError = await this.agent(prompt, routed, grant.openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emit);
+      const agentAt = this.nowMs();
+      const emitAgent = (event: RunnerEvent): Promise<void> => {
+        ms.firstOutput ??= this.nowMs() - agentAt;
+        return emit(event);
+      };
+      const agentError = await this.agent(prompt, routed, grant.openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent);
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
@@ -538,17 +572,22 @@ export class ContainerRunner implements AgentRunner {
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
       if (publishId) {done.publishId = publishId;}
+      done.timing = timing();
       await emit({ kind: "done", payload: done });
       return "completed";
     } catch (error) {
-      if (signal.aborted) {return "cancelled";}
+      if (signal.aborted) {
+        if (started) {timing();}
+        return "cancelled";
+      }
       const failure = failureOf(error, wall.aborted, scrub);
       console.error(`code run ${runId} failed: ${failure.code}`);
+      if (started) {failure.timing = timing();}
       await emit({ kind: "error", payload: failure });
       return "failed";
     } finally {
       if (started) {
-        await core.settle(runId, usage).catch((error: unknown) => {
+        await core.settle(runId, usage, this.sandbox.instance).catch((error: unknown) => {
           // core settles it from the key's own spend on the user's next run.
           console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
         });
@@ -556,15 +595,15 @@ export class ContainerRunner implements AgentRunner {
     }
   }
 
-  /** True when the container was (re)started, so its workspace and agent session are new. */
-  private async ready(signal: AbortSignal): Promise<boolean> {
+  /** The start timing when the container was (re)started, so its workspace and agent session are new. Null when it was warm. */
+  private async ready(signal: AbortSignal): Promise<ReadyTiming | null> {
     const probe = await this.sandbox.exec(["test", "-d", `${WORKSPACE}/.push`], { env: { PATH }, signal }).catch(() => null);
     const known = probe ? await probe.exitCode.catch(() => 1) === 0 : false;
-    if (known) {return false;}
-    await this.sandbox.ready(signal);
+    if (known) {return null;}
+    const boot = await this.sandbox.ready(signal);
     const mark = await this.sandbox.exec(["mkdir", "-p", `${WORKSPACE}/.push`], { env: { PATH }, signal });
     await mark.exitCode;
-    return true;
+    return boot;
   }
 
   private async agent(

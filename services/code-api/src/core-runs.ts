@@ -7,6 +7,7 @@
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
+import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session.ts";
 
 export interface RunGrant {
@@ -41,7 +42,8 @@ export interface PullRequestDraft {
 
 export interface CoreRuns {
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
-  settle(runId: string, usage: RunUsage): Promise<void>;
+  /** `instance` is the container size the run used; core prices its time by it. */
+  settle(runId: string, usage: RunUsage, instance: Instance): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -75,8 +77,8 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
       return { openrouterKey, githubToken };
     },
-    async settle(runId, usage) {
-      await post(`${BASE}/${runId}/settle`, { usage: { ...usage } });
+    async settle(runId, usage, instance) {
+      await post(`${BASE}/${runId}/settle`, { usage: { ...usage }, instance });
     },
     async openPullRequest(runId, draft) {
       const answer = await post(`${BASE}/${runId}/pull-request`, { ...draft });

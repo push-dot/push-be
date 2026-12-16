@@ -214,6 +214,23 @@ test("settle charges the tokens at the model's price, records ai_usage, and revo
   assert.equal(bad.res.status, 400);
 });
 
+test("settle prices container time by the instance the run used; none means standard-2", async () => {
+  const run = {
+    model: "anthropic/claude-sonnet-5-5", status: "RESERVED", settled_micro: null, managed_key_hash: "hash-1", key_revoked: false,
+    created_at: "2026-12-15T23:50:00.000Z", repo_full_name: "ada/app",
+  };
+  const usage = { input: 1000, output: 500, reasoning: 100, cacheRead: 10_000, cacheWrite: 0 };
+  // Tokens 10,000 micro-USD plus 600 s of standard-1 at 20.56 = 12,336; x2.5.
+  const small = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, instance: "standard-1" }, { run });
+  assert.equal(small.res.status, 200);
+  assert.equal(small.json.data?.chargedMicro, "55840");
+  const named = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, instance: "standard-2" }, { run });
+  assert.equal(named.json.data?.chargedMicro, "78760");
+  const unknown = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, instance: "standard-4" }, { run });
+  assert.equal(unknown.res.status, 400);
+  assert.equal(unknown.calls.some((item) => item.sql.includes("'SETTLED'")), false);
+});
+
 test("pull-request opens the run's branch against the base, or returns the one already open", async () => {
   const run = { model: "openai/gpt-6-luna", status: "SETTLED", repo_full_name: "ada/app" };
   const draft = { head: "push/code-0f3c2a1b", base: "main", title: "Rename the flag", body: "Model: openai/gpt-6-luna" };
@@ -291,6 +308,10 @@ test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {
   assert.equal(codeRunCostMicro("no/model", { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), null);
   assert.equal(codeRunCostMicro("openai/gpt-6-luna", { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), 1n);
   assert.equal(containerCostMicro(1000), 36n);
+  assert.equal(containerCostMicro(1000, "standard-2"), 36n);
+  assert.equal(containerCostMicro(1000, "standard-1"), 21n);
+  assert.equal(containerCostMicro(100_000, "standard-1"), 2056n);
+  assert.equal(containerCostMicro(1000, "lite"), null);
   assert.equal(containerCostMicro(-5), 0n);
   assert.equal(containerCostMicro(5 * 3_600_000), containerCostMicro(30 * 60_000));
 });

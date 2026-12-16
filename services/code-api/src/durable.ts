@@ -13,7 +13,7 @@ import { ContainerRunner } from "./agent.ts";
 import { coreRuns } from "./core-runs.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
-import { containerSandbox } from "./sandbox.ts";
+import { containerSandbox, instanceOf } from "./sandbox.ts";
 import type { ContainerLike } from "./sandbox.ts";
 import { SessionRuntime, capsOf } from "./session.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
@@ -53,7 +53,7 @@ export class CodeSession {
       const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
       this.runtime = new SessionRuntime(
         postgresStore(neonQuery(this.env.DATABASE_URL)),
-        runnerOf(this.state.container, tools),
+        runnerOf(this.state.container, tools, this.env.CODE_INSTANCE),
         () => new Date(),
         tools,
         (promise) => this.state.waitUntil(promise),
@@ -65,9 +65,9 @@ export class CodeSession {
   }
 }
 
-function runnerOf(container: ContainerLike | undefined, tools: ToolEnv): AgentRunner {
+function runnerOf(container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined): AgentRunner {
   if (!container) {return NO_SANDBOX;}
-  return new ContainerRunner({ sandbox: containerSandbox(container), core: (userId) => coreRuns(tools, userId) });
+  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance)), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {

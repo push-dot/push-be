@@ -5,6 +5,20 @@
  * command that needs it.
  */
 
+/** Container sizes start() takes (workers-types ContainerStartupOptions.instance). */
+export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
+
+/** Used when CODE_INSTANCE is unset or not one core-api can bill. */
+export const DEFAULT_INSTANCE: Instance = "standard-2";
+/** The sizes core-api prices container time for (core-api code-run-prices.ts CONTAINER_MICRO_PER_100_SECONDS). */
+const BILLED_INSTANCES: ReadonlyArray<Instance> = ["standard-1", "standard-2"];
+
+/** CODE_INSTANCE, or DEFAULT_INSTANCE when it is unset or names a size core-api does not bill. */
+export function instanceOf(value: string | undefined): Instance {
+  const name = value?.trim() ?? "";
+  return BILLED_INSTANCES.find((item) => item === name) ?? DEFAULT_INSTANCE;
+}
+
 /** The parts of the runtime's `ctx.container` (workers-types `Container`) this file uses. */
 export interface ContainerLike {
   readonly running: boolean;
@@ -12,7 +26,7 @@ export interface ContainerLike {
   start(options: {
     image: string;
     enableInternet: boolean;
-    instance: "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
+    instance: Instance;
     env?: Record<string, string>;
   }): void;
   setInactivityTimeout(durationMs: number): Promise<void>;
@@ -46,9 +60,17 @@ export interface ExecOptions {
   stdin?: string;
 }
 
+/** How long ready() spent starting the container, then waiting until it ran a command. */
+export interface ReadyTiming {
+  startMs: number;
+  readyMs: number;
+}
+
 export interface Sandbox {
+  /** The size the container is started with. */
+  readonly instance: Instance;
   /** Starts the container if it is not running and waits until it runs commands. */
-  ready(signal: AbortSignal): Promise<void>;
+  ready(signal: AbortSignal): Promise<ReadyTiming>;
   exec(argv: Array<string>, options?: ExecOptions): Promise<SandboxProcess>;
 }
 
@@ -114,22 +136,25 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
   }
 }
 
-export function containerSandbox(container: ContainerLike, nowMs: () => number = Date.now): Sandbox {
+export function containerSandbox(container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now): Sandbox {
   return {
+    instance,
     async ready(signal) {
+      const begun = nowMs();
       if (!container.running) {
         const image = container.images[AGENT_IMAGE];
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
-        container.start({ image, enableInternet: true, instance: "standard-2" });
+        container.start({ image, enableInternet: true, instance });
       }
       await container.setInactivityTimeout(INACTIVITY_MS);
+      const polling = nowMs();
       // start() returns before the container takes commands. Poll with a no-op until it does.
-      const deadline = nowMs() + READY_TIMEOUT_MS;
+      const deadline = polling + READY_TIMEOUT_MS;
       let wait = 250;
       for (;;) {
         try {
           const probe = await container.exec(["true"], { stdout: "ignore", stderr: "ignore", signal });
-          if (await probe.exitCode === 0) {return;}
+          if (await probe.exitCode === 0) {return { startMs: polling - begun, readyMs: nowMs() - polling };}
         } catch (error) {
           if (signal.aborted) {throw error;}
         }
