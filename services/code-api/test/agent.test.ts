@@ -1214,7 +1214,7 @@ test("a final checkpoint that fails (container gone) only logs; the run still en
 });
 
 /** The checkpoint and restore scripts against real git, with the bundle file moved into a temp folder. */
-function gitSandbox(): { dir: string; git: (...args: Array<string>) => string; sh: (script: string, env?: Record<string, string>) => string; write: (name: string, body: string) => void } {
+function gitSandbox() {
   const dir = mkdtempSync(path.join(tmpdir(), "ckpt-"));
   const bundle = path.join(dir, "ckpt.bundle");
   const repo = path.join(dir, "repo");
