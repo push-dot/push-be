@@ -7,6 +7,9 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Any
+
+import httpx
 
 from app.clock import utcnow
 from app.db import is_pool_closed_error
@@ -52,6 +55,18 @@ def _outcome(result) -> str | None:
     return "done" if "operationId" in result else None
 
 
+_notify_retries: set[asyncio.Task[object]] = set()
+
+
+async def _retry_ai_done(core: Any, job: dict[str, Any], user_id: str,
+                         body: dict[str, Any]) -> None:
+    try:
+        await core.call(
+            "POST", "/api/v1/internal/notifications/ai-done", user_id=user_id, json=body)
+    except Exception:
+        logger.warning("ai-done notify retry failed", extra={"job_id": str(job.get("id"))})
+
+
 async def notify_turn_done(core, job, result, outcome: str | None = None) -> None:
     outcome = outcome or _outcome(result)
     if core is None or outcome is None or job.get("type") not in _TURN:
@@ -59,20 +74,24 @@ async def notify_turn_done(core, job, result, outcome: str | None = None) -> Non
     conversation_id = job.get("conversation_id")
     if not conversation_id:
         return
+    user_id = str(job["user_id"])
+    body = {
+        "userId": user_id,
+        "conversationId": str(conversation_id),
+        "jobId": str(job["id"]),
+        **({} if outcome == "done" else {"outcome": outcome}),
+    }
     try:
         await core.call(
-            "POST",
-            "/api/v1/internal/notifications/ai-done",
-            user_id=str(job["user_id"]),
-            json={
-                "userId": str(job["user_id"]),
-                "conversationId": str(conversation_id),
-                "jobId": str(job["id"]),
-                **({} if outcome == "done" else {"outcome": outcome}),
-            },
-        )
+            "POST", "/api/v1/internal/notifications/ai-done", user_id=user_id, json=body)
+    except httpx.TransportError:
+        logger.warning("ai-done notify failed, retrying once",
+                       extra={"job_id": str(job.get("id"))})
+        task = asyncio.create_task(_retry_ai_done(core, job, user_id, body))
+        _notify_retries.add(task)
+        task.add_done_callback(_notify_retries.discard)
     except Exception:
-        logger.exception("ai-done notify failed")
+        logger.warning("ai-done notify failed", exc_info=False)
 
 type Renew = Callable[[], Awaitable[object]]
 

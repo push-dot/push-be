@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import ClassVar
 from uuid import UUID
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
+from app.config import Config
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.harness import jobs
@@ -16,7 +18,7 @@ from app.harness import runtime as runtime_module
 from app.harness.model import GateModel, settle_turn
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
-from app.queue.worker import JobCancelled
+from app.queue.worker import JobCancelled, JobFailed
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 
 
@@ -398,6 +400,122 @@ async def test_gate_model_times_out_a_hung_llm_call(monkeypatch):
     assert err.value.code == "PROVIDER_ERROR"
 
 
+def _first_chunk_timeout(model: str, chunks_received: int = 0):
+    try:
+        from langchain_openai import StreamChunkTimeoutError
+    except ImportError:
+        class StreamChunkTimeoutError(TimeoutError):
+            def __init__(self, timeout_s, *, model_name=None, chunks_received=0):
+                self.timeout_s = timeout_s
+                self.model_name = model_name
+                self.chunks_received = chunks_received
+                super().__init__(f"no chunks in {timeout_s}s")
+    return StreamChunkTimeoutError(
+        120.0, model_name=model, chunks_received=chunks_received)
+
+
+class _FallbackGate(Gate):
+    def __init__(self, fallback: str = ""):
+        super().__init__()
+        self.fallback = fallback
+
+    def _levers_config(self):
+        from app.config import Config
+        return Config(model_fallback=self.fallback)
+
+
+class _TimeoutThenAnswer:
+    """First model call gets langchain-openai's first-chunk timeout; the next streams."""
+
+    models: ClassVar[list[str]] = []
+    failures: ClassVar[int] = 1
+
+    def __init__(self, **kwargs):
+        self.model = kwargs["model"]
+        type(self).models.append(self.model)
+        self.attempt = len(type(self).models)
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def astream(self, messages, **kwargs):
+        if self.attempt <= type(self).failures:
+            raise _first_chunk_timeout(self.model)
+        yield AIMessageChunk(
+            content="답",
+            usage_metadata={"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
+        )
+
+
+async def test_gate_model_retries_first_chunk_timeout_on_fallback_model():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_TimeoutThenAnswer)
+    parts = [chunk.content async for chunk in model.astream([HumanMessage("hi")])]
+    assert parts == ["답"]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    assert turn["model"] == "anthropic/claude-haiku-5-5"
+    await settle_turn(gate, turn, True)
+    assert gate.settled == [("anthropic/claude-haiku-5-5", 3, 2)]
+
+
+async def test_gate_model_retries_on_the_same_model_when_fallback_is_empty():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    gate = _FallbackGate()
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_TimeoutThenAnswer)
+    parts = [chunk.content async for chunk in model.astream([HumanMessage("hi")])]
+    assert parts == ["답"]
+    assert _TimeoutThenAnswer.models == ["anthropic/claude-sonnet-5-5"] * 2
+    assert turn["model"] == "anthropic/claude-sonnet-5-5"
+
+
+async def test_gate_model_retry_failure_raises_the_provider_error():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 2
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", {},
+                      cls=_TimeoutThenAnswer)
+    with pytest.raises(DomainError) as err:
+        async for _ in model.astream([HumanMessage("hi")]):
+            pass
+    assert (err.value.status, err.value.code, err.value.message) == (
+        502, "PROVIDER_ERROR", "AI provider request failed")
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
+async def test_gate_model_does_not_retry_a_timeout_after_a_chunk_streamed():
+    calls = []
+
+    class StreamThenTimeout:
+        def __init__(self, **kwargs):
+            calls.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def astream(self, messages, **kwargs):
+            yield AIMessageChunk(content="반")
+            raise _first_chunk_timeout("anthropic/claude-sonnet-5-5", chunks_received=1)
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=StreamThenTimeout)
+    parts = []
+    with pytest.raises(DomainError) as err:
+        async for chunk in model.astream([HumanMessage("hi")]):
+            parts.append(chunk.content)
+    assert parts == ["반"]
+    assert calls == ["anthropic/claude-sonnet-5-5"]
+    assert err.value.code == "PROVIDER_ERROR"
+
+
 async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model():
     built = []
 
@@ -519,6 +637,49 @@ async def test_queue_turn_keeps_a_batch_the_timer_is_writing_when_the_stream_end
     ctx = SlowCtx()
     await jobs.run_queue_turn(SimpleNamespace(graph=Graph()), ctx, cancelled)
     assert ctx.events == [("token", {"text": "마지막"})]
+
+
+def _runtime_ctx() -> _JobCtx:
+    ctx = _JobCtx()
+    ctx.job["payload"] = {
+        "text": "hi", "ai": managed_ai(), "access_mode": "AUTO", "context": {}}
+    return ctx
+
+
+async def _not_cancelled(_job_id):
+    return False
+
+
+async def test_queue_turn_retries_first_chunk_timeout_and_emits_done():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    svc = service()
+    svc.ai._levers_config = lambda: Config(model_fallback="anthropic/claude-haiku-5-5")
+    runtime = HarnessRuntime(svc, model_cls=_TimeoutThenAnswer)
+    ctx = _runtime_ctx()
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+    assert result["operationId"]
+    assert ctx.events[-1][0] == "done"
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == ["답"]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
+async def test_queue_turn_provider_timeout_after_retry_emits_normal_error():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 2
+    svc = service()
+    svc.ai._levers_config = lambda: Config(model_fallback="anthropic/claude-haiku-5-5")
+    runtime = HarnessRuntime(svc, model_cls=_TimeoutThenAnswer)
+    ctx = _runtime_ctx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["message"] == "AI provider request failed"
+    assert [payload for kind, payload in ctx.events if kind == "error"] == [
+        {"error": err.value.error}]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
 
 
 async def test_queue_turn_writes_the_pending_batch_when_the_graph_fails():

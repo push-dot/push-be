@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from uuid import UUID
 
 import httpx
@@ -119,6 +121,46 @@ async def test_notify_job_is_not_a_turn():
     outcome, _, _ = await run(chat({"operationId": "op-1"}), job_type="notify", core=core)
     assert outcome == "done"
     assert core.calls == []
+
+
+@pytest.mark.asyncio
+async def test_notify_timeout_warns_and_retries_once_in_background(monkeypatch, caplog):
+    core = Core(error=httpx.ReadTimeout("slow"))
+    exception_calls = []
+    monkeypatch.setattr("app.queue.worker.logger.exception",
+                        lambda *args, **kwargs: exception_calls.append(args))
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        outcome, db, _ = await run(chat({"operationId": "op-1"}), core=core)
+        for _ in range(10):
+            await asyncio.sleep(0)
+            if len(core.calls) >= 2:
+                break
+    assert outcome == "done"
+    assert db.jobs[FIRST]["status"] == "DONE"
+    assert len(core.calls) == 2
+    messages = [r.message for r in caplog.records if r.name == "app.queue.worker"]
+    assert messages == [
+        "ai-done notify failed, retrying once",
+        "ai-done notify retry failed",
+    ]
+    assert exception_calls == []
+
+
+@pytest.mark.asyncio
+async def test_notify_non_transport_error_warns_without_retry(monkeypatch, caplog):
+    core = Core(error=RuntimeError("core down"))
+    exception_calls = []
+    monkeypatch.setattr("app.queue.worker.logger.exception",
+                        lambda *args, **kwargs: exception_calls.append(args))
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        outcome, db, _ = await run(chat({"operationId": "op-1"}), core=core)
+        await asyncio.sleep(0)
+    assert outcome == "done"
+    assert db.jobs[FIRST]["status"] == "DONE"
+    assert len(core.calls) == 1
+    messages = [r.message for r in caplog.records if r.name == "app.queue.worker"]
+    assert messages == ["ai-done notify failed"]
+    assert exception_calls == []
 
 
 @pytest.mark.asyncio

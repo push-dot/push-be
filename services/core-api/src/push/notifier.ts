@@ -17,9 +17,13 @@ export const navigateOf = (target: JsonObject): string | null => {
   return `/notification/${encodeURIComponent(kind)}/${encodeURIComponent(typeof id === "string" ? id : "")}`;
 };
 
-// Bot and Code pushes go only to push-bot devices (owner decision); other targets follow the source rule.
-export const appForTarget = (target: JsonObject): "push-bot" | null =>
-  target.kind === "bot" || target.kind === "code_session" ? "push-bot" : null;
+// Bot and Code pushes go only to push-bot devices (owner decision); a conversation push goes
+// only to Push app devices; other targets follow the source rule.
+export const appForTarget = (target: JsonObject): "push" | "push-bot" | null => {
+  if (target.kind === "bot" || target.kind === "code_session") {return "push-bot";}
+  if (target.kind === "conversation") {return "push";}
+  return null;
+};
 
 const dataFor = (app: unknown, data: JsonObject): JsonObject => {
   const navigate = app === "push-bot" ? navigateOf(data) : null;

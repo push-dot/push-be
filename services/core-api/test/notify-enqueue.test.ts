@@ -77,6 +77,7 @@ test("notify enqueues instead of sending push inline", async () => {
     target: { kind: "conversation", id: CONV },
     createdAt: NOW.toISOString(),
     conversationId: CONV,
+    app: "push",
   });
   assert.equal(job.params[9], CONV);
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);

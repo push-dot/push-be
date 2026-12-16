@@ -37,11 +37,11 @@ test("navigate escapes the target and needs a kind", () => {
   assert.equal(navigateOf({ id: "x" }), null);
 });
 
-test("appForTarget routes Bot and Code pushes to push-bot devices only", () => {
+test("appForTarget routes Bot and Code to push-bot, conversation to the Push app only", () => {
   assert.equal(appForTarget({ kind: "bot", id: "b1" }), "push-bot");
   assert.equal(appForTarget({ kind: "code_session", id: "c1" }), "push-bot");
+  assert.equal(appForTarget({ kind: "conversation", id: "v1" }), "push");
   assert.equal(appForTarget({ kind: "posting", id: "p1" }), null);
-  assert.equal(appForTarget({ kind: "conversation", id: "v1" }), null);
 });
 
 type Call = { sql: string; params: Array<unknown> };
@@ -56,7 +56,7 @@ const sendCtx = (seen: Array<Call>, queueBackend: string) => ctxFor({
   fetch: async () => new Response("{}"),
 }, { APP_ENV: "production", EXPO_ACCESS_TOKEN: "expo-secret", QUEUE_BACKEND: queueBackend });
 
-test("sendNotification enqueues app push-bot for a Bot target and leaves it unset for a conversation", async () => {
+test("sendNotification enqueues app push-bot for a Bot target and push for a conversation", async () => {
   const seen: Array<Call> = [];
   const ctx = sendCtx(seen, "redis");
   await sendNotification(ctx, { userId: "u", type: "AI_DONE", title: "t", body: "b", target: { kind: "bot", id: "b1" } });
@@ -65,15 +65,15 @@ test("sendNotification enqueues app push-bot for a Bot target and leaves it unse
     ? [parseJson<{ app?: string }>(String(call.params[7]))]
     : []);
   assert.equal(payloads[0].app, "push-bot");
-  assert.equal("app" in payloads[1], false);
+  assert.equal(payloads[1].app, "push");
 });
 
-test("direct sendNotification passes app push-bot to deliverPush for a Bot target and null for a conversation", async () => {
+test("direct sendNotification passes app push-bot to deliverPush for a Bot target and push for a conversation", async () => {
   const seen: Array<Call> = [];
   const ctx = sendCtx(seen, "postgres");
   await sendNotification(ctx, { userId: "u", type: "AI_DONE", title: "t", body: "b", target: { kind: "bot", id: "b1" } });
   assert.equal(seen.find((call) => call.sql.includes("FROM user_devices"))?.params[2], "push-bot");
   seen.length = 0;
   await sendNotification(ctx, { userId: "u", type: "AI_DONE", title: "t", body: "b", target: { kind: "conversation", id: "c1" } });
-  assert.equal(seen.find((call) => call.sql.includes("FROM user_devices"))?.params[2], null);
+  assert.equal(seen.find((call) => call.sql.includes("FROM user_devices"))?.params[2], "push");
 });
