@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro } from "../src/code-run-prices.ts";
+import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro, containerCostMicro } from "../src/code-run-prices.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import type { QueryResult } from "../src/db.ts";
@@ -175,16 +175,19 @@ test("a reservation left by a dead runner is settled at its key's spend on the n
 });
 
 test("settle charges the tokens at the model's price, records ai_usage, and revokes the key", async () => {
-  const run = { model: "anthropic/claude-sonnet-5-5", status: "RESERVED", settled_micro: null, managed_key_hash: "hash-1", key_revoked: false, repo_full_name: "ada/app" };
+  const run = {
+    model: "anthropic/claude-sonnet-5-5", status: "RESERVED", settled_micro: null, managed_key_hash: "hash-1", key_revoked: false,
+    created_at: "2026-12-15T23:50:00.000Z", repo_full_name: "ada/app",
+  };
   const usage = { input: 1000, output: 500, reasoning: 100, cacheRead: 10_000, cacheWrite: 0 };
   const { res, json, calls, fetched } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage }, { run });
   assert.equal(res.status, 200);
-  // (1000 x 2 + 10000 x 0.2 + 600 x 10 micro-USD per token) x 2.5.
-  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "25000" });
+  // Tokens 1000 x 2 + 10000 x 0.2 + 600 x 10 = 10,000 micro-USD, plus 600 s of standard-2 at 35.84 = 21,504; x2.5.
+  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "78760" });
   const update = calls.find((item) => item.sql.includes("'SETTLED'"));
-  assert.deepEqual(update?.params.slice(0, 7), [RUN, "25000", 1000, 600, 10_000, 0, NOW]);
+  assert.deepEqual(update?.params.slice(0, 7), [RUN, "78760", 1000, 600, 10_000, 0, NOW]);
   const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
-  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "25000"]);
+  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "78760"]);
   assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/hash-1")));
   const bad = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage: { ...usage, input: -1 } }, { run });
   assert.equal(bad.res.status, 400);
@@ -235,4 +238,7 @@ test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {
   }
   assert.equal(codeRunCostMicro("no/model", { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), null);
   assert.equal(codeRunCostMicro("openai/gpt-6-luna", { input: 1, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }), 1n);
+  assert.equal(containerCostMicro(1000), 36n);
+  assert.equal(containerCostMicro(-5), 0n);
+  assert.equal(containerCostMicro(5 * 3_600_000), containerCostMicro(30 * 60_000));
 });
