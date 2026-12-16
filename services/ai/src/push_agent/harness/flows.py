@@ -53,6 +53,7 @@ from app.harness.kstyle.subagent import Corpus, light_model, line, mid_model, si
 from app.harness.kstyle.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
+from app.infrastructure.files import stored_bytes
 from push_agent.infrastructure.store_employer import EmployerStore, posting_text
 
 FLOWS = ("posting", "review", "interview", "sourcing")
@@ -639,7 +640,7 @@ def build_flows(
             reply = "어떤 공고로 볼지 알려 주세요. 공고 관리에서 골라 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
-        text = await read_pdf(bytes(found["content"]))
+        text = await read_pdf(await stored_bytes(found))
         emit(line("read_documents", "ok", "첨부 서류 읽기", found["file_name"]))
         return flow_update(
             state,

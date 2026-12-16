@@ -19,6 +19,9 @@ export interface FilesBucket {
 
 export const sourceKey = (userId: string, sourceId: string): string => `sources/${userId}/${sourceId}`;
 
+/** An employer's PDF attached to a conversation. */
+export const attachmentObjectKey = (conversationId: string, id: string): string => `attachments/${conversationId}/${id}`;
+
 /** Images live in their own bucket (IMAGES, push-images); their keys start with images/. */
 export const imageObjectKey = (key: string): string => `images/${key}`;
 
@@ -43,7 +46,9 @@ const PURGE_BATCH = 500;
 const REFERENCED = `EXISTS (SELECT 1 FROM sources s WHERE s.object_key = p.object_key)
   OR EXISTS (SELECT 1 FROM application_files f WHERE f.object_key = p.object_key)
   OR EXISTS (SELECT 1 FROM material_bin b WHERE b.snapshot ? 'object_key' AND b.snapshot->>'object_key' = p.object_key)
-  OR EXISTS (SELECT 1 FROM upload_images i WHERE i.object_key = p.object_key)`;
+  OR EXISTS (SELECT 1 FROM upload_images i WHERE i.object_key = p.object_key)
+  OR EXISTS (SELECT 1 FROM conversation_attachments a WHERE a.object_key = p.object_key)
+  OR EXISTS (SELECT 1 FROM workspace_files w WHERE w.object_key = p.object_key)`;
 
 /**
  * Deletes the objects whose last row is gone. A queued key that a row still references is dropped from

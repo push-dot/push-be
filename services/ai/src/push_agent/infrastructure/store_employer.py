@@ -94,7 +94,7 @@ class EmployerStore(Store):
     async def attachment(self, attachment_id, conversation_id, company_id):
         """An Ultra external PDF: readable only inside the conversation it was attached to."""
         return await self.q().fetchrow(
-            "SELECT file_name, mime_type, content FROM conversation_attachments "
+            "SELECT file_name, mime_type, content, object_key FROM conversation_attachments "
             "WHERE id = $1 AND conversation_id = $2 AND company_id = $3",
             _uuid(attachment_id), _uuid(conversation_id), _uuid(company_id))
 

@@ -5,6 +5,7 @@ import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
 import { readJson, parseJson } from "../test-support/recorder.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
 const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -242,6 +243,35 @@ test("ULTRA pdf upload stores a conversation_attachments row", async () => {
   assert.equal(params.includes("application/pdf"), true);
   const stored = params.find((item): item is Uint8Array => item instanceof Uint8Array);
   assert.equal(stored?.byteLength, bytes.byteLength);
+});
+
+test("with the FILES bucket a pdf upload goes to R2 and the row keeps only its key and size", async () => {
+  resetLimits();
+  let params: Array<unknown> = [];
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("%PDF-1.7 attached");
+  const form = new FormData();
+  form.append("file", new File([bytes], "cv.pdf", { type: "application/pdf" }));
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env({ FILES: bucket }), deps(async (sql, next) => {
+    if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-pdf-r2" }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
+    if (sql.includes("INSERT INTO conversation_attachments")) {
+      params = next ?? [];
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("FROM conversations") || sql.includes("company_members")) {
+      return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  }));
+  assert.equal(res.status, 201);
+  const id = (await readJson<{ data: { id: string } }>(res)).data.id;
+  const key = `attachments/${CONV}/${id}`;
+  assert.deepEqual(params.slice(5), [null, key, bytes.byteLength]);
+  assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
+  assert.equal(bucket.objects.get(key)?.contentType, "application/pdf");
 });
 
 test("a message intent is stored on the chat job payload", async () => {

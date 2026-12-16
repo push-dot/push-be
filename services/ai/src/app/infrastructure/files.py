@@ -38,6 +38,11 @@ def configured() -> bool:
     return _config() is not None
 
 
+def workspace_key(conversation_id: Any, name: str) -> str:
+    """A harness artifact PDF of one conversation (workspace_files.object_key)."""
+    return f"workspace/{conversation_id}/{quote(name, safe='')}"
+
+
 def source_key(user_id: Any, source_id: Any) -> str:
     return f"sources/{user_id}/{source_id}"
 

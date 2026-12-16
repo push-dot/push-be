@@ -122,3 +122,27 @@ test("an image another column still uses is kept", { skip: URL_ ? false : SKIP }
   await pg.query("DELETE FROM posts WHERE id = $1", [post]);
   assert.equal(await imageRow(pg, key), false);
 });
+
+test("employer attachments and artifact PDFs queue their keys when the conversation goes, and the purge removes them", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const boss = await db.employer(`Purge ${crypto.randomUUID()}`, `purge-${crypto.randomUUID()}@example.com`);
+  const conv = crypto.randomUUID();
+  await pg.query("INSERT INTO conversations (id, user_id, title, company_id) VALUES ($1::uuid, $2::uuid, 't', $3::uuid)", [conv, boss.id, boss.companyId]);
+  const attachment = `attachments/${conv}/${crypto.randomUUID()}`;
+  const artifact = `workspace/${conv}/05_final_resume.pdf`;
+  await pg.query(
+    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size) VALUES ($1, $2, $3, 'cv.pdf', 'application/pdf', $4, 3)",
+    [crypto.randomUUID(), conv, boss.companyId, attachment]);
+  await pg.query("INSERT INTO workspace_files (conversation_id, name, object_key) VALUES ($1, '05_final_resume.pdf', $2)", [conv, artifact]);
+  const bucket = new MemoryBucket();
+  await bucket.put(attachment, new Uint8Array([1]));
+  await bucket.put(artifact, new Uint8Array([2]));
+  await purgeFiles(pg.query, { files: bucket }, LATER);
+  assert.equal(bucket.objects.size, 2, "rows still point at both");
+  await pg.query("DELETE FROM conversations WHERE id = $1", [conv]);
+  assert.equal(await queued(pg, attachment), true);
+  assert.equal(await queued(pg, artifact), true);
+  await purgeFiles(pg.query, { files: bucket }, LATER);
+  assert.equal(bucket.objects.size, 0);
+});

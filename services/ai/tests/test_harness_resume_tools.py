@@ -548,3 +548,56 @@ async def test_read_github_pages_a_long_file_and_filters_the_tree_by_folder(monk
     assert first["lines"] == 200 and first["from"] == 1 and first["to"] < 200
     second = await _call("read_github", ctx, {"repo": "acme-labs/r", "path": "src/a.py", "offset": first["to"]})
     assert second["from"] == first["to"] + 1
+
+
+async def test_parse_attachment_reads_an_r2_pdf_by_its_key(monkeypatch):
+    pytest.importorskip("reportlab")  # local extra; CI installs the Workers set
+    from app.infrastructure import files
+
+    stored = {f"attachments/{CONV}/a1": _pdf("Go platform")}
+
+    async def fake_get(key, transport=None):
+        return stored.get(key)
+
+    monkeypatch.setattr(files, "get_object", fake_get)
+    row = {"file_name": "cv.pdf", "mime_type": "application/pdf", "content": None, "object_key": f"attachments/{CONV}/a1"}
+    result = await _call("parse_attachment", _ctx(_Rows(attachment=row)), {"attachment_id": str(uuid4())})
+    assert "Go platform" in result["text"]
+
+
+async def test_put_pdf_writes_r2_and_keeps_only_the_key_when_configured(monkeypatch):
+    from app.infrastructure import files
+
+    for name, value in {
+        "R2_ENDPOINT": "https://acct.r2.cloudflarestorage.com", "R2_ACCESS_KEY_ID": "AKID",
+        "R2_SECRET_ACCESS_KEY": "s", "R2_FILES_BUCKET": "push-files-staging",
+    }.items():
+        monkeypatch.setenv(name, value)
+    puts = []
+
+    async def fake_put(key, body, content_type, transport=None):
+        puts.append((key, body, content_type))
+
+    monkeypatch.setattr(files, "put_object", fake_put)
+    executed = []
+
+    class _Db:
+        def q(self):
+            return self
+
+        async def execute(self, sql, *args):
+            executed.append(args)
+            return "INSERT 1"
+
+    await resume_tools._put_pdf(_ctx(_Db()), "05 final 이력서.pdf", b"%PDF-1")
+    key = f"workspace/{CONV}/05%20final%20%EC%9D%B4%EB%A0%A5%EC%84%9C.pdf"
+    assert puts == [(key, b"%PDF-1", "application/pdf")]
+    assert executed[0][2:] == (None, key)
+
+
+async def test_put_pdf_keeps_bytes_in_the_row_without_r2(monkeypatch):
+    for name in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_FILES_BUCKET"):
+        monkeypatch.delenv(name, raising=False)
+    db = _Rows()
+    await resume_tools._put_pdf(_ctx(db), "05_final_resume.pdf", b"%PDF-2")
+    assert db.files["05_final_resume.pdf"] == b"%PDF-2"
