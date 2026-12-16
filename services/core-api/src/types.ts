@@ -59,6 +59,8 @@ export interface CoreEnv {
   FILES?: FilesBucket;
   /** R2 bucket push-images: uploaded images (avatars, logos, posting and post images). Unbound: new images keep bytes in Postgres. */
   IMAGES?: FilesBucket;
+  /** "1": the daily sweep queues unreferenced R2 objects for purge. Unset: it only logs them. */
+  STORAGE_SWEEP_QUEUE?: string;
   /** code-api service binding. Preferred over CODE_ORIGIN. */
   CODE?: { fetch(input: Request): Promise<Response> };
   /** HTTPS origin of code-api when the service binding is unset. */
