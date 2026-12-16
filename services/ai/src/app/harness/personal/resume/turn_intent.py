@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+import asyncio
+
+from langchain_core.messages import HumanMessage
+
+from app.harness.memory import _invoke, message_text
+
+# A reply that answers a waiting card in words rather than by tap.
+_ANSWER_WORDS = ("피드백만", "그만", "취소", "중단", "닫기")
+_FLOW_TIMEOUT_S = 5
+
+
+def obvious_flow_reply(text: str, labels: list[str]) -> bool:
+    said = text.strip()
+    if said.startswith(_ANSWER_WORDS):
+        return True
+    return any(str(label).strip() and str(label).strip() in said for label in labels)
+
+
+async def about_flow(llm: object, title: str, labels: list[str], text: str) -> bool:
+    """Whether the typed text answers or adjusts the open document work.
+
+    Unclear output, a timeout, or any error keeps today's behaviour: the text belongs to the flow.
+    """
+    options = ", ".join(str(label).strip() for label in labels if str(label).strip()) or "없음"
+    prompt = (
+        "사용자 메시지가 이력서 작업 카드에 대한 것인지 판정해. "
+        "메시지가 카드 질문에 답하거나 이 문서 작업을 조정하면 FLOW, "
+        "다른 요청이면 OTHER로만 답해.\n"
+        f"카드 질문: {title}\n"
+        f"선택지: {options}\n"
+        f"사용자 메시지: {text}"
+    )
+    try:
+        reply = await asyncio.wait_for(
+            _invoke(llm, [HumanMessage(content=prompt)]),  # type: ignore[no-untyped-call]
+            _FLOW_TIMEOUT_S,
+        )
+    except Exception:
+        return True
+    answer = message_text(reply).strip().upper().rstrip(".!")
+    return answer != "OTHER"
