@@ -139,6 +139,8 @@ class SiteSession:
         self.closed = False
         self._closing = False
         self._elements: list[Any] = []
+        # Ids of forms site_fill_secret filled, so their login submit stays a free click.
+        self._login_forms: set[str] = set()
 
     @property
     def page(self) -> Any:

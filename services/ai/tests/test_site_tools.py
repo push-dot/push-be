@@ -1,6 +1,7 @@
 """Site browser model tools: a real Chromium for snapshot, fakes for the tool decisions."""
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -14,8 +15,10 @@ from app.harness.personal.site_tools import (
     SiteCloseArgs,
     SiteFillSecretArgs,
     SiteOpenArgs,
+    SiteSubmitArgs,
 )
 from app.harness.personal.vault import SiteArg
+from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
 DOMAIN = "shop.example.test"
@@ -44,15 +47,32 @@ class FakeBrowser:
 
 
 class FakeLocator:
-    def __init__(self, tag="button", props=None, on_click=None):
+    def __init__(
+        self, tag="button", props=None, on_click=None, *, label=None, type="", in_form=False,
+        form_id="",
+    ):
         self.tag = tag
         self.props = props or {}
         self.on_click = on_click
+        self.label = tag if label is None else label
+        self.type = type
+        self.in_form = in_form
+        self.form_id = form_id
         self.clicks: list[int | None] = []
 
     async def evaluate(self, script, *args):
         if script == _PROPS:
             return self.props
+        if script == site_tools._CLASSIFY:
+            return {
+                "tag": self.tag,
+                "type": self.type,
+                "label": self.label,
+                "formId": self.form_id,
+                "inForm": self.in_form,
+            }
+        if script == site_tools._MARK_FORM:
+            return self.form_id or None
         return self.tag
 
     async def click(self, **kwargs):
@@ -66,9 +86,16 @@ class FakePage:
 
     def __init__(self):
         self.waits: list[tuple[str, int | None]] = []
+        self.routes: list[tuple[str, object]] = []
 
     async def wait_for_load_state(self, state, **kwargs):
         self.waits.append((state, kwargs.get("timeout")))
+
+    async def route(self, pattern, handler):
+        self.routes.append((pattern, handler))
+
+    async def unroute(self, pattern, handler):
+        self.routes = [entry for entry in self.routes if entry[1] is not handler]
 
 
 class FakeSession:
@@ -78,6 +105,8 @@ class FakeSession:
         self._blocker = blocker
         self.page = page or FakePage()
         self.closed = False
+        self._login_forms: set[str] = set()
+        self.domain = DOMAIN
 
     def element(self, i):
         if 0 <= i < len(self._elements):
@@ -257,9 +286,165 @@ def test_site_tools_registered_and_prompt_mentions_fill_secret():
     from app.harness.personal.tools import PERSONAL_TOOLS
 
     names = {tool.name for tool in PERSONAL_TOOLS}
-    assert {"site_open", "site_click", "site_fill_secret", "site_close"} <= names
+    assert {"site_open", "site_click", "site_submit", "site_fill_secret", "site_close"} <= names
 
     prompt = (
         Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
     ).read_text()
     assert "site_fill_secret으로만 채우고" in prompt
+    assert "site_submit으로 사용자 확인을 받은 뒤에만" in prompt
+
+
+def session_for(site_browser, page, core=None) -> SiteSession:
+    return SiteSession(
+        site_browser,
+        user_id="u1",
+        domain=DOMAIN,
+        core=core or FakeCore(),
+        context=page.context,
+        page=page,
+    )
+
+
+async def show(page, html: str, seen: list | None = None) -> None:
+    """Serve one https page locally, then replace its body: page.url stays on the site."""
+
+    async def handler(route):
+        if seen is not None:
+            seen.append((route.request.method, route.request.url))
+        await route.fulfill(
+            status=200, content_type="text/html", body="<html><body>ok</body></html>"
+        )
+
+    await page.context.route("**/*", handler)
+    await page.goto(f"https://{DOMAIN}/")
+    await page.set_content(html)
+
+
+async def index_of(session, label: str) -> int:
+    snap = await session.snapshot()
+    return next(element["i"] for element in snap["elements"] if element["label"] == label)
+
+
+async def test_link_click_is_free(site_browser, page, monkeypatch):
+    await show(page, '<a href="#menu">메뉴</a><div id="menu">열림</div>')
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=await index_of(session, "메뉴")))
+
+    assert result["status"] == "ok"
+
+
+async def test_login_submit_is_free_and_posts(site_browser, page, monkeypatch):
+    seen: list[tuple[str, str]] = []
+    await show(
+        page,
+        '<form method=post action="/session">'
+        "<input name=user><input type=password name=pw><button>로그인</button></form>",
+        seen,
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    async def fake_fill_secret(page_arg, secret_ref, target, **kwargs):
+        return {"filled": True, "reason": "ok"}
+
+    monkeypatch.setattr(site_tools, "fill_secret", fake_fill_secret)
+    await session.snapshot()
+    filled = await site_tools.site_fill_secret(
+        ctx_of(), SiteFillSecretArgs(secret_ref=REF, i=0, field="username")
+    )
+
+    assert filled == {"filled": True, "reason": "ok"}
+    assert session._login_forms
+    result = await site_tools.site_click(
+        ctx_of(), SiteClickArgs(i=await index_of(session, "로그인"))
+    )
+    assert result["status"] == "ok"
+    assert ("POST", f"https://{DOMAIN}/session") in seen
+
+
+async def test_submit_buttons_need_approval_and_do_not_post(site_browser, page, monkeypatch):
+    seen: list[tuple[str, str]] = []
+    await show(
+        page,
+        '<form method=post action="/apply"><button>지원하기</button></form><button>제출</button>',
+        seen,
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    for label in ("지원하기", "제출"):
+        i = await index_of(session, label)
+        before = list(seen)
+        result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
+        assert result == {
+            "status": "needs_approval",
+            "i": i,
+            "label": label,
+            "url": page.url,
+        }
+        assert seen == before
+
+
+async def test_script_submit_is_aborted_and_needs_approval(site_browser, page, monkeypatch):
+    failed: list = []
+    page.on("requestfailed", lambda request: failed.append(request))
+    await show(
+        page,
+        '<form id=f method=post action="/apply"><input name=x></form>'
+        "<button onclick=\"document.getElementById('f').requestSubmit()\">메뉴</button>",
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    i = await index_of(session, "메뉴")
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=i))
+
+    assert result == {"status": "needs_approval", "i": i, "label": "메뉴", "url": page.url}
+    for _ in range(100):
+        if failed:
+            break
+        await asyncio.sleep(0.01)
+    assert [request.method for request in failed] == ["POST"]
+
+
+async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, monkeypatch):
+    seen: list[tuple[str, str]] = []
+    await show(
+        page,
+        '<form method=post action="/apply"><button>지원하기</button></form>',
+        seen,
+    )
+    session = session_for(site_browser, page)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+    i = await index_of(session, "지원하기")
+    url = page.url
+
+    assert await site_tools.site_submit(
+        ctx_of(), SiteSubmitArgs(i=i, label="다른 버튼", url=url)
+    ) == {"status": "changed"}
+    assert await site_tools.site_submit(
+        ctx_of(), SiteSubmitArgs(i=i, label="지원하기", url="https://evil.example.test/")
+    ) == {"status": "changed"}
+    assert not [method for method, _url in seen if method == "POST"]
+
+    result = await site_tools.site_submit(
+        ctx_of(), SiteSubmitArgs(i=i, label="지원하기", url=url)
+    )
+
+    assert result["status"] == "ok"
+    assert ("POST", f"https://{DOMAIN}/apply") in seen
+
+
+async def test_site_submit_tier_and_card_rows():
+    spec = next(tool for tool in site_tools.SITE_TOOLS if tool.name == "site_submit")
+    args = SiteSubmitArgs(i=0, label="지원하기", url=f"https://{DOMAIN}/apply")
+
+    assert spec.tier is Tier.RISKY_WRITE
+    assert spec.summarize(args) == "사이트에서 제출해요"
+    assert await spec.display(args, None) == [
+        {"label": "사이트", "value": args.url},
+        {"label": "누를 버튼", "value": args.label},
+    ]

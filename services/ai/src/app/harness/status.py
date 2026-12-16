@@ -65,6 +65,7 @@ TOOL_STATUS = {
     "request_secret_use": "비밀 사용을 확인하는 중",
     "site_open": "사이트를 여는 중",
     "site_click": "사이트에서 누르는 중",
+    "site_submit": "사이트에서 제출하는 중",
     "site_fill_secret": "저장한 정보를 넣는 중",
     "site_close": "사이트를 닫는 중",
     "search_postings": "공고를 찾는 중",

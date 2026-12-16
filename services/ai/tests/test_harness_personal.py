@@ -42,6 +42,7 @@ _TIERS = {
     "request_secret_use": Tier.READ,
     "site_open": Tier.SAFE_WRITE,
     "site_click": Tier.SAFE_WRITE,
+    "site_submit": Tier.RISKY_WRITE,
     "site_fill_secret": Tier.SAFE_WRITE,
     "site_close": Tier.SAFE_WRITE,
     "bookmark_posting": Tier.SAFE_WRITE,
@@ -83,6 +84,7 @@ _PYTHON = {
     "open_code_session",
     "site_open",
     "site_click",
+    "site_submit",
     "site_fill_secret",
     "site_close",
 }
