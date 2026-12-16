@@ -35,13 +35,17 @@ _MASK_SELECTORS = (
 _CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
 _CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
 _EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
-_ELEMENT_SELECTOR = "a, button, input, [role=button]"
+_ELEMENT_SELECTOR = "a, button, input, textarea, select, [role=button]"
 _MAX_ELEMENTS = 60
 _MAX_LABEL = 80
 _MAX_TEXT = 4000
 _ELEMENT_TAG = "el => el.tagName.toLowerCase()"
 _ELEMENT_LABEL = """el => {
   const pick = value => typeof value === 'string' && value.trim() ? value : '';
+  const tag = el.tagName.toLowerCase();
+  const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
+    || pick(el.getAttribute('name'));
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return named;
   return pick(el.getAttribute('aria-label')) || pick(el.innerText)
     || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
 }"""
@@ -141,6 +145,9 @@ class SiteSession:
         self._elements: list[Any] = []
         # Ids of forms site_fill_secret filled, so their login submit stays a free click.
         self._login_forms: set[str] = set()
+        # What site_type/site_select/site_upload/site_fill_secret put into this page's form.
+        self._filled: dict[int, dict[str, str]] = {}
+        self._filled_url: str | None = None
 
     @property
     def page(self) -> Any:
@@ -198,6 +205,11 @@ class SiteSession:
         Locators are kept by index for site_click and site_fill_secret. An input's value is never
         read: only its label and the field kind are."""
         self._touch()
+        url = self._page.url
+        if self._filled_url is not None and url != self._filled_url:
+            # A new page is a new form: nothing typed on the old one belongs to it.
+            self._filled.clear()
+        self._filled_url = url
         elements: list[dict[str, Any]] = []
         locators: list[Any] = []
         for frame in self._page.frames:
@@ -214,7 +226,13 @@ class SiteSession:
                     if not await candidate.is_visible():
                         continue
                     tag = await candidate.evaluate(_ELEMENT_TAG)
-                    role = "link" if tag == "a" else "input" if tag == "input" else "button"
+                    role = (
+                        "link"
+                        if tag == "a"
+                        else "input"
+                        if tag in ("input", "textarea", "select")
+                        else "button"
+                    )
                     label = await candidate.evaluate(_ELEMENT_LABEL)
                     entry: dict[str, Any] = {
                         "i": len(elements),
