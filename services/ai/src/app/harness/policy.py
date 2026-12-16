@@ -59,9 +59,14 @@ _WRITES = frozenset({Tier.SAFE_WRITE, Tier.RISKY_WRITE})
 # Push and the change can be put back, so no card asks first.
 APPLY_THEN_REVIEW = frozenset({"update_my_profile"})
 
+# Tools that stop the run on their own card and wait for the person (vault cards). They never run
+# in a parallel read batch, and their results (a status, a secretRef) hold no outside text.
+WAITING_TOOLS = frozenset({"request_secure_input", "request_login_method", "request_secret_use"})
+
 # Reads whose results hold only what the user or their own company wrote.
 TRUSTED_READS = frozenset({
-    "get_my_profile", "get_company", "get_applicant_counts", "list_company_postings"})
+    "get_my_profile", "get_company", "get_applicant_counts", "list_company_postings",
+    *WAITING_TOOLS})
 
 # Writes that only open a guided flow; each step that changes something asks on its own.
 FLOW_STARTS = frozenset({"start_document", "start_posting"})

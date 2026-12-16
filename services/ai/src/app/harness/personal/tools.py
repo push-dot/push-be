@@ -31,6 +31,7 @@ from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
@@ -840,4 +841,5 @@ PERSONAL_TOOLS = [
     _core("delete_calendar_event", Tier.RISKY_WRITE, EventId, "일정을 삭제해요", "DELETE",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
+    *VAULT_TOOLS,
 ]

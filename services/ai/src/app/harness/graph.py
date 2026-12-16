@@ -32,7 +32,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.memory import memory_update, merge_memory
-from app.harness.policy import FLOW_STARTS, TRUSTED_READS, Decision, Exposure, Tier, decide
+from app.harness.policy import FLOW_STARTS, TRUSTED_READS, WAITING_TOOLS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
@@ -629,7 +629,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         for call in pending[:room]:
             name, raw_args, call_id = _parts(call)
             tool = _callable(state, name)
-            if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS
+            if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS or name in WAITING_TOOLS
                     or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
                                             exposure=exposure)):
                 break
