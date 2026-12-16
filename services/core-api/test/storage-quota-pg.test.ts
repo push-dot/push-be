@@ -79,7 +79,7 @@ test("a company's pool counts its attachments once per object, and the plan sets
   assert.equal((await storageUsage(pg.query, boss.id)).usedBytes, 0, "the uploader's own quota is untouched");
 });
 
-test("the sweep queues an unreferenced object older than a day and leaves the rest", { skip: URL_ ? false : SKIP }, async () => {
+test("the sweep queues an unreferenced object older than a day and leaves the rest", { skip: URL_ ? false : SKIP }, async (t) => {
   if (!db) {throw new Error(SKIP);}
   const { pg } = db;
   const user = await db.person("FREE");
@@ -97,7 +97,11 @@ test("the sweep queues an unreferenced object older than a day and leaves the re
   await pg.query(
     "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key) VALUES (gen_random_uuid(), $1, 'cv.pdf', 'application/pdf', 1, 'x', 'p', $2)",
     [user.id, used]);
-  assert.equal(await sweepOrphans(pg.query, { files }, now), 1);
+  const log = t.mock.method(console, "info", () => undefined);
+  assert.equal(await sweepOrphans(pg.query, { files }, now), 1, "log mode finds the orphan");
+  log.mock.restore();
+  assert.equal((await pg.query("SELECT 1 FROM file_purges WHERE object_key = $1", [orphan])).rows.length, 0, "log mode queues nothing");
+  assert.equal(await sweepOrphans(pg.query, { files }, now, "queue"), 1);
   // Only the orphan is checked by count: a purge running in a parallel test file may already have taken it off the queue.
   const queued = await pg.query("SELECT object_key FROM file_purges WHERE object_key = ANY($1::text[])", [[used, fresh, foreign]]);
   assert.equal(queued.rows.length, 0);

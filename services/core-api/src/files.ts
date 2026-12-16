@@ -103,8 +103,13 @@ const SWEEP_PREFIXES = {
 const QUEUE_ORPHANS = `INSERT INTO file_purges (object_key)
   SELECT p.object_key FROM unnest($1::text[]) AS p(object_key) WHERE NOT (${REFERENCED})
   ON CONFLICT (object_key) DO NOTHING`;
+const FIND_ORPHANS = `SELECT p.object_key FROM unnest($1::text[]) AS p(object_key)
+  WHERE NOT (${REFERENCED}) AND NOT EXISTS (SELECT 1 FROM file_purges f WHERE f.object_key = p.object_key)`;
 
-const sweepBucket = async (q: Query, name: keyof typeof SWEEP_PREFIXES, bucket: FilesBucket, now: Date): Promise<number> => {
+/** "queue" puts orphans on the purge queue; "log" only logs what it would queue (a new environment's first week). */
+export type SweepMode = "queue" | "log";
+
+const sweepBucket = async (q: Query, name: keyof typeof SWEEP_PREFIXES, bucket: FilesBucket, now: Date, mode: SweepMode): Promise<number> => {
   const saved = await one(q, "SELECT after_key FROM storage_sweeps WHERE bucket = $1", [name]);
   let after = typeof saved?.after_key === "string" ? saved.after_key : "";
   let cursor: string | undefined;
@@ -117,7 +122,12 @@ const sweepBucket = async (q: Query, name: keyof typeof SWEEP_PREFIXES, bucket: 
     const old = page.objects
       .filter((object) => object.uploaded.getTime() < cutoff && SWEEP_PREFIXES[name].some((prefix) => object.key.startsWith(prefix)))
       .map((object) => object.key);
-    if (old.length > 0) {queued += (await query(q, QUEUE_ORPHANS, [old])).rowCount;}
+    if (old.length > 0 && mode === "queue") {queued += (await query(q, QUEUE_ORPHANS, [old])).rowCount;}
+    if (old.length > 0 && mode === "log") {
+      const found = (await query(q, FIND_ORPHANS, [old])).rows.map((row) => String(row.object_key));
+      queued += found.length;
+      if (found.length > 0) {console.info(JSON.stringify({ event: "orphan_sweep_log_only", bucket: name, count: found.length, keys: found.slice(0, 50) }));}
+    }
     // The end of the bucket: the next run starts over from the first key.
     if (!page.truncated || !page.cursor || page.objects.length === 0) {
       after = "";
@@ -136,9 +146,9 @@ const sweepBucket = async (q: Query, name: keyof typeof SWEEP_PREFIXES, bucket: 
  * Queues for purge every object older than a day that no row references: an upload whose row was
  * never written, or a key a failed delete left behind. The hourly purgeFiles removes them.
  */
-export const sweepOrphans = async (q: Query, buckets: Buckets, now: Date): Promise<number> => {
+export const sweepOrphans = async (q: Query, buckets: Buckets, now: Date, mode: SweepMode = "log"): Promise<number> => {
   let queued = 0;
-  if (buckets.files) {queued += await sweepBucket(q, "files", buckets.files, now);}
-  if (buckets.images) {queued += await sweepBucket(q, "images", buckets.images, now);}
+  if (buckets.files) {queued += await sweepBucket(q, "files", buckets.files, now, mode);}
+  if (buckets.images) {queued += await sweepBucket(q, "images", buckets.images, now, mode);}
   return queued;
 };

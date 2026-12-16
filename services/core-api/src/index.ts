@@ -64,7 +64,9 @@ const worker = {
   async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
     if (event.cron === DAILY_CRON) {
-      ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
+      // Only STORAGE_SWEEP_QUEUE=1 queues orphans for deletion; anything else logs what it would queue.
+      const mode = env.STORAGE_SWEEP_QUEUE === "1" ? "queue" : "log";
+      ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
         console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
       }));
       return;
