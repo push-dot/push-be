@@ -1,3 +1,4 @@
+import { MemoryBucket } from "./memory-bucket.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -573,4 +574,19 @@ test("run caps come from the env, falling back to 2 per user and 25 in all", () 
   assert.deepEqual(capsOf({}), { perUser: 2, total: 25 });
   assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "3", CODE_MAX_RUNS_TOTAL: "40" }), { perUser: 3, total: 40 });
   assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "0", CODE_MAX_RUNS_TOTAL: "x" }), { perUser: 2, total: 25 });
+});
+
+test("a repository session gets a checkpoint store when the bucket is bound, a scratch session does not", async () => {
+  const store = new MemoryStore();
+  const mock = new MockRunner();
+  const rt = new SessionRuntime(store, mock, () => new Date(AT), tools, undefined, new MemoryBucket());
+  const scratch = await sessionId(store);
+  const repo = crypto.randomUUID();
+  await store.insertSession({
+    id: repo, ownerUserId: USER, title: "Code", repoFullName: "ada/app", conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
+  });
+  await textOf(await call(rt, "/message", "POST", USER, scratch, JSON.stringify({ text: "a" })));
+  await textOf(await call(rt, "/message", "POST", USER, repo, JSON.stringify({ text: "b" })));
+  assert.equal(mock.seen[0]?.checkpoint, undefined);
+  assert.equal(typeof mock.seen[1]?.checkpoint?.get, "function");
 });

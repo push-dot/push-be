@@ -11,7 +11,8 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
-import type { Proposal, RunInput, RunnerEvent } from "../src/runner.ts";
+import type { CheckpointStore, Proposal, RunInput, RunnerEvent, StoredCheckpoint } from "../src/runner.ts";
+import { bucketCheckpoint } from "../src/checkpoint.ts";
 import { containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
@@ -87,6 +88,11 @@ class FakeSandbox implements Sandbox {
   pushExit = 0;
   /** HEAD after the checkout: what a restored bundle leaves. */
   head = "c0ffee1";
+  /** Checkpoint script: runs, whether the tree stays the same, whether it fails. */
+  checkpoints = 0;
+  checkpointStable = false;
+  checkpointFails = false;
+  restoreExit = 0;
   /** Lines push-action left in the proposals file. */
   proposals: Array<string> = [];
 
@@ -134,6 +140,14 @@ class FakeSandbox implements Sandbox {
         if (this.cloneOutput) {return finished(this.cloneOutput.lines, this.cloneOutput.exit);}
         return finished(["base=main", `head=${this.head}`]);
       }
+      if (script.includes("push-checkpoint.index")) {
+        this.checkpoints += 1;
+        if (this.checkpointFails) {return finished(["fatal: checkpoint broke"], 1);}
+        const tree = this.checkpointStable ? "t0" : `t${this.checkpoints}`;
+        if (options.env?.PUSH_LAST_TREE === tree) {return finished([`tree=${tree}`, "same=1"]);}
+        return finished([`tree=${tree}`, "parent=c0ffee1", "commit=abc", "size=8"]);
+      }
+      if (script.includes("refs/push/checkpoint") && script.includes("FETCH_HEAD")) {return finished(["restored=1"], this.restoreExit);}
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
       if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
       if (script.includes("rev-list")) {
@@ -961,4 +975,175 @@ test("core's start answer gives the run its repository token and only the number
   // An answer without a key fails the run: it never runs keyless.
   keyAnswer = { runId: "r" };
   await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
+});
+
+/** A checkpoint store that remembers what was done to it. */
+class FakeCheckpoints implements CheckpointStore {
+  puts: Array<{ bytes: Uint8Array; parent: string }> = [];
+  cleared = 0;
+  stored: StoredCheckpoint | null;
+  constructor(stored: StoredCheckpoint | null = null) { this.stored = stored; }
+  get() { return Promise.resolve(this.stored); }
+  put(bytes: Uint8Array, meta: { parent: string }) { this.puts.push({ bytes, parent: meta.parent }); return Promise.resolve(); }
+  clear() { this.cleared += 1; this.stored = null; return Promise.resolve(); }
+}
+
+const FAST = { debounceMs: 0, everyMs: 1_000_000 };
+const runCp = (sandbox: FakeSandbox, store: FakeCheckpoints, timing = FAST, signal = new AbortController().signal, over: Partial<RunInput> = {}) => {
+  const events: Array<RunnerEvent> = [];
+  const runner = new ContainerRunner({ sandbox, core: () => new FakeCore(), limits: { wallMs: 60_000, silentMs: 60_000 }, checkpoint: timing });
+  const outcome = runner.run(input({ savePublish: keep([]), checkpoint: store, ...over }), async (event) => { events.push(event); }, signal);
+  return { outcome, events };
+};
+const edit = tool("edit", { filePath: "src/app.ts" });
+
+test("a checkpoint is taken after a file-changing tool, stored with its parent, and a read tool takes none", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([tool("read", { filePath: "a" }), edit, text("ok"), step(1, 1)]);
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 1);
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.puts[0]?.parent, "c0ffee1");
+  assert.equal(new TextDecoder().decode(store.puts[0]?.bytes), "bundle-1");
+  const script = sandbox.execs.find((exec) => (exec.argv[2] ?? "").includes("push-checkpoint.index"))?.argv[2] ?? "";
+  assert.match(script, /git add -A/);
+  assert.match(script, /GIT_INDEX_FILE/);
+  assert.equal(script.includes("--all"), false);
+});
+
+test("checkpoints are debounced: a burst of edits takes one", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, edit, edit, tool("bash", { command: "ls" }), step(1, 1)]);
+  const { outcome } = runCp(sandbox, store, { debounceMs: 1_000_000, everyMs: 1_000_000 });
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 1);
+});
+
+test("an edit during a checkpoint is taken after it, and an unchanged tree is not uploaded again", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox(async function* () {
+    yield edit;
+    yield edit;
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    yield edit;
+    yield step(1, 1);
+  });
+  sandbox.checkpointStable = true;
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  assert.ok(sandbox.checkpoints >= 2);
+  assert.equal(store.puts.length, 1);
+});
+
+test("a failing checkpoint only logs: the run still completes", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, step(1, 1)]);
+  sandbox.checkpointFails = true;
+  const errors: Array<string> = [];
+  const original = console.error;
+  console.error = (message: string) => { errors.push(String(message)); };
+  try {
+    const { outcome, events } = runCp(sandbox, store);
+    assert.equal(await outcome, "completed");
+    assert.equal(events.at(-1)?.kind, "done");
+  } finally {
+    console.error = original;
+  }
+  assert.equal(store.puts.length, 0);
+  assert.ok(errors.some((message) => message.includes("code checkpoint failed: CHECKPOINT_FAILED")));
+  assert.equal(errors.some((message) => message.includes("checkpoint broke")), false);
+});
+
+test("a scratch run takes no checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, step(1, 1)]);
+  const { outcome } = runCp(sandbox, store, FAST, undefined, { repoFullName: null });
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 0);
+});
+
+test("a checkpoint taken on the current HEAD is restored as uncommitted work, then cleared when the run completes", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "c0ffee1", createdAt: "2026-12-16T01:00:00.000Z" });
+  const sandbox = new FakeSandbox([step(1, 1)]);
+  const { outcome, events } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  const restore = sandbox.execs.findIndex((exec) => (exec.argv[2] ?? "").includes("reset --quiet --mixed"));
+  assert.ok(restore > sandbox.execs.findIndex((exec) => (exec.argv[2] ?? "").includes("git clone")));
+  assert.equal(sandbox.execs[restore]?.options.env?.PUSH_PARENT, "c0ffee1");
+  const placed = sandbox.execs.find((exec) => exec.argv[0] === "node" && (exec.argv[2] ?? "").includes("checkpoint.bundle"));
+  assert.equal(placed?.options.stdin, btoa("ckpt"));
+  const restored = events.find((event) => event.payload.phase === "restored");
+  assert.equal(restored?.payload.at, "2026-12-16T01:00:00.000Z");
+  assert.ok(events.findIndex((event) => event.payload.phase === "restored") < events.findIndex((event) => event.kind === "done"));
+  assert.equal(store.cleared, 1);
+});
+
+test("a checkpoint of another commit is refused and deleted; the run starts clean", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "deadbee", createdAt: "x" });
+  const sandbox = new FakeSandbox([step(1, 1), line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.agentExit = 1;
+  const { outcome, events } = runCp(sandbox, store);
+  assert.equal(await outcome, "failed");
+  assert.equal(store.cleared, 1);
+  assert.equal(sandbox.execs.some((exec) => (exec.argv[2] ?? "").includes("reset --quiet --mixed")), false);
+  assert.equal(events.some((event) => event.payload.phase === "restored"), false);
+});
+
+test("a restore that fails is logged and the run goes on; the checkpoint stays", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "c0ffee1", createdAt: "x" });
+  const sandbox = new FakeSandbox([step(1, 1), line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.restoreExit = 1;
+  sandbox.agentExit = 1;
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const { outcome, events } = runCp(sandbox, store);
+    assert.equal(await outcome, "failed");
+    assert.equal(events.some((event) => event.payload.phase === "restored"), false);
+    assert.ok(sandbox.execs.some((exec) => exec.argv[0] === "opencode"));
+  } finally {
+    console.error = original;
+  }
+  assert.equal(store.cleared, 0);
+});
+
+test("a failed run keeps the checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.agentExit = 1;
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "failed");
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.cleared, 0);
+});
+
+test("a cancelled run keeps the checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const ac = new AbortController();
+  const sandbox = new FakeSandbox(async function* (signal) {
+    yield edit;
+    await new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+  });
+  const { outcome } = runCp(sandbox, store, FAST, ac.signal);
+  await new Promise((resolve) => { setTimeout(resolve, 30); });
+  ac.abort();
+  assert.equal(await outcome, "cancelled");
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.cleared, 0);
+});
+
+test("the bucket checkpoint is one object per session with its parent and time as metadata", async () => {
+  const bucket = new MemoryBucket();
+  const store = bucketCheckpoint(bucket, SESSION, () => new Date("2026-12-16T02:00:00.000Z"));
+  assert.equal(await store.get(), null);
+  await store.put(new TextEncoder().encode("one"), { parent: "aaa" });
+  await store.put(new TextEncoder().encode("two"), { parent: "bbb" });
+  assert.deepEqual([...bucket.objects.keys()], [`checkpoints/${SESSION}`]);
+  const got = await store.get();
+  assert.equal(new TextDecoder().decode(got?.bytes), "two");
+  assert.equal(got?.parent, "bbb");
+  assert.equal(got?.createdAt, "2026-12-16T02:00:00.000Z");
+  await store.clear();
+  assert.equal(await store.get(), null);
 });

@@ -9,6 +9,7 @@ import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUr
 import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
 import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
@@ -363,6 +364,7 @@ export class SessionRuntime {
     };
     const bucket = this.bucket;
     if (bucket) {input.savePublish = (draft) => this.savePublish(bucket, session, draft);}
+    if (bucket && session.repoFullName) {input.checkpoint = bucketCheckpoint(bucket, sessionId, this.now);}
     if (session.repoFullName) {input.proposeAction = (draft) => this.propose(sessionId, draft);}
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
