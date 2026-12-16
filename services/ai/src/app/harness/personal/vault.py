@@ -22,6 +22,8 @@ from app.harness.tools import ToolContext, ToolSpec, emit
 
 _REQUESTS = "/api/v1/internal/vault/requests"
 GATE_KIND = "VAULT_REQUEST"
+_CARD_NOT_OPENED = "보안 입력 카드를 열지 못했어요."
+_CARD_OPENED = "보안 입력 카드를 열었어요. 사용자가 입력하면 이어서 해요."
 
 # Never asked for, in any form: 주민등록번호 and card numbers. Spaces and hyphens inside a word do
 # not hide it ("주민 등록 번호", "card-number").
@@ -128,14 +130,14 @@ def _resolved(shown: dict, status: str) -> dict:
 
 async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     if asks_forbidden(args.label):
-        return {"status": "refused"}
+        return {"status": "refused", "note": _CARD_NOT_OPENED}
     site = _site(args.site)
     if args.site is not None and site is None:
-        return {"status": "refused", "error": "BAD_SITE"}
+        return {"status": "refused", "error": "BAD_SITE", "note": _CARD_NOT_OPENED}
     if site is not None and is_google(site["domain"]):
-        return {"status": "refused"}
+        return {"status": "refused", "note": _CARD_NOT_OPENED}
     if args.kind == "login" and site is None:
-        return {"status": "refused", "error": "SITE_REQUIRED"}
+        return {"status": "refused", "error": "SITE_REQUIRED", "note": _CARD_NOT_OPENED}
     # A saved login is named after its site, not the card title the model wrote.
     label = f"{site['name']} 로그인" if args.kind == "login" else args.label
     mode = "ephemeral" if args.kind == "otp" else args.mode
@@ -148,13 +150,14 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
             {k: payload[k] for k in ("kind", "label", "site", "mode", "identity")}, "보안 입력")
     except CoreError as err:
         if err.code == "SECRET_KIND_REFUSED":
-            return {"status": "refused"}
+            return {"status": "refused", "note": _CARD_NOT_OPENED}
         raise
     option = answer.get("option_id")
     if option == "done":
         _resolved(shown, "done")
         ref = answer.get("secret_ref")
-        return {"status": "done", **({"secretRef": ref} if isinstance(ref, str) and ref else {})}
+        return {"status": "done", "note": _CARD_OPENED,
+                **({"secretRef": ref} if isinstance(ref, str) and ref else {})}
     status = "canceled" if option == "canceled" else "expired"
     _resolved(shown, status)
     return {"status": status}
