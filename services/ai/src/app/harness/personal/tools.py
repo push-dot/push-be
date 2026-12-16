@@ -31,6 +31,7 @@ from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
@@ -748,6 +749,10 @@ def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
 # What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
 # 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
 CARD_LABEL = {
+    "site_open": "사이트 열기",
+    "site_click": "사이트에서 누르기",
+    "site_fill_secret": "저장한 정보 넣기",
+    "site_close": "사이트 닫기",
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",
@@ -842,4 +847,5 @@ PERSONAL_TOOLS = [
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
     *VAULT_TOOLS,
+    *SITE_TOOLS,
 ]

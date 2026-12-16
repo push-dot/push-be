@@ -224,8 +224,9 @@ def test_tools_are_registered_and_wait_alone():
     names = {tool.name for tool in PERSONAL_TOOLS}
     assert WAITING_TOOLS <= names and WAITING_TOOLS <= TRUSTED_READS
     assert all(tool.tier is Tier.READ for tool in PERSONAL_TOOLS if tool.name in WAITING_TOOLS)
-    # No model-facing tool fills or reveals a secret in stage 1.
-    assert not [n for n in names if "reveal" in n or "fill" in n]
+    # Only site_fill_secret fills, and it returns the fill result, never the value.
+    assert [n for n in names if "fill" in n] == ["site_fill_secret"]
+    assert not [n for n in names if "reveal" in n]
 
 
 def test_only_fill_secret_reaches_the_reveal_route():

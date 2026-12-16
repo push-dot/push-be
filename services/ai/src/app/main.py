@@ -55,6 +55,7 @@ from app.domain.services.job import JobService
 from app.domain.services.operation import OperationService
 from app.domain.services.project import ProjectService
 from app.domain.services.resume_workflow import ResumeWorkflowService
+from app.harness.personal.site_tools import BROWSER as SITE_BROWSER
 from app.infrastructure.openai_client import OpenAIClient
 from app.infrastructure.store_auth import IdempotencyStore, UserStore
 from app.infrastructure.store_evidence import SourceStore
@@ -184,10 +185,13 @@ async def _chat_checkpointer(cfg: Config, stack: AsyncExitStack) -> Any:
 
 
 async def _shutdown(app: FastAPI) -> None:
-    stack: AsyncExitStack | None = getattr(app.state, "exit_stack", None)
-    app.state.exit_stack = None
-    if stack is not None:
-        await stack.aclose()
+    try:
+        await SITE_BROWSER.close()
+    finally:
+        stack: AsyncExitStack | None = getattr(app.state, "exit_stack", None)
+        app.state.exit_stack = None
+        if stack is not None:
+            await stack.aclose()
 
 
 API_ROUTERS = (

@@ -40,6 +40,10 @@ _TIERS = {
     "request_secure_input": Tier.READ,
     "request_login_method": Tier.READ,
     "request_secret_use": Tier.READ,
+    "site_open": Tier.SAFE_WRITE,
+    "site_click": Tier.SAFE_WRITE,
+    "site_fill_secret": Tier.SAFE_WRITE,
+    "site_close": Tier.SAFE_WRITE,
     "bookmark_posting": Tier.SAFE_WRITE,
     "unbookmark_posting": Tier.SAFE_WRITE,
     "create_calendar_event": Tier.SAFE_WRITE,
@@ -77,6 +81,10 @@ _PYTHON = {
     "start_document",
     "find_matching_postings",
     "open_code_session",
+    "site_open",
+    "site_click",
+    "site_fill_secret",
+    "site_close",
 }
 
 P = "11111111-1111-4111-8111-111111111111"
