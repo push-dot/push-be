@@ -231,3 +231,10 @@ def test_prompt_rules():
     assert "채팅으로 물어보지 않아요" in text and "주민등록번호" in text
     assert "request_secure_input(kind=otp, mode=ephemeral)" in text
     assert "메일이나 문자를 검색하거나 읽지 않아요" in text
+
+
+def test_prompt_reads_job_sites_without_login_first():
+    text = (SRC / "harness" / "personal" / "prompt.md").read_text()
+    assert "채용 사이트는 먼저 로그인 없이 읽어요" in text
+    assert "미리 저장하자고 먼저 말하지 않아요" in text
+    assert "사이트에 로그인해야 하면" not in text
