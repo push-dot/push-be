@@ -76,6 +76,7 @@ from app.harness.personal.resume.progress import (
     without_materials,
 )
 from app.harness.personal.resume.prompts import phase_prompt_for_harness
+from app.harness.personal.resume.saved_posting import save_posting
 from app.harness.personal.resume.source_agents import fact_check_agent, stage_one
 from app.harness.personal.resume.state import ResumeState
 from app.harness.personal.resume.subagent import light_model
@@ -2092,6 +2093,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             async def save(name: str, body: dict) -> None:
                 await save_artifact(ctx, name, json.dumps(body, ensure_ascii=False))
+                posting_id = (current.get("inputs") or {}).get("postingId")
+                if name == "01_agent_posting.json" and not posting_id:
+                    await save_posting(ctx.db, ctx.user_id, pages, body)
 
             return await stage_one(light, pages=pages, documents=documents, search=search, emit=emit, save=save,
                                    only=only)
