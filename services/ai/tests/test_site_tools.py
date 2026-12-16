@@ -53,7 +53,7 @@ class FakeBrowser:
 class FakeLocator:
     def __init__(
         self, tag="button", props=None, on_click=None, *, label=None, type="", in_form=False,
-        form_id="",
+        form_id="", href="",
     ):
         self.tag = tag
         self.props = props or {}
@@ -62,6 +62,7 @@ class FakeLocator:
         self.type = type
         self.in_form = in_form
         self.form_id = form_id
+        self.href = href
         self.clicks: list[int | None] = []
 
     async def evaluate(self, script, *args):
@@ -72,6 +73,7 @@ class FakeLocator:
                 "tag": self.tag,
                 "type": self.type,
                 "label": self.label,
+                "href": self.href,
                 "formId": self.form_id,
                 "inForm": self.in_form,
             }
@@ -82,7 +84,9 @@ class FakeLocator:
     async def click(self, **kwargs):
         self.clicks.append(kwargs.get("timeout"))
         if self.on_click is not None:
-            self.on_click()
+            result = self.on_click()
+            if asyncio.iscoroutine(result):
+                await result
 
 
 class FakePage:
@@ -103,6 +107,29 @@ class FakePage:
 
     async def unroute(self, pattern, handler):
         self.routes = [entry for entry in self.routes if entry[1] is not handler]
+
+
+class FakeRequest:
+    def __init__(self, method: str, url: str, *, navigation: bool = False):
+        self.method = method
+        self.url = url
+        self._navigation = navigation
+
+    def is_navigation_request(self) -> bool:
+        return self._navigation
+
+
+class FakeRoute:
+    def __init__(self, request: FakeRequest):
+        self.request = request
+        self.aborted = False
+        self.continued = False
+
+    async def abort(self) -> None:
+        self.aborted = True
+
+    async def continue_(self) -> None:
+        self.continued = True
 
 
 class FakeSession:
@@ -293,6 +320,76 @@ async def test_click_leaving_site_returns_no_page_data(monkeypatch):
     result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
 
     assert result == {"status": "left_site"}
+
+
+@pytest.mark.parametrize(
+    ("info", "label"),
+    [
+        ({"tag": "a", "href": "/apply/form"}, "지원서 작성"),
+        ({"tag": "a", "href": "https://x.example/apply"}, "지원하기"),
+    ],
+)
+def test_navigation_link_is_not_submit_like(info, label):
+    assert site_tools._submit_like(info, label) is False
+
+
+@pytest.mark.parametrize(
+    ("info", "label"),
+    [
+        ({"tag": "a", "href": "#"}, "지원하기"),
+        ({"tag": "a", "href": "javascript:void(0)"}, "제출"),
+    ],
+)
+def test_script_link_stays_submit_like(info, label):
+    assert site_tools._submit_like(info, label) is True
+
+
+def test_buttons_stay_submit_like():
+    assert (
+        site_tools._submit_like({"tag": "button", "type": "submit", "inForm": True}, "확인")
+        is True
+    )
+    assert (
+        site_tools._submit_like({"tag": "button", "type": "", "inForm": False}, "지원하기")
+        is True
+    )
+
+
+async def test_site_click_navigation_link_is_free(monkeypatch):
+    locator = FakeLocator(tag="a", label="지원하기", href="/apply/form")
+    session = FakeSession(elements=[locator])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
+
+    assert result["status"] == "ok"
+    assert locator.clicks == [10000]
+    assert session.page.routes == []
+
+
+async def test_site_click_navigation_link_post_is_guarded(monkeypatch):
+    session = FakeSession()
+    page = session.page
+    route = FakeRoute(FakeRequest("POST", f"https://{DOMAIN}/apply", navigation=True))
+
+    async def post():
+        ((_, handler),) = page.routes
+        await handler(route)
+
+    locator = FakeLocator(tag="a", label="지원하기", href="/apply/form", on_click=post)
+    session._elements = [locator]
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_click(ctx_of(), SiteClickArgs(i=0))
+
+    assert result == {
+        "status": "needs_approval",
+        "i": 0,
+        "label": "지원하기",
+        "url": page.url,
+        "fields": [],
+    }
+    assert route.aborted is True
 
 
 async def test_blocker_returns_only_status_and_reason():
