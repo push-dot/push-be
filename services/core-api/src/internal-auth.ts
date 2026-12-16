@@ -42,6 +42,7 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/vault\/sites$/, new Set(["GET"])],
   [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/, new Set(["GET"])],
   [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/, new Set(["POST"])],
+  [/^\/api\/v1\/internal\/vault\/sites\/[^/]+\/verification-code$/, new Set(["POST"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],

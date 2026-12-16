@@ -7,6 +7,7 @@ import { HttpError, data, fieldError, noContent, parseUuid, randomToken } from "
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { Ctx } from "../types.ts";
+import { hostMatchesDomain, normalizeDomain, urlMatchesDomain } from "../vault/guards.ts";
 
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
@@ -18,6 +19,12 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const CODE_TTL_MS = 60 * 1000;
 const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
+const VERIFICATION_LIST_SIZE = 3;
+const VERIFICATION_MAX_AGE_MS = 15 * 60 * 1000;
+const CODE_NEAR_CHARS = 60;
+const CODE_WORD = /인증|코드|번호|code|verification|otp/gi;
+const CODE_CANDIDATE = /(?<![A-Za-z0-9])(?:\d{4,8}|[A-Z0-9]{6,8})(?![A-Za-z0-9])/g;
+const HTTPS_LINK = /https:\/\/[^\s"'<>\\]+/gi;
 // Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
 const SYNC_SUBREQUEST_BUDGET = 40;
 const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at";
@@ -152,14 +159,33 @@ const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tok
   };
 };
 
+const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
+  const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
+  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
+  const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
+  if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
+  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
+  const fresh = await tokenRequest(ctx, {
+    client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
+    refresh_token: refresh, grant_type: "refresh_token",
+  });
+  const sealed = await seal(key, fresh.accessToken, ctx.user.id);
+  gi.access_ciphertext = sealed.ct;
+  gi.access_nonce = sealed.nonce;
+  if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
+  await putIntegration(ctx, gi);
+  return { token: fresh.accessToken, refreshed: true };
+};
+
 const getJson = async (ctx: Ctx, token: string, url: string): Promise<{ status: number; body: Row }> => {
   const res = await http(ctx)(url, { headers: { authorization: "Bearer " + token } });
   return { status: res.status, body: objectOf(await res.json().catch(() => ({}))) };
 };
 
-const listMessageIds = async (ctx: Ctx, token: string, pageToken: string, size: number): Promise<MessageList> => {
+const listMessageIds = async (ctx: Ctx, token: string, pageToken: string, size: number, searchQuery = ""): Promise<MessageList> => {
   let url = "https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=" + size;
   if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
+  if (searchQuery) {url += "&q=" + encodeURIComponent(searchQuery);}
   const { status, body } = await getJson(ctx, token, url);
   if (status !== 200) {throw new Error(`gmail list failed: status ${status}`);}
   const messages = rowList(body.messages);
@@ -409,27 +435,12 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     } catch { /* the error response matters more */ }
     throw providerError(message);
   };
-  let key: CryptoKey;
   let token = "";
   let spent = 0;
   try {
-    key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
-    token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
-    const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
-    if (expires !== null && ctx.now.getTime() > expires - 60_000 && gi.refresh_ciphertext) {
-      const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
-      const fresh = await tokenRequest(ctx, {
-        client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
-        refresh_token: refresh, grant_type: "refresh_token",
-      });
-      spent += 1;
-      const sealed = await seal(key, fresh.accessToken, ctx.user.id);
-      gi.access_ciphertext = sealed.ct;
-      gi.access_nonce = sealed.nonce;
-      if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
-      await putIntegration(ctx, gi);
-      token = fresh.accessToken;
-    }
+    const access = await accessTokenFor(ctx, gi);
+    token = access.token;
+    if (access.refreshed) {spent += 1;}
   } catch {
     await fail("PROVIDER_ERROR", "google access token unavailable");
   }
@@ -540,6 +551,148 @@ export const googleLinkMessage = async (ctx: Ctx, idRaw: string): Promise<Respon
   const linked = await query(ctx.deps.query, "UPDATE google_messages SET application_id = $3 WHERE id = $1 AND user_id = $2", [id, ctx.user.id, values.applicationId]);
   if (!linked.rowCount) {throw new HttpError(500, "INTERNAL", "internal error");}
   return data(200, messageDto({ ...message, application_id: String(values.applicationId) }), ctx.rid);
+};
+
+type VerificationMeta = { id: string; internalDate: number | null; from: string };
+type MessageText = { text: string; links: string };
+
+const decodeBase64Url = (data: string): string => {
+  const normalized = data.replaceAll("-", "+").replaceAll("_", "/");
+  return new TextDecoder().decode(base64ToBytes(normalized + "=".repeat((4 - (normalized.length % 4)) % 4)));
+};
+
+const messageText = (payload: Row): MessageText => {
+  const chunks: Array<string> = [];
+  const raw: Array<string> = [];
+  const walk = (part: Row, depth: number): void => {
+    if (depth > 4) {return;}
+    const mime = String(part.mimeType ?? "");
+    const encoded = objectOf(part.body).data;
+    if (typeof encoded === "string" && encoded && (mime === "text/plain" || mime === "text/html")) {
+      const text = decodeBase64Url(encoded);
+      chunks.push(mime === "text/html" ? text.replaceAll(/<[^>]*>/g, " ") : text);
+      raw.push(text);
+    }
+    for (const child of rowList(part.parts)) {walk(child, depth + 1);}
+  };
+  walk(payload, 0);
+  return { text: chunks.join("\n"), links: raw.join("\n") };
+};
+
+const headerValue = (payload: Row, name: string): string => {
+  for (const header of rowList(payload.headers)) {
+    if (String(header.name ?? "").toLowerCase() === name) {return String(header.value ?? "");}
+  }
+  return "";
+};
+
+const verificationMeta = async (ctx: Ctx, token: string, id: string): Promise<VerificationMeta> => {
+  const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(id)
+    + "?format=metadata&metadataHeaders=From";
+  const { status, body } = await getJson(ctx, token, url);
+  if (status !== 200) {throw new Error(`gmail get failed: status ${status}`);}
+  const internal = String(body.internalDate ?? "");
+  return {
+    id,
+    internalDate: /^[+-]?\d+$/.test(internal.trim()) ? Number(internal) : null,
+    from: headerValue(objectOf(body.payload), "from"),
+  };
+};
+
+const senderDomain = (from: string): string | null => {
+  const angle = from.match(/<([^<>]+)>/);
+  const address = (angle ? angle[1] : from).trim();
+  const at = address.lastIndexOf("@");
+  if (at < 0) {return null;}
+  return normalizeDomain(address.slice(at + 1).trim().split(/[\s;,]/)[0]);
+};
+
+const codeIn = (text: string): string | null => {
+  const words = [...text.matchAll(CODE_WORD)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  if (!words.length) {return null;}
+  for (const match of text.matchAll(CODE_CANDIDATE)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (words.some((word) => start <= word.end + CODE_NEAR_CHARS && end + CODE_NEAR_CHARS >= word.start)) {return match[0];}
+  }
+  return null;
+};
+
+const linkIn = (text: string, domain: string): string | null => {
+  for (const match of text.matchAll(HTTPS_LINK)) {
+    const link = match[0].replace(/[.,;:!?)\]]+$/, "");
+    if (urlMatchesDomain(link, domain)) {return link;}
+  }
+  return null;
+};
+
+const verificationDomain = (raw: string): string => {
+  let decoded: string;
+  try { decoded = decodeURIComponent(raw); } catch { throw fieldError("domain", "must be a site domain"); }
+  const domain = normalizeDomain(decoded);
+  if (!domain) {throw fieldError("domain", "must be a site domain");}
+  return domain;
+};
+
+export const vaultVerificationCode = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
+  if (!gmailBeta(ctx)) {throw notFound();}
+  const domain = verificationDomain(domainRaw);
+  const { values } = await strictBody(ctx.request, { since: { kind: "str", required: true } });
+  const since = Date.parse(parseTimeField(values.since, "since"));
+  const login = await one(ctx.deps.query, "SELECT method FROM site_logins WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
+  if (!login || String(login.method) !== "google") {
+    throw new HttpError(403, "METHOD_NOT_GOOGLE", "the site does not use google login");
+  }
+  const gi = await loadIntegration(ctx);
+  if (!gi || !gi.scopes.includes(SCOPE_GMAIL)) {
+    throw new HttpError(409, "GMAIL_NOT_CONNECTED", "gmail is not connected");
+  }
+  let token: string;
+  try {
+    token = (await accessTokenFor(ctx, gi)).token;
+  } catch {
+    throw providerError("google access token unavailable");
+  }
+  let ids: Array<string>;
+  try {
+    ids = (await listMessageIds(ctx, token, "", VERIFICATION_LIST_SIZE, `from:${domain} newer_than:1h`)).ids;
+  } catch {
+    throw providerError("gmail message list failed");
+  }
+  const cutoff = Math.max(since, ctx.now.getTime() - VERIFICATION_MAX_AGE_MS);
+  let chosen: VerificationMeta | null = null;
+  for (const id of ids) {
+    let meta: VerificationMeta;
+    try {
+      meta = await verificationMeta(ctx, token, id);
+    } catch {
+      throw providerError("gmail message fetch failed");
+    }
+    if (meta.internalDate === null || meta.internalDate < cutoff) {continue;}
+    const from = senderDomain(meta.from);
+    if (!from || !hostMatchesDomain(from, domain)) {continue;}
+    if (!chosen || meta.internalDate > (chosen.internalDate ?? 0)) {chosen = meta;}
+  }
+  if (!chosen) {throw new HttpError(404, "NO_VERIFICATION_MAIL", "no verification mail found");}
+  let payload: Row;
+  let snippet: string;
+  try {
+    const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(chosen.id) + "?format=full";
+    const { status, body } = await getJson(ctx, token, url);
+    if (status !== 200) {throw new Error(`gmail get failed: status ${status}`);}
+    payload = objectOf(body.payload);
+    snippet = String(body.snippet ?? "");
+  } catch {
+    throw providerError("gmail message fetch failed");
+  }
+  const body = messageText(payload);
+  const text = [headerValue(payload, "subject"), body.text, snippet].filter(Boolean).join("\n");
+  const code = codeIn(text);
+  const link = code ? null : linkIn([body.text, body.links, snippet].join("\n"), domain);
+  if (!code && !link) {throw new HttpError(404, "NO_VERIFICATION_MAIL", "no verification mail found");}
+  const res = data(200, code ? { code } : { link }, ctx.rid);
+  res.headers.set("cache-control", "no-store");
+  return res;
 };
 
 export const isGoogleCallback = (method: string, path: string): boolean =>

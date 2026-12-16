@@ -160,6 +160,7 @@ function isCore(method: string, path: string): boolean {
   if (method === "POST" && path === "/api/v1/internal/vault/requests") {return true;}
   if (method === "GET" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path)) {return true;}
+  if (method === "POST" && /^\/api\/v1\/internal\/vault\/sites\/[^/]+\/verification-code$/.test(path)) {return true;}
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
   if (isRecruiting(path)) {return true;}
   return false;

@@ -1241,10 +1241,12 @@ test("internal vault routes are owned by core", () => {
   assert.equal(ownerOf("POST", "/api/v1/internal/vault/requests"), "core");
   assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/status`), "core");
   assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/reveal`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/internal/vault/sites/${USER}/verification-code`), "core");
   assert.equal(ownerOf("GET", "/api/v1/internal/vault/requests"), "deny");
   assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/status`), "deny");
   assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/reveal`), "deny");
   assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/extra/reveal`), "deny");
+  assert.equal(ownerOf("GET", `/api/v1/internal/vault/sites/${USER}/verification-code`), "deny");
 });
 
 const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
