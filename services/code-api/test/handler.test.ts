@@ -386,3 +386,36 @@ test("tool calls use the CORE binding even when CORE_ORIGIN is set", () => {
   assert.equal(picked.binding, binding);
   assert.equal(toolEnv({ CORE_ORIGIN: "https://gateway.example" }, fetch, () => 0).origin, "https://gateway.example");
 });
+
+test("publish: GET reads the session's publish for its owner, approve needs an Idempotency-Key, discard reaches the session", async () => {
+  const api = app();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Gate", repoFullName: "push/app" }), { key: "gate-1" }));
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const none = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}/publish`, ""));
+  assert.equal(none.status, 404);
+  assert.equal((await read<{ error: { code: string } }>(none)).error.code, "NO_PUBLISH");
+  await api.store.putPublish({
+    id: "9b2f1c3d-0000-4000-8000-000000000001", sessionId: id, runId: "9b2f1c3d-0000-4000-8000-000000000002", status: "PENDING",
+    repo: "push/app", branch: "push/code-0f3c2a1b", baseBranch: "main", commitSha: "c0ffee1", title: "t", summary: "s",
+    files: [{ path: "a.ts", status: "modified", added: 2, removed: 1 }], diff: "diff --git a/a.ts b/a.ts\n", diffTruncated: false,
+    objectKey: "k", prUrl: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", publishedAt: null,
+  });
+  const found = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}/publish`, ""));
+  assert.equal(found.status, 200);
+  const body = await read<{ data: { status: string; totals: unknown; pullRequest: unknown; publishedAs: unknown; branch: string } }>(found);
+  assert.equal(body.data.status, "PENDING");
+  assert.deepEqual(body.data.totals, { files: 1, added: 2, removed: 1 });
+  assert.equal(body.data.pullRequest, null);
+  assert.equal(body.data.publishedAs, null);
+  const stranger = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${id}/publish`, "", { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }));
+  assert.equal(stranger.status, 404);
+  const noKey = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/publish/approve`, "{}"));
+  assert.equal(noKey.status, 400);
+  // The mock runner cannot push, so approve answers 503 and the publish stays pending.
+  const approve = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/publish/approve`, "{}", { key: "approve-1" }));
+  assert.equal(approve.status, 503);
+  const discarded = await api.call(await signedRequest("POST", `/api/v1/code/sessions/${id}/publish/discard`, "{}"));
+  assert.equal(discarded.status, 200);
+  assert.equal((await read<{ data: { status: string } }>(discarded)).data.status, "DISCARDED");
+  assert.deepEqual(await api.store.pendingPurges(10), ["k"]);
+});

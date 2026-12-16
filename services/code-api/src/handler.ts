@@ -13,6 +13,7 @@ import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, pars
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";
+import { presentPublish } from "./publish.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "./plan.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
@@ -221,12 +222,34 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     return forward(host, id, verified.userId, "/active", "GET", undefined, request.headers.get("last-event-id") || "0");
   }
+  const publish = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/publish(?:\/(approve|discard))?$/);
+  if (publish) {return publishRoute(request, deps, verified, publish[1] ?? "", publish[2] ?? "", rid);}
   const cancel = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/cancel$/);
   if (cancel && request.method === "POST") {
     const id = parseUuid(cancel[1] ?? "");
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     return forward(host, id, verified.userId, "/cancel", "POST");
   }
+  return errorResponse(404, "NOT_FOUND", "resource not found", rid);
+}
+
+/** GET reads the publish; approve and discard go to the session object, which owns the container. */
+async function publishRoute(request: Request, deps: CodeDeps, verified: VerifiedCodeCall, rawId: string, action: string, rid: string): Promise<Response> {
+  const id = parseUuid(rawId);
+  if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (!action && request.method === "GET") {
+    const session = await deps.store.getSession(id);
+    if (!session || session.ownerUserId !== verified.userId) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    const found = await deps.store.getPublish(id);
+    if (!found) {throw new HttpError(404, "NO_PUBLISH", "there is nothing to publish");}
+    return data(200, presentPublish(found), rid);
+  }
+  if (action === "approve" && request.method === "POST") {
+    if (!verified.idempotencyKey) {throw fieldError("Idempotency-Key", "is required");}
+    if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
+    return forward(deps.host, id, verified.userId, "/publish/approve", "POST", JSON.stringify({ idempotencyKey: verified.idempotencyKey }));
+  }
+  if (action === "discard" && request.method === "POST") {return forward(deps.host, id, verified.userId, "/publish/discard", "POST");}
   return errorResponse(404, "NOT_FOUND", "resource not found", rid);
 }
 

@@ -5,6 +5,7 @@
 
 import type { JsonObject } from "./http.ts";
 import { isoTimestamp } from "./postgres.ts";
+import type { Publish, PublishStatus } from "./publish.ts";
 import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
@@ -19,7 +20,8 @@ export class MemoryStore implements SessionStore {
   private readonly installs = new Map<string, PluginInstall>();
   private readonly dismissals = new Set<string>();
   private readonly attachments = new Map<string, AttachmentMeta>();
-  /** What the code_attachments_purge trigger queues on delete. */
+  private readonly publishes = new Map<string, Publish>();
+  /** What the code_attachments_purge and code_publishes_purge triggers queue. */
   private readonly purges = new Set<string>();
 
   insertSession(row: NewSession): Promise<Session | null> {
@@ -67,6 +69,9 @@ export class MemoryStore implements SessionStore {
 
   deleteSession(id: string): Promise<void> {
     this.sessions.delete(id);
+    const publish = this.publishes.get(id);
+    if (publish?.objectKey) {this.purges.add(publish.objectKey);}
+    this.publishes.delete(id);
     for (let i = this.messages.length - 1; i >= 0; i -= 1) {
       if (this.messages[i]?.sessionId === id) {this.messages.splice(i, 1);}
     }
@@ -149,6 +154,29 @@ export class MemoryStore implements SessionStore {
   recentEvents(sessionId: string, limit: number): Promise<Array<CodeEvent>> {
     const rows = this.events.filter((event) => event.sessionId === sessionId);
     return Promise.resolve(rows.slice(-limit));
+  }
+
+  getPublish(sessionId: string): Promise<Publish | null> {
+    const found = this.publishes.get(sessionId);
+    return Promise.resolve(found ? structuredClone(found) : null);
+  }
+
+  putPublish(row: Publish): Promise<void> {
+    this.replacePublish(row);
+    return Promise.resolve();
+  }
+
+  updatePublish(next: Publish, from: Array<PublishStatus>): Promise<boolean> {
+    const current = this.publishes.get(next.sessionId);
+    if (!current || current.id !== next.id || !from.includes(current.status)) {return Promise.resolve(false);}
+    this.replacePublish(next);
+    return Promise.resolve(true);
+  }
+
+  private replacePublish(row: Publish): void {
+    const old = this.publishes.get(row.sessionId);
+    if (old?.objectKey && old.objectKey !== row.objectKey) {this.purges.add(old.objectKey);}
+    this.publishes.set(row.sessionId, structuredClone(row));
   }
 
   listInstalls(userId: string): Promise<Array<PluginInstall>> {

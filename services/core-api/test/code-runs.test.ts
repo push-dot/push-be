@@ -205,6 +205,25 @@ test("pull-request opens the run's branch against the base, or returns the one a
   assert.equal(foreign.res.status, 400);
 });
 
+test("push-token mints a token for the run's repository only, and needs a repository and an installation", async () => {
+  const run = { model: "openai/gpt-6-luna", status: "SETTLED", repo_full_name: "ada/app" };
+  const minted = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { run });
+  assert.equal(minted.res.status, 200);
+  assert.deepEqual(minted.json.data, { githubToken: "ghs_installation" });
+  const request = minted.fetched.find((item) => item.url.includes("/access_tokens"));
+  assert.deepEqual(JSON.parse(request?.body ?? "{}"), {
+    repositories: ["app"], permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+  });
+  const scratch = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { run: { ...run, repo_full_name: null } });
+  assert.equal(scratch.json.error?.code, "REPO_REQUIRED");
+  const unconnected = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { run, installation: false });
+  assert.equal(unconnected.json.error?.code, "GITHUB_NOT_CONNECTED");
+  const missing = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { run: null });
+  assert.equal(missing.res.status, 404);
+  const extra = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, { token: "x" }, { run });
+  assert.equal(extra.res.status, 400);
+});
+
 test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {
   const python = readFileSync(new URL("../../ai/src/app/domain/entities/ai_usage.py", import.meta.url), "utf8");
   for (const [model, [input, output]] of CODE_MODEL_MICRO_PER_1M) {
