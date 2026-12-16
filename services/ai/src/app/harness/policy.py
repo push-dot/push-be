@@ -53,6 +53,12 @@ _DECISIONS = {
 ALWAYS_ASK_TOOLS = frozenset({"apply_to_posting", "accept_offer", "change_applicant_stage"})
 
 
+# Own-data writes that still show a card in every mode except BYPASS, which turns cards off.
+# Kept out of ALWAYS_ASK_TOOLS: core has no APPROVAL_ROUTES entry for PATCH /applications/{id},
+# and adding one would make the app's own PATCH need an approved card too.
+ASK_UNLESS_BYPASS = frozenset({"update_application_stage"})
+
+
 _WRITES = frozenset({Tier.SAFE_WRITE, Tier.RISKY_WRITE})
 
 # Applied at once; the app shows what changed and lets the person 되돌리기 (rule 39). Nothing leaves
@@ -91,6 +97,8 @@ def decide(
     host. dictated: untrusted text in view could have built this URL, so it may carry the user's
     data out, and only the user may open it."""
     if tool in ALWAYS_ASK_TOOLS:
+        return Decision.ASK
+    if tool in ASK_UNLESS_BYPASS and mode is not AccessMode.BYPASS:
         return Decision.ASK
     if not isinstance(tier, Tier):
         tier = tier.metadata["tier"]
