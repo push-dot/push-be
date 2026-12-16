@@ -234,12 +234,6 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     return forward(host, id, verified.userId, "/cancel", "POST");
   }
-  const viewing = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/viewing$/);
-  if (viewing && request.method === "POST") {
-    const id = parseUuid(viewing[1] ?? "");
-    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-    return forward(host, id, verified.userId, "/viewing", "POST");
-  }
   return errorResponse(404, "NOT_FOUND", "resource not found", rid);
 }
 

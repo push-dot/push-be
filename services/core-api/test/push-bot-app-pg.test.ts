@@ -57,7 +57,7 @@ test("a Bot notification reaches both apps and a Push notification only the Push
   const { user } = await setup();
   const bot = await sendAs(user.id, "AI_DONE", "bot");
   assert.deepEqual(bot.recipients, [BOT_TOKEN, PUSH_TOKEN]);
-  assert.deepEqual(bot.navigate, { [BOT_TOKEN]: "/notification/bot/b", [PUSH_TOKEN]: null });
+  assert.deepEqual(bot.navigate, { [BOT_TOKEN]: "/bots/b", [PUSH_TOKEN]: null });
   const push = await sendAs(user.id, "OFFER", "push");
   assert.deepEqual(push.recipients, [PUSH_TOKEN]);
   const sources = (await db.pg.query("SELECT title, source FROM notifications WHERE user_id = $1::uuid ORDER BY title", [user.id])).rows

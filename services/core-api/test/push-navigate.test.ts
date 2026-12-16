@@ -16,14 +16,22 @@ const send = async (target: Record<string, string>) => {
   return Object.fromEntries(sent.map((m) => [m.to, m.data]));
 };
 
-test("a push-bot device gets the target as data.navigate; the Push app's data stays the target", async () => {
+test("a push-bot device gets the app screen as data.navigate; the Push app's data stays the target", async () => {
   const data = await send({ kind: "bot", id: "b1" });
   assert.deepEqual(data["push-app"], { kind: "bot", id: "b1" });
-  assert.deepEqual(data["bot-app"], { kind: "bot", id: "b1", navigate: "/notification/bot/b1" });
+  assert.deepEqual(data["bot-app"], { kind: "bot", id: "b1", navigate: "/bots/b1" });
+});
+
+test("navigate opens the app screen for code sessions and bots, and keeps other targets", () => {
+  assert.equal(navigateOf({ kind: "code_session", id: "c1" }), "/code/c1");
+  assert.equal(navigateOf({ kind: "bot", id: "b1" }), "/bots/b1");
+  assert.equal(navigateOf({ kind: "posting", id: "p1" }), "/notification/posting/p1");
 });
 
 test("navigate escapes the target and needs a kind", () => {
+  assert.equal(navigateOf({ kind: "code_session", id: "a/b c" }), "/code/a%2Fb%20c");
   assert.equal(navigateOf({ kind: "posting", id: "a/b c" }), "/notification/posting/a%2Fb%20c");
   assert.equal(navigateOf({ kind: "conversation" }), "/notification/conversation/");
+  assert.equal(navigateOf({ kind: "code_session" }), "/notification/code_session/");
   assert.equal(navigateOf({ id: "x" }), null);
 });
