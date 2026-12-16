@@ -20926,6 +20926,26 @@
                         "updatedAt": {
                           "format": "date-time",
                           "type": "string"
+                        },
+                        "userMessage": {
+                          "properties": {
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "masked": {
+                              "type": "boolean"
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "text",
+                            "masked"
+                          ],
+                          "type": "object"
                         }
                       },
                       "required": [

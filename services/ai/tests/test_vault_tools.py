@@ -78,6 +78,35 @@ async def test_secure_input_result_has_only_status_and_ref(monkeypatch, frames):
     assert kwargs["idempotency_key"]
 
 
+async def test_login_card_label_is_site_name_not_model_title(monkeypatch, frames):
+    answers(monkeypatch, option_id="canceled")
+    core = FakeCore()
+    await vault.request_secure_input(
+        ctx_of(core), vault.SecureInputArgs(
+            kind="login", label="사람인 로그인 저장",
+            site=vault.SiteArg(domain="saramin.co.kr", name="사람인")))
+    assert core.calls[0][2]["json"]["payload"]["label"] == "사람인 로그인"
+    assert frames[0]["label"] == "사람인 로그인"
+
+
+async def test_login_card_label_falls_back_to_domain(monkeypatch, frames):
+    answers(monkeypatch, option_id="canceled")
+    core = FakeCore()
+    await vault.request_secure_input(
+        ctx_of(core), vault.SecureInputArgs(
+            kind="login", label="사람인 로그인 저장",
+            site=vault.SiteArg(domain="saramin.co.kr", name="")))
+    assert core.calls[0][2]["json"]["payload"]["label"] == "saramin.co.kr 로그인"
+
+
+async def test_otp_card_keeps_model_label(monkeypatch, frames):
+    answers(monkeypatch, option_id="canceled")
+    core = FakeCore()
+    await vault.request_secure_input(
+        ctx_of(core), vault.SecureInputArgs(kind="otp", label="인증 코드"))
+    assert core.calls[0][2]["json"]["payload"]["label"] == "인증 코드"
+
+
 @pytest.mark.parametrize("option,status", [("canceled", "canceled"), (None, "expired")])
 async def test_secure_input_not_done(monkeypatch, frames, option, status):
     answers(monkeypatch, option_id=option, secret_ref=REF)
@@ -272,6 +301,12 @@ def test_prompt_rules():
     assert "채팅으로 물어보지 않아요" in text and "주민등록번호" in text
     assert "request_secure_input(kind=otp, mode=ephemeral)" in text
     assert "메일이나 문자를 검색하거나 읽지 않아요" in text
+
+
+def test_prompt_does_not_repeat_mask_notice_or_reopen_card():
+    text = (SRC / "harness" / "personal" / "prompt.md").read_text()
+    assert "카드를 다시 열지도 묻지 않아요" in text
+    assert "보안 입력 카드로 다시 받을지 물어요" not in text
 
 
 def test_prompt_reads_job_sites_without_login_first():
