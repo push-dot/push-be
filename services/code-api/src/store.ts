@@ -6,15 +6,8 @@
 import type { JsonObject } from "./http.ts";
 import { isoTimestamp } from "./postgres.ts";
 import type {
-  AttachmentFile, AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
 } from "./types.ts";
-
-function metaOf(file: AttachmentFile): AttachmentMeta {
-  return {
-    id: file.id, ownerUserId: file.ownerUserId, sessionId: file.sessionId, messageId: file.messageId, name: file.name,
-    mediaType: file.mediaType, kind: file.kind, sizeBytes: file.sizeBytes, createdAt: file.createdAt,
-  };
-}
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
 
@@ -25,7 +18,9 @@ export class MemoryStore implements SessionStore {
   private readonly seq = new Map<string, number>();
   private readonly installs = new Map<string, PluginInstall>();
   private readonly dismissals = new Set<string>();
-  private readonly attachments = new Map<string, AttachmentFile>();
+  private readonly attachments = new Map<string, AttachmentMeta>();
+  /** What the code_attachments_purge trigger queues on delete. */
+  private readonly purges = new Set<string>();
 
   insertSession(row: NewSession): Promise<Session | null> {
     if (row.idempotencyKey) {
@@ -223,13 +218,18 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; content: Uint8Array; at: string }): Promise<AttachmentMeta> {
-    const file: AttachmentFile = {
+  insertAttachment(row: { id: string; ownerUserId: string; name: string; mediaType: string; kind: AttachmentMeta["kind"]; sizeBytes: number; objectKey: string; at: string }): Promise<AttachmentMeta> {
+    const item: AttachmentMeta = {
       id: row.id, ownerUserId: row.ownerUserId, sessionId: null, messageId: null, name: row.name, mediaType: row.mediaType,
-      kind: row.kind, sizeBytes: row.content.byteLength, createdAt: isoTimestamp(row.at), content: row.content.slice(),
+      kind: row.kind, sizeBytes: row.sizeBytes, objectKey: row.objectKey, createdAt: isoTimestamp(row.at),
     };
-    this.attachments.set(row.id, file);
-    return Promise.resolve(metaOf(file));
+    this.attachments.set(row.id, item);
+    return Promise.resolve({ ...item });
+  }
+
+  private dropAttachment(id: string, item: AttachmentMeta): void {
+    this.attachments.delete(id);
+    this.purges.add(item.objectKey);
   }
 
   attachmentUsage(userId: string): Promise<{ files: number; bytes: number }> {
@@ -239,7 +239,7 @@ export class MemoryStore implements SessionStore {
 
   deleteUnusedAttachments(userId: string, before: string): Promise<void> {
     for (const [id, item] of this.attachments) {
-      if (item.ownerUserId === userId && !item.messageId && item.createdAt < before) {this.attachments.delete(id);}
+      if (item.ownerUserId === userId && !item.messageId && item.createdAt < before) {this.dropAttachment(id, item);}
     }
     return Promise.resolve();
   }
@@ -247,7 +247,7 @@ export class MemoryStore implements SessionStore {
   findAttachments(userId: string, ids: Array<string>): Promise<Array<AttachmentMeta>> {
     return Promise.resolve(ids.flatMap((id) => {
       const item = this.attachments.get(id);
-      return item?.ownerUserId === userId ? [metaOf(item)] : [];
+      return item?.ownerUserId === userId ? [{ ...item }] : [];
     }));
   }
 
@@ -264,15 +264,31 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve(bound);
   }
 
-  attachmentFiles(ids: Array<string>): Promise<Array<AttachmentFile>> {
+  getAttachments(ids: Array<string>): Promise<Array<AttachmentMeta>> {
     return Promise.resolve(ids.flatMap((id) => {
       const item = this.attachments.get(id);
-      return item ? [{ ...item, content: item.content.slice() }] : [];
+      return item ? [{ ...item }] : [];
     }));
+  }
+
+  deleteStaleAttachments(before: string): Promise<void> {
+    for (const [id, item] of this.attachments) {
+      if (!item.messageId && item.createdAt < before) {this.dropAttachment(id, item);}
+    }
+    return Promise.resolve();
+  }
+
+  pendingPurges(limit: number): Promise<Array<string>> {
+    return Promise.resolve([...this.purges].slice(0, limit));
+  }
+
+  clearPurges(keys: Array<string>): Promise<void> {
+    for (const key of keys) {this.purges.delete(key);}
+    return Promise.resolve();
   }
 
   sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>> {
     return Promise.resolve([...this.attachments.values()].flatMap((item) =>
-      item.sessionId === sessionId && item.messageId ? [metaOf(item)] : []));
+      item.sessionId === sessionId && item.messageId ? [{ ...item }] : []));
   }
 }

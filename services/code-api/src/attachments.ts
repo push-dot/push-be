@@ -5,8 +5,10 @@
  * as images through OpenCode's read tool.
  */
 
+import { attachmentKey } from "./blobs.ts";
+import type { BlobBucket } from "./blobs.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
-import type { AttachmentMeta, SessionStore } from "./types.ts";
+import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
 
 export const ATTACHMENT_MAX_BYTES = 10 << 20;
 export const MESSAGE_MAX_ATTACHMENTS = 10;
@@ -95,8 +97,14 @@ export async function readUpload(bytes: Uint8Array, contentType: string): Promis
   return { name: displayName(file.name), declared: file.type || "", content };
 }
 
-/** Stores one upload for `userId` and returns what the app shows for it. */
-export async function storeUpload(store: SessionStore, userId: string, bytes: Uint8Array, contentType: string, now: Date): Promise<AttachmentMeta> {
+/**
+ * Stores one upload for `userId`: the bytes go to R2 first, then the metadata row. If the row cannot be
+ * written, the object is deleted again.
+ */
+export async function storeUpload(
+  store: SessionStore, bucket: BlobBucket | undefined, userId: string, bytes: Uint8Array, contentType: string, now: Date,
+): Promise<AttachmentMeta> {
+  if (!bucket) {throw new HttpError(503, "NOT_CONFIGURED", "attachment storage is not configured");}
   const upload = await readUpload(bytes, contentType);
   const type = classify(upload.content, upload.declared);
   if (!type) {throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "attach an image (png, jpeg, gif, webp), a PDF, or a text file");}
@@ -105,15 +113,59 @@ export async function storeUpload(store: SessionStore, userId: string, bytes: Ui
   if (usage.files >= USER_QUOTA.files || usage.bytes + upload.content.byteLength > USER_QUOTA.bytes) {
     throw new HttpError(413, "PAYLOAD_TOO_LARGE", "upload quota exceeded", { reason: "UPLOAD_QUOTA", maxFiles: USER_QUOTA.files, maxBytes: USER_QUOTA.bytes });
   }
-  return store.insertAttachment({
-    id: crypto.randomUUID(),
-    ownerUserId: userId,
-    name: upload.name,
-    mediaType: type.mediaType,
-    kind: type.kind,
-    content: upload.content,
-    at: now.toISOString(),
-  });
+  const id = crypto.randomUUID();
+  const objectKey = attachmentKey(userId, id);
+  await bucket.put(objectKey, upload.content, { httpMetadata: { contentType: type.mediaType } });
+  try {
+    return await store.insertAttachment({
+      id,
+      ownerUserId: userId,
+      name: upload.name,
+      mediaType: type.mediaType,
+      kind: type.kind,
+      sizeBytes: upload.content.byteLength,
+      objectKey,
+      at: now.toISOString(),
+    });
+  } catch (error) {
+    await bucket.delete(objectKey).catch((error_: unknown) => {
+      console.error(`attachment cleanup failed: ${error_ instanceof Error ? error_.message : String(error_)}`);
+    });
+    throw error;
+  }
+}
+
+/** The bytes of each attachment, read from R2. Null when storage is missing or an object is gone. */
+export async function readAttachments(bucket: BlobBucket | undefined, items: Array<AttachmentMeta>): Promise<Array<AttachmentFile> | null> {
+  if (!items.length) {return [];}
+  if (!bucket) {return null;}
+  const files: Array<AttachmentFile> = [];
+  for (const item of items) {
+    const object = await bucket.get(item.objectKey);
+    if (!object) {return null;}
+    files.push({ ...item, content: new Uint8Array(await object.arrayBuffer()) });
+  }
+  return files;
+}
+
+const PURGE_BATCH = 500;
+const PURGE_ROUNDS = 10;
+
+/**
+ * Cron: removes uploads no message used within a day, then deletes the R2 objects of every removed
+ * attachment (the delete trigger queues their keys), at most 5000 per run.
+ */
+export async function sweepAttachments(store: SessionStore, bucket: BlobBucket, now: Date): Promise<number> {
+  await store.deleteStaleAttachments(new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
+  let removed = 0;
+  for (let round = 0; round < PURGE_ROUNDS; round += 1) {
+    const keys = await store.pendingPurges(PURGE_BATCH);
+    if (!keys.length) {break;}
+    await bucket.delete(keys);
+    await store.clearPurges(keys);
+    removed += keys.length;
+  }
+  return removed;
 }
 
 /**

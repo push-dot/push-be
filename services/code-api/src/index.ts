@@ -1,5 +1,6 @@
 import { neon, types } from "@neondatabase/serverless";
 
+import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
 import { handle } from "./handler.ts";
 import { data, errorResponse, requestIdOf } from "./http.ts";
@@ -56,14 +57,29 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
-    : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil));
+    : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, nonces, tools });
+  return handle(request, env, { store, host, now, nowMs, planOf, nonces, tools, bucket: env.ATTACHMENTS });
+}
+
+/** Cron: unused uploads and the R2 objects of deleted attachments. */
+export async function runScheduled(env: CodeEnv, sqlOverride?: Sql): Promise<void> {
+  if (!env.DATABASE_URL || !env.ATTACHMENTS) {
+    console.error("code-api cron: DATABASE_URL or ATTACHMENTS is not configured");
+    return;
+  }
+  const store = postgresStore(sqlOverride ?? neonQuery(env.DATABASE_URL));
+  await sweepAttachments(store, env.ATTACHMENTS, now());
 }
 
 const worker = {
   fetch(request: Request, env: CodeEnv, ctx?: WorkerContext): Promise<Response> {
     return handleWorker(request, env, ctx);
+  },
+  scheduled(_event: unknown, env: CodeEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): void {
+    ctx.waitUntil(runScheduled(env).catch((error: unknown) => {
+      console.error(`code-api cron failed: ${error instanceof Error ? error.message : String(error)}`);
+    }));
   },
 };
 

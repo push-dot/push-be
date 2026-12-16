@@ -40,6 +40,12 @@
   "services": [
     { "binding": "CORE", "service": "push-be-core" }
   ],
+  // Attachment bytes (src/blobs.ts). The production bucket must exist before the first production deploy.
+  "r2_buckets": [
+    { "binding": "ATTACHMENTS", "bucket_name": "push-code-attachments" }
+  ],
+  // Unused uploads and R2 objects of deleted attachments (src/attachments.ts sweepAttachments).
+  "triggers": { "crons": ["*/15 * * * *"] },
   // Secrets, set with `wrangler secret put` (never here):
   // CODE_HMAC_SECRET — shared with the gateway and core-api. Requests without a valid HMAC are rejected.
   // DATABASE_URL — Neon connection string for the `code` schema (same database as core).
@@ -72,6 +78,10 @@
       "services": [
         { "binding": "CORE", "service": "push-be-core-staging" }
       ],
+      "r2_buckets": [
+        { "binding": "ATTACHMENTS", "bucket_name": "push-code-attachments-staging" }
+      ],
+      "triggers": { "crons": ["*/15 * * * *"] },
       "vars": {
         "APP_ENV": "development"
       }
