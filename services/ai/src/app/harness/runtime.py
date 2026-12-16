@@ -555,6 +555,7 @@ class HarnessRuntime:
         flowing_now = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
         other = False
         if (spec.id == "personal" and text.strip() and not code_request
+                and not _already_ran(snapshot, payload.get("job_id"))
                 and (resume_card or (waiting is None and flowing_now))):
             title, labels = await self._card_prompt(waiting)
             other = (not obvious_flow_reply(text, labels)

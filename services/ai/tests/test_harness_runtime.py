@@ -749,16 +749,22 @@ class _IntentLLM:
         return AIMessage(content=self.answer or "")
 
 
-async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False):
+async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False,
+                     retried=False):
     from app.harness.graph import turn_model
+    from app.harness.runtime import _stable_ids
     from tests.harness_fakes import Rows
 
+    payload = _payload(text, ai=None)
+    messages = []
+    if retried:
+        messages = [HumanMessage(content=text, id=str(_stable_ids(payload["job_id"])[0]))]
     task = SimpleNamespace(
         interrupts=[SimpleNamespace(value=waiting)] if waiting else (),
         state=SimpleNamespace(values={}),
     )
     snapshot = SimpleNamespace(
-        values={"resume": resume, "messages": []},
+        values={"resume": resume, "messages": messages},
         tasks=(task,) if waiting else (),
         next=(),
     )
@@ -800,11 +806,11 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
     token = turn_model.set(llm)
     try:
         _ = [item async for item in HarnessRuntime(svc)._chat_turn(
-            FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
+            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
             REGISTRY["personal"])]
     finally:
         turn_model.reset(token)
-    return sent[0], rows, svc, llm
+    return (sent[0] if sent else None), rows, svc, llm
 
 
 _TONE_GATE = {
@@ -831,6 +837,21 @@ async def test_unrelated_text_closes_the_resume_card_and_reaches_the_agent(monke
     assert llm.calls
     assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
     assert any("UPDATE approvals SET status = 'REJECTED'" in sql for sql, _ in rows.executed)
+
+
+async def test_retried_job_keeps_the_card_and_skips_the_model(monkeypatch):
+    state, rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+        retried=True,
+    )
+    assert state is None
+    assert llm.calls == []
+    assert rows.executed == []
+    assert rows.conversation["resume_state"] == {"status": "active", "phase": "tone"}
 
 
 async def test_label_text_answers_the_card_without_the_model(monkeypatch):
