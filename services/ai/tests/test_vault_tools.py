@@ -307,6 +307,7 @@ def test_prompt_does_not_repeat_mask_notice_or_reopen_card():
     text = (SRC / "harness" / "personal" / "prompt.md").read_text()
     assert "카드를 다시 열지도 묻지 않아요" in text
     assert "보안 입력 카드로 다시 받을지 물어요" not in text
+    assert "저장한 로그인 정보는 그대로 있어요." in text
 
 
 def test_prompt_reads_job_sites_without_login_first():
