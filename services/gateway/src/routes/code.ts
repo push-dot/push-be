@@ -135,7 +135,7 @@ export async function proxyCode(
   if (lastEvent) {headers.set("last-event-id", lastEvent);}
   headers.set("x-request-id", rid);
   applyCodeHeaders(headers, input, signed);
-  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual" };
+  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual", signal: request.signal };
   if (raw.byteLength) {init.body = raw;}
   const target = origin ? origin + url.pathname + url.search : request.url;
   let res: Response;

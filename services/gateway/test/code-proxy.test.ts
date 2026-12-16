@@ -251,3 +251,18 @@ test("action list, approve and discard reach the code worker; approve keeps its 
     if (method === "GET") {assert.equal(new URL(forwarded.url).search, "?status=PENDING");}
   }
 });
+
+test("a client that hangs up aborts the request to the code worker", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const client = new AbortController();
+  await handle(new Request("https://push-be.example/api/v1/code/sessions", {
+    headers: { authorization: "Bearer dev-token" },
+    signal: client.signal,
+  }), env, deps);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  assert.equal(forwarded.signal.aborted, false);
+  client.abort();
+  assert.equal(forwarded.signal.aborted, true);
+});

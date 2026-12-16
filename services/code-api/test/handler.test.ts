@@ -419,3 +419,34 @@ test("publish: GET reads the session's publish for its owner, approve needs an I
   assert.equal((await read<{ data: { status: string } }>(discarded)).data.status, "DISCARDED");
   assert.deepEqual(await api.store.pendingPurges(10), ["k"]);
 });
+
+test("the client's abort reaches the session host on a message stream", async () => {
+  const store = new MemoryStore();
+  const signals: Array<AbortSignal> = [];
+  const deps: CodeDeps = {
+    store,
+    host: {
+      fetch: async (request) => {
+        signals.push(request.signal);
+        return data204(request);
+      },
+    },
+    now: () => NOW,
+    nowMs: () => NOW.getTime(),
+    nonces: new MemoryNonceStore(),
+  };
+  const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Abort" })), { CODE_HMAC_SECRET: SECRET }, deps);
+  const id = (await read<{ data: { id: string } }>(created)).data.id;
+  const client = new AbortController();
+  const signed = await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "go" }));
+  await handle(new Request(signed, { signal: client.signal }), { CODE_HMAC_SECRET: SECRET }, deps);
+  const seen = signals.at(-1);
+  assert.ok(seen);
+  assert.equal(seen.aborted, false);
+  client.abort();
+  assert.equal(seen.aborted, true);
+});
+
+function data204(_request: Request): Response {
+  return new Response(null, { status: 204 });
+}
