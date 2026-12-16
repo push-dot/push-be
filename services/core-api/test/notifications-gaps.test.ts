@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { QueryResult } from "../src/db.ts";
+import type { QueryResult, Row } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
 import { watchNotices } from "../src/routes/notification-jobs.ts";
 import type { CoreEnv, Deps } from '../src/handler.ts';
@@ -191,7 +191,7 @@ test("the notification job writes one D-3 deadline and one due reminder", async 
     if (sql.includes("notification_dedupes") && sql.includes("INSERT")) {
       return { rows: [{ dedupe_key: String(params[0]) }], rowCount: 1 };
     }
-    if (sql.includes("user_settings")) {return { rows: [{ enabled: true }], rowCount: 1 };}
+    if (sql.includes("FROM user_settings")) {return { rows: [{ enabled: true }], rowCount: 1 };}
     return empty;
   }));
   assert.equal(res.status, 200);
@@ -200,6 +200,203 @@ test("the notification job writes one D-3 deadline and one due reminder", async 
   assert.equal(notes.some((call) => call.params.includes("DEADLINE")), true);
   assert.equal(notes.some((call) => call.params.includes("Backend")), true);
   assert.equal(notes.some((call) => call.params.includes("커피챗")), true);
+});
+
+const BOT = "b0b0b0b0-b0b0-4b0b-8b0b-b0b0b0b0b0b0";
+const THREAD = "c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0";
+const INTERVIEW = "d0d0d0d0-d0d0-4d0d-8d0d-d0d0d0d0d0d0";
+const DEADLINE_KEY = `deadline:${USER}:${POST}:2026-10-24`;
+
+type RunState = {
+  claimed: Set<string>;
+  messages: Array<Array<unknown>>;
+  notices: Array<Array<unknown>>;
+  devices: Array<Array<unknown>>;
+  pushes: Array<string>;
+  seen: Array<Call>;
+};
+
+const runState = (): RunState => ({ claimed: new Set(), messages: [], notices: [], devices: [], pushes: [], seen: [] });
+
+const runRoute = async (
+  state: RunState,
+  opts: {
+    now?: Date;
+    briefingDeadlines?: (sql: string) => Array<Row>;
+    briefingInterviews?: (sql: string) => Array<Row>;
+    dueDeadlines?: (state: RunState) => Array<Row>;
+  } = {},
+): Promise<Response> => handle(new Request("https://core.example/api/v1/internal/notifications/run", {
+  method: "POST",
+  headers: { authorization: "Bearer job-secret" },
+}), env({ INTERNAL_JOB_TOKEN: "job-secret", EXPO_ACCESS_TOKEN: "expo-secret" }), {
+  now: () => opts.now ?? new Date(NOW),
+  fetch: async (_input, init) => {
+    state.pushes.push(String(init?.body ?? ""));
+    return new Response("{}", { status: 200 });
+  },
+  query: async (sql, params = []) => {
+    state.seen.push({ sql, params });
+    if (sql.includes("JOIN bookmarks")) {
+      const rows = opts.briefingDeadlines?.(sql) ?? [];
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.includes("JOIN calendar_events")) {
+      const rows = opts.briefingInterviews?.(sql) ?? [];
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.includes("FROM bookmarks")) {
+      const rows = opts.dueDeadlines?.(state) ?? [];
+      return { rows, rowCount: rows.length };
+    }
+    if (sql.includes("FROM calendar_events") || sql.includes("FROM bots b JOIN job_postings")) {return empty;}
+    if (sql.startsWith("INSERT INTO notification_dedupes") && sql.includes("VALUES ($1, $2::timestamptz)")) {
+      const key = String(params[0]);
+      if (state.claimed.has(key)) {return empty;}
+      state.claimed.add(key);
+      return { rows: [{ dedupe_key: key }], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO messages")) {
+      state.messages.push(params);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.startsWith("INSERT INTO notifications")) {
+      state.notices.push(params);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("FROM user_devices")) {
+      state.devices.push(params);
+      return { rows: [{ token: "ExponentPushToken[brief]", app: "push-bot" }], rowCount: 1 };
+    }
+    return empty;
+  },
+});
+
+const briefingDeadlineRow = (): Row => ({
+  user_id: USER, id: POST, title: "백엔드 개발자", bot_id: BOT, conversation_id: THREAD,
+});
+
+const briefingInterviewRow = (): Row => ({
+  user_id: USER, id: INTERVIEW, title: "기술 면접", starts_at: "2026-10-22T01:00:00.000Z", bot_id: BOT, conversation_id: THREAD,
+});
+
+test("the daily briefing groups a D-3 bookmark and tomorrow's interview into one Push Bot message and push", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state, {
+    briefingDeadlines: () => [briefingDeadlineRow()],
+    briefingInterviews: () => [briefingInterviewRow()],
+    dueDeadlines: (current) => (current.claimed.has(DEADLINE_KEY)
+      ? []
+      : [{ user_id: USER, id: POST, title: "백엔드 개발자" }]),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 1, deadlines: 0, reminders: 0, watched: 0 });
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0][2], THREAD);
+  assert.equal(state.messages[0][3], "오늘 챙길 일이에요.\n\n마감 3일 전\n- 백엔드 개발자\n\n내일 면접\n- 10:00 기술 면접");
+  assert.equal(state.claimed.has(`briefing:${USER}:2026-10-21`), true);
+  assert.equal(state.claimed.has(DEADLINE_KEY), true, "the briefing claims the D-3 key before the deadline step");
+  assert.equal(state.notices.length, 1, "no separate DEADLINE notice for the same posting");
+  const notice = state.notices[0];
+  assert.equal(notice[1], USER);
+  assert.equal(notice[2], "AI_DONE");
+  assert.equal(notice[3], "오늘 챙길 일이 있어요");
+  assert.equal(notice[4], "백엔드 개발자");
+  assert.deepEqual(JSON.parse(String(notice[5])), { kind: "bot", id: BOT });
+  assert.equal(notice[8], "bot");
+  assert.deepEqual(state.devices[0], [USER, "bot", "push-bot"]);
+  const push = JSON.parse(state.pushes[0])[0];
+  assert.equal(push.title, "오늘 챙길 일이 있어요");
+  assert.equal(push.body, "2건: 백엔드 개발자 외");
+  assert.equal(push.data.navigate, `/bots/${BOT}`);
+  const deadlineQuery = state.seen.find((call) => call.sql.includes("JOIN bookmarks"));
+  assert.ok(deadlineQuery);
+  assert.equal(deadlineQuery.params[0], "2026-10-24");
+  assert.match(deadlineQuery.sql, /a\.stage IN \('DISCOVERED', 'PREPARING', 'READY'\)/);
+  const interviewQuery = state.seen.find((call) => call.sql.includes("JOIN calendar_events"));
+  assert.ok(interviewQuery);
+  assert.deepEqual(interviewQuery.params, ["2026-10-21T15:00:00.000Z", "2026-10-22T15:00:00.000Z"]);
+  assert.match(interviewQuery.sql, /e\.type = 'INTERVIEW'/);
+});
+
+test("a second briefing run on the same Korea day sends nothing new", async () => {
+  resetLimits();
+  const state = runState();
+  const opts = {
+    briefingDeadlines: () => [briefingDeadlineRow()],
+    briefingInterviews: () => [briefingInterviewRow()],
+    dueDeadlines: (current: RunState) => (current.claimed.has(DEADLINE_KEY)
+      ? []
+      : [{ user_id: USER, id: POST, title: "백엔드 개발자" }]),
+  };
+  const first = await runRoute(state, opts);
+  assert.equal((await readJson<{ data: { briefings: number } }>(first)).data.briefings, 1);
+  resetLimits();
+  const second = await runRoute(state, opts);
+  assert.equal(second.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(second)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.notices.length, 1);
+  assert.equal(state.pushes.length, 1);
+});
+
+test("a muted push bot or notify_deadline false keeps the briefing out of the thread and the push", async () => {
+  for (const guard of ["NOT pb.notifications_muted", "COALESCE(s.notify_deadline, true)"]) {
+    resetLimits();
+    const state = runState();
+    const onlyWithGuard = (sql: string): Array<Row> => (sql.includes(guard) ? [] : [briefingDeadlineRow()]);
+    const onlyInterviewWithGuard = (sql: string): Array<Row> => (sql.includes(guard) ? [] : [briefingInterviewRow()]);
+    const res = await runRoute(state, {
+      briefingDeadlines: onlyWithGuard,
+      briefingInterviews: onlyInterviewWithGuard,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+    assert.equal(state.messages.length, 0, guard);
+    assert.equal(state.notices.length, 0, guard);
+    assert.equal(state.pushes.length, 0, guard);
+    assert.equal(state.claimed.size, 0, guard);
+  }
+});
+
+test("before 08:00 Korea time the briefing does nothing", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state, {
+    now: new Date("2026-10-20T22:59:00.000Z"),
+    briefingDeadlines: () => [briefingDeadlineRow()],
+    briefingInterviews: () => [briefingInterviewRow()],
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+  assert.equal(state.seen.some((call) => call.sql.includes("JOIN bookmarks") || call.sql.includes("JOIN calendar_events")), false);
+  assert.equal(state.messages.length, 0);
+  assert.equal(state.notices.length, 0);
+});
+
+test("a user with nothing due gets no briefing", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state);
+  assert.equal(res.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+  assert.equal(state.claimed.size, 0);
+  assert.equal(state.messages.length, 0);
+  assert.equal(state.notices.length, 0);
+});
+
+test("an application already at APPLIED is not a briefing deadline without a bookmark", async () => {
+  resetLimits();
+  const state = runState();
+  const res = await runRoute(state, {
+    briefingDeadlines: (sql) => (sql.includes("a.stage IN ('DISCOVERED', 'PREPARING', 'READY')") ? [] : [briefingDeadlineRow()]),
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 0 });
+  assert.equal(state.messages.length, 0);
+  assert.equal(state.notices.length, 0);
+  assert.equal(state.claimed.size, 0);
 });
 
 test("accepting an offer and sending a message notify the other person", async () => {
@@ -298,7 +495,7 @@ test("the notification job claims and filters in two statements, not per row", a
     return empty;
   }));
   assert.equal(res.status, 200);
-  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { deadlines: 5, reminders: 0, watched: 0 });
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 5, reminders: 0, watched: 0 });
   const picks = seen.filter((call) => call.sql.includes("notification_dedupes"));
   assert.equal(picks.length, 3);
   const [watch, ...deadlines] = [...picks].sort((a) => (a.sql.includes("FROM bots") ? -1 : 1));
@@ -359,7 +556,7 @@ test("a company bot pushes once when its posting closes or its company opens a n
     return empty;
   }));
   assert.equal(res.status, 200);
-  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { deadlines: 0, reminders: 0, watched: 2 });
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 0, reminders: 0, watched: 2 });
   assert.equal(pushed.length, 2);
   const [closed, opened] = pushed;
   assert.ok(closed?.includes("공고가 마감됐어요") && closed.includes("p-closed"));
@@ -395,7 +592,7 @@ test("a failing posting watch still sends the deadline and reminder pushes", asy
     return empty;
   }));
   assert.equal(res.status, 200);
-  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { deadlines: 1, reminders: 1, watched: 0 });
+  assert.deepEqual((await readJson<{ data: unknown }>(res)).data, { briefings: 0, deadlines: 1, reminders: 1, watched: 0 });
   assert.deepEqual(sent, ["Backend", "커피챗"]);
 });
 
