@@ -66,7 +66,7 @@ async def test_secure_input_result_has_only_status_ref_and_note(monkeypatch, fra
         kind="login", label="사람인 로그인", site=vault.SiteArg(domain="Saramin.co.kr", name="사람인"))
     result = await vault.request_secure_input(ctx_of(core), args)
     assert result == {
-        "status": "done", "note": "보안 입력 카드를 열었어요. 사용자가 입력하면 이어서 해요.",
+        "status": "done", "note": "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요.",
         "secretRef": REF}
     pending, done = frames
     assert pending == {
@@ -91,7 +91,7 @@ async def test_secure_input_success_result_carries_note(monkeypatch, frames):
     answers(monkeypatch, option_id="done", secret_ref=REF)
     result = await vault.request_secure_input(
         ctx_of(FakeCore()), vault.SecureInputArgs(kind="otp", label="인증 코드"))
-    assert result["note"] == "보안 입력 카드를 열었어요. 사용자가 입력하면 이어서 해요."
+    assert result["note"] == "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요."
 
 
 async def test_login_card_label_is_site_name_not_model_title(monkeypatch, frames):

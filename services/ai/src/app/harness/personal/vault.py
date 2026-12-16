@@ -23,7 +23,7 @@ from app.harness.tools import ToolContext, ToolSpec, emit
 _REQUESTS = "/api/v1/internal/vault/requests"
 GATE_KIND = "VAULT_REQUEST"
 _CARD_NOT_OPENED = "보안 입력 카드를 열지 못했어요."
-_CARD_OPENED = "보안 입력 카드를 열었어요. 사용자가 입력하면 이어서 해요."
+_CARD_DONE = "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요."
 
 # Never asked for, in any form: 주민등록번호 and card numbers. Spaces and hyphens inside a word do
 # not hide it ("주민 등록 번호", "card-number").
@@ -156,7 +156,7 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     if option == "done":
         _resolved(shown, "done")
         ref = answer.get("secret_ref")
-        return {"status": "done", "note": _CARD_OPENED,
+        return {"status": "done", "note": _CARD_DONE,
                 **({"secretRef": ref} if isinstance(ref, str) and ref else {})}
     status = "canceled" if option == "canceled" else "expired"
     _resolved(shown, status)
