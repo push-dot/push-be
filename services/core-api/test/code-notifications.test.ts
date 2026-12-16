@@ -68,7 +68,7 @@ test("done: copy, push-bot tap target and the exact push data", async () => {
   assert.equal(message(run).title, "코드 작업이 끝났어요");
   assert.equal(message(run).body, "로그인 고치기 · 바뀐 내용을 확인하고 올려 주세요");
   assert.deepEqual(message(run).data, {
-    kind: "code_session", id: SESSION, url: `/code/${SESSION}`, code: { outcome: "done" }, navigate: `/notification/code_session/${SESSION}`,
+    kind: "code_session", id: SESSION, url: `/code/${SESSION}`, code: { outcome: "done" }, navigate: `/code/${SESSION}`,
   });
   const insert = run.seen.find((call) => call.sql.includes("INSERT INTO notifications"));
   assert.equal(insert?.params[2], "AI_DONE");

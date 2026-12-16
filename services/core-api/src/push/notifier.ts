@@ -5,10 +5,14 @@ import type { Ctx } from "../types.ts";
 const EXPO_PUSH = "https://exp.host/--/api/v2/push/send";
 
 // push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens only `data.navigate`.
-// It names the target as a path (/notification/<kind>/<id>) so push-bot's own routing table picks the screen.
+// The path is the app screen itself, so Exact quiet_push_when_shown can hide a push for the screen in use.
 export const navigateOf = (target: JsonObject): string | null => {
   const { kind, id } = target;
   if (typeof kind !== "string" || !kind) {return null;}
+  if (typeof id === "string" && id) {
+    if (kind === "code_session") {return `/code/${encodeURIComponent(id)}`;}
+    if (kind === "bot") {return `/bots/${encodeURIComponent(id)}`;}
+  }
   return `/notification/${encodeURIComponent(kind)}/${encodeURIComponent(typeof id === "string" ? id : "")}`;
 };
 
