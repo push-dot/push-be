@@ -628,6 +628,9 @@ class HarnessRuntime:
                     state["context"] = context
                 state["quick_start"] = None
                 state["quick_start_done"] = False
+                # Per-turn: the checkpoint keeps the last intent, which would restart an old
+                # quick start.
+                state["intent"] = None
                 asked = not payload.get("intent") and resume_request(text, context)
                 # A plain "이력서 만들어줘" with material is the posting quick start.
                 intent = "match_posting" if asked else payload.get("intent")
