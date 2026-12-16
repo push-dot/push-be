@@ -1,4 +1,4 @@
-import { DISPLAY_MICRO, STRIPE_LAPSED, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, iapTopupMicro, lockOwner, monthGranted, storeCutoff, storeExpiry } from "../billing/credits.ts";
+import { BOT_TOPUP_MICRO, DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, iapTopupMicro, lockOwner, monthGranted, storeCutoff, storeExpiry } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
@@ -105,6 +105,19 @@ const takeBack = async (ctx: Ctx, owner: { userId: string } | { companyId: strin
   }
   else {await userLedger(ctx, userId, amount, referenceId, "REFUND");}
 };
+
+const topupMicro = (env: CoreEnv, productId: string): number =>
+  productId === env.IAP_BOT_PRODUCT_TOPUP ? BOT_TOPUP_MICRO : iapTopupMicro(env.IAP_TOPUP_CREDITS);
+
+// Takes back what is unspent of one refunded bot top-up (REFUND row, referenceId the purchase's); plan credits are spent first.
+// The caller holds the user row lock. A refunded top-up writes nothing more.
+const refundTopup = async (ctx: Ctx, userId: string, referenceId: string): Promise<void> => {
+  const available = await availableMicro(ctx.deps.query, userId);
+  const topup = (await botTopups(ctx.deps.query, userId, ctx.env.IAP_BOT_PRODUCT_TOPUP, available)).find((item) => item.reference === referenceId);
+  if (!topup || topup.closed) {return;}
+  await userLedger(ctx, userId, -Number(topup.left), referenceId, "REFUND");
+};
+
 // Most reads find the month already granted and skip the owner lock, so they never wait on a webhook.
 const grantMonthly = async (ctx: Ctx, audience: "PERSONAL" | "EMPLOYER", plan: string | null, ownerId: string): Promise<void> => {
   if (!plan || await monthGranted(ctx.deps.query, { audience, plan, ownerId, now: ctx.now })) {return;}
@@ -215,6 +228,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     currentStore(ctx.deps.query, ctx.user.id, ctx.now),
     usageByBot(ctx, monthStart, monthEnd),
   ]);
+  const topups = await botTopups(ctx.deps.query, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP, available);
   const platform = (store?.platform === null || store?.platform === undefined) ? "" : String(store.platform);
   const source = platform === "APP_STORE" || platform === "GOOGLE_PLAY"
     ? platform
@@ -228,6 +242,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     monthlyMicroCredits: monthlyMicro("PERSONAL", plan),
     spentMicroCredits,
     usageByBot: byBot,
+    topupMicroCredits: Number(topups.reduce((sum, item) => sum + item.left, 0n)),
     audience: "PERSONAL",
     source,
     sourceBundleId: (platform && store?.bundle_id) ? String(store.bundle_id) : null,
@@ -391,7 +406,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     const known = await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1", [receipt.originalTransactionId]);
     await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE");
     if (kind === "TOPUP") {
-      await userLedger(tx, ctx.user.id, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), receipt.originalTransactionId);
+      await userLedger(tx, ctx.user.id, topupMicro(ctx.env, receipt.productId), receipt.originalTransactionId);
       return;
     }
     await query(q,
@@ -452,7 +467,7 @@ const storeNote = async (
   if (upper === "REFUND" || upper === "EXPIRED" || upper === "REVOKE" || upper === "GRACE_PERIOD_EXPIRED") {
     // A top-up row is CONSUMED from verify (REFUNDED once refunded), whatever the product id is configured as today.
     const row = await one(ctx.deps.query,
-      "SELECT status = 'REPLACED' AS replaced, user_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
+      "SELECT status = 'REPLACED' AS replaced, user_id, product_id, status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions WHERE original_transaction_id = $1",
       [transactionId]);
     if (row?.user_id) {await lockUser(ctx, row.user_id);}
     let drivesPlan = false;
@@ -467,6 +482,10 @@ const storeNote = async (
       [transactionId, expiresAt, sandbox]);
     if (!row?.user_id) {return;}
     // A refunded credit top-up is not the subscription: the plan stays and the pack's credits go.
+    if (row.topup === true && ctx.env.IAP_BOT_PRODUCT_TOPUP && row.product_id === ctx.env.IAP_BOT_PRODUCT_TOPUP) {
+      await refundTopup(ctx, String(row.user_id), transactionId);
+      return;
+    }
     if (row.topup === true) {
       await takeBack(ctx, { userId: String(row.user_id) }, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), transactionId);
       return;
@@ -489,7 +508,7 @@ const storeNote = async (
   if (sandbox && !sandboxAllowed(ctx, userId)) {return;}
   await lockUser(ctx, userId);
   if (kind === "TOPUP") {
-    await userLedger(ctx, userId, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), transactionId);
+    await userLedger(ctx, userId, topupMicro(ctx.env, productId), transactionId);
     return;
   }
   const updated = await one(ctx.deps.query,
