@@ -4,14 +4,14 @@
  * only with the internal secret and x-push-act-as (handler.ts routes them before the public flow).
  *
  * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token
- * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens at the model's price, revoke the key
+ * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens and the container time, revoke the key
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
  */
 
 import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
-import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro } from "../code-run-prices.ts";
+import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
 import type { CodeRunUsage } from "../code-run-prices.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
@@ -179,7 +179,7 @@ const usageOf = (body: Body): CodeRunUsage => {
 
 const runRow = async (ctx: Ctx, runId: string) => {
   const row = await one(ctx.deps.query,
-    `SELECT r.model, r.status, r.settled_micro, r.managed_key_hash, r.key_revoked, s.repo_full_name
+    `SELECT r.model, r.status, r.settled_micro, r.managed_key_hash, r.key_revoked, r.created_at, s.repo_full_name
        FROM code_run_credits r JOIN code.code_sessions s ON s.id = r.session_id
       WHERE r.run_id = $1 AND r.user_id = $2`,
     [runId, ctx.user.id]);
@@ -192,8 +192,10 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
   const usage = usageOf(body);
   const row = await runRow(ctx, runId);
   const model = String(row.model);
-  const cost = codeRunCostMicro(model, usage);
-  if (cost === null) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const tokens = codeRunCostMicro(model, usage);
+  if (tokens === null) {throw new HttpError(500, "INTERNAL", "internal error");}
+  // The reservation is made when the run starts, so start to settle is the time its container was active.
+  const cost = tokens + containerCostMicro(ctx.now.getTime() - new Date(String(row.created_at)).getTime());
   const charged = await withTransaction(ctx, (q) => charge(q, ctx, { runId, model }, cost, usage));
   const hash = String(row.managed_key_hash ?? "");
   if (hash && row.key_revoked !== true) {await revokeKey(ctx, runId, hash);}
