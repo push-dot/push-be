@@ -41,6 +41,7 @@ interface World {
   keyStatus?: number;
   keyUsage?: number;
   pullStatus?: number;
+  tokenStatus?: number;
 }
 
 const rows = (list: Array<Row>): QueryResult => ({ rows: list, rowCount: list.length });
@@ -74,7 +75,9 @@ const fetcher = (world: World, fetched: Array<Fetched>) => async (input: Request
   }
   if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
   if (url.includes("/api/v1/keys/") && method === "GET") {return Response.json({ data: { usage: world.keyUsage ?? 0 } });}
-  if (url.includes("/access_tokens")) {return Response.json({ token: "ghs_installation" });}
+  if (url.includes("/access_tokens")) {
+    return world.tokenStatus ? Response.json({ message: "no" }, { status: world.tokenStatus }) : Response.json({ token: "ghs_installation" });
+  }
   if (url.endsWith("/pulls") && method === "POST") {
     const status = world.pullStatus ?? 201;
     return status === 201 ? Response.json({ html_url: "https://github.com/ada/app/pull/9" }, { status }) : Response.json({ message: "exists" }, { status });
@@ -114,6 +117,17 @@ test("start reserves the plan cap, issues a key capped at it, and mints the repo
   const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
   assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 15 });
   assert.ok(calls.some((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash")));
+  const minted = fetched.find((item) => item.url.endsWith("/app/installations/42/access_tokens"));
+  assert.deepEqual(JSON.parse(minted?.body ?? "{}"), {
+    repositories: ["app"], permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+  });
+});
+
+test("start fails with GITHUB_REPO_NOT_ALLOWED when the installation cannot reach the repository", async () => {
+  const { res, json, calls } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", tokenStatus: 422 });
+  assert.equal(res.status, 403);
+  assert.equal(json.error?.code, "GITHUB_REPO_NOT_ALLOWED");
+  assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
 });
 
 test("start without a repository mints no GitHub token", async () => {
@@ -183,6 +197,8 @@ test("pull-request opens the run's branch against the base, or returns the one a
   assert.equal(opened.json.data?.url, "https://github.com/ada/app/pull/9");
   const posted = opened.fetched.find((item) => item.url === "https://api.github.com/repos/ada/app/pulls");
   assert.deepEqual(JSON.parse(posted?.body ?? "{}"), draft);
+  const minted = opened.fetched.find((item) => item.url.includes("/access_tokens"));
+  assert.deepEqual(JSON.parse(minted?.body ?? "{}"), { repositories: ["app"], permissions: { pull_requests: "write", metadata: "read" } });
   const existing = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, { run, pullStatus: 422 });
   assert.equal(existing.json.data?.url, "https://github.com/ada/app/pull/4");
   const foreign = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, { ...draft, head: "main" }, { run });

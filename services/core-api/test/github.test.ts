@@ -160,16 +160,19 @@ const repoFiles = async (query: string, tree: Response, answer = installed) => {
   const env = { ...ENV, GITHUB_APP_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }).toString() };
   const db = recorder(answer);
   const urls: Array<string> = [];
+  const bodies: Array<string> = [];
   const res = await handle(new Request(`https://core.example/api/v1/integrations/github/repo-files${query}`, { headers: AUTH }), env, {
     query: db.query,
     now: () => NOW,
-    fetch: async (input) => {
+    fetch: async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
       urls.push(url);
+      if (input instanceof Request) {bodies.push(await input.text());}
+      else if (typeof init?.body === "string") {bodies.push(init.body);}
       return url.endsWith("/access_tokens") ? Response.json({ token: "ghs_test" }) : tree.clone();
     },
   });
-  return { res, urls };
+  return { res, urls, bodies };
 };
 
 test("github repo files lists the default branch tree filtered by query, files and folders only", async () => {
@@ -180,7 +183,8 @@ test("github repo files lists the default branch tree filtered by query, files a
     { path: "vendor/lib", type: "commit" },
     { path: "README.md", type: "blob" },
   ] });
-  const { res, urls } = await repoFiles("?repo=push-dot/demo&query=APP", tree);
+  const { res, urls, bodies } = await repoFiles("?repo=push-dot/demo&query=APP", tree);
+  assert.deepEqual(JSON.parse(bodies[0] ?? "{}"), { repositories: ["demo"], permissions: { contents: "read", metadata: "read" } });
   assert.equal(res.status, 200);
   assert.deepEqual((await res.json()).data, [{ path: "src/App.tsx", kind: "file" }, { path: "src/app.test.tsx", kind: "file" }]);
   assert.equal(urls[1], "https://api.github.com/repos/push-dot/demo/git/trees/HEAD?recursive=1");

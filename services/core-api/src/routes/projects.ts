@@ -557,7 +557,7 @@ export const registerBlueprintRepo = async (ctx: Ctx, idRaw: string): Promise<Re
   const installation = await activeInstallation(ctx);
   const installationId = installationIdOf(installation?.installation_id);
   if (!installation || installationId === null) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub before registering a repository");}
-  const token = await installationToken(ctx, installationId);
+  const token = await installationToken(ctx, installationId, { repo: repoFullName });
   const res = await githubApi(ctx, token, `https://api.github.com/repos/${repoFullName}`);
   if (res.status === 404) {throw notFound();}
   if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository");}
@@ -728,7 +728,7 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   let secretWritten = false;
   let managedHash: string | null = null;
   try {
-    token = await installationToken(ctx, installationId);
+    token = await installationToken(ctx, installationId, { repo: repoFullName });
     let secretValue: string;
     if (access === "CREDIT") {
       const issued = await issueRunKey(ctx, runId, reserved ?? 0n);

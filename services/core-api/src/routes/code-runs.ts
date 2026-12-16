@@ -20,7 +20,7 @@ import type { JsonObject } from "../json.ts";
 import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
 import type { Ctx } from "../types.ts";
-import { installationToken } from "./github.ts";
+import { CODE_PUSH, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
 
 export const CODE_RUNS = "/api/v1/internal/code-runs";
 
@@ -146,7 +146,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
     hash = issued.hash;
     await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
       [runId, hash, ctx.now.toISOString()]);
-    const githubToken = installationId === null ? null : await installationToken(ctx, installationId);
+    const githubToken = repo && installationId !== null ? await installationToken(ctx, installationId, { repo, permissions: CODE_PUSH }) : null;
     return data(201, { runId, reservedMicro: reserved.toString(), openrouterKey: issued.key, githubToken }, ctx.rid);
   } catch (error) {
     if (hash) {await revokeKey(ctx, runId, hash);}
@@ -224,7 +224,7 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   const row = await runRow(ctx, runId);
   const repo = row.repo_full_name ? String(row.repo_full_name) : "";
   if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
-  const token = await installationToken(ctx, await installationIdOf(ctx));
+  const token = await installationToken(ctx, await installationIdOf(ctx), { repo, permissions: PULL_REQUEST_WRITE });
   const http = ctx.deps.fetch ?? fetch;
   const res = await http(`https://api.github.com/repos/${repo}/pulls`, {
     method: "POST",

@@ -79,19 +79,41 @@ const base64url = (bytes: Uint8Array): string => {
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 };
 
-export const installationToken = async (ctx: Ctx, installationId: number): Promise<string> => {
+/**
+ * What an installation token may touch: one repository ("owner/name"), and, when given, only these
+ * permissions. Without permissions the token keeps the app's, limited to that repository.
+ */
+export interface TokenScope {
+  repo: string;
+  permissions?: Record<string, "read" | "write">;
+}
+
+/** Code runs: push the session branch and open its pull request. */
+export const CODE_PUSH: Record<string, "read" | "write"> = { contents: "write", pull_requests: "write", metadata: "read" };
+/** Opening a pull request for a branch that is already pushed. */
+export const PULL_REQUEST_WRITE: Record<string, "read" | "write"> = { pull_requests: "write", metadata: "read" };
+/** Reading files of one repository. */
+export const CONTENTS_READ: Record<string, "read" | "write"> = { contents: "read", metadata: "read" };
+
+export const installationToken = async (ctx: Ctx, installationId: number, scope: TokenScope): Promise<string> => {
   if (!ctx.env.GITHUB_APP_ID || !ctx.env.GITHUB_APP_PRIVATE_KEY) {throw notConfigured("github app is not configured");}
   const token = await appToken(ctx);
   const http = ctx.deps.fetch ?? fetch;
+  const body: JsonObject = { repositories: [scope.repo.split("/")[1] ?? ""] };
+  if (scope.permissions) {body.permissions = { ...scope.permissions };}
   const res = await http(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
     method: "POST",
     headers: {
       authorization: `Bearer ${token}`,
       accept: "application/vnd.github+json",
+      "content-type": "application/json",
       "user-agent": "push-core",
       "x-github-api-version": "2022-11-28",
     },
+    body: JSON.stringify(body),
   });
+  // 422: the installation cannot reach that repository, or the app lacks a permission asked for.
+  if (res.status === 422) {throw new HttpError(403, "GITHUB_REPO_NOT_ALLOWED", "the GitHub App cannot access this repository");}
   if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not mint an installation token");}
   const value = String(asObject(await res.json()).token ?? "");
   if (!value) {throw new HttpError(502, "GITHUB_API_ERROR", "could not mint an installation token");}
@@ -190,7 +212,7 @@ const artifactOf = async (ctx: Ctx, userId: string, repo: string, workflowRunId:
     const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [userId]);
     const installationId = installationIdOf(installation?.installation_id);
     if (installationId === null) {return { artifact: null, token: null };}
-    const token = await installationToken(ctx, installationId);
+    const token = await installationToken(ctx, installationId, { repo });
     const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/runs/${workflowRunId}/artifacts`, {
       headers: {
         authorization: `Bearer ${token}`,
@@ -220,7 +242,7 @@ const deleteRunSecretFor = async (ctx: Ctx, run: Row, repo: string): Promise<voi
     const installation = await one(ctx.deps.query, "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1", [run.user_id]);
     const installationId = installationIdOf(installation?.installation_id);
     if (installationId === null) {await failed(); return;}
-    const token = await installationToken(ctx, installationId);
+    const token = await installationToken(ctx, installationId, { repo });
     if (!await deleteRunSecret(ctx, token, repo)) {await failed();}
   } catch {
     await failed();
@@ -319,7 +341,7 @@ export const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
   if (!installation || !Number.isSafeInteger(installationId) || installationId <= 0) {
     throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
   }
-  const token = await installationToken(ctx, installationId);
+  const token = await installationToken(ctx, installationId, { repo, permissions: CONTENTS_READ });
   const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/git/trees/HEAD?recursive=1`, {
     headers: {
       authorization: `Bearer ${token}`,
