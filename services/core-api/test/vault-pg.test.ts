@@ -28,6 +28,7 @@ const PASSWORD = "Zq9!uniqueVALUE-pass";
 const USERNAME = "seojun-unique-id";
 const CODE = "OTP-424242-unique";
 const SECRETS = [PASSWORD, USERNAME, CODE, "Hunter2!x-chat"];
+const COOKIE = "session-cookie-unique-7c1f";
 const seen: Array<string> = [];
 
 type Parsed = { data?: Row; error?: { code: string } };
@@ -99,6 +100,13 @@ const approveUse = async (s: Scene, secretRef: string, approved = true): Promise
 };
 
 const reveal = (s: Scene, secretRef: string, url?: string) => call(s.user, "POST", `/internal/vault/secrets/${secretRef}/reveal`, url === undefined ? {} : { url }, AI(s.user));
+
+const sessionCall = (s: Scene, method: string, domain: string, body?: unknown) =>
+  call(s.user, method, `/internal/vault/site-sessions/${domain}`, body, AI(s.user));
+
+const chooseMethod = async (s: Scene, domain: string): Promise<void> => {
+  await rows("INSERT INTO site_logins (user_id, domain, name, method) VALUES ($1::uuid, $2, $2, 'password')", [s.user.id, domain]);
+};
 
 test("migration 0118 runs twice, and site_sessions refuses every Google domain", async (t) => {
   if (!db) {return t.skip(SKIP);}
@@ -568,4 +576,94 @@ test("a secret saved without a site is never revealed", async (t) => {
     assert.equal(answer.error?.code, "DOMAIN_REQUIRED");
     assert.equal(answer.text.includes("api-key-unique-9f3") || answer.text.includes("fields"), false);
   }
+});
+
+test("the AI stores a site's cookies encrypted and reads back only that site's cookies and origins", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const domain = "saramin.co.kr";
+  await chooseMethod(s, domain);
+  const body = {
+    cookies: [
+      { name: "sid", value: COOKIE, domain: ".saramin.co.kr", path: "/", httpOnly: true, secure: true, sameSite: "Lax" },
+      { name: "sub", value: "sub-cookie", domain: "login.saramin.co.kr", path: "/" },
+      { name: "other", value: "other-site-cookie-unique-8d2a", domain: "jobkorea.co.kr", path: "/" },
+      { name: "g", value: "google-cookie", domain: ".google.com", path: "/" },
+      { name: "ga", value: "google-accounts-cookie", domain: "accounts.google.com", path: "/" },
+      { name: "no-domain", value: "dropped" },
+    ],
+    origins: [
+      { origin: "https://saramin.co.kr", localStorage: [{ name: "token", value: "ls-value" }] },
+      { origin: "https://login.saramin.co.kr", localStorage: [] },
+      { origin: "https://jobkorea.co.kr", localStorage: [] },
+      { origin: "http://saramin.co.kr", localStorage: [] },
+    ],
+  };
+  const saved = await sessionCall(s, "PUT", domain, body);
+  assert.equal(saved.status, 204, saved.text);
+  const [row] = await rows("SELECT position(convert_to($2, 'UTF8') IN ciphertext) AS at FROM site_sessions WHERE user_id = $1::uuid AND domain = $3", [s.user.id, COOKIE, domain]);
+  assert.equal(Number(row.at), 0, "the cookie value is not in the ciphertext");
+
+  const loaded = await sessionCall(s, "GET", domain);
+  assert.equal(loaded.status, 200, loaded.text);
+  assert.deepEqual(loaded.data.cookies, [body.cookies[0], body.cookies[1]], "another site's and every Google cookie is dropped");
+  assert.deepEqual(loaded.data.origins, [body.origins[0], body.origins[1]], "only https origins on the site stay");
+  assert.equal(loaded.headers.get("cache-control"), "no-store");
+
+  const replacement = { cookies: [{ name: "sid", value: "new-cookie", domain: "saramin.co.kr" }] };
+  assert.equal((await sessionCall(s, "PUT", domain, replacement)).status, 204, "a second save replaces the first");
+  assert.deepEqual((await sessionCall(s, "GET", domain)).data, { ...replacement, origins: [] });
+  assert.deepEqual(await rows("SELECT id FROM idempotency_keys WHERE user_id = $1::uuid AND path LIKE '%site-sessions%'", [s.user.id]), [], "cookie routes never enter the idempotency store");
+
+  const tooBig = await sessionCall(s, "PUT", domain, { cookies: [{ name: "big", value: "x".repeat(256 * 1024), domain }] });
+  assert.equal(tooBig.status, 413);
+  assert.equal(tooBig.error?.code, "PAYLOAD_TOO_LARGE");
+});
+
+test("a Google site session is refused, and a site needs its chosen login method first", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  for (const domain of ["google.com", "accounts.google.com", "www.google.co.kr", "mail.google.com"]) {
+    const answer = await sessionCall(s, "PUT", domain, { cookies: [{ name: "sid", value: COOKIE, domain: ".google.com" }] });
+    assert.equal(answer.status, 400, `${domain}: ${answer.text}`);
+    assert.equal(answer.error?.code, "GOOGLE_COOKIE_REFUSED", domain);
+  }
+  assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), []);
+
+  const missing = await sessionCall(s, "PUT", "saramin.co.kr", { cookies: [] });
+  assert.equal(missing.status, 409, missing.text);
+  assert.equal(missing.error?.code, "LOGIN_METHOD_REQUIRED");
+  assert.equal((await sessionCall(s, "PUT", "co.kr", { cookies: [] })).error?.code, "BAD_SITE");
+  await chooseMethod(s, "saramin.co.kr");
+  assert.equal((await sessionCall(s, "PUT", "saramin.co.kr", { cookies: [] })).status, 204);
+});
+
+test("the AI deletes a stored session, and a site disconnect removes it too", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const domain = "saramin.co.kr";
+  await chooseMethod(s, domain);
+  assert.equal((await sessionCall(s, "PUT", domain, { cookies: [{ name: "sid", value: COOKIE, domain }] })).status, 204);
+  assert.equal((await sessionCall(s, "DELETE", domain)).status, 204);
+  const gone = await sessionCall(s, "GET", domain);
+  assert.equal(gone.status, 404);
+  assert.equal(gone.error?.code, "SESSION_NOT_FOUND");
+  assert.equal((await sessionCall(s, "DELETE", domain)).status, 204, "deleting twice is fine");
+
+  assert.equal((await sessionCall(s, "PUT", domain, { cookies: [{ name: "sid", value: COOKIE, domain }] })).status, 204);
+  assert.equal((await call(s.user, "DELETE", "/vault/sites/WWW.Saramin.co.kr")).status, 204);
+  assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), []);
+  assert.equal((await sessionCall(s, "GET", domain)).status, 404);
+});
+
+test("site session routes are act-as only and refuse the wrong method", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await chooseMethod(s, "saramin.co.kr");
+  const asUser = (method: string) => call(s.user, method, "/internal/vault/site-sessions/saramin.co.kr", method === "PUT" ? { cookies: [] } : undefined);
+  assert.equal((await asUser("PUT")).status, 401, "a user's token cannot store cookies");
+  assert.equal((await asUser("GET")).status, 401);
+  assert.equal((await asUser("DELETE")).status, 401);
+  const post = await call(s.user, "POST", "/internal/vault/site-sessions/saramin.co.kr", { cookies: [] }, AI(s.user));
+  assert.equal(post.status, 403, "the AI's act-as list names the exact methods");
 });

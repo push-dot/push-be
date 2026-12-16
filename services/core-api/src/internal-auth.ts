@@ -42,6 +42,8 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/vault\/sites$/, new Set(["GET"])],
   [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/, new Set(["GET"])],
   [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/, new Set(["POST"])],
+  // Vault stage 2: the AI stores and reads the site's own cookies; Google's never reach it.
+  [/^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/, new Set(["PUT", "GET", "DELETE"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],
