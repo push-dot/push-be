@@ -77,6 +77,7 @@ export function isCodeRoute(method: string, path: string): boolean {
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/messages\/stream$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/stream\/active$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/stream\/cancel$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/viewing$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/publish$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/publish\/(approve|discard)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/actions$/.test(path)) {return method === "GET";}

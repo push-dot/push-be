@@ -44,7 +44,7 @@ class BrokenStream extends MemoryStore {
   override async eventsAfter(): Promise<Array<CodeEvent>> { throw new Error("replay failed"); }
 }
 
-async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop } = {}) {
+async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop; beatAgeMs?: number } = {}) {
   const sent: Array<Sent> = [];
   const tasks: Array<Promise<unknown>> = [];
   const tools: ToolEnv = {
@@ -65,6 +65,7 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   await store.insertSession({
     id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
   });
+  if (options.beatAgeMs !== undefined) {runtime["beats"].set(id, Date.now() - options.beatAgeMs);}
   const abort = new AbortController();
   const res = await runtime.fetch(new Request("https://code-session/" + (options.stream || options.drop ? "message" : "start"), {
     method: "POST",
@@ -88,7 +89,7 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
     seen = tasks.length;
     await Promise.allSettled(tasks);
   }
-  return { sent, id, store };
+  return { sent, id, store, runtime };
 }
 
 const bodies = (sent: Array<Sent>) => sent.map((item) => item.body);
@@ -248,23 +249,41 @@ test("a done run logs one code push decision as sent", async () => {
   const lines = infos.filter((line) => line.includes("code_push_decision"));
   assert.equal(lines.length, 1);
   const decision: JsonObject = JSON.parse(lines[0] ?? "");
-  assert.deepEqual(decision, { event: "code_push_decision", sessionId, outcome: "done", watchers: 0, result: "sent" });
+  assert.deepEqual(decision, { event: "code_push_decision", sessionId, outcome: "done", beatAgeMs: null, result: "sent" });
 });
 
-test("an open app stream logs the push decision as skipped", async () => {
+test("a beat 1 s before the run end skips the push", async () => {
   const infos: Array<string> = [];
   const original = console.info;
   console.info = (line: string) => { infos.push(String(line)); };
+  let sent = 0;
   try {
-    await run("go [[publish]] [[gate]]", { stream: true });
+    sent = (await run("go [[publish]]", { beatAgeMs: 1000 })).sent.length;
   } finally {
     console.info = original;
   }
+  assert.equal(sent, 0);
   const lines = infos.filter((line) => line.includes("code_push_decision"));
   assert.equal(lines.length, 1);
   const decision: JsonObject = JSON.parse(lines[0] ?? "");
   assert.equal(decision.result, "skipped");
-  assert.equal(Number(decision.watchers) >= 1, true);
+  assert.equal(Number(decision.beatAgeMs) < 30_000, true);
+  assert.equal("watchers" in decision, false);
+});
+
+test("a beat 31 s old does not skip the push", async () => {
+  const { sent } = await run("go [[publish]]", { beatAgeMs: 31_000 });
+  assert.equal(sent.length, 1);
+});
+
+test("POST /viewing is 204 for the session owner and 404 for another user", async () => {
+  const { runtime, id } = await run("go");
+  const viewing = (user: string): Promise<Response> => runtime.fetch(new Request("https://code-session/viewing", {
+    method: "POST",
+    headers: { "x-push-act-as": user, "x-code-session": id },
+  }));
+  assert.equal((await viewing(USER)).status, 204);
+  assert.equal((await viewing("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).status, 404);
 });
 
 test("a core error logs the push decision as failed without the secret", async () => {
@@ -280,12 +299,14 @@ test("a core error logs the push decision as failed without the secret", async (
   assert.equal(lines.length, 1);
   const decision: JsonObject = JSON.parse(lines[0] ?? "");
   assert.equal(decision.result, "failed");
+  assert.equal("beatAgeMs" in decision, true);
+  assert.equal("watchers" in decision, false);
   assert.equal(lines.some((line) => line.includes("s3cret")), false);
 });
 
-test("no push while the app has a stream open on the session", async () => {
+test("a push is sent while a stream is open but no beat", async () => {
   const { sent } = await run("go [[publish]] [[gate]]", { stream: true });
-  assert.deepEqual(sent, []);
+  assert.equal(sent.length, 1);
 });
 
 test("a client that cancelled its stream is not counted: the stop still pushes", async () => {
@@ -305,22 +326,24 @@ test("a listener whose write fails is dropped by the probe, so the push goes out
 
 test("a stream nobody reads for over 15 s is dropped, so the push goes out", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "stalled" });
-  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["action", "done"]);
 });
 
 test("a reader that drained a full queue is not dropped by an old stall", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "drained" });
-  assert.deepEqual(sent, []);
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["action", "done"]);
 });
 
 test("a reader that stops pulling is dropped by the keepalive after a quiet stretch", async (t) => {
-  const { sent } = await quiet(t, { pull: false, seconds: 25 });
+  const { sent, live } = await quiet(t, { pull: false, seconds: 25, watchIntervals: true });
+  assert.equal(live, 0);
   assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
 });
 
-test("a reader that keeps pulling through a quiet stretch stays counted", async (t) => {
-  const { sent } = await quiet(t, { pull: true, seconds: 60 });
-  assert.deepEqual(sent, []);
+test("a reader that keeps pulling through a quiet stretch stays connected", async (t) => {
+  const { sent, live } = await quiet(t, { pull: true, seconds: 60, watchIntervals: true });
+  assert.equal(live, 1);
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
 });
 
 test("stop clears the keepalive interval", async (t) => {
@@ -338,7 +361,7 @@ test("a stalled stream closes itself when the run ends with no push", async (t) 
     inspect: async ({ reader, runtime, id, active }) => {
       // The keepalive closes a gone reader on its own: no done, no push, no probe.
       assert.equal(active(), 0);
-      assert.equal(runtime["hub"].watchers(id), 0);
+      assert.equal(runtime["hub"]["listeners"].get(id)?.size ?? 0, 0);
       let done = false;
       for (let i = 0; i < 10; i += 1) {
         const chunk = await reader.read();
