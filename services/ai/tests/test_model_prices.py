@@ -7,7 +7,7 @@ from pathlib import Path
 
 from app.config import Config
 from app.domain.entities import OPENAI_MODELS, ai_cost_micro_credits
-from app.domain.entities.ai_usage import MODEL_MICRO_PER_1M
+from app.domain.entities.ai_usage import CREDIT_MULTIPLIER, MODEL_MICRO_PER_1M
 from app.domain.plan_levers import _US_PROVIDERS
 
 AI_ROOT = Path(__file__).resolve().parents[1]
@@ -47,18 +47,18 @@ def test_every_price_is_positive_for_input():
         assert inp > 0 and out >= 0, model
 
 
-def test_deepseek_cost_is_the_real_cost_not_ten_times_it():
-    # 1,206 in / 2,048 out at 0.45 / 1.80 USD per 1M; the flat 2M/8M table gave 18,796.
-    assert ai_cost_micro_credits("OPENAI", "deepseek/deepseek-v4.1-flash", 1_206, 2_048) == 4_229
+def test_deepseek_cost_is_the_real_cost_times_the_multiplier():
+    # 1,206 in / 2,048 out at 0.45 / 1.80 USD per 1M = 4,229.1 micro-USD, x2.5 rounded up.
+    assert ai_cost_micro_credits("OPENAI", "deepseek/deepseek-v4.1-flash", 1_206, 2_048) == 10_573
 
 
 def test_online_suffix_prices_like_the_base_model():
-    assert ai_cost_micro_credits("OPENAI", "anthropic/claude-opus-5-5:online", 1000, 1000) == 24_000
+    assert ai_cost_micro_credits("OPENAI", "anthropic/claude-opus-5-5:online", 1000, 1000) == 60_000
 
 
 def test_unknown_model_bills_the_dearest_rate():
     assert ai_cost_micro_credits("OPENAI", "no/such-model", 1_000_000, 0) == max(
-        i for i, _ in MODEL_MICRO_PER_1M.values())
+        i for i, _ in MODEL_MICRO_PER_1M.values()) * CREDIT_MULTIPLIER
 
 
 def test_core_api_chat_reserve_covers_the_p95():

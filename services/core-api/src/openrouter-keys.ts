@@ -1,3 +1,4 @@
+import { costCoveredBy } from "./credit-multiplier.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
@@ -7,15 +8,13 @@ const DEFAULT_ORIGIN = "https://openrouter.ai";
 const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
 
 /**
- * Issues a per-run OpenRouter key capped in USD. The design gives the cap in micro-credits
- * and does not fix a credit-to-dollar rate, so the cap defaults conservatively to
- * `amountMicro / 1_000_000` dollars (12 for PRO, 15 for ULTRA, 1.8 for FREE), well above
- * the §6 estimate of about $2.8 per run.
+ * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
+ * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80).
  */
 export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint): Promise<{ key: string; hash: string }> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {throw new HttpError(503, "NOT_CONFIGURED", "the credit path is not configured");}
-  const limit = Number(amountMicro) / 1_000_000;
+  const limit = Number(costCoveredBy(amountMicro)) / 1_000_000;
   const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys`, {
     method: "POST",
     headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },
