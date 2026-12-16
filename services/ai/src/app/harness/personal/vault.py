@@ -29,7 +29,8 @@ _REFUSED_LABEL = re.compile(
     r"주민\s*(등록)?\s*(번호|증)|주민번호|resident\s*registration|\brrn\b|"
     r"(신용|체크|결제|법인)?\s*카드\s*(번호|비밀번호|비번|유효|cvc|cvv)|카드\s*번호|"
     r"(credit|debit|payment|bank)?[\s_-]*card[\s_-]*(number|no\b|num\b|#)|\bcvc\b|\bcvv\b|"
-    r"\bcard\s*details\b|cardnumber",
+    r"\bcard\s*details\b|cardnumber|"
+    r"(구글|google|gmail)\s*(계정)?\s*(비밀번호|비번|password|암호)",
     re.IGNORECASE,
 )
 # 고유식별정보 other than 주민등록번호: asked behind a separate consent in the card.
