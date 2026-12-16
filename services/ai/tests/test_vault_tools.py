@@ -59,13 +59,15 @@ def answers(monkeypatch, **answer):
     monkeypatch.setattr(vault, "interrupt", lambda _payload: answer)
 
 
-async def test_secure_input_result_has_only_status_and_ref(monkeypatch, frames):
+async def test_secure_input_result_has_only_status_ref_and_note(monkeypatch, frames):
     answers(monkeypatch, option_id="done", secret_ref=REF)
     core = FakeCore()
     args = vault.SecureInputArgs(
         kind="login", label="사람인 로그인", site=vault.SiteArg(domain="Saramin.co.kr", name="사람인"))
     result = await vault.request_secure_input(ctx_of(core), args)
-    assert result == {"status": "done", "secretRef": REF}
+    assert result == {
+        "status": "done", "note": "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요.",
+        "secretRef": REF}
     pending, done = frames
     assert pending == {
         "type": "request_secure_input", "requestId": RID, "kind": "login", "label": "사람인 로그인",
@@ -76,6 +78,20 @@ async def test_secure_input_result_has_only_status_and_ref(monkeypatch, frames):
     assert (method, path) == ("POST", "/api/v1/internal/vault/requests")
     assert kwargs["json"]["kind"] == "SECURE_INPUT"
     assert kwargs["idempotency_key"]
+
+
+async def test_secure_input_failure_result_carries_note(monkeypatch, frames):
+    result = await vault.request_secure_input(
+        ctx_of(FakeCore()), vault.SecureInputArgs(kind="login", label="로그인"))
+    assert result == {"status": "refused", "error": "SITE_REQUIRED",
+                      "note": "보안 입력 카드를 열지 못했어요."}
+
+
+async def test_secure_input_success_result_carries_note(monkeypatch, frames):
+    answers(monkeypatch, option_id="done", secret_ref=REF)
+    result = await vault.request_secure_input(
+        ctx_of(FakeCore()), vault.SecureInputArgs(kind="otp", label="인증 코드"))
+    assert result["note"] == "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요."
 
 
 async def test_login_card_label_is_site_name_not_model_title(monkeypatch, frames):
@@ -139,7 +155,7 @@ async def test_forbidden_labels_refused_without_core_or_frame(monkeypatch, frame
         result = await vault.request_secure_input(
             ctx_of(core), vault.SecureInputArgs(
                 kind=kind, label=label, site=vault.SiteArg(domain="saramin.co.kr")))
-        assert result == {"status": "refused"}
+        assert result == {"status": "refused", "note": "보안 입력 카드를 열지 못했어요."}
     assert core.calls == [] and frames == []
 
 
@@ -160,7 +176,7 @@ async def test_google_password_never_requested(monkeypatch, frames, domain):
     site = vault.SiteArg(domain=domain, name="Google")
     assert await vault.request_secure_input(
         ctx_of(core), vault.SecureInputArgs(kind="login", label="로그인", site=site)
-    ) == {"status": "refused"}
+    ) == {"status": "refused", "note": "보안 입력 카드를 열지 못했어요."}
     assert await vault.request_secret_use(
         ctx_of(core), vault.SecretUseArgs(secret_ref=REF, site=site, label="x")) == {
         "status": "refused"}
@@ -180,7 +196,8 @@ async def test_core_refusal_becomes_refused(monkeypatch, frames):
     core = FakeCore(fail=CoreError(400, "SECRET_KIND_REFUSED", "no"))
     result = await vault.request_secure_input(
         ctx_of(core), vault.SecureInputArgs(kind="secret", label="증명 번호"))
-    assert result == {"status": "refused"} and frames == []
+    assert result == {"status": "refused", "note": "보안 입력 카드를 열지 못했어요."}
+    assert frames == []
 
 
 async def test_login_needs_a_site(monkeypatch, frames):

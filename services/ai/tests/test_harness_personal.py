@@ -426,6 +426,13 @@ def test_prompt_sends_posting_edits_to_the_copy():
     assert "공고용 사본을 document_ids로 넣어요" in prompt
 
 
+def test_prompt_says_card_failed_only_when_the_tool_failed():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "도구를 부르지 않았으면 카드가 열리지 않았다고 말하지 않아요" in prompt
+
+
 async def test_edit_document_conflict_is_a_tool_error():
     core = _CoreEdits(error="REVISION_CONFLICT")
     events = await _events(_edit_graph("BYPASS", _Approvals(), core.client()), "BYPASS")
