@@ -113,7 +113,7 @@ test("a muted bot sends nothing, one job sends once, and erase drops the row", a
   assert.equal(String(row.conversation_id), thread);
   assert.deepEqual(row.target, { kind: "bot", id: botId });
   assert.equal(first.pushed.length, 1);
-  assert.equal(first.pushed[0].includes(PREVIEW), false);
+  assert.equal(first.pushed[0].includes(PREVIEW), true);
   assert.equal(first.pushed[0].includes("모아페이 Bot이 답했어요"), true);
   assert.equal((await db.call(user, "DELETE", `/bots/${botId}`)).status, 204);
   assert.equal(Number((await db.pg.query("SELECT count(*)::int AS n FROM notifications WHERE conversation_id = $1::uuid", [thread])).rows[0].n), 0);

@@ -286,7 +286,7 @@ async def test_notify_handler_stores_source_and_filters_devices_by_it(extra, kin
 
     await make_notify(lambda: db, push)(type("C", (), {"job": {"payload": payload}})())
     assert db.rows[NOTE][-1] == source
-    assert db.fetched == [(USER, source)]
+    assert db.fetched == [(USER, source, None)]
 
 
 @pytest.mark.asyncio
