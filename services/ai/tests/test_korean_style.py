@@ -533,6 +533,12 @@ def test_bot_prompt_has_the_paragraph_rule():
     assert "빈 줄을 하나 둬요" in prompt
 
 
+def test_questions_are_plain_text_in_reply_style_and_bot_prompt():
+    prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
+    assert "굵은 글씨(**)는 쓰지 않아요" in REPLY_STYLE
+    assert "굵은 글씨(**)는 쓰지 않아요" in prompt
+
+
 def test_resume_and_cover_letter_bodies_keep_formal_endings():
     body = "주문 API를 만들어 결제 실패율을 낮췄습니다. 팀과 함께 문제를 해결했습니다."
     assert chat_issues(body)
