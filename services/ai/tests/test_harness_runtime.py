@@ -736,6 +736,198 @@ async def test_text_at_a_resume_gate_still_answers_it_not_steers(monkeypatch):
     assert state.resume["text"] == "회사 기술 위주로 봐줘"
 
 
+class _IntentLLM:
+    def __init__(self, answer=None, error=None):
+        self.answer = answer
+        self.error = error
+        self.calls: list = []
+
+    async def ainvoke(self, messages, **kwargs):
+        self.calls.append(messages)
+        if self.error is not None:
+            raise self.error
+        return AIMessage(content=self.answer or "")
+
+
+async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False):
+    from app.harness.graph import turn_model
+    from tests.harness_fakes import Rows
+
+    task = SimpleNamespace(
+        interrupts=[SimpleNamespace(value=waiting)] if waiting else (),
+        state=SimpleNamespace(values={}),
+    )
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": []},
+        tasks=(task,) if waiting else (),
+        next=(),
+    )
+    sent = []
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        if isinstance(state, dict) and "resume" in state:
+            snapshot.values = {**snapshot.values, "resume": state["resume"]}
+        if done:
+            yield "custom", {"type": "done", "awaiting": "choice"}
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    if waiting and waiting.get("approval_id"):
+        rows.approvals[str(waiting["approval_id"])] = {
+            "id": waiting["approval_id"],
+            "kind": waiting.get("kind"),
+            "title": "어떤 말투로 쓸까요?",
+            "options": json.dumps([
+                {"id": "preserve", "label": "원래 말투로"},
+                {"id": "concise", "label": "짧게"},
+                {"id": "technical", "label": "기술 중심으로"},
+                {"id": "collaborative", "label": "협업 중심으로"},
+            ]),
+        }
+    svc = service(rows)
+    llm = _IntentLLM(answer, error)
+    token = turn_model.set(llm)
+    try:
+        _ = [item async for item in HarnessRuntime(svc)._chat_turn(
+            FakeGraph(), _payload(text, ai=None), {"resume_state": resume}, {}, None, None, {},
+            REGISTRY["personal"])]
+    finally:
+        turn_model.reset(token)
+    return sent[0], rows, svc, llm
+
+
+_TONE_GATE = {
+    "kind": "RESUME_GATE",
+    "gate": "tone",
+    "approval_id": "11111111-1111-4111-8111-111111111111",
+}
+
+
+async def test_unrelated_text_closes_the_resume_card_and_reaches_the_agent(monkeypatch):
+    from app.harness.graph import _route_resume
+
+    state, rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "steer" not in state
+    assert llm.calls
+    assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
+    assert any("UPDATE approvals SET status = 'REJECTED'" in sql for sql, _ in rows.executed)
+
+
+async def test_label_text_answers_the_card_without_the_model(monkeypatch):
+    from langgraph.types import Command
+
+    async def fail(*args):
+        raise AssertionError("about_flow called")
+
+    monkeypatch.setattr(runtime_module, "about_flow", fail)
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="짧게",
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "짧게"
+
+
+async def test_flow_adjustment_text_answers_the_card(monkeypatch):
+    from langgraph.types import Command
+
+    state, _rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="좀 더 담백하게 써 줘",
+        answer="FLOW",
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "좀 더 담백하게 써 줘"
+    assert llm.calls
+
+
+async def test_unrelated_text_mid_flow_does_not_steer_and_reaches_the_agent(monkeypatch):
+    from app.harness.graph import _route_resume
+
+    state, rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "active", "phase": "analyze"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert "steer" not in state
+    assert state["resume"] == {"status": "cancelled"}
+    assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
+
+
+async def test_intent_model_error_keeps_todays_gate_answer(monkeypatch):
+    from langgraph.types import Command
+
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        error=RuntimeError("boom"),
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "사람인 로그인 정보를 저장해 줘"
+
+
+async def test_typed_gate_answer_is_stored_once_when_the_turn_ends_at_a_card(monkeypatch):
+    _state, _rows, svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="짧게",
+        done=True,
+    )
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["짧게"]
+
+
+async def test_steer_turn_stores_one_user_message(monkeypatch):
+    state, _rows, svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "active", "phase": "analyze"},
+        text="회사 기술 위주로 봐줘",
+        answer="FLOW",
+        done=True,
+    )
+    assert state["steer"] == "회사 기술 위주로 봐줘"
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["회사 기술 위주로 봐줘"]
+
+
+async def test_normal_turn_stores_one_user_message():
+    ScriptedLC.replies = [{"content": "안녕하세요"}]
+    ScriptedLC.bound = []
+    svc = service()
+    await run(HarnessRuntime(svc, model_cls=ScriptedLC), _payload())
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["안녕"]
+
+
 @pytest.mark.parametrize(("model", "cached"), [
     ("anthropic/claude-sonnet-5-5", True),
     ("anthropic/claude-sonnet-5-5:online", True),
