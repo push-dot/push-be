@@ -17,7 +17,7 @@ const ACTION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 class Scripted implements AgentRunner {
   open: () => void = () => undefined;
   /** Called between a pending action and the end, so a test can move its clock. */
-  tick: () => void = () => undefined;
+  tick: () => void | Promise<void> = () => undefined;
   async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
     const has = (tag: string): boolean => input.prompt.includes(tag);
     if (has("[[gate]]")) {await new Promise<void>((resolve) => { this.open = resolve; });}
@@ -26,7 +26,7 @@ class Scripted implements AgentRunner {
     if (has("[[stop]]")) {return "cancelled";}
     if (has("[[action]]")) {
       await emit({ kind: "action_pending", payload: { actionId: ACTION, actionType: "merge" } });
-      this.tick();
+      await this.tick();
     }
     await emit({ kind: "done", payload: has("[[publish]]") ? { summary: "ok", publishId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" } : { summary: "ok" } });
     return "completed";
@@ -36,7 +36,7 @@ class Scripted implements AgentRunner {
 type Sent = { path: string; user: string; body: JsonObject };
 
 /** How a streaming client goes away before the run ends: cancels its body, aborts its request, or its stream breaks with no event to notice. */
-type Drop = "cancel" | "abort" | "broken" | "stalled";
+type Drop = "cancel" | "abort" | "broken" | "stalled" | "drained";
 
 class BrokenStream extends MemoryStore {
   override async eventsAfter(): Promise<Array<CodeEvent>> { throw new Error("replay failed"); }
@@ -74,6 +74,11 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   if (options.drop === "abort") {abort.abort();}
   // The reader never pulls and never cancels: only the full queue shows the client is gone.
   if (options.drop === "stalled") {runner.tick = () => { clock += 16_000; };}
+  // The reader drains the full queue, then the clock passes 15 s: a live reader must not be dropped.
+  if (options.drop === "drained") {
+    const reader = res.body?.getReader();
+    runner.tick = async () => { await reader?.read(); clock += 16_000; };
+  }
   if (options.drop === "broken") {await new Promise<void>((resolve) => { setTimeout(resolve, 5); });}
   if (options.stream || options.drop) {runner.open();}
   if (options.stream) {await res.text();}
@@ -151,4 +156,9 @@ test("a listener whose write fails is dropped by the probe, so the push goes out
 test("a stream nobody reads for over 15 s is dropped, so the push goes out", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "stalled" });
   assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
+});
+
+test("a reader that drained a full queue is not dropped by an old stall", async () => {
+  const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "drained" });
+  assert.deepEqual(sent, []);
 });

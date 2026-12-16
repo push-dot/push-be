@@ -656,7 +656,10 @@ export class SessionRuntime {
     let unsub: () => void = noop;
     let offIdle: () => void = noop;
     let closed = false;
+    let drained: () => void = noop;
     const stream = new ReadableStream<Uint8Array>({
+      // The reader took a chunk: it is alive, so any earlier full queue no longer counts.
+      pull: () => { drained(); },
       start: (controller) => {
         const buffered: Array<CodeEvent> = [];
         let replaying = true;
@@ -670,6 +673,7 @@ export class SessionRuntime {
           try { controller.close(); } catch { /* the client already hung up */ }
         };
         let stalledAt: number | null = null;
+        drained = () => { stalledAt = null; };
         const send = (event: CodeEvent): void => {
           if (closed || event.seq <= cursor) {return;}
           cursor = event.seq;
