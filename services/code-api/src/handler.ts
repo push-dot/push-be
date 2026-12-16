@@ -114,11 +114,11 @@ function optionalUuid(value: unknown, field: string): string | null {
   return id;
 }
 
-async function forward(host: SessionHost, sessionId: string, userId: string, path: string, method: string, body?: string, lastEventId?: string): Promise<Response> {
+async function forward(host: SessionHost, sessionId: string, userId: string, path: string, method: string, body?: string, lastEventId?: string, signal?: AbortSignal): Promise<Response> {
   const headers = new Headers({ "x-push-act-as": userId, "x-code-session": sessionId });
   if (lastEventId) {headers.set("last-event-id", lastEventId);}
   if (body !== undefined) {headers.set("content-type", "application/json");}
-  return host.fetch(new Request(`https://code-session${path}`, { method, headers, body }));
+  return host.fetch(new Request(`https://code-session${path}`, { method, headers, body, signal }));
 }
 
 export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Promise<Response> {
@@ -216,13 +216,13 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     const body = readJson(verified.rawBody);
     const model = modelFor(verified.plan, body.model, false);
     const attachments = attachmentIds(body.attachments);
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }));
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }), undefined, request.signal);
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
     const id = parseUuid(active[1] ?? "");
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-    return forward(host, id, verified.userId, "/active", "GET", undefined, request.headers.get("last-event-id") || "0");
+    return forward(host, id, verified.userId, "/active", "GET", undefined, request.headers.get("last-event-id") || "0", request.signal);
   }
   const publish = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/publish(?:\/(approve|discard))?$/);
   if (publish) {return publishRoute(request, deps, verified, publish[1] ?? "", publish[2] ?? "", rid);}

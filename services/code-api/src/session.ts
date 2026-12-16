@@ -61,6 +61,8 @@ export interface SessionHost {
 const encoder = new TextEncoder();
 /** The comment line a probe writes. Clients ignore it; a write to a gone client fails. */
 const PING = ": ping\n\n";
+/** A stream whose reader has not pulled for this long counts as gone: the client hung up without a cancel reaching us. */
+const STALL_MS = 15_000;
 
 function noop(): void {}
 
@@ -667,17 +669,34 @@ export class SessionRuntime {
           signal?.removeEventListener("abort", stop);
           try { controller.close(); } catch { /* the client already hung up */ }
         };
+        let stalledAt: number | null = null;
         const send = (event: CodeEvent): void => {
           if (closed || event.seq <= cursor) {return;}
           cursor = event.seq;
           try {
             controller.enqueue(encoder.encode(frame(event)));
+            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= this.now().getTime();}
           } catch {
             stop();
           }
         };
         const probe = (): boolean => {
           if (closed) {return false;}
+          // enqueue never throws for a reader that stopped pulling; a full queue (desiredSize <= 0) that stays full is the signal.
+          if (controller.desiredSize === null) {
+            stop();
+            return false;
+          }
+          if (controller.desiredSize <= 0) {
+            const at = this.now().getTime();
+            stalledAt ??= at;
+            if (at - stalledAt > STALL_MS) {
+              stop();
+              return false;
+            }
+            return true;
+          }
+          stalledAt = null;
           try {
             controller.enqueue(encoder.encode(PING));
             return true;
@@ -712,7 +731,7 @@ export class SessionRuntime {
         });
       },
       cancel: () => { unsub(); offIdle(); closed = true; },
-    });
+    }, { highWaterMark: 1 });
     return new Response(stream, {
       status: 200,
       headers: {

@@ -16,6 +16,8 @@ const ACTION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 /** Ends each way by a tag in the prompt. `[[gate]]` holds the end until `open()` is called. */
 class Scripted implements AgentRunner {
   open: () => void = () => undefined;
+  /** Called between a pending action and the end, so a test can move its clock. */
+  tick: () => void = () => undefined;
   async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
     const has = (tag: string): boolean => input.prompt.includes(tag);
     if (has("[[gate]]")) {await new Promise<void>((resolve) => { this.open = resolve; });}
@@ -24,6 +26,7 @@ class Scripted implements AgentRunner {
     if (has("[[stop]]")) {return "cancelled";}
     if (has("[[action]]")) {
       await emit({ kind: "action_pending", payload: { actionId: ACTION, actionType: "merge" } });
+      this.tick();
     }
     await emit({ kind: "done", payload: has("[[publish]]") ? { summary: "ok", publishId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" } : { summary: "ok" } });
     return "completed";
@@ -33,7 +36,7 @@ class Scripted implements AgentRunner {
 type Sent = { path: string; user: string; body: JsonObject };
 
 /** How a streaming client goes away before the run ends: cancels its body, aborts its request, or its stream breaks with no event to notice. */
-type Drop = "cancel" | "abort" | "broken";
+type Drop = "cancel" | "abort" | "broken" | "stalled";
 
 class BrokenStream extends MemoryStore {
   override async eventsAfter(): Promise<Array<CodeEvent>> { throw new Error("replay failed"); }
@@ -54,7 +57,8 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   const runner = new Scripted();
   const store = options.drop === "broken" ? new BrokenStream() : new MemoryStore();
   await resolveEnabled(store, USER, AT);
-  const runtime = new SessionRuntime(store, runner, () => new Date(AT), tools, (task) => { tasks.push(task); });
+  let clock = Date.parse(AT);
+  const runtime = new SessionRuntime(store, runner, () => new Date(clock), tools, (task) => { tasks.push(task); });
   const id = crypto.randomUUID();
   await store.insertSession({
     id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
@@ -68,6 +72,8 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   }));
   if (options.drop === "cancel") {await res.body?.cancel();}
   if (options.drop === "abort") {abort.abort();}
+  // The reader never pulls and never cancels: only the full queue shows the client is gone.
+  if (options.drop === "stalled") {runner.tick = () => { clock += 16_000; };}
   if (options.drop === "broken") {await new Promise<void>((resolve) => { setTimeout(resolve, 5); });}
   if (options.stream || options.drop) {runner.open();}
   if (options.stream) {await res.text();}
@@ -139,5 +145,10 @@ test("a client whose request aborted is not counted", async () => {
 
 test("a listener whose write fails is dropped by the probe, so the push goes out", async () => {
   const { sent } = await run("go [[publish]] [[gate]]", { drop: "broken" });
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
+});
+
+test("a stream nobody reads for over 15 s is dropped, so the push goes out", async () => {
+  const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "stalled" });
   assert.deepEqual(bodies(sent).map((body) => body.outcome), ["done"]);
 });
