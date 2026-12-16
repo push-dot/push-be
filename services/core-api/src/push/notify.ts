@@ -2,7 +2,7 @@ import { query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { Ctx } from "../types.ts";
-import { deliverPush } from "./notifier.ts";
+import { appForTarget, deliverPush } from "./notifier.ts";
 
 export type NotificationSource = "bot" | "push";
 
@@ -51,7 +51,8 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
     createdAt: ctx.now.toISOString(),
     source: sourceOf(notice),
   };
-  if (notice.app) {payload.app = notice.app;}
+  const app = notice.app ?? appForTarget(notice.target);
+  if (app) {payload.app = app;}
   if (notice.pushBody !== null && notice.pushBody !== undefined) {payload.pushBody = notice.pushBody;}
   if (notice.conversationId !== null && notice.conversationId !== undefined) {payload.conversationId = notice.conversationId;}
   if (queued(ctx)) {
@@ -69,6 +70,6 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
   await query(ctx.deps.query,
     "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8,$9)",
     [id, notice.userId, notice.type, notice.title, notice.body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null, payload.source]);
-  await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target, payload.source, notice.app ?? null);
+  await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target, payload.source, app);
   return id;
 };

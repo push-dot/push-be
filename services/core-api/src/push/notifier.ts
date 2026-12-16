@@ -6,6 +6,7 @@ const EXPO_PUSH = "https://exp.host/--/api/v2/push/send";
 
 // push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens only `data.navigate`.
 // The path is the app screen itself, so Exact quiet_push_when_shown can hide a push for the screen in use.
+// Keep in step with services/ai/src/app/workers/handlers/notify.py: same table, same tests.
 export const navigateOf = (target: JsonObject): string | null => {
   const { kind, id } = target;
   if (typeof kind !== "string" || !kind) {return null;}
@@ -15,6 +16,10 @@ export const navigateOf = (target: JsonObject): string | null => {
   }
   return `/notification/${encodeURIComponent(kind)}/${encodeURIComponent(typeof id === "string" ? id : "")}`;
 };
+
+// Bot and Code pushes go only to push-bot devices (owner decision); other targets follow the source rule.
+export const appForTarget = (target: JsonObject): "push-bot" | null =>
+  target.kind === "bot" || target.kind === "code_session" ? "push-bot" : null;
 
 const dataFor = (app: unknown, data: JsonObject): JsonObject => {
   const navigate = app === "push-bot" ? navigateOf(data) : null;
@@ -35,7 +40,7 @@ export const deliverPush = async (
   if (!token) {return;}
   let rows;
   try {
-    // No push during the 30-day deletion grace period. push-bot devices only get Bot notifications; Push devices get everything.
+    // No push during the 30-day deletion grace period. Bot and Code pushes go only to push-bot devices (owner decision).
     rows = await query(ctx.deps.query, "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push') AND ($3::text IS NULL OR d.app = $3)", [userId, source, app]);
   } catch (error) {
     if (isMissingRelation(error)) {return;}
