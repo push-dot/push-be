@@ -145,6 +145,16 @@ test("act-as may list repository files for Code but not change the GitHub connec
   assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repos"), false);
 });
 
+test("act-as may keep a site's own session only with the named methods", () => {
+  for (const method of ["PUT", "GET", "DELETE"]) {
+    assert.equal(actAsAllowed(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), true, method);
+  }
+  for (const method of ["POST", "PATCH"]) {
+    assert.equal(actAsAllowed(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), false, method);
+  }
+  assert.equal(actAsAllowed("PUT", "/api/v1/internal/vault/site-sessions/saramin.co.kr/extra"), false);
+});
+
 test("act-as apply, offer accept and stage change need the approved card for that target", async () => {
   const posting = "21212121-2121-4121-8121-212121212121";
   const offer = "31313131-3131-4131-8131-313131313131";
