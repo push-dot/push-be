@@ -388,7 +388,11 @@ async def test_site_click_navigation_link_post_is_guarded(monkeypatch):
         "label": "지원하기",
         "url": page.url,
         "fields": [],
+        "next": "site_submit",
+        "note": site_tools._SUBMIT_NEXT,
     }
+    assert result["next"] == "site_submit"
+    assert "site_submit" in result["note"]
     assert route.aborted is True
 
 
@@ -466,6 +470,7 @@ def test_site_tools_registered_and_prompt_mentions_fill_secret():
     assert "site_submit으로 사용자 확인을 받은 뒤에만" in prompt
     assert "site_type, site_select, site_upload로 먼저 채워 둬요" in prompt
     assert "결제나 회원 탈퇴는 확인을 받아도 하지 않아요" in prompt
+    assert "바로 site_submit을 불러 카드를 열어요" in prompt
 
 
 def session_for(site_browser, page, core=None) -> SiteSession:
@@ -558,7 +563,11 @@ async def test_submit_buttons_need_approval_and_do_not_post(site_browser, page, 
             "label": label,
             "url": page.url,
             "fields": [],
+            "next": "site_submit",
+            "note": site_tools._SUBMIT_NEXT,
         }
+        assert result["next"] == "site_submit"
+        assert "site_submit" in result["note"]
         assert seen == before
 
 
@@ -582,7 +591,11 @@ async def test_script_submit_is_aborted_and_needs_approval(site_browser, page, m
         "label": "메뉴",
         "url": page.url,
         "fields": [],
+        "next": "site_submit",
+        "note": site_tools._SUBMIT_NEXT,
     }
+    assert result["next"] == "site_submit"
+    assert "site_submit" in result["note"]
     for _ in range(100):
         if failed:
             break
@@ -615,7 +628,11 @@ async def test_delayed_script_submit_is_aborted_and_needs_approval(
         "label": "메뉴",
         "url": page.url,
         "fields": [],
+        "next": "site_submit",
+        "note": site_tools._SUBMIT_NEXT,
     }
+    assert result["next"] == "site_submit"
+    assert "site_submit" in result["note"]
     assert [request.method for request in failed] == ["POST"]
     assert not [method for method, _url in seen if method == "POST"]
 
@@ -644,7 +661,11 @@ async def test_cross_site_form_submit_is_aborted_and_needs_approval(
         "label": "메뉴",
         "url": page.url,
         "fields": [],
+        "next": "site_submit",
+        "note": site_tools._SUBMIT_NEXT,
     }
+    assert result["next"] == "site_submit"
+    assert "site_submit" in result["note"]
     assert [(request.method, request.url) for request in failed] == [
         ("POST", "https://other.example/collect")
     ]
@@ -775,6 +796,8 @@ async def test_type_submit_on_input_is_aborted_and_needs_approval(
         "label": "title",
         "url": page.url,
         "fields": [{"label": "title", "value": "hello", "kind": "text"}],
+        "next": "site_submit",
+        "note": site_tools._SUBMIT_NEXT,
     }
     assert [request.method for request in failed] == ["POST"]
     assert not [method for method, _url in seen if method == "POST"]
