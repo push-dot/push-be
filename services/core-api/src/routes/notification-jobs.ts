@@ -92,6 +92,121 @@ const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.i
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
     WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND COALESCE(s.notify_deadline, true)`);
 
+// One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
+// the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
+const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, pb.id AS bot_id, c.id AS conversation_id
+    FROM (
+      SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
+      UNION
+      SELECT a.user_id, j.source_posting_id AS posting_id
+      FROM applications a JOIN jobs j ON j.id = a.job_id
+      WHERE a.stage IN ('DISCOVERED', 'PREPARING', 'READY') AND j.source_posting_id IS NOT NULL
+    ) x
+    JOIN job_postings p ON p.id = x.posting_id AND p.deadline = $1::date AND p.closed_at IS NULL
+    JOIN bots pb ON pb.user_id = x.user_id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
+    JOIN users u ON u.id = x.user_id AND u.deletion_requested_at IS NULL
+    LEFT JOIN user_settings s ON s.user_id = x.user_id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
+    WHERE COALESCE(s.notify_deadline, true)`;
+
+const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id AS bot_id, c.id AS conversation_id
+    FROM users u
+    JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
+      AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
+    JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
+    LEFT JOIN user_settings s ON s.user_id = u.id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
+    WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)`;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+const kstClock = (value: unknown): string => {
+  const at = value instanceof Date ? value : new Date(String(value));
+  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(11, 16);
+};
+
+type Briefing = {
+  botId: string;
+  conversationId: string | null;
+  deadlines: Array<{ id: string; title: string }>;
+  interviews: Array<string>;
+};
+
+export const runBriefings = async (ctx: Ctx): Promise<number> => {
+  const kstNow = new Date(ctx.now.getTime() + KST_OFFSET_MS);
+  if (kstNow.getUTCHours() < 8) {return 0;}
+  const kstDay = utcDay(kstNow, 0);
+  const deadlineDay = utcDay(kstNow, 3);
+  const tomorrow = new Date(`${kstDay}T00:00:00+09:00`).getTime() + DAY_MS;
+  const nowIso = ctx.now.toISOString();
+  const [deadlines, interviews] = await Promise.all([
+    query(ctx.deps.query, BRIEFING_DEADLINES, [deadlineDay]),
+    query(ctx.deps.query, BRIEFING_INTERVIEWS, [new Date(tomorrow).toISOString(), new Date(tomorrow + DAY_MS).toISOString()]),
+  ]);
+  const byUser = new Map<string, Briefing>();
+  const bucketFor = (row: Row): Briefing => {
+    const userId = String(row.user_id);
+    const existing = byUser.get(userId);
+    if (existing) {return existing;}
+    const created: Briefing = {
+      botId: String(row.bot_id),
+      conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
+      deadlines: [],
+      interviews: [],
+    };
+    byUser.set(userId, created);
+    return created;
+  };
+  for (const row of deadlines.rows) {
+    bucketFor(row).deadlines.push({ id: String(row.id), title: plainLine(String(row.title ?? "")) });
+  }
+  for (const row of interviews.rows) {
+    bucketFor(row).interviews.push(`${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`);
+  }
+  if (!byUser.size) {return 0;}
+  return claimedSend(ctx, async (scoped) => {
+    const q = scoped.deps.query;
+    let sent = 0;
+    for (const [userId, briefing] of byUser) {
+      const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
+      if (!claim) {continue;}
+      for (const posting of briefing.deadlines) {
+        await one(q, CLAIM, [`deadline:${userId}:${posting.id}:${deadlineDay}`, nowIso]);
+      }
+      const parts: Array<string> = [];
+      if (briefing.deadlines.length) {
+        parts.push(["마감 3일 전", ...briefing.deadlines.map((posting) => `- ${posting.title}`)].join("\n"));
+      }
+      if (briefing.interviews.length) {
+        parts.push(["내일 면접", ...briefing.interviews.map((interview) => `- ${interview}`)].join("\n"));
+      }
+      if (briefing.conversationId) {
+        await query(q,
+          "INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) VALUES ($1, $2, $3, 'ASSISTANT', $4, '[]'::jsonb, NULL, $5::timestamptz)",
+          [crypto.randomUUID(), userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
+      }
+      const items = [...briefing.deadlines.map((posting) => posting.title), ...briefing.interviews];
+      const first = items[0] ?? "";
+      await sendNotification(scoped, {
+        userId,
+        type: "AI_DONE",
+        title: "오늘 챙길 일이 있어요",
+        body: first,
+        pushBody: `${items.length}건: ${first} 외`,
+        target: { kind: "bot", id: briefing.botId },
+        app: "push-bot",
+        source: "bot",
+      });
+      sent += 1;
+    }
+    return sent;
+  });
+};
+
 // A company bot watches its posting and its company: a close after the bot was made, and open postings of the
 // same company made after the bot (a draft counts once it is published) that the user has no bot for yet. A bot
 // without a posting has no known company (bots.company_id is unused since 0053) and gets no new-posting alerts.
@@ -224,6 +339,13 @@ const claimAndSend = async (ctx: Ctx, claim: (q: Query) => Promise<Array<Notice>
 export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const nowIso = ctx.now.toISOString();
+  // The briefing claims its postings' deadline keys first, so the deadline step below cannot push them again.
+  let briefings = 0;
+  try {
+    briefings = await runBriefings(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ briefingError: String(error instanceof Error ? error.message : error) }));
+  }
   const deadlineDay = utcDay(ctx.now, 3);
   const lookback = new Date(ctx.now.getTime() - 2 * DAY_MS).toISOString();
   const deadlines = await claimAndSend(ctx, async (q) => (await query(q, DUE_DEADLINES, [deadlineDay, nowIso])).rows.map((row) => {
@@ -241,7 +363,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
-  return data(200, { deadlines, reminders, watched }, ctx.rid);
+  return data(200, { briefings, deadlines, reminders, watched }, ctx.rid);
 };
 
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {
