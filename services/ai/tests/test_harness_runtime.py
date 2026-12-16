@@ -1000,6 +1000,36 @@ async def test_unrelated_text_closes_the_resume_card_and_reaches_the_agent(monke
     assert any("UPDATE approvals SET status = 'REJECTED'" in sql for sql, _ in rows.executed)
 
 
+@pytest.mark.parametrize("text", [
+    "사람인 로그인 정보를 저장해 줘",
+    "Please save my Sara in.co.kr login info.",
+])
+async def test_later_turn_does_not_restart_the_quick_start(monkeypatch, text):
+    from app.harness.graph import _route_resume
+
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text=text,
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "intent" in state and state["intent"] is None
+
+
+async def test_plain_turn_clears_the_checkpointed_quick_start_intent(monkeypatch):
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "cancelled"},
+        text="사람인 로그인 정보를 저장해 줘",
+    )
+    assert state["intent"] is None
+
+
 async def test_retried_job_keeps_the_card_and_skips_the_model(monkeypatch):
     state, rows, _svc, llm = await _gate_turn(
         monkeypatch,
