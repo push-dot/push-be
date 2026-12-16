@@ -4963,6 +4963,174 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vault/login-method": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a login-method card
+         * @description Stores the user's choice for the site and resumes the run with optionId google or password. google needs a connected Google account (409 GOOGLE_NOT_CONNECTED). 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
+         */
+        post: operations["postVaultLoginMethod"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open secure cards after a reload
+         * @description status=pending only (400 otherwise). Each item is the stream frame of an open request without seq, at and turn. Answered cards are not replayed.
+         */
+        get: operations["getVaultRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secret-use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a secret-use card
+         * @description Sent after device authentication succeeded when approved is true. The run resumes with optionId approved or denied; an approval lets the AI's browser step read the secret for 5 minutes. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
+         */
+        post: operations["postVaultSecretUse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the saved secrets
+         * @description Labels and sites only; no route returns a value to the app. Newest first, at most 200. Ephemeral secrets past their 10 minutes are left out.
+         */
+        get: operations["getVaultSecrets"];
+        put?: never;
+        /**
+         * Save what the user typed into a secure card
+         * @description requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). 400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). 403 IDENTITY_CONSENT_REQUIRED when the card asks for an identity document and identityConsent is not true. A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.
+         */
+        post: operations["postVaultSecrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an open secure card or login-method card
+         * @description The run resumes with optionId canceled. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
+         */
+        post: operations["postVaultSecretsCancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets/{secretRef}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one saved secret
+         * @description 204 also when it is already gone.
+         */
+        delete: operations["deleteVaultSecretsBySecretRef"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sites the user logs in to
+         * @description googleEmail is the address of the user's Google sign-in; it is null when the Google account was connected from another sign-in.
+         */
+        get: operations["getVaultSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/sites/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect a site
+         * @description In one transaction: the site's login method, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.
+         */
+        delete: operations["deleteVaultSitesByDomain"];
+        options?: never;
+        head?: never;
+        /**
+         * Change the login method of a site
+         * @description 404 NOT_FOUND for a site the user has not connected. 409 GOOGLE_NOT_CONNECTED for google without a Google account.
+         */
+        patch: operations["patchVaultSitesByDomain"];
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -7468,6 +7636,25 @@ export interface components {
             kind: "file" | "dir";
             path: string;
         };
+        SaveVaultSecretBody: {
+            fields: {
+                code?: string;
+                password?: string;
+                username?: string;
+                value?: string;
+            };
+            identityConsent?: boolean;
+            /** @enum {string} */
+            kind: "login" | "otp" | "secret";
+            /** @enum {string} */
+            mode: "persistent" | "ephemeral";
+            /** Format: uuid */
+            requestId: string;
+            site?: {
+                domain: string;
+                name?: string;
+            } | null;
+        };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
         SocialProfileCareer: {
@@ -7849,6 +8036,92 @@ export interface components {
             notifyDeadline: boolean;
             notifyOffer: boolean;
             profilePublic: boolean;
+        };
+        VaultLoginMethodAnswered: {
+            /** @enum {string} */
+            method: "google" | "password";
+            /** Format: uuid */
+            requestId: string;
+        };
+        VaultLoginMethodBody: {
+            /** @enum {string} */
+            method: "google" | "password";
+            /** Format: uuid */
+            requestId: string;
+        };
+        VaultRequestAnswered: {
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            status: "canceled" | "approved" | "denied";
+        };
+        VaultRequestBody: {
+            /** Format: uuid */
+            requestId: string;
+        };
+        /** @description A stream frame of an open request without seq, at and turn: request_secure_input, request_login_method or request_secret_use. status is pending. */
+        VaultRequestFrame: {
+            expiresAt?: string | null;
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            status: "pending";
+            /** @enum {string} */
+            type: "request_secure_input" | "request_login_method" | "request_secret_use";
+        } & {
+            [key: string]: unknown;
+        };
+        VaultRequestList: {
+            items: components["schemas"]["VaultRequestFrame"][];
+        };
+        VaultSecretItem: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            kind: "login" | "otp" | "secret";
+            label: string;
+            lastUsedAt: string | null;
+            /** @enum {string} */
+            mode: "persistent" | "ephemeral";
+            /** Format: uuid */
+            secretRef: string;
+            site: components["schemas"]["VaultSite"] | null;
+        };
+        VaultSecretList: {
+            items: components["schemas"]["VaultSecretItem"][];
+        };
+        VaultSecretSaved: {
+            /** Format: uuid */
+            secretRef: string;
+            /** @enum {string} */
+            status: "saved";
+        };
+        VaultSecretUseBody: {
+            approved: boolean;
+            /** Format: uuid */
+            requestId: string;
+        };
+        VaultSite: {
+            domain: string;
+            name: string;
+        };
+        VaultSiteList: {
+            googleConnected: boolean;
+            googleEmail: string | null;
+            items: components["schemas"]["VaultSiteLogin"][];
+        };
+        VaultSiteLogin: {
+            /** Format: date-time */
+            connectedAt: string;
+            domain: string;
+            lastLoginAt: string | null;
+            /** @enum {string} */
+            method: "google" | "password";
+            name: string;
+        };
+        VaultSiteMethodBody: {
+            /** @enum {string} */
+            method: "google" | "password";
         };
     };
     responses: {
@@ -17672,6 +17945,269 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultLoginMethod: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultLoginMethodBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultLoginMethodAnswered"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultRequests: {
+        parameters: {
+            query?: {
+                /** @description Only pending is supported */
+                status?: "pending";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecretUse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultSecretUseBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestAnswered"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSecretList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecrets: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveVaultSecretBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSecretSaved"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecretsCancel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestAnswered"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVaultSecretsBySecretRef: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                secretRef: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultSites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSiteList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVaultSitesByDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchVaultSitesByDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultSiteMethodBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSiteLogin"];
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };

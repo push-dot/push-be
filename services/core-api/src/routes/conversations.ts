@@ -1,5 +1,6 @@
 import { base64ToBytes } from "../crypto.ts";
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
+import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
@@ -324,15 +325,28 @@ export async function allowChat(ctx: Ctx, ai: JsonObject | null): Promise<void> 
 
 export { scheduleChatJob };
 
+/** The app shows a notice that points to the secure card. The event never carries the value. A failure here must not undo the send. */
+const noteSecretInChat = async (ctx: Ctx, jobId: string, messageId: string): Promise<void> => {
+  try {
+    await query(ctx.deps.query, "INSERT INTO chat_events (job_id, type, payload) VALUES ($1, 'secret_in_chat', $2::jsonb)", [jobId, JSON.stringify({ messageId })]);
+  } catch {
+    // The text is already scrubbed; only the notice is lost.
+  }
+};
+
 /** `attachments` is what the USER row stores. Core owns that column: the AI service fills in the rest of the row and leaves it. */
 export const enqueueChatMessage = async (
   ctx: Ctx,
   conversationId: string,
-  payload: JsonObject,
-  text: string,
+  rawPayload: JsonObject,
+  rawText: string,
   attachments: Array<JsonObject> = [],
   liveOwner = false,
 ): Promise<Response> => {
+  // A password typed into the chat never reaches the message row, the job payload or the AI (보안 입력: 채팅 값 삭제).
+  const guarded = scrubChatText(rawText);
+  const text = guarded.text;
+  const payload: JsonObject = typeof rawPayload.text === "string" ? { ...rawPayload, text: scrubChatText(rawPayload.text).text } : rawPayload;
   const owned = await one(ctx.deps.query,
     "SELECT c.id, c.company_id, co.plan AS company_plan, u.plan AS user_plan FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2 WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (" + memberOfCaller("c.company_id", "$2") + "))",
     [conversationId, ctx.user.id]);
@@ -365,6 +379,7 @@ export const enqueueChatMessage = async (
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
     [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
   if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
   else {await kick;}
@@ -446,12 +461,15 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     if ((owned.verified_at === null || owned.verified_at === undefined)) {throw new HttpError(403, "BUSINESS_NOT_VERIFIED", "company is not verified");}
     if (intent === "interview") {assertPlanAllows(owned.plan, "employer_interview");}
   }
-  const payload = {
+  const draft = {
     text: body.text, context, ai, accessMode: canonical, access_mode: canonical, intent, applicationId: messageApplicationId,
   };
+  // The redis path scrubs inside enqueueChatMessage.
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis") {
-    return enqueueChatMessage(ctx, conversationId, payload, body.text);
+    return enqueueChatMessage(ctx, conversationId, draft, body.text);
   }
+  const guarded = scrubChatText(body.text);
+  const payload = { ...draft, text: guarded.text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
@@ -459,8 +477,9 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     + "job AS (INSERT INTO chat_jobs (id, user_id, conversation_id, payload) SELECT $3, $1, conv.id, $4::jsonb FROM conv RETURNING id), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $6, $1, conv.id, 'USER', $7, '[]'::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT job.id, 'status', $5::jsonb FROM job RETURNING job_id) SELECT job.id FROM job JOIN ev ON ev.job_id = job.id LEFT JOIN msg ON true",
-    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, body.text]);
+    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, guarded.text]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   await scheduleChatJob(ctx, jobId, (owned.company_id === null || owned.company_id === undefined) ? undefined : String(owned.company_id));
   const now = ts(ctx.now);
   return data(202, {
@@ -578,6 +597,8 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   // Checked before the card is spent so a FREE user can still answer it later.
   if (optionId === "start_code") {assertPlanAllows(ctx.user.plan, "code_session");}
   const kind = String(row.kind ?? "");
+  // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.
+  if (VAULT_KINDS.includes(kind)) {throw new HttpError(400, "VALIDATION_ERROR", "answer this card through the vault", { field: "optionId" });}
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
   const updated = await one(ctx.deps.query,
     "UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1 WHERE id = $3 AND status = 'PENDING' RETURNING id",

@@ -9,6 +9,7 @@ import { requestIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
+import { purgeEphemeral } from "./routes/vault.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -86,6 +87,9 @@ const worker = {
         },
       ));
     }
+    ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
+      console.error(`scheduled vault purge threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));

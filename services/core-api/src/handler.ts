@@ -46,6 +46,7 @@ import { dispatchBotChat } from "./routes/bot-chat.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
+import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
@@ -148,6 +149,16 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
       const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
       return (await dispatchCodeActions(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
+    // Vault routes hand a secret to the AI's browser step: act-as only, and never through the idempotency store.
+    if (isVaultInternal(path)) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const user = await userForActAs(deps.query, runner);
+      if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
+        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      }
+      return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
       // A card goes back only when the write it approved surely did not happen: a refusal before the
@@ -191,7 +202,8 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
       return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
     }
     const ctx = base(request, env, deps, rid, url, now, user);
-    if (request.method !== "POST" || path.endsWith("/stream")) {return await dispatch(ctx, path);}
+    // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
+    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path)) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
@@ -352,6 +364,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (github) {return github;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
+  const vault = await dispatchVault(ctx, path);
+  if (vault) {return vault;}
   const documents = await dispatchDocuments(ctx, path);
   if (documents) {return documents;}
 
