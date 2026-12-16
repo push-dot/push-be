@@ -3,6 +3,7 @@
  * container. Tests drive the runtime with their own runner (test/mock-runner.ts).
  */
 
+import type { Action, ActionDraft } from "./actions.ts";
 import type { PublishedAs } from "./core-runs.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
@@ -34,6 +35,8 @@ export interface RunInput {
   pending?: Uint8Array | null;
   /** Stores the run's commits as the session's publish, waiting for approval. Absent without the R2 bucket. */
   savePublish?: (draft: PublishDraft) => Promise<Publish>;
+  /** Stores a GitHub action the agent proposed, pending the user's approval. Absent without a repository. */
+  proposeAction?: (draft: ActionDraft) => Promise<Proposal>;
   /** Files the user attached to this message, with their bytes. */
   attachments?: Array<AttachmentFile>;
   /**
@@ -42,6 +45,9 @@ export interface RunInput {
    */
   callTool?: (name: string, args: JsonObject, context?: ToolCallContext) => Promise<Json>;
 }
+
+/** A stored proposal (created false: it repeated a pending action), or the code of why it was refused. */
+export type Proposal = { action: Action; created: boolean } | { refused: string };
 
 /** An approved publish to push. */
 export interface PublishJob {

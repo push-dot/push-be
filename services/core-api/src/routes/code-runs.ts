@@ -10,7 +10,8 @@
  *
  * push-token and pull-request act as the user (their GitHub App user token, refreshed as needed) when they
  * authorized the app, else as the app (a scoped installation token); both answers say which in `as`.
- * The user token cannot be scoped per call, so these two routes are the only ones that hand it out.
+ * The user token cannot be scoped per call, so these two routes are the only ones that hand it out
+ * (code-actions.ts uses it too, but inside core: the token never leaves it).
  */
 
 import { strictBody, strictObject } from "../body.ts";
@@ -28,6 +29,7 @@ import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
+import type { TokenScope } from "./github.ts";
 
 export const CODE_RUNS = "/api/v1/internal/code-runs";
 
@@ -53,22 +55,22 @@ const repoOf = (value: unknown): string | null => {
   return repo;
 };
 
-const installationIdOf = async (ctx: Ctx): Promise<number> => {
+export const installationIdOf = async (ctx: Ctx): Promise<number> => {
   const row = await one(ctx.deps.query, INSTALLATION, [ctx.user.id]);
   const id = Number(row?.installation_id);
   if (!row || !Number.isSafeInteger(id) || id <= 0) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");}
   return id;
 };
 
-type Permissions = typeof CODE_PUSH | typeof PULL_REQUEST_WRITE;
+type Permissions = NonNullable<TokenScope["permissions"]>;
 
-interface PublishToken {
+export interface PublishToken {
   token: string;
   as: "user" | "app";
 }
 
 /** The user's own token when they authorized the app, else the installation token scoped to the repository. */
-const publishToken = async (ctx: Ctx, repo: string, permissions: Permissions): Promise<PublishToken> => {
+export const publishToken = async (ctx: Ctx, repo: string, permissions: Permissions): Promise<PublishToken> => {
   const installationId = await installationIdOf(ctx);
   const user = await userAccessToken(ctx, ctx.user.id);
   if (user) {return { token: user, as: "user" };}

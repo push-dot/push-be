@@ -1,10 +1,11 @@
+import type { Action, ActionStatus } from "./actions.ts";
 import type { BlobBucket } from "./blobs.ts";
 import type { JsonObject } from "./http.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
 
-export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending";
+export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending" | "action_pending";
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -133,6 +134,13 @@ export interface SessionStore {
   putPublish(row: Publish): Promise<void>;
   /** Writes `next` over the row with its id while its status is one of `from`. False when it was not. */
   updatePublish(next: Publish, from: Array<PublishStatus>): Promise<boolean>;
+  /** The session's actions, newest first, optionally only those with this status. */
+  listActions(sessionId: string, status?: ActionStatus): Promise<Array<Action>>;
+  /** The action with this id in this session, or null. */
+  getAction(sessionId: string, id: string): Promise<Action | null>;
+  insertAction(row: Action): Promise<void>;
+  /** Writes `next` over the row with its id while its status is one of `from`. False when it was not. */
+  updateAction(next: Action, from: Array<ActionStatus>): Promise<boolean>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
