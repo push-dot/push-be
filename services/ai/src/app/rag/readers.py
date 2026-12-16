@@ -6,6 +6,7 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
+from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import assess_text_quality
 
@@ -28,7 +29,7 @@ def docx_text(data: bytes) -> str:
 
 async def read_source(query, source_id: UUID) -> dict | None:
     row = await query.fetchrow(
-        "SELECT id, user_id, mime_type, file_name, path, content, "
+        "SELECT id, user_id, mime_type, file_name, path, content, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1", source_id)
     if row is None:
@@ -41,7 +42,7 @@ async def read_source(query, source_id: UUID) -> dict | None:
         return {"user_id": row["user_id"], "text": str(ocr_text),
                 "text_quality": assess_text_quality(str(ocr_text))}
     mime = row["mime_type"]
-    data = bytes(row["content"] or b"")
+    data = await stored_bytes(row)
     try:
         if mime == "application/pdf":
             text = await read_pdf_text(data)

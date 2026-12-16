@@ -1,6 +1,7 @@
 import type { AuthCache } from "./auth-cache.ts";
 import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
+import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { SmsSender } from "./sms/sender.ts";
@@ -54,6 +55,8 @@ export interface CoreEnv {
   EXPO_ACCESS_TOKEN?: string;
   INTERNAL_JOB_TOKEN?: string;
   INTERNAL_API_SECRET?: string;
+  /** R2 bucket push-files: user file bytes (sources, application files). Unbound: new uploads keep bytes in Postgres. */
+  FILES?: FilesBucket;
   /** code-api service binding. Preferred over CODE_ORIGIN. */
   CODE?: { fetch(input: Request): Promise<Response> };
   /** HTTPS origin of code-api when the service binding is unset. */

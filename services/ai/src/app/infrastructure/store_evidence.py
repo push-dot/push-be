@@ -1,12 +1,14 @@
 from __future__ import annotations
+
 from typing import Optional
 from uuid import UUID
 
 from app.db import NotFoundError
 from app.domain.entities import CareerEvidence, Source
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
+from app.infrastructure.files import stored_bytes
 from app.infrastructure.store_common import Conds, Store, like_contains, list_page, to_model
+from app.jsonutil import dump
 
 _EVIDENCE_COLS = ("id, user_id, revision, kind, title, source_text, source_url, skills, "
                   "verification_status, provenance, supersedes_id, archived, created_at, updated_at")
@@ -89,7 +91,6 @@ class SourceStore(Store):
 
     async def content(self, user_id: UUID, id_: UUID) -> bytes:
         row = await self.one(
-            "SELECT content FROM sources WHERE id = $1 AND user_id = $2",
+            "SELECT content, object_key FROM sources WHERE id = $1 AND user_id = $2",
             id_, user_id)
-        data = row["content"]
-        return bytes(data) if data else b""
+        return await stored_bytes(row)

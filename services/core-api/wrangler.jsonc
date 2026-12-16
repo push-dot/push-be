@@ -58,6 +58,11 @@
       "services": [
         { "binding": "CODE", "service": "code-api-staging" }
       ],
+      // User file bytes (storage step 2). Production has no FILES binding yet: until push-files exists
+      // and is bound there, production uploads keep their bytes in Postgres.
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "push-files-staging" }
+      ],
       "vars": {
         "APP_ENV": "development",
         "PAYMENTS_ENABLED": "1",
