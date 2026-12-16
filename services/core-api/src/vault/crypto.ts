@@ -10,6 +10,7 @@ import { one } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError } from "../http.ts";
 import { base64ToBytes, bytesToBase64, masterKey } from "../crypto.ts";
+import type { JsonObject } from "../json.ts";
 
 export const KEY_VERSION = 1;
 
@@ -24,6 +25,8 @@ const asBuffer = (bytes: Uint8Array): ArrayBuffer => {
 
 const enc = new TextEncoder();
 
+const isObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
 const seal = async (key: CryptoKey, plain: Uint8Array, aad: string): Promise<{ ciphertext: Uint8Array; nonce: Uint8Array }> => {
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const out = await crypto.subtle.encrypt({ name: "AES-GCM", iv: asBuffer(nonce), additionalData: asBuffer(enc.encode(aad)) }, key, asBuffer(plain));
@@ -37,6 +40,8 @@ export const keyAad = (userId: string, version: number): string => `${userId}|va
 
 export const secretAad = (userId: string, secretId: string, kind: string, domain: string | null): string =>
   `${userId}|${secretId}|${kind}|${domain ?? ""}`;
+
+export const siteSessionAad = (userId: string, domain: string): string => `${userId}|site-session|${domain}`;
 
 const master = async (raw: string | undefined): Promise<CryptoKey> => {
   if (!raw || !raw.trim()) {throw new HttpError(503, "NOT_CONFIGURED", "the vault is not configured");}
@@ -76,18 +81,27 @@ export const dataKeyOf = async (run: Query, masterRaw: string | undefined, userI
   return { key: await unwrap(masterRaw, userId, row), version: Number(row.key_version) };
 };
 
-export const sealFields = async (key: CryptoKey, version: number, aad: string, fields: SecretFields): Promise<Sealed> => {
-  const out = await seal(key, enc.encode(JSON.stringify(fields)), aad);
+export const sealJson = async (key: CryptoKey, version: number, aad: string, value: unknown): Promise<Sealed> => {
+  const out = await seal(key, enc.encode(JSON.stringify(value)), aad);
   return { ciphertext: bytesToBase64(out.ciphertext), nonce: bytesToBase64(out.nonce), keyVersion: version };
 };
 
-export const openFields = async (key: CryptoKey, aad: string, ciphertext: string, nonce: string): Promise<SecretFields> => {
+export const openJson = async (key: CryptoKey, aad: string, ciphertext: string, nonce: string): Promise<JsonObject> => {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(await open(key, base64ToBytes(ciphertext), base64ToBytes(nonce), aad)));
   } catch {
     throw new HttpError(500, "INTERNAL", "internal error");
   }
+  if (!isObject(parsed)) {throw new HttpError(500, "INTERNAL", "internal error");}
+  return parsed;
+};
+
+export const sealFields = (key: CryptoKey, version: number, aad: string, fields: SecretFields): Promise<Sealed> =>
+  sealJson(key, version, aad, fields);
+
+export const openFields = async (key: CryptoKey, aad: string, ciphertext: string, nonce: string): Promise<SecretFields> => {
+  const parsed = await openJson(key, aad, ciphertext, nonce);
   const fields: SecretFields = {};
   if (typeof parsed === "object" && parsed !== null) {
     for (const [name, value] of Object.entries(parsed)) {

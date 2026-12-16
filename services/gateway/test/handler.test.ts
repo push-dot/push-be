@@ -1245,6 +1245,13 @@ test("internal vault routes are owned by core", () => {
   assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/status`), "deny");
   assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/reveal`), "deny");
   assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/extra/reveal`), "deny");
+  for (const method of ["PUT", "GET", "DELETE"]) {
+    assert.equal(ownerOf(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), "core");
+  }
+  for (const method of ["POST", "PATCH"]) {
+    assert.equal(ownerOf(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), "deny");
+  }
+  assert.equal(ownerOf("PUT", "/api/v1/internal/vault/site-sessions/saramin.co.kr/extra"), "deny");
 });
 
 const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
