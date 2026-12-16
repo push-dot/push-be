@@ -16,17 +16,18 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "app"
 
 
 class FakeCore:
-    def __init__(self, sites=None, fail=None):
+    def __init__(self, sites=None, fail=None, created=None):
         self.calls = []
         self.sites = sites if sites is not None else {"googleConnected": False, "googleEmail": None}
         self.fail = fail
+        self.created = created or {"requestId": RID, "expiresAt": "2026-12-16T12:10:00Z"}
 
     async def call(self, method, path, **kwargs):
         self.calls.append((method, path, kwargs))
         if self.fail and path.endswith("/requests"):
             raise self.fail
         if path.endswith("/requests"):
-            return {"requestId": RID, "expiresAt": "2026-12-16T12:10:00Z"}
+            return self.created
         return self.sites
 
 
@@ -171,9 +172,40 @@ async def test_secret_use(monkeypatch, frames, option, status):
     answers(monkeypatch, option_id=option)
     args = vault.SecretUseArgs(
         secret_ref=REF, site=vault.SiteArg(domain="saramin.co.kr", name="사람인"), label="로그인")
-    result = await vault.request_secret_use(ctx_of(FakeCore()), args)
+    core = FakeCore()
+    result = await vault.request_secret_use(ctx_of(core), args)
     assert result == {"status": status}
     assert frames[0]["secretRef"] == REF and frames[-1]["status"] == status
+    assert frames[0]["site"] == {"domain": "saramin.co.kr", "name": "사람인"}
+    assert frames[0]["label"] == "로그인"
+    assert core.calls[0][2]["json"]["payload"] == {"secretRef": REF}
+
+
+async def test_secret_use_frame_shows_core_stored_site_and_label(monkeypatch, frames):
+    answers(monkeypatch, option_id="approved")
+    core = FakeCore(created={
+        "requestId": RID, "expiresAt": "2026-12-16T12:10:00Z",
+        "payload": {"secretRef": REF, "label": "원티드 로그인",
+                    "site": {"domain": "wanted.co.kr", "name": "원티드"}}})
+    args = vault.SecretUseArgs(
+        secret_ref=REF, site=vault.SiteArg(domain="saramin.co.kr", name="사람인"), label="로그인")
+    await vault.request_secret_use(ctx_of(core), args)
+    assert frames[0]["secretRef"] == REF
+    assert frames[0]["site"] == {"domain": "wanted.co.kr", "name": "원티드"}
+    assert frames[0]["label"] == "원티드 로그인"
+
+
+@pytest.mark.parametrize("site,label", [
+    (vault.SiteArg(domain=" "), "로그인"),
+    (vault.SiteArg(domain="saramin.co.kr"), "카드번호"),
+])
+async def test_secret_use_refused_before_core(monkeypatch, frames, site, label):
+    answers(monkeypatch, option_id="approved")
+    core = FakeCore()
+    result = await vault.request_secret_use(
+        ctx_of(core), vault.SecretUseArgs(secret_ref=REF, site=site, label=label))
+    assert result == {"status": "refused"}
+    assert core.calls == [] and frames == []
 
 
 async def test_nothing_stored_or_returned_carries_a_value(monkeypatch, frames):

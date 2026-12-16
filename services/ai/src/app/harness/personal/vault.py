@@ -7,7 +7,8 @@ Frames and tool args carry labels and sites only. Only fill_secret asks core to 
 from __future__ import annotations
 
 import re
-from typing import Literal
+from collections.abc import Callable
+from typing import Any, Literal
 from uuid import UUID
 
 from langgraph.types import interrupt
@@ -93,11 +94,22 @@ async def _still_pending(ctx: ToolContext, request_id: str) -> bool:
     return row is None or str(row["status"]) == "PENDING"
 
 
+def _stored_card(frame: dict[str, Any], created: dict[str, Any]) -> dict[str, Any]:
+    """Core owns the stored secret's site and label; show those when it returns them."""
+    stored = created.get("payload")
+    if not isinstance(stored, dict):
+        return frame
+    return {**frame, **{key: stored[key] for key in ("site", "label") if key in stored}}
+
+
 async def _ask(
     ctx: ToolContext, tool: str, kind: str, payload: dict, frame: dict, label: str,
+    frame_of: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
 ) -> tuple[dict, dict]:
     """Open the request, show the card once, wait. Returns the resolved frame and the answer."""
     created = await _open(ctx, kind, payload)
+    if frame_of is not None:
+        frame = frame_of(frame, created)
     request_id = str(created["requestId"])
     shown = {"type": tool, "requestId": request_id, **frame, "status": "pending",
              "expiresAt": created.get("expiresAt")}
@@ -149,9 +161,11 @@ async def request_secret_use(ctx: ToolContext, args: SecretUseArgs) -> dict:
     site = _site(args.site)
     if site is None or is_google(site["domain"]) or asks_forbidden(args.label):
         return {"status": "refused"}
-    payload = {"secretRef": str(args.secret_ref), "site": site, "label": args.label}
+    payload = {"secretRef": str(args.secret_ref)}
+    frame = {"secretRef": str(args.secret_ref), "site": site, "label": args.label}
     shown, answer = await _ask(
-        ctx, "request_secret_use", "SECRET_USE", payload, payload, "비밀 사용")
+        ctx, "request_secret_use", "SECRET_USE", payload, frame, "비밀 사용",
+        frame_of=_stored_card)
     option = answer.get("option_id")
     status = "approved" if option == "approved" else "denied" if option == "denied" else "expired"
     _resolved(shown, status)
