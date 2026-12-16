@@ -10,9 +10,8 @@ import { sendCore } from "./push-app.ts";
 import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session.ts";
 
+/** A run's credit reservation. Its model key comes after, from CoreRuns.key. */
 export interface RunGrant {
-  /** OpenRouter key capped at the run's credit reservation. Revoked when the run settles. */
-  openrouterKey: string;
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
   /** How long each step of core's start took, in ms (core-api code-runs.ts timingMs). Null when core sent none. */
@@ -43,7 +42,13 @@ export interface PullRequestDraft {
 }
 
 export interface CoreRuns {
+  /** Reserves the run's credits (and mints the repository token). A refusal throws before any container work. */
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
+  /**
+   * The run's OpenRouter key, capped at its reservation. Revoked when the run settles. Core issues one per
+   * run and answers 409 to a second call. A failure has already released the reservation.
+   */
+  key(runId: string): Promise<string>;
   /** `instance` is the container size the run used; core prices its time by it. */
   settle(runId: string, usage: RunUsage, instance: Instance): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
@@ -79,11 +84,15 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       const answer = await post(BASE, {
         runId: input.runId, sessionId: input.sessionId, model: input.model, repoFullName: input.repoFullName,
       });
-      const openrouterKey = stringOf(answer.openrouterKey);
-      if (!openrouterKey) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       const githubToken = stringOf(answer.githubToken) || null;
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
-      return { openrouterKey, githubToken, timing: stepsOf(answer.timingMs) };
+      return { githubToken, timing: stepsOf(answer.timingMs) };
+    },
+    async key(runId) {
+      const answer = await post(`${BASE}/${runId}/key`, {});
+      const key = stringOf(answer.openrouterKey);
+      if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
+      return key;
     },
     async settle(runId, usage, instance) {
       await post(`${BASE}/${runId}/settle`, { usage: { ...usage }, instance });

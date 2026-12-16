@@ -39,6 +39,10 @@ interface World {
   run?: Row | null;
   stale?: Array<Row>;
   inserted?: boolean;
+  /** The key route's claim finds the run reserved and keyless (default true). */
+  claim?: boolean;
+  /** Storing the issued key's hash fails. */
+  storeFails?: boolean;
   keyStatus?: number;
   keyUsage?: number;
   pullStatus?: number;
@@ -81,6 +85,8 @@ const answer = (world: World, calls: Array<Call>) => async (sql: string, params:
   if (sql.includes("AS reserved")) {return rows([{ reserved: "0" }]);}
   if (sql.startsWith("INSERT INTO code_run_credits")) {return rows(world.inserted === false ? [] : [{ amount_micro: String(params[4]) }]);}
   if (sql.includes("FROM code_run_credits r JOIN code.code_sessions")) {return rows(world.run ? [world.run] : []);}
+  if (sql.startsWith("UPDATE code_run_credits SET managed_key_hash = $2") && world.storeFails) {throw new Error("db down");}
+  if (sql.includes("SET managed_key_hash = ''")) {return rows(world.claim === false ? [] : [{ amount_micro: "15000000" }]);}
   if (sql.includes("UPDATE code_run_credits") && sql.includes("'SETTLED'")) {return rows([{ settled_micro: String(params[1]) }]);}
   return rows([]);
 };
@@ -129,23 +135,93 @@ test("code run routes refuse a user's bearer token and a wrong internal secret",
   assert.equal(wrong.res.status, 401);
 });
 
-test("start reserves the plan cap, issues a key capped at it, and mints the repository token", async () => {
+test("start reserves the plan cap and mints the repository token, and issues no key", async () => {
   const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" });
   assert.equal(res.status, 201);
   const { timingMs, ...grant } = json.data ?? {};
-  assert.deepEqual(grant, { runId: RUN, reservedMicro: "15000000", openrouterKey: "sk-or-v1-issued", githubToken: "ghs_installation" });
+  assert.deepEqual(grant, { runId: RUN, reservedMicro: "15000000", githubToken: "ghs_installation" });
   // Step timings only: numbers, no token.
-  assert.deepEqual(Object.keys(timingMs ?? {}).sort(), ["github", "key", "lookup", "reserve", "stale"]);
+  assert.deepEqual(Object.keys(timingMs ?? {}).sort(), ["github", "lookup", "reserve", "stale"]);
   assert.ok(Object.values(timingMs ?? {}).every((value) => typeof value === "number" && value >= 0));
   const insert = calls.find((item) => item.sql.startsWith("INSERT INTO code_run_credits"));
   assert.deepEqual(insert?.params.slice(0, 5), [RUN, SESSION, USER, "anthropic/claude-sonnet-5-5", "15000000"]);
-  const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
-  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 6 });  // 15M micro-credits pay for $6 at x2.5
-  assert.ok(calls.some((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash")));
+  assert.equal(fetched.some((item) => item.url.includes("/api/v1/keys")), false);
+  assert.equal(calls.some((item) => item.sql.includes("managed_key_hash =")), false);
   const minted = fetched.find((item) => item.url.endsWith("/app/installations/42/access_tokens"));
   assert.deepEqual(JSON.parse(minted?.body ?? "{}"), {
     repositories: ["app"], permissions: { contents: "write", pull_requests: "write", metadata: "read" },
   });
+});
+
+const KEY = `/api/v1/internal/code-runs/${RUN}/key`;
+
+test("key issues one key capped at the run's reservation and stores its hash", async () => {
+  const logged: Array<unknown> = [];
+  const original = { info: console.info, error: console.error, log: console.log, warn: console.warn };
+  for (const name of ["info", "error", "log", "warn"] as const) {console[name] = (...args: Array<unknown>) => { logged.push(args); };}
+  let issued;
+  try {
+    issued = await call(KEY, {}, {});
+  } finally {
+    Object.assign(console, original);
+  }
+  const { res, json, calls, fetched } = issued;
+  assert.equal(res.status, 201);
+  const { timingMs, ...body } = json.data ?? {};
+  assert.deepEqual(body, { runId: RUN, openrouterKey: "sk-or-v1-issued" });
+  assert.deepEqual(Object.keys(timingMs ?? {}), ["key"]);
+  const claim = calls.find((item) => item.sql.includes("SET managed_key_hash = ''"));
+  assert.ok(claim?.sql.includes("status = 'RESERVED' AND managed_key_hash IS NULL"));
+  assert.deepEqual(claim?.params.slice(0, 2), [RUN, USER]);
+  const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
+  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 6 });  // 15M micro-credits pay for $6 at x2.5
+  const stored = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash = $2"));
+  assert.deepEqual(stored?.params.slice(0, 2), [RUN, "hash-1"]);
+  assert.equal(JSON.stringify(logged).includes("sk-or-v1-issued"), false);
+});
+
+test("key never issues a second key: a run that has one, or is no longer reserved, gets 409", async () => {
+  const reserved = { model: "anthropic/claude-sonnet-5-5", status: "RESERVED", managed_key_hash: "hash-1", created_at: NOW, repo_full_name: "ada/app" };
+  const again = await call(KEY, {}, { claim: false, run: reserved });
+  assert.equal(again.res.status, 409);
+  assert.equal(again.json.error?.code, "RUN_KEY_ISSUED");
+  const settled = await call(KEY, {}, { claim: false, run: { ...reserved, status: "SETTLED" } });
+  assert.equal(settled.json.error?.code, "RUN_NOT_RESERVED");
+  const missing = await call(KEY, {}, { claim: false, run: null });
+  assert.equal(missing.res.status, 404);
+  for (const result of [again, settled, missing]) {
+    assert.equal(result.fetched.length, 0);
+    assert.equal(JSON.stringify(result.json).includes("sk-or-v1"), false);
+  }
+  const extra = await call(KEY, { limit: 1 }, {});
+  assert.equal(extra.res.status, 400);
+  assert.equal(extra.fetched.length, 0);
+});
+
+test("key refuses a user's bearer token, a wrong internal secret, and a bad run id", async () => {
+  const bearer = await call(KEY, {}, {}, { authorization: "Bearer t" });
+  assert.equal(bearer.res.status, 401);
+  const wrong = await call(KEY, {}, {}, { "x-push-internal-secret": "wrong-secret-value-0000", "x-push-act-as": USER });
+  assert.equal(wrong.res.status, 401);
+  const anonymous = await call(KEY, {}, {}, { "x-push-internal-secret": SECRET });
+  assert.equal(anonymous.res.status, 401);
+  for (const result of [bearer, wrong, anonymous]) {assert.equal(result.fetched.length, 0);}
+  const bad = await call("/api/v1/internal/code-runs/not-a-uuid/key", {}, {});
+  assert.equal(bad.res.status, 400);
+});
+
+test("a key that cannot be issued, or stored, releases the reservation and revokes what was issued", async () => {
+  const refused = await call(KEY, {}, { keyStatus: 500 });
+  assert.equal(refused.res.status, 502);
+  assert.equal(refused.json.error?.code, "MODEL_KEY_ERROR");
+  assert.ok(refused.calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
+  assert.equal(refused.fetched.some((item) => item.method === "DELETE"), false);
+  const unstored = await call(KEY, {}, { storeFails: true });
+  assert.equal(unstored.res.status, 500);
+  assert.equal(JSON.stringify(unstored.json).includes("sk-or-v1-issued"), false);
+  assert.ok(unstored.fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/api/v1/keys/hash-1")));
+  assert.ok(unstored.calls.some((item) => item.sql.includes("SET key_revoked = true") && item.params[0] === RUN));
+  assert.ok(unstored.calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
 });
 
 test("start fails with GITHUB_REPO_NOT_ALLOWED when the installation cannot reach the repository", async () => {
@@ -155,14 +231,12 @@ test("start fails with GITHUB_REPO_NOT_ALLOWED when the installation cannot reac
   assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
 });
 
-test("a mint that fails while credits are reserved revokes the issued key and releases the reservation", async () => {
+test("a mint that fails while credits are reserved releases the reservation", async () => {
   const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", tokenStatus: 500 });
   assert.equal(res.status, 502);
   assert.equal(json.error?.code, "GITHUB_API_ERROR");
-  assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/api/v1/keys/hash-1")));
+  assert.equal(fetched.some((item) => item.url.includes("/api/v1/keys")), false);
   assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
-  assert.ok(calls.some((item) => item.sql.includes("SET key_revoked = true") && item.params[0] === RUN));
-  assert.ok(!JSON.stringify(json).includes("sk-or-v1-issued"));
 });
 
 test("a reservation that fails drops the token minted alongside it, whether the mint worked or not", async () => {
@@ -198,12 +272,6 @@ test("start refuses an unknown model, another repository, a missing GitHub insta
   for (const result of [model, repo, missing, github, broke]) {
     assert.equal(result.fetched.some((item) => item.url.endsWith("/api/v1/keys")), false);
   }
-});
-
-test("a key that cannot be issued releases the reservation", async () => {
-  const { res, calls } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", keyStatus: 500 });
-  assert.equal(res.status, 502);
-  assert.ok(calls.some((item) => item.sql.includes("SET status = 'RELEASED'") && item.params[0] === RUN));
 });
 
 test("a reservation left by a dead runner is settled at its key's spend on the next start", async () => {

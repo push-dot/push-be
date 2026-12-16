@@ -51,6 +51,7 @@ const finished = (lines: Array<string>, code = 0): SandboxProcess => ({
 });
 
 const ignoreExit = (_code: number): void => undefined;
+const ignore = (): void => undefined;
 
 /** An agent that reports a little usage, then waits until it is stopped. */
 const hang = (): FakeSandbox => new FakeSandbox(async function* (signal) {
@@ -71,6 +72,8 @@ class FakeSandbox implements Sandbox {
   clock = { now: 0 };
   boot: ReadyTiming = { startMs: 0, readyMs: 0 };
   cloneMs = 0;
+  /** What the checkout prints and exits with. */
+  cloneOutput: { lines: Array<string>; exit: number } | null = null;
   /** How long the warm probe and the commit script move the fake clock. */
   checkMs = 0;
   commitMs = 0;
@@ -91,8 +94,20 @@ class FakeSandbox implements Sandbox {
     this.agent = Array.isArray(agent) ? async function* () { yield* agent; } : agent;
   }
 
-  async ready(): Promise<ReadyTiming> {
+  /** ready() waits until it is aborted, like a container that takes long to start. */
+  hangReady = false;
+  readyAborted = false;
+
+  async ready(signal?: AbortSignal): Promise<ReadyTiming> {
     this.readied += 1;
+    if (this.hangReady && signal) {
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          this.readyAborted = true;
+          reject(signal.reason);
+        }, { once: true });
+      });
+    }
     this.clock.now += this.boot.startMs + this.boot.readyMs;
     return this.boot;
   }
@@ -116,6 +131,7 @@ class FakeSandbox implements Sandbox {
       const script = argv[2] ?? "";
       if (script.includes("git clone") || script.includes("git init")) {
         this.clock.now += this.cloneMs;
+        if (this.cloneOutput) {return finished(this.cloneOutput.lines, this.cloneOutput.exit);}
         return finished(["base=main", `head=${this.head}`]);
       }
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
@@ -155,14 +171,34 @@ class FakeCore implements CoreRuns {
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
   timing: JsonObject | null = null;
+  /** Each call, in order: start, key (when asked), keyed (when answered), settle. */
+  calls: Array<string> = [];
+  keys: Array<string> = [];
+  failKey: HttpError | null = null;
+  /** The key answers once this settles. */
+  keyGate: Promise<void> | null = null;
+  /** Runs as the key answers, before the runner sees it. */
+  onKey: (() => void) | null = null;
 
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }) {
+    this.calls.push("start");
     if (this.failStart) {return Promise.reject(this.failStart);}
     this.started.push(input);
-    return Promise.resolve({ openrouterKey: OR_KEY, githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
+    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
+  }
+
+  async key(runId: string) {
+    this.calls.push("key");
+    this.keys.push(runId);
+    if (this.keyGate) {await this.keyGate;}
+    this.onKey?.();
+    this.calls.push("keyed");
+    if (this.failKey) {throw this.failKey;}
+    return OR_KEY;
   }
 
   settle(runId: string, usage: RunUsage, instance: Instance) {
+    this.calls.push("settle");
     this.settled.push({ runId, usage: { ...usage }, instance });
     return Promise.resolve();
   }
@@ -257,7 +293,17 @@ test("a run clones the repo, streams the agent, commits, keeps the commits for a
 test("secrets stay out of events and each reaches only the command that needs it", async () => {
   const sandbox = new FakeSandbox([text(`key ${OR_KEY} token ${GH_TOKEN} url https://x-access-token:${GH_TOKEN}@github.com/ada/app`), step(1, 1)]);
   const core = new FakeCore();
-  const { events } = await run(sandbox, core);
+  const logged: Array<unknown> = [];
+  const original = { info: console.info, error: console.error, log: console.log, warn: console.warn };
+  for (const name of ["info", "error", "log", "warn"] as const) {console[name] = (...args: Array<unknown>) => { logged.push(args); };}
+  let events: Array<RunnerEvent>;
+  try {
+    ({ events } = await run(sandbox, core));
+  } finally {
+    Object.assign(console, original);
+  }
+  assert.ok(logged.length > 0);
+  assert.equal(JSON.stringify(logged).includes(OR_KEY) || JSON.stringify(logged).includes(GH_TOKEN), false);
   const stored = JSON.stringify(events);
   assert.doesNotMatch(stored, /sk-or-v1-/);
   assert.doesNotMatch(stored, /ghs_/);
@@ -314,7 +360,62 @@ test("no credits: the run fails with the core error and nothing starts in the sa
   assert.equal(outcome, "failed");
   assert.equal(events.at(-1)?.payload.code, "INSUFFICIENT_CREDITS");
   assert.equal(sandbox.execs.length, 0);
+  assert.equal(sandbox.readied, 0);
+  assert.deepEqual(core.calls, ["start"]);
   assert.equal(core.settled.length, 0);
+});
+
+test("the agent waits for both the key and the container: the container starts before the key answers", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  const core = new FakeCore();
+  let answer = ignore;
+  core.keyGate = new Promise((resolve) => { answer = resolve; });
+  const pending = run(sandbox, core);
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  // The key is still out; the container is up, cloned and set up, and the agent has not launched.
+  assert.deepEqual(core.calls, ["start", "key"]);
+  assert.equal(sandbox.readied, 1);
+  assert.ok(sandbox.execs.some((exec) => (exec.argv[2] ?? "").includes("git clone")));
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  answer();
+  const { outcome, events } = await pending;
+  assert.equal(outcome, "completed");
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.deepEqual(core.keys, [core.settled[0]?.runId]);
+  assert.deepEqual(events.slice(0, 2).map((event) => event.payload.phase), ["preparing", "running"]);
+});
+
+test("a key core cannot issue stops the container work and fails the run without launching the agent", async () => {
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.hangReady = true;
+  const core = new FakeCore();
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 5); });
+  core.failKey = new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  assert.equal(events.at(-1)?.payload.code, "MODEL_KEY_ERROR");
+  assert.equal(sandbox.readyAborted, true);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode" || exec.argv[0] === "bash"), false);
+  // Core released the reservation when the key failed; the settle after it charges nothing and only retries a revoke.
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.deepEqual(core.settled[0]?.usage, { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("a container that fails waits for the key, then settles so core revokes it", async () => {
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.cloneOutput = { lines: [`fatal: repository not found ${GH_TOKEN}`], exit: 128 };
+  const core = new FakeCore();
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 10); });
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  const error = events.at(-1)?.payload ?? {};
+  assert.equal(error.code, "REPO_CHECKOUT_FAILED");
+  assert.equal(JSON.stringify(events).includes(GH_TOKEN), false);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  // The key answered before settle, so its hash is stored and settle revokes it.
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.equal(core.settled.length, 1);
 });
 
 test("a session without a model fails before any credit is reserved", async () => {
@@ -527,7 +628,10 @@ test("a run records its cold-start phases on the done event and logs them as one
   sandbox.checkMs = 50;
   sandbox.commitMs = 600;
   const core = new FakeCore();
-  core.timing = { lookup: 120, stale: 60, reserve: 700, key: 900, github: 650 };
+  core.timing = { lookup: 120, stale: 60, reserve: 700, github: 650 };
+  // The container is set up at 7550 ms; the key answers later, at 9000 ms, and the agent waits for it.
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 0); });
+  core.onKey = () => { sandbox.clock.now = 9000; };
   const logged: Array<string> = [];
   const info = console.info;
   console.info = (message: string) => { logged.push(message); };
@@ -538,8 +642,8 @@ test("a run records its cold-start phases on the done event and logs them as one
     const timing = {
       instance: "standard-1", coldStart: true,
       ms: {
-        grant: 0, grantSteps: { lookup: 120, stale: 60, reserve: 700, key: 900, github: 650 }, warmCheck: 50, start: 300, ready: 4700,
-        clone: 2500, setup: 0, firstOutput: 7000, agent: 12_000, commit: 600, total: 20_150,
+        grant: 0, grantSteps: { lookup: 120, stale: 60, reserve: 700, github: 650 }, key: 9000, warmCheck: 50, start: 300, ready: 4700,
+        clone: 2500, setup: 0, firstOutput: 7000, agent: 12_000, commit: 600, total: 21_600,
       },
     };
     assert.deepEqual(events.at(-1)?.payload.timing, timing);
@@ -564,7 +668,7 @@ test("a run records its cold-start phases on the done event and logs them as one
     assert.equal(failed.at(-1)?.payload.code, "AGENT_FAILED");
     assert.deepEqual(failed.at(-1)?.payload.timing, {
       instance: "standard-1", coldStart: false,
-      ms: { grant: 0, grantSteps: null, warmCheck: 0, start: null, ready: null, clone: 400, setup: 0, firstOutput: null, agent: 900, commit: null, total: 1300 },
+      ms: { grant: 0, grantSteps: null, key: 0, warmCheck: 0, start: null, ready: null, clone: 400, setup: 0, firstOutput: null, agent: 900, commit: null, total: 1300 },
     });
     assert.equal(logged.length, 1);
   } finally {
@@ -836,18 +940,25 @@ test("proposal lines become drafts only when push-action could have written them
   assert.equal(actionDraftOf("[]"), null);
 });
 
-test("core's start answer gives the run its keys and only the numbers of its step timing", async () => {
-  const sent: Array<Request> = [];
+test("core's start answer gives the run its repository token and only the numbers of its step timing; key asks for the run's key", async () => {
+  const sent: Array<{ path: string; body: string }> = [];
+  let keyAnswer: JsonObject = { runId: "r", openrouterKey: OR_KEY, timingMs: { key: 2500 } };
   const binding = {
     fetch: async (request: Request) => {
-      sent.push(request);
+      sent.push({ path: new URL(request.url).pathname, body: await request.text() });
+      if (request.url.endsWith("/key")) {return Response.json({ data: keyAnswer }, { status: 201 });}
       return Response.json({ data: {
-        runId: "r", openrouterKey: OR_KEY, githubToken: GH_TOKEN, timingMs: { lookup: 80, github: 640, note: OR_KEY, bad: null },
+        runId: "r", reservedMicro: "15000000", githubToken: GH_TOKEN, timingMs: { lookup: 80, github: 640, note: OR_KEY, bad: null },
       } }, { status: 201 });
     },
   };
-  const core = coreRuns({ secret: "s3cr3t-internal", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
+  const core = coreRuns({ secret: "s".repeat(32), origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
   const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" });
-  assert.deepEqual(grant, { openrouterKey: OR_KEY, githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
-  assert.equal(sent.length, 1);
+  assert.deepEqual(grant, { githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
+  assert.equal(await core.key("r"), OR_KEY);
+  assert.deepEqual(sent.map((item) => item.path), ["/api/v1/internal/code-runs", "/api/v1/internal/code-runs/r/key"]);
+  assert.equal(sent[1]?.body, "{}");
+  // An answer without a key fails the run: it never runs keyless.
+  keyAnswer = { runId: "r" };
+  await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
 });

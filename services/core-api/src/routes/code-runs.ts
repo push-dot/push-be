@@ -3,7 +3,8 @@
  * and a GitHub installation token, so they never run for a user's own bearer token: core accepts them
  * only with the internal secret and x-push-act-as (handler.ts routes them before the public flow).
  *
- * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token (alongside)
+ * POST /api/v1/internal/code-runs                   reserve credits, mint the repo token (alongside)
+ * POST /api/v1/internal/code-runs/{id}/key           issue the run's OpenRouter key capped at its reservation, once
  * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens and the container time, revoke the key
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
@@ -105,6 +106,10 @@ const revokeKey = async (ctx: Ctx, runId: string, hash: string): Promise<void> =
   }
 };
 
+const release = (ctx: Ctx, runId: string) =>
+  query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
+    [runId, ctx.now.toISOString()]);
+
 /**
  * Settles this user's reservations whose runner never reported back, at what their key spent.
  * One whose spend OpenRouter cannot tell stays reserved and is tried again on the next run.
@@ -118,8 +123,7 @@ const settleStale = async (ctx: Ctx): Promise<void> => {
     const runId = String(row.run_id);
     const hash = String(row.managed_key_hash ?? "");
     if (!hash) {
-      await query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
-        [runId, ctx.now.toISOString()]);
+      await release(ctx, runId);
       continue;
     }
     const spent = await runKeyUsageMicro(ctx, hash);
@@ -175,8 +179,8 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   if ((session.repo_full_name ? String(session.repo_full_name) : null) !== repo) {throw fieldError("repoFullName", "is not this session's repository");}
   const installationId = await installing;
   lap("lookup");
-  // The repository token is minted while credits are reserved and the key issued. A failed reservation
-  // drops it unread; a failed mint is awaited in the try below, which releases the reservation.
+  // The repository token is minted while credits are reserved. A failed reservation drops it unread;
+  // a failed mint is awaited in the try below, which releases the reservation.
   const minted = Date.now();
   const minting = repo && installationId !== null
     ? installationToken(ctx, installationId, { repo, permissions: CODE_PUSH }).then((token) => {
@@ -189,19 +193,44 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   lap("stale");
   const reserved = await reserve(ctx, { runId, sessionId, model });
   lap("reserve");
+  try {
+    const githubToken = await minting;
+    return data(201, { runId, reservedMicro: reserved.toString(), githubToken, timingMs }, ctx.rid);
+  } catch (error) {
+    await release(ctx, runId);
+    throw error;
+  }
+};
+
+/**
+ * Issues the run's OpenRouter key, capped at its reservation, at most once. A run that already has a key,
+ * or is no longer reserved, gets 409: the key is never handed out twice. A failure revokes any key and
+ * releases the reservation, like a failed start.
+ */
+const issueKey = async (ctx: Ctx, runId: string): Promise<Response> => {
+  await strictBody(ctx.request, {});
+  const began = Date.now();
+  // Claims the key slot: '' marks a key being issued until its hash is stored (settle and stale read '' as no key).
+  const claimed = await one(ctx.deps.query,
+    `UPDATE code_run_credits SET managed_key_hash = '', updated_at = $3
+      WHERE run_id = $1 AND user_id = $2 AND status = 'RESERVED' AND managed_key_hash IS NULL
+      RETURNING amount_micro`,
+    [runId, ctx.user.id, ctx.now.toISOString()]);
+  if (!claimed) {
+    const row = await runRow(ctx, runId);
+    if (String(row.status) === "RESERVED") {throw new HttpError(409, "RUN_KEY_ISSUED", "this run already has a key");}
+    throw new HttpError(409, "RUN_NOT_RESERVED", "this run is no longer reserved");
+  }
   let hash = "";
   try {
-    const issued = await issueRunKey(ctx, runId, reserved);
+    const issued = await issueRunKey(ctx, runId, BigInt(String(claimed.amount_micro)));
     hash = issued.hash;
     await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
       [runId, hash, ctx.now.toISOString()]);
-    lap("key");
-    const githubToken = await minting;
-    return data(201, { runId, reservedMicro: reserved.toString(), openrouterKey: issued.key, githubToken, timingMs }, ctx.rid);
+    return data(201, { runId, openrouterKey: issued.key, timingMs: { key: Date.now() - began } }, ctx.rid);
   } catch (error) {
     if (hash) {await revokeKey(ctx, runId, hash);}
-    await query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
-      [runId, ctx.now.toISOString()]);
+    await release(ctx, runId);
     throw error;
   }
 };
@@ -323,9 +352,10 @@ const pushToken = async (ctx: Ctx, runId: string): Promise<Response> => {
 export const dispatchCodeRuns = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === CODE_RUNS) {return startRun(ctx);}
-  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request|push-token)$/);
+  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request|push-token|key)$/);
   if (!match) {return null;}
   const runId = requireUuid(decodeURIComponent(match[1]), "id");
   if (match[2] === "settle") {return settleRun(ctx, runId);}
+  if (match[2] === "key") {return issueKey(ctx, runId);}
   return match[2] === "push-token" ? pushToken(ctx, runId) : openPullRequest(ctx, runId);
 };
