@@ -409,7 +409,9 @@ const createRequest = async (ctx: Ctx): Promise<Response> => {
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const payload = await requestPayload(ctx, kind, raw);
   const owned = await one(ctx.deps.query,
-    "SELECT 1 AS ok FROM conversations c WHERE c.id = $1 AND c.user_id = $2 AND c.company_id IS NULL AND EXISTS (SELECT 1 FROM ai_jobs j WHERE j.id = $3 AND j.user_id = $2 AND j.conversation_id = c.id)",
+    "SELECT 1 AS ok FROM conversations c WHERE c.id = $1 AND c.user_id = $2 AND c.company_id IS NULL AND ("
+    + "EXISTS (SELECT 1 FROM ai_jobs j WHERE j.id = $3 AND j.user_id = $2 AND j.conversation_id = c.id) "
+    + "OR EXISTS (SELECT 1 FROM chat_jobs j WHERE j.id = $3 AND j.user_id = $2 AND j.conversation_id = c.id))",
     [conversationId, ctx.user.id, jobId]);
   if (!owned) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   // The AI tool body re-runs on resume: the same Idempotency-Key names the same request.

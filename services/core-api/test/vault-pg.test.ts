@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 
-import type { Row } from "../src/db.ts";
+import type { Query, Row } from "../src/db.ts";
 import { handle } from "../src/handler.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import type { JsonObject } from "../src/json.ts";
@@ -69,6 +69,18 @@ const scene = async (): Promise<Scene> => {
   await rows("INSERT INTO conversations (id, user_id, title) VALUES ($1::uuid, $2::uuid, 'vault')", [conversation, user.id]);
   await rows("INSERT INTO ai_jobs (id, type, queue, user_id, max_attempts, payload, conversation_id) VALUES ($1::uuid, 'chat', 'q:chat', $2::uuid, 3, '{}', $3::uuid)", [job, user.id, conversation]);
   return { user, conversation, job };
+};
+
+const chatOnlyScene = async (work: (s: Scene, q: Query) => Promise<void>): Promise<void> => {
+  const user = await db!.person("PRO");
+  const conversation = crypto.randomUUID();
+  const job = crypto.randomUUID();
+  await rows("INSERT INTO conversations (id, user_id, title) VALUES ($1::uuid, $2::uuid, 'vault')", [conversation, user.id]);
+  await db!.pg.transaction!(async (q) => {
+    await q("CREATE TEMP TABLE chat_jobs (id uuid PRIMARY KEY, user_id uuid NOT NULL, conversation_id uuid NOT NULL, payload jsonb NOT NULL DEFAULT '{}') ON COMMIT DROP");
+    await q("INSERT INTO chat_jobs (id, user_id, conversation_id, payload) VALUES ($1::uuid, $2::uuid, $3::uuid, '{}')", [job, user.id, conversation]);
+    await work({ user, conversation, job }, q);
+  });
 };
 
 const openCard = async (s: Scene, kind: string, payload: JsonObject): Promise<Answer> =>
@@ -368,6 +380,22 @@ test("cancel closes the card and resumes the run with canceled", async (t) => {
   assert.deepEqual(resumeOf(resumes), [{ approvalId: requestId, optionId: "canceled" }]);
   assert.equal((await call(s.user, "POST", "/vault/secrets/cancel", { requestId })).status, 409);
   assert.equal((await call(s.user, "POST", "/vault/secrets", { requestId, kind: "login", site: { domain: "saramin.co.kr" }, mode: "persistent", fields: { password: PASSWORD } }, { key: null })).status, 409);
+});
+
+test("a card opens for a job that is only in chat_jobs, and the answer resumes the run", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  await chatOnlyScene(async (s, q) => {
+    const deps = { query: q, transaction: async <T>(work: (q: Query) => Promise<T>): Promise<T> => work(q) };
+    const card = await call(s.user, "POST", "/internal/vault/requests",
+      { conversationId: s.conversation, jobId: s.job, kind: "LOGIN_METHOD", payload: { site: { domain: "saramin.co.kr", name: "사람인" } } },
+      { ...AI(s.user), deps });
+    assert.equal(card.status, 201, card.text);
+    const requestId = String(card.data.requestId);
+    const answered = await call(s.user, "POST", "/vault/login-method", { requestId, method: "password" }, { deps });
+    assert.equal(answered.status, 200, answered.text);
+    const resumes = await q("SELECT payload FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'", [s.conversation]);
+    assert.deepEqual(resumeOf(resumes.rows), [{ approvalId: requestId, optionId: "password" }]);
+  });
 });
 
 test("a vault card is answered only through the vault", async (t) => {
