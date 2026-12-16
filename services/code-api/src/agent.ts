@@ -309,6 +309,13 @@ a new issue, or a comment, run \`push-action\` (\`push-action --help\` shows how
 user's approval; propose one only when the user asked for it or it clearly helps.
 `;
 
+/** Read by OpenCode from its global config folder on every run: how replies to the user look. */
+export const REPLY_RULES = `# Replies to the user
+
+Reply in the user's language. In Korean, use 해요체.
+한 문단은 두 문장까지 쓰고, 문단 사이에는 빈 줄을 하나 둬요. 앱이 빈 줄마다 말풍선을 나눠요. 목록은 한 줄에 하나씩 써요. 사용자에게 묻는 말은 줄을 바꿔 따로 써요.
+`;
+
 /** Installs push-action and the rules (JSON from stdin), and empties the proposals of an earlier run. */
 const PLACE_ACTION_TOOL = `const fs = require("fs"), path = require("path");
 let text = "";
@@ -732,7 +739,7 @@ export class ContainerRunner implements AgentRunner {
     ms.clone = cloned - cloning;
     if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
     await this.installPlugins(input.plugins, stop, scrub);
-    if (repo) {await this.placeActionTool(stop, scrub);}
+    await this.placeActionTool(stop, scrub, repo ? `${REPLY_RULES}\n${ACTION_RULES}` : REPLY_RULES);
     if (repo && input.checkpoint) {await this.restore(input.checkpoint, valueOf(prepared.lines, "head"), run.cwd, stop, scrub, emit);}
     if (input.plugins.length) {await emit({ kind: "status", payload: { phase: "plugins", plugins: pluginSnapshot(input.plugins) } });}
     const files = await this.placeAttachments(input.attachments ?? [], run.cwd, stop, scrub);
@@ -934,9 +941,9 @@ export class ContainerRunner implements AgentRunner {
     return { prUrl, publishedAs: as };
   }
 
-  private async placeActionTool(signal: AbortSignal, scrub: (text: string) => string): Promise<void> {
+  private async placeActionTool(signal: AbortSignal, scrub: (text: string) => string, rules: string): Promise<void> {
     const proc = await this.sandbox.exec(["node", "-e", PLACE_ACTION_TOOL], {
-      cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify({ tool: PUSH_ACTION, rules: ACTION_RULES }),
+      cwd: WORKSPACE, env: { PATH, HOME: "/home/agent" }, signal, stdin: JSON.stringify({ tool: PUSH_ACTION, rules }),
     });
     const lines: Array<string> = [];
     for await (const line of proc.lines) {lines.push(scrub(line));}

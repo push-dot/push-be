@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from app import korean_style
 from app.domain import a2ui
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness import approval, status
@@ -28,7 +29,7 @@ from app.harness.personal.resume import graph as resume_graph
 from app.harness.personal.resume import progress
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import _description
-from app.korean_style import chat_issues, plan_issues
+from app.korean_style import REPLY_STYLE, chat_issues, paragraph_issues, plan_issues
 from push_agent.harness import flows as employer_flows
 from push_agent.harness import nodes as employer_nodes
 from push_agent.harness import tools as employer_tools
@@ -504,6 +505,32 @@ def test_formal_endings_in_quotes_and_code_blocks_are_not_flagged():
 
 def test_formal_endings_in_corner_bracket_quotes_are_not_flagged():
     assert not chat_issues("『일정 확인도 못 했습니다』")
+
+
+def test_paragraph_issues_allows_two_sentences_per_paragraph_and_lists():
+    text = (
+        "초안을 고쳤어요. 경력 순서를 바꿨죠.\n\n"
+        "- 첫 줄: 결제 퍼널\n- 둘째 줄: 정산 배치\n\n"
+        "이대로 저장할까요?"
+    )
+    assert paragraph_issues(text) == []
+
+
+def test_paragraph_issues_flags_a_paragraph_over_two_sentences():
+    issues = paragraph_issues(
+        "초안을 고쳤어요. 경력 순서를 바꿨죠. 말투도 다듬었어요. 이대로 저장할까요?"
+    )
+    assert len(issues) == 1
+    assert "4문장" in issues[0]
+
+
+def test_reply_style_has_the_paragraph_rule():
+    assert "빈 줄을 하나 둬요" in REPLY_STYLE
+
+
+def test_bot_prompt_has_the_paragraph_rule():
+    prompt = (Path(korean_style.__file__).parent / "harness" / "personal" / "prompt.md").read_text()
+    assert "빈 줄을 하나 둬요" in prompt
 
 
 def test_resume_and_cover_letter_bodies_keep_formal_endings():

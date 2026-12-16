@@ -10,6 +10,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+PARAGRAPH_STYLE = (
+    "한 문단은 두 문장까지 쓰고, 문단 사이에는 빈 줄을 하나 둬요. "
+    "앱이 빈 줄마다 말풍선을 나눠요. 목록은 한 줄에 하나씩 써요. "
+    "사용자에게 묻는 말은 줄을 바꿔 따로 써요."
+)
+
 REPLY_STYLE = (
     "사용자에게 보이는 한국어는 해요체로 짧게 써요. 한 문장에 하나만 말해요. "
     "문장은 해요체로 맺고 `습니다/합니다`로 맺지 않아요. "
@@ -22,7 +28,7 @@ REPLY_STYLE = (
     '이모지와 불릿은 꼭 필요할 때만 써요. 버튼은 "지원하기"처럼 짧은 동작으로, 에러는 무엇이 '
     "안 됐는지와 다음에 할 일을 함께 써요. "
     "사용자에게 하는 말에 줄표(—)와 슬래시(/) 나열을 쓰지 않아요. "
-    "고를 것은 카드로 보여 주고, 문장에서는 쉼표로 이어요."
+    "고를 것은 카드로 보여 주고, 문장에서는 쉼표로 이어요. " + PARAGRAPH_STYLE
 )
 
 PLAN_STYLE = (
@@ -176,6 +182,23 @@ def chat_issues(text: str, *, surface: str = "chat") -> list[str]:
     ending, run = _longest_ending_run(endings)
     if run >= CHAT_ENDING_RUN:
         issues.append(f"종결 반복: {ending} {run}연속")
+    return issues
+
+
+MAX_PARAGRAPH_SENTENCES = 2
+
+
+def paragraph_issues(text: str) -> list[str]:
+    """Chat/Code reply paragraphs longer than two sentences (the app makes one bubble per
+    paragraph)."""
+    issues = []
+    for paragraph in re.split(r"\n\s*\n", _reply_text(text)):
+        lines = [line for line in paragraph.splitlines() if line.strip()]
+        if not lines or all(_BULLET.match(line) for line in lines):
+            continue
+        sentences = sum(1 for _ in _chat_sentences(paragraph))
+        if sentences > MAX_PARAGRAPH_SENTENCES:
+            issues.append(f"문단이 길어요: {sentences}문장")
     return issues
 
 
