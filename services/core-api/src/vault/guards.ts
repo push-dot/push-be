@@ -6,7 +6,7 @@
 const MASK = "••••";
 
 /** The approvals kinds the vault owns. They are answered through /api/v1/vault, never through the generic approval route. */
-export const VAULT_KINDS: ReadonlyArray<string> = ["SECURE_INPUT", "LOGIN_METHOD", "SECRET_USE"];
+export const VAULT_KINDS: ReadonlyArray<string> = ["SECURE_INPUT", "SECRET_USE"];
 
 const MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
@@ -148,16 +148,6 @@ export const normalizeDomain = (raw: string): string | null => {
 };
 
 /**
- * Whether a host is `domain` itself, or a subdomain of it when the domain is a registrable name
- * (saramin.co.kr covers login.saramin.co.kr; a bound host such as login.saramin.co.kr covers itself
- * only). A suffix that is not a label boundary never matches.
- */
-export const hostMatchesDomain = (host: string, domain: string): boolean => {
-  const bare = host.startsWith("www.") ? host.slice(4) : host;
-  return bare === domain || (isRegistrable(domain) && bare.endsWith(`.${domain}`));
-};
-
-/**
  * Whether a page URL may receive the secret bound to `domain`. https only, no userinfo, no port. The host must equal
  * the domain, or be a subdomain of it when the domain is a registrable name (saramin.co.kr covers login.saramin.co.kr;
  * a bound host such as login.saramin.co.kr covers itself only). A suffix that is not a label boundary never matches.
@@ -172,5 +162,6 @@ export const urlMatchesDomain = (rawUrl: string, domain: string): boolean => {
   if (url.protocol !== "https:" || url.username || url.password || url.port) {return false;}
   const host = url.hostname.replace(/\.$/, "").toLowerCase();
   if (!host || host.includes(":") || IPV4.test(host)) {return false;}
-  return hostMatchesDomain(host, domain);
+  const bare = host.startsWith("www.") ? host.slice(4) : host;
+  return bare === domain || (isRegistrable(domain) && bare.endsWith(`.${domain}`));
 };

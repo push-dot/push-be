@@ -104,7 +104,7 @@ const reveal = (s: Scene, secretRef: string, url?: string) => call(s.user, "POST
 const sessionCall = (s: Scene, method: string, domain: string, body?: unknown) =>
   call(s.user, method, `/internal/vault/site-sessions/${domain}`, body, AI(s.user));
 
-const chooseMethod = async (s: Scene, domain: string): Promise<void> => {
+const connectSite = async (s: Scene, domain: string): Promise<void> => {
   await rows("INSERT INTO site_logins (user_id, domain, name, method) VALUES ($1::uuid, $2, $2, 'password')", [s.user.id, domain]);
 };
 
@@ -161,7 +161,7 @@ test("a login is saved encrypted, bound to its domain, and the run resumes with 
   assert.deepEqual(await rows("SELECT id FROM idempotency_keys WHERE user_id = $1::uuid AND path = '/api/v1/vault/secrets'", [s.user.id]), [], "not even with an Idempotency-Key");
 
   const list = await call(s.user, "GET", "/vault/secrets");
-  assert.deepEqual(list.data.items, [{ secretRef, kind: "login", label: "사람인 로그인", site: { domain: "saramin.co.kr", name: "saramin.co.kr" }, mode: "persistent", createdAt: items(list.data.items)[0].createdAt, lastUsedAt: null }]);
+  assert.deepEqual(list.data.items, [{ secretRef, kind: "login", label: "사람인 로그인", site: { domain: "saramin.co.kr", name: "사람인" }, mode: "persistent", createdAt: items(list.data.items)[0].createdAt, lastUsedAt: null }]);
   assert.equal(list.text.includes(PASSWORD) || list.text.includes(USERNAME), false);
   const status = await call(s.user, "GET", `/internal/vault/secrets/${secretRef}/status`, undefined, AI(s.user));
   assert.deepEqual(status.data, { kind: "login", domain: "saramin.co.kr", mode: "persistent", exists: true });
@@ -343,7 +343,7 @@ test("a request must be the caller's own, pending, unexpired card of the right k
   assert.equal((await send(crypto.randomUUID())).error?.code, "REQUEST_NOT_FOUND");
   assert.equal((await send("not-a-uuid")).status, 400);
   const method = await openCard(s, "LOGIN_METHOD", { site: { domain: "saramin.co.kr", name: "사람인" } });
-  assert.equal((await send(String(method.data.requestId))).error?.code, "REQUEST_NOT_FOUND", "a login-method card is not a secure input");
+  assert.equal(method.status, 400, "the login method card is gone");
 
   const card = await secureCard(s, LOGIN);
   assert.equal((await send(card, { kind: "otp", fields: { code: "1" } })).status, 400, "kind must match the card");
@@ -360,9 +360,10 @@ test("a request must be the caller's own, pending, unexpired card of the right k
   assert.equal(late.error?.code, "REQUEST_EXPIRED");
   assert.equal((await rows("SELECT status FROM approvals WHERE id = $1::uuid", [card]))[0].status, "EXPIRED");
   assert.equal((await send(card)).status, 410);
-  assert.equal(items((await call(s.user, "GET", "/vault/requests?status=pending")).data.items).length, 1, "only the live login-method card is open");
-  const [fresh] = await rows("SELECT extract(epoch FROM expires_at - created_at) AS ttl FROM approvals WHERE id = $1::uuid", [String(method.data.requestId)]);
-  assert.equal(Number(fresh.ttl), 600);
+  assert.equal(items((await call(s.user, "GET", "/vault/requests?status=pending")).data.items).length, 0, "the expired card is closed");
+  const fresh = await secureCard(s, LOGIN);
+  const [freshRow] = await rows("SELECT extract(epoch FROM expires_at - created_at) AS ttl FROM approvals WHERE id = $1::uuid", [fresh]);
+  assert.equal(Number(freshRow.ttl), 600);
 });
 
 test("cancel closes the card and resumes the run with canceled", async (t) => {
@@ -387,52 +388,57 @@ test("a vault card is answered only through the vault", async (t) => {
   assert.equal((await rows("SELECT status FROM approvals WHERE id = $1::uuid", [requestId]))[0].status, "PENDING");
 });
 
-test("the login method is the user's choice, and google needs a connected Google account", async (t) => {
+test("saving a login secret connects the site with the password method", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
-  const site = { domain: "saramin.co.kr", name: "사람인" };
-  const card = String((await openCard(s, "LOGIN_METHOD", { site })).data.requestId);
-  const frames = items((await call(s.user, "GET", "/vault/requests?status=pending")).data.items);
-  assert.deepEqual(frames.map(({ expiresAt: _at, ...frame }) => frame), [{ type: "request_login_method", requestId: card, site, google: null, status: "pending" }]);
-  const refused = await call(s.user, "POST", "/vault/login-method", { requestId: card, method: "google" });
-  assert.equal(refused.status, 409);
-  assert.equal(refused.error?.code, "GOOGLE_NOT_CONNECTED");
-  assert.deepEqual(await rows("SELECT domain FROM site_logins WHERE user_id = $1::uuid", [s.user.id]), []);
-  assert.equal((await call(s.user, "POST", "/vault/login-method", { requestId: card, method: "kakao" })).status, 400);
+  const requestId = await secureCard(s, LOGIN);
+  const saved = await call(s.user, "POST", "/vault/secrets", {
+    requestId, kind: "login", site: { domain: "saramin.co.kr", name: "앱이 보낸 이름" }, mode: "persistent",
+    fields: { username: USERNAME, password: PASSWORD },
+  }, { key: null });
+  assert.equal(saved.status, 201, saved.text);
+  assert.deepEqual(
+    (await rows("SELECT domain, name, method FROM site_logins WHERE user_id = $1::uuid", [s.user.id])).map((row) => ({ ...row })),
+    [{ domain: "saramin.co.kr", name: "사람인", method: "password" }],
+    "the name comes from the card's site, not the app body");
+});
 
-  const chosen = await call(s.user, "POST", "/vault/login-method", { requestId: card, method: "password" });
-  assert.equal(chosen.status, 200, chosen.text);
-  assert.deepEqual((await rows("SELECT domain, name, method FROM site_logins WHERE user_id = $1::uuid", [s.user.id]))[0], { domain: "saramin.co.kr", name: "사람인", method: "password" });
-  const resumes = await rows("SELECT payload FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'", [s.conversation]);
-  assert.deepEqual(resumeOf(resumes), [{ approvalId: card, optionId: "password" }]);
-  assert.equal((await call(s.user, "POST", "/vault/login-method", { requestId: card, method: "password" })).status, 409);
+test("the removed login method routes are gone", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const removed = ["login", "method"].join("-");
+  assert.equal((await call(s.user, "POST", `/vault/${removed}`, { requestId: crypto.randomUUID(), method: "password" })).status, 404);
+  assert.equal((await call(s.user, "PATCH", "/vault/sites/x.com", { method: "password" })).status, 404);
+});
 
+test("the AI cannot open a login method card", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const loginMethod = await openCard(s, "LOGIN_METHOD", { site: { domain: "saramin.co.kr", name: "사람인" } });
+  const unknown = await openCard(s, "NOPE", {});
+  assert.equal(loginMethod.status, 400);
+  assert.equal(unknown.status, 400);
+});
+
+test("the site list keeps the Google connection fields", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await saveLogin(s);
   assert.deepEqual({ ...(await call(s.user, "GET", "/vault/sites")).data, items: undefined }, { googleConnected: false, googleEmail: null, items: undefined });
-  assert.equal((await call(s.user, "PATCH", "/vault/sites/saramin.co.kr", { method: "google" })).error?.code, "GOOGLE_NOT_CONNECTED");
   await rows("UPDATE users SET provider = 'google', email = 'seojun@gmail.com' WHERE id = $1::uuid", [s.user.id]);
   await rows("INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce) VALUES ($1::uuid, decode('00', 'hex'), decode('00', 'hex'))", [s.user.id]);
   const sites = await call(s.user, "GET", "/vault/sites");
   assert.equal(sites.data.googleConnected, true);
   assert.equal(sites.data.googleEmail, "seojun@gmail.com");
   assert.deepEqual(items(sites.data.items).map((item) => [item.domain, item.method, item.lastLoginAt]), [["saramin.co.kr", "password", null]]);
-  const patched = await call(s.user, "PATCH", "/vault/sites/www.saramin.co.kr", { method: "google" });
-  assert.equal(patched.status, 200, patched.text);
-  assert.equal(patched.data.method, "google");
-  assert.equal((await call(s.user, "PATCH", "/vault/sites/jobkorea.co.kr", { method: "google" })).status, 404);
-
-  const next = String((await openCard(s, "LOGIN_METHOD", { site: { domain: "jobkorea.co.kr", name: "잡코리아" } })).data.requestId);
-  const frame = (items((await call(s.user, "GET", "/vault/requests?status=pending")).data.items))[0];
-  assert.deepEqual(frame.google, { email: "seojun@gmail.com" });
-  assert.equal((await call(s.user, "POST", "/vault/login-method", { requestId: next, method: "google" })).status, 200);
 });
 
-test("disconnecting a site deletes its login method, secrets and cookies at once, and only that site's", async (t) => {
+test("disconnecting a site deletes its saved login, secrets and cookies at once, and only that site's", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   const kept = await saveLogin(s, "jobkorea.co.kr");
   const gone = await saveLogin(s, "saramin.co.kr");
   for (const domain of ["saramin.co.kr", "jobkorea.co.kr"]) {
-    await rows("INSERT INTO site_logins (user_id, domain, name, method) VALUES ($1::uuid, $2, $2, 'password')", [s.user.id, domain]);
     await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, $2, decode('01', 'hex'), decode('02', 'hex'))", [s.user.id, domain]);
   }
   assert.equal((await call(s.user, "DELETE", "/vault/sites/WWW.Saramin.co.kr")).status, 204);
@@ -582,7 +588,7 @@ test("the AI stores a site's cookies encrypted and reads back only that site's c
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   const domain = "saramin.co.kr";
-  await chooseMethod(s, domain);
+  await connectSite(s, domain);
   const body = {
     cookies: [
       { name: "sid", value: COOKIE, domain: ".saramin.co.kr", path: "/", httpOnly: true, secure: true, sameSite: "Lax" },
@@ -620,7 +626,7 @@ test("the AI stores a site's cookies encrypted and reads back only that site's c
   assert.equal(tooBig.error?.code, "PAYLOAD_TOO_LARGE");
 });
 
-test("a Google site session is refused, and a site needs its chosen login method first", async (t) => {
+test("a Google site session is refused, and a site needs its saved login first", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   for (const domain of ["google.com", "accounts.google.com", "www.google.co.kr", "mail.google.com"]) {
@@ -632,9 +638,9 @@ test("a Google site session is refused, and a site needs its chosen login method
 
   const missing = await sessionCall(s, "PUT", "saramin.co.kr", { cookies: [] });
   assert.equal(missing.status, 409, missing.text);
-  assert.equal(missing.error?.code, "LOGIN_METHOD_REQUIRED");
+  assert.equal(missing.error?.code, "SITE_NOT_CONNECTED");
   assert.equal((await sessionCall(s, "PUT", "co.kr", { cookies: [] })).error?.code, "BAD_SITE");
-  await chooseMethod(s, "saramin.co.kr");
+  await connectSite(s, "saramin.co.kr");
   assert.equal((await sessionCall(s, "PUT", "saramin.co.kr", { cookies: [] })).status, 204);
 });
 
@@ -642,7 +648,7 @@ test("the AI deletes a stored session, and a site disconnect removes it too", as
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   const domain = "saramin.co.kr";
-  await chooseMethod(s, domain);
+  await connectSite(s, domain);
   assert.equal((await sessionCall(s, "PUT", domain, { cookies: [{ name: "sid", value: COOKIE, domain }] })).status, 204);
   assert.equal((await sessionCall(s, "DELETE", domain)).status, 204);
   const gone = await sessionCall(s, "GET", domain);
@@ -659,7 +665,7 @@ test("the AI deletes a stored session, and a site disconnect removes it too", as
 test("site session routes are act-as only and refuse the wrong method", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
-  await chooseMethod(s, "saramin.co.kr");
+  await connectSite(s, "saramin.co.kr");
   const asUser = (method: string) => call(s.user, method, "/internal/vault/site-sessions/saramin.co.kr", method === "PUT" ? { cookies: [] } : undefined);
   assert.equal((await asUser("PUT")).status, 401, "a user's token cannot store cookies");
   assert.equal((await asUser("GET")).status, 401);

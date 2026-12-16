@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, patch, del, ref, obj, closed, arr, str, bool, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam, query } from "./shared.ts";
+import { get, post, del, ref, obj, closed, arr, str, bool, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam, query } from "./shared.ts";
 
 const secretRef = pathParam("secretRef");
 const domain = pathParam("domain", { type: "string", minLength: 3, maxLength: 253, description: "A site domain as GET /vault/sites lists it, such as saramin.co.kr." });
@@ -31,8 +31,6 @@ export const schemas = {
   VaultSecretSaved: obj({ secretRef: uuid, status: enumOf("saved") }),
   VaultRequestBody: closed({ requestId: uuid }),
   VaultRequestAnswered: obj({ requestId: uuid, status: enumOf("canceled", "approved", "denied") }),
-  VaultLoginMethodBody: closed({ requestId: uuid, method }),
-  VaultLoginMethodAnswered: obj({ requestId: uuid, method }),
   VaultSecretUseBody: closed({ requestId: uuid, approved: bool }),
   VaultSiteLogin: obj({
     domain: str,
@@ -46,12 +44,11 @@ export const schemas = {
     googleEmail: nullable(str),
     items: arr(ref("VaultSiteLogin")),
   }),
-  VaultSiteMethodBody: closed({ method }),
   VaultRequestFrame: {
     type: "object",
-    description: "A stream frame of an open request without seq, at and turn: request_secure_input, request_login_method or request_secret_use. status is pending.",
+    description: "A stream frame of an open request without seq, at and turn: request_secure_input or request_secret_use. status is pending.",
     additionalProperties: true,
-    properties: { type: enumOf("request_secure_input", "request_login_method", "request_secret_use"), requestId: uuid, status: enumOf("pending"), expiresAt: nullable(dateTime) },
+    properties: { type: enumOf("request_secure_input", "request_secret_use"), requestId: uuid, status: enumOf("pending"), expiresAt: nullable(dateTime) },
     required: ["type", "requestId", "status"],
   },
   VaultRequestList: obj({ items: arr(ref("VaultRequestFrame")) }),
@@ -78,7 +75,7 @@ export const routes: Array<Route> = [
   }),
   post("core", "/api/v1/vault/secrets/cancel", {
     tag: "vault",
-    summary: "Cancel an open secure card or login-method card",
+    summary: "Cancel an open secure card",
     description: "The run resumes with optionId canceled. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.",
     body: body(ref("VaultRequestBody")),
     responses: { 200: ok(ref("VaultRequestAnswered")) },
@@ -90,31 +87,16 @@ export const routes: Array<Route> = [
     params: [secretRef],
     responses: { 204: noContent },
   }),
-  post("core", "/api/v1/vault/login-method", {
-    tag: "vault",
-    summary: "Answer a login-method card",
-    description: "Stores the user's choice for the site and resumes the run with optionId google or password. google needs a connected Google account (409 GOOGLE_NOT_CONNECTED). 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.",
-    body: body(ref("VaultLoginMethodBody")),
-    responses: { 200: ok(ref("VaultLoginMethodAnswered")) },
-  }),
   get("core", "/api/v1/vault/sites", {
     tag: "vault",
     summary: "List the sites the user logs in to",
     description: "googleEmail is the address of the user's Google sign-in; it is null when the Google account was connected from another sign-in.",
     responses: { 200: ok(ref("VaultSiteList")) },
   }),
-  patch("core", "/api/v1/vault/sites/{domain}", {
-    tag: "vault",
-    summary: "Change the login method of a site",
-    description: "404 NOT_FOUND for a site the user has not connected. 409 GOOGLE_NOT_CONNECTED for google without a Google account.",
-    params: [domain],
-    body: body(ref("VaultSiteMethodBody")),
-    responses: { 200: ok(ref("VaultSiteLogin")) },
-  }),
   del("core", "/api/v1/vault/sites/{domain}", {
     tag: "vault",
     summary: "Disconnect a site",
-    description: "In one transaction: the site's login method, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.",
+    description: "In one transaction: the site's saved login, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.",
     params: [domain],
     responses: { 204: noContent },
   }),
