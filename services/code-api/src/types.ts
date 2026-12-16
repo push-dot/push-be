@@ -1,9 +1,10 @@
 import type { BlobBucket } from "./blobs.ts";
 import type { JsonObject } from "./http.ts";
+import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
 
-export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled";
+export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending";
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -126,6 +127,12 @@ export interface SessionStore {
   clearPurges(keys: Array<string>): Promise<void>;
   /** Every attachment a message of this session used. */
   sessionAttachments(sessionId: string): Promise<Array<AttachmentMeta>>;
+  /** The session's publish (the latest one a run left), or null. */
+  getPublish(sessionId: string): Promise<Publish | null>;
+  /** Stores a run's publish, replacing the session's previous one. */
+  putPublish(row: Publish): Promise<void>;
+  /** Writes `next` over the row with its id while its status is one of `from`. False when it was not. */
+  updatePublish(next: Publish, from: Array<PublishStatus>): Promise<boolean>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;

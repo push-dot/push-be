@@ -35,6 +35,8 @@ export interface CoreRuns {
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
   settle(runId: string, usage: RunUsage): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
+  /** A fresh repository token for pushing an approved publish of this run. */
+  pushToken(runId: string): Promise<string>;
 }
 
 const BASE = "/api/v1/internal/code-runs";
@@ -73,6 +75,11 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       const url = stringOf(answer.url);
       if (!url.startsWith("https://github.com/")) {throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");}
       return url;
+    },
+    async pushToken(runId) {
+      const token = stringOf((await post(`${BASE}/${runId}/push-token`, {})).githubToken);
+      if (!token) {throw new HttpError(502, "GITHUB_API_ERROR", "core did not issue a repository token");}
+      return token;
     },
   };
 }

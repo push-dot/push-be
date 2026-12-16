@@ -6,6 +6,7 @@
  * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token
  * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens at the model's price, revoke the key
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
+ * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
  */
 
 import { strictBody, strictObject } from "../body.ts";
@@ -252,11 +253,22 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
 };
 
+/** The user approved the run's changes: a token for that one repository, to push its branch. */
+const pushToken = async (ctx: Ctx, runId: string): Promise<Response> => {
+  await strictBody(ctx.request, {});
+  const row = await runRow(ctx, runId);
+  const repo = row.repo_full_name ? String(row.repo_full_name) : "";
+  if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
+  const githubToken = await installationToken(ctx, await installationIdOf(ctx), { repo, permissions: CODE_PUSH });
+  return data(200, { githubToken }, ctx.rid);
+};
+
 export const dispatchCodeRuns = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === CODE_RUNS) {return startRun(ctx);}
-  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request)$/);
+  const match = path.match(/^\/api\/v1\/internal\/code-runs\/([^/]+)\/(settle|pull-request|push-token)$/);
   if (!match) {return null;}
   const runId = requireUuid(decodeURIComponent(match[1]), "id");
-  return match[2] === "settle" ? settleRun(ctx, runId) : openPullRequest(ctx, runId);
+  if (match[2] === "settle") {return settleRun(ctx, runId);}
+  return match[2] === "push-token" ? pushToken(ctx, runId) : openPullRequest(ctx, runId);
 };

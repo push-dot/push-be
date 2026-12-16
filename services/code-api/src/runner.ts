@@ -5,6 +5,7 @@
 
 import type { Json, JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
+import type { Publish, PublishDraft } from "./publish.ts";
 import type { ToolCallContext } from "./push-app.ts";
 import type { AttachmentFile, EventKind } from "./types.ts";
 
@@ -28,6 +29,10 @@ export interface RunInput {
   /** Stores the pull request a run opened on the session. */
   setPrUrl?: (url: string) => Promise<void>;
   plugins: Array<ResolvedPlugin>;
+  /** Bundle of the session's unapproved commits. The run starts from them instead of the pushed branch. */
+  pending?: Uint8Array | null;
+  /** Stores the run's commits as the session's publish, waiting for approval. Absent without the R2 bucket. */
+  savePublish?: (draft: PublishDraft) => Promise<Publish>;
   /** Files the user attached to this message, with their bytes. */
   attachments?: Array<AttachmentFile>;
   /**
@@ -37,8 +42,20 @@ export interface RunInput {
   callTool?: (name: string, args: JsonObject, context?: ToolCallContext) => Promise<Json>;
 }
 
+/** An approved publish to push. */
+export interface PublishJob {
+  sessionId: string;
+  userId: string;
+  publish: Publish;
+  bundle: Uint8Array;
+  /** The session's pull request, when an earlier publish opened it. */
+  prUrl: string | null;
+}
+
 export interface AgentRunner {
   run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome>;
+  /** Pushes the publish's commits to its branch and opens the pull request. Returns its link, or null without a base branch. */
+  publish?(job: PublishJob, signal: AbortSignal): Promise<string | null>;
 }
 
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {

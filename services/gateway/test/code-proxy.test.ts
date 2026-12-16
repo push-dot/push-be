@@ -199,3 +199,27 @@ test("a binary upload is signed as its exact bytes, and only the attachments pat
   assert.equal(large.status, 413);
   assert.equal(seen.length, 1);
 });
+
+test("publish read, approve and discard reach the code worker; approve keeps its Idempotency-Key in the signature", async () => {
+  const session = "0f3c2a1b-1111-4222-8333-444455556666";
+  const cases: Array<[string, string, number]> = [
+    ["GET", `/api/v1/code/sessions/${session}/publish`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/publish/approve`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/publish/discard`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/publish`, 0],
+    ["GET", `/api/v1/code/sessions/${session}/publish/approve`, 0],
+  ];
+  for (const [method, path, forwards] of cases) {
+    resetLimits();
+    const { env, deps, seen } = harness("PRO");
+    const headers = { authorization: "Bearer dev-token", "content-type": "application/json", "idempotency-key": "approve-1" };
+    await handle(new Request(`https://push-be.example${path}`, { method, headers, body: method === "POST" ? "{}" : undefined }), env, deps);
+    assert.equal(seen.length, forwards, `${method} ${path}`);
+    const forwarded = seen[0];
+    if (forwarded && path.endsWith("/approve")) {
+      const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+      assert.ok(!(verified instanceof Response));
+      if (!(verified instanceof Response)) {assert.equal(verified.idempotencyKey, "approve-1");}
+    }
+  }
+});

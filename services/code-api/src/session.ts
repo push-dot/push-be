@@ -7,6 +7,8 @@
 
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { presentPublish, publishKey } from "./publish.ts";
+import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
@@ -166,6 +168,14 @@ export class SessionRuntime {
     if (request.method === "POST" && url.pathname === "/cancel") {
       return this.cancel(sessionId, userId, rid);
     }
+    if (request.method === "POST" && url.pathname === "/publish/approve") {
+      const body: unknown = await request.json().catch(() => null);
+      const key = isJsonObject(body) && typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
+      return this.approve(sessionId, userId, key, rid);
+    }
+    if (request.method === "POST" && url.pathname === "/publish/discard") {
+      return this.discard(sessionId, userId, rid);
+    }
     return errorResponse(404, "NOT_FOUND", "resource not found", rid);
   }
 
@@ -240,6 +250,7 @@ export class SessionRuntime {
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
       const input = this.runInput(session, prompt, model, plugins, ac.signal);
+      if (session.repoFullName) {input.pending = await this.pendingBundle(sessionId);}
       if (attachments.length) {
         const files = await readAttachments(this.bucket, await this.store.getAttachments(attachments));
         if (!files || files.length !== attachments.length) {
@@ -341,6 +352,8 @@ export class SessionRuntime {
       prUrl: session.prUrl,
       setPrUrl: (url) => this.store.setPrUrl(sessionId, url, this.now().toISOString()),
     };
+    const bucket = this.bucket;
+    if (bucket) {input.savePublish = (draft) => this.savePublish(bucket, session, draft);}
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
@@ -358,6 +371,78 @@ export class SessionRuntime {
       };
     }
     return input;
+  }
+
+  /** Bytes of the session's unapproved commits, or null when it has none (or they are gone). */
+  private async pendingBundle(sessionId: string): Promise<Uint8Array | null> {
+    const publish = await this.store.getPublish(sessionId);
+    if (!publish?.objectKey || !this.bucket || (publish.status !== "PENDING" && publish.status !== "FAILED")) {return null;}
+    const object = await this.bucket.get(publish.objectKey);
+    return object ? new Uint8Array(await object.arrayBuffer()) : null;
+  }
+
+  private async savePublish(bucket: BlobBucket, session: Session, draft: PublishDraft): Promise<Publish> {
+    const id = crypto.randomUUID();
+    const key = publishKey(session.ownerUserId, session.id, id);
+    await bucket.put(key, draft.bundle, { httpMetadata: { contentType: "application/x-git-bundle" } });
+    const row: Publish = {
+      id, sessionId: session.id, runId: draft.runId, status: "PENDING", repo: draft.repo, branch: draft.branch,
+      baseBranch: draft.baseBranch, commitSha: draft.commitSha, title: draft.title, summary: draft.summary, files: draft.files,
+      diff: draft.diff, diffTruncated: draft.diffTruncated, objectKey: key, prUrl: null, error: null, idempotencyKey: null,
+      createdAt: this.now().toISOString(), publishedAt: null,
+    };
+    try {
+      await this.store.putPublish(row);
+    } catch (error) {
+      await bucket.delete(key).catch(() => undefined);
+      throw error;
+    }
+    return row;
+  }
+
+  /** Held under the session lock, so a run cannot start while the branch is being pushed. */
+  private async approve(sessionId: string, userId: string, key: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      const session = await this.owned(sessionId, userId);
+      const publish = await this.store.getPublish(sessionId);
+      if (!publish) {throw new HttpError(404, "NO_PUBLISH", "there is nothing to publish");}
+      if (publish.status === "PUBLISHED" && key && publish.idempotencyKey === key) {return data(200, presentPublish(publish), rid);}
+      if (publish.status !== "PENDING" && publish.status !== "FAILED") {throw new HttpError(409, "PUBLISH_NOT_PENDING", "this publish was already decided");}
+      if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
+      const object = publish.objectKey && this.bucket ? await this.bucket.get(publish.objectKey) : null;
+      if (!object || !this.runner.publish) {throw new HttpError(503, "PUBLISH_UNAVAILABLE", "publishing is not available here");}
+      const bundle = new Uint8Array(await object.arrayBuffer());
+      let prUrl: string | null;
+      try {
+        prUrl = await this.runner.publish({ sessionId, userId, publish, bundle, prUrl: session.prUrl }, AbortSignal.timeout(10 * 60_000));
+      } catch (error) {
+        // Not connected, or the app cannot reach the repository: nothing was tried, the publish stays as it was.
+        if (error instanceof HttpError && error.status < 500 && error.code !== "NOT_FOUND") {throw error;}
+        const failure = failureOf(error);
+        await this.store.updatePublish({ ...publish, status: "FAILED", error: failure }, ["PENDING", "FAILED"]);
+        throw new HttpError(502, "GITHUB_PUSH_FAILED", failure.message, failure);
+      }
+      const at = this.now().toISOString();
+      const done: Publish = { ...publish, status: "PUBLISHED", objectKey: null, prUrl, error: null, idempotencyKey: key || null, publishedAt: at };
+      await this.store.updatePublish(done, ["PENDING", "FAILED"]);
+      if (prUrl && prUrl !== session.prUrl) {await this.store.setPrUrl(sessionId, prUrl, at);}
+      return data(200, presentPublish(done), rid);
+    });
+  }
+
+  private async discard(sessionId: string, userId: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      const session = await this.owned(sessionId, userId);
+      const publish = await this.store.getPublish(sessionId);
+      if (!publish) {throw new HttpError(404, "NO_PUBLISH", "there is nothing to publish");}
+      const open: Array<PublishStatus> = ["PENDING", "FAILED"];
+      if (!open.includes(publish.status)) {throw new HttpError(409, "PUBLISH_NOT_PENDING", "this publish was already decided");}
+      // A running run started from these commits and would bring them back.
+      if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
+      const discarded: Publish = { ...publish, status: "DISCARDED", objectKey: null };
+      await this.store.updatePublish(discarded, open);
+      return data(200, presentPublish(discarded), rid);
+    });
   }
 
   private async persist(sessionId: string, kind: EventKind, payload: JsonObject): Promise<void> {
@@ -480,4 +565,10 @@ function textField(value: unknown): string {
 function modelField(value: unknown): string | null {
   if (!isJsonObject(value)) {return null;}
   return typeof value.model === "string" && value.model ? value.model : null;
+}
+
+function failureOf(error: unknown): PublishError {
+  if (error instanceof HttpError) {return { code: error.code, message: error.message };}
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {return { code: error.code, message: error.message.slice(0, 500) };}
+  return { code: "PUBLISH_FAILED", message: "the push failed" };
 }
