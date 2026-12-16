@@ -19,6 +19,8 @@ import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
 import type { AgentRunner, Proposal, PublishResult, RunInput, RunOutcome } from "./runner.ts";
+import { notifyCode } from "./core-runs.ts";
+import type { CodePush } from "./core-runs.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
 export interface ToolEnv {
@@ -97,6 +99,11 @@ class Hub {
     return () => { set.delete(fn); };
   }
 
+  /** How many streams are open on this session right now. */
+  watchers(id: string): number {
+    return this.listeners.get(id)?.size ?? 0;
+  }
+
   publish(id: string, event: CodeEvent): void {
     for (const fn of this.listeners.get(id) ?? []) {fn(event);}
   }
@@ -114,6 +121,8 @@ export class SessionRuntime {
   /** Set under the session lock. `cancelled` blocks later events; the others block cancel. */
   private readonly ended = new Map<string, RunEnd>();
   private readonly gates = new Map<string, Promise<void>>();
+  /** The id of each live run, the push dedupe key. */
+  private readonly runs = new Map<string, string>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
   private readonly runner: AgentRunner;
@@ -233,6 +242,7 @@ export class SessionRuntime {
     const at = this.now().toISOString();
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
+    this.runs.set(sessionId, crypto.randomUUID());
     try {
       if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
       const messageId = crypto.randomUUID();
@@ -243,6 +253,7 @@ export class SessionRuntime {
       await this.store.setStatus(sessionId, "running", at);
     } catch (error) {
       this.aborts.delete(sessionId);
+      this.runs.delete(sessionId);
       throw error;
     }
     const task = this.execute(session, prompt, model ?? session.model, attachments, ac);
@@ -283,6 +294,7 @@ export class SessionRuntime {
       await this.fail(sessionId, ac, error);
     } finally {
       this.aborts.delete(sessionId);
+      this.runs.delete(sessionId);
       this.finished.delete(sessionId);
       this.ended.delete(sessionId);
       this.hub.markIdle(sessionId);
@@ -560,6 +572,33 @@ export class SessionRuntime {
   private async persist(sessionId: string, kind: EventKind, payload: JsonObject): Promise<void> {
     const event = await this.store.addEvent({ sessionId, kind, payload, at: this.now().toISOString() });
     this.hub.publish(sessionId, event);
+    this.pushFor(sessionId, kind, payload);
+  }
+
+  /** The phone push for an event, or null: only a finished change, a stop, a failure and a waiting action are news. */
+  private pushOf(sessionId: string, kind: EventKind, payload: JsonObject): CodePush | null {
+    const base = { sessionId, runId: this.runs.get(sessionId) ?? crypto.randomUUID() };
+    if (kind === "done") {return typeof payload.publishId === "string" && payload.publishId ? { ...base, outcome: "done" } : null;}
+    if (kind === "error") {return { ...base, outcome: "failed" };}
+    if (kind === "cancelled") {return { ...base, outcome: "stopped" };}
+    if (kind === "action_pending" && typeof payload.actionId === "string" && typeof payload.actionType === "string") {
+      return { ...base, outcome: "action", actionId: payload.actionId, actionType: payload.actionType };
+    }
+    return null;
+  }
+
+  /** Fire and forget: never delays or fails the run. Skipped while the app is watching this session. */
+  private pushFor(sessionId: string, kind: EventKind, payload: JsonObject): void {
+    const push = this.pushOf(sessionId, kind, payload);
+    if (!push) {return;}
+    const task = (async (): Promise<void> => {
+      if (this.hub.watchers(sessionId) > 0) {return;}
+      const session = await this.store.getSession(sessionId);
+      if (session) {await notifyCode(this.tools, session.ownerUserId, push);}
+    })().catch((error: unknown) => {
+      console.error(`code push failed: ${error instanceof HttpError ? error.code : "error"}`);
+    });
+    this.waitUntil?.(task);
   }
 
   private async settleLost(sessionId: string): Promise<void> {

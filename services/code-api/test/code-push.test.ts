@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { JsonObject } from "../src/http.ts";
+import type { AgentRunner, RunInput, RunOutcome, RunnerEvent } from "../src/runner.ts";
+import { resolveEnabled } from "../src/plugins.ts";
+import { SessionRuntime } from "../src/session.ts";
+import type { ToolEnv } from "../src/session.ts";
+import { MemoryStore } from "../src/store.ts";
+
+const USER = "12345678-1234-5678-1234-567812345678";
+const AT = "2026-12-12T00:00:00.000Z";
+const ACTION = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+/** Ends each way by a tag in the prompt. `[[gate]]` holds the end until `open()` is called. */
+class Scripted implements AgentRunner {
+  open: () => void = () => undefined;
+  async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
+    const has = (tag: string): boolean => input.prompt.includes(tag);
+    if (has("[[gate]]")) {await new Promise<void>((resolve) => { this.open = resolve; });}
+    if (has("[[throw]]")) {throw new Error("boom");}
+    if (has("[[fail]]")) {await emit({ kind: "error", payload: { code: "AGENT_FAILED" } }); return "failed";}
+    if (has("[[stop]]")) {return "cancelled";}
+    if (has("[[action]]")) {
+      await emit({ kind: "action_pending", payload: { actionId: ACTION, actionType: "merge" } });
+    }
+    await emit({ kind: "done", payload: has("[[publish]]") ? { summary: "ok", publishId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd" } : { summary: "ok" } });
+    return "completed";
+  }
+}
+
+type Sent = { path: string; user: string; body: JsonObject };
+
+async function run(prompt: string, options: { status?: number; stream?: boolean } = {}) {
+  const sent: Array<Sent> = [];
+  const tasks: Array<Promise<unknown>> = [];
+  const tools: ToolEnv = {
+    secret: "s3cret", origin: "", fetchImpl: fetch, nowMs: () => Date.parse(AT),
+    binding: {
+      fetch: async (request: Request) => {
+        sent.push({ path: new URL(request.url).pathname, user: request.headers.get("x-push-act-as") ?? "", body: await request.json() });
+        return options.status ? new Response("{}", { status: options.status }) : Response.json({ data: { id: "n" } }, { status: 201 });
+      },
+    },
+  };
+  const runner = new Scripted();
+  const store = new MemoryStore();
+  await resolveEnabled(store, USER, AT);
+  const runtime = new SessionRuntime(store, runner, () => new Date(AT), tools, (task) => { tasks.push(task); });
+  const id = crypto.randomUUID();
+  await store.insertSession({
+    id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
+  });
+  const res = await runtime.fetch(new Request("https://code-session/" + (options.stream ? "message" : "start"), {
+    method: "POST",
+    headers: { "x-push-act-as": USER, "x-code-session": id, "content-type": "application/json" },
+    body: JSON.stringify({ text: prompt }),
+  }));
+  if (options.stream) {runner.open(); await res.text();}
+  for (let seen = 0; seen < tasks.length;) {
+    seen = tasks.length;
+    await Promise.allSettled(tasks);
+  }
+  return { sent, id, store };
+}
+
+const bodies = (sent: Array<Sent>) => sent.map((item) => item.body);
+
+test("done with a publish pushes once, as the session owner", async () => {
+  const { sent, id } = await run("go [[publish]]");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, "/api/v1/internal/notifications/code");
+  assert.equal(sent[0].user, USER);
+  assert.deepEqual({ ...sent[0].body, runId: "x" }, { userId: USER, sessionId: id, runId: "x", outcome: "done" });
+  assert.match(String(sent[0].body.runId), /^[0-9a-f-]{36}$/);
+});
+
+test("done without a publish pushes nothing", async () => {
+  assert.deepEqual((await run("go")).sent, []);
+});
+
+test("failed, thrown and stopped runs push failed or stopped", async () => {
+  assert.deepEqual(bodies((await run("[[fail]]")).sent).map((body) => body.outcome), ["failed"]);
+  assert.deepEqual(bodies((await run("[[throw]]")).sent).map((body) => body.outcome), ["failed"]);
+  assert.deepEqual(bodies((await run("[[stop]]")).sent).map((body) => body.outcome), ["stopped"]);
+});
+
+test("a pending action pushes with its id and type", async () => {
+  const { sent } = await run("[[action]]");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.outcome, "action");
+  assert.equal(sent[0].body.actionId, ACTION);
+  assert.equal(sent[0].body.actionType, "merge");
+});
+
+test("a core error does not fail the run", async () => {
+  const errors: Array<string> = [];
+  const original = console.error;
+  console.error = (line: string) => { errors.push(String(line)); };
+  try {
+    const { sent, id, store } = await run("go [[publish]]", { status: 500 });
+    assert.equal(sent.length, 1);
+    assert.equal((await store.getSession(id))?.status, "completed");
+  } finally {
+    console.error = original;
+  }
+  assert.equal(errors.some((line) => line.startsWith("code push failed")), true);
+  assert.equal(errors.some((line) => line.includes("s3cret")), false);
+});
+
+test("no push while the app has a stream open on the session", async () => {
+  const { sent } = await run("go [[publish]] [[gate]]", { stream: true });
+  assert.deepEqual(sent, []);
+});

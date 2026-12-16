@@ -68,17 +68,33 @@ function stepsOf(value: Json | undefined): JsonObject | null {
   return Object.fromEntries(Object.entries(value).filter(([, ms]) => typeof ms === "number" && Number.isFinite(ms)));
 }
 
-export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
+async function postCore(tools: ToolEnv, userId: string, path: string, body: JsonObject): Promise<JsonObject> {
   const secret = tools.secret.trim();
   const binding = tools.binding;
-  const post = async (path: string, body: JsonObject): Promise<JsonObject> => {
-    if (!secret || !binding) {throw new HttpError(503, "NOT_CONFIGURED", "code runs need the CORE binding");}
-    const answer = await sendCore(
-      { secret, binding, nowMs: tools.nowMs(), userId },
-      { method: "POST", path, query: "", body: new TextEncoder().encode(JSON.stringify(body)), idempotencyKey: "" },
-    );
-    return isJsonObject(answer) ? answer : {};
-  };
+  if (!secret || !binding) {throw new HttpError(503, "NOT_CONFIGURED", "code runs need the CORE binding");}
+  const answer = await sendCore(
+    { secret, binding, nowMs: tools.nowMs(), userId },
+    { method: "POST", path, query: "", body: new TextEncoder().encode(JSON.stringify(body)), idempotencyKey: "" },
+  );
+  return isJsonObject(answer) ? answer : {};
+}
+
+/** What a push is about: how a run ended, or an action waiting for approval. */
+export interface CodePush {
+  sessionId: string;
+  runId: string;
+  outcome: "done" | "failed" | "stopped" | "action";
+  actionId?: string;
+  actionType?: string;
+}
+
+/** Asks core to push the session owner's phone (core decides the copy, the setting and the devices). */
+export async function notifyCode(tools: ToolEnv, userId: string, push: CodePush): Promise<void> {
+  await postCore(tools, userId, "/api/v1/internal/notifications/code", { userId, ...push });
+}
+
+export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
+  const post = (path: string, body: JsonObject): Promise<JsonObject> => postCore(tools, userId, path, body);
   return {
     async start(input) {
       const answer = await post(BASE, {

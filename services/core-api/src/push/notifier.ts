@@ -24,13 +24,15 @@ export const deliverPush = async (
   body: string,
   data: JsonObject,
   source: "bot" | "push",
+  // Only this app's devices (a feature one app has, like Code in push-bot). Null: every device the source allows.
+  app: string | null = null,
 ): Promise<void> => {
   const token = ctx.env.EXPO_ACCESS_TOKEN?.trim() ?? "";
   if (!token) {return;}
   let rows;
   try {
     // No push during the 30-day deletion grace period. push-bot devices only get Bot notifications; Push devices get everything.
-    rows = await query(ctx.deps.query, "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push')", [userId, source]);
+    rows = await query(ctx.deps.query, "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push') AND ($3::text IS NULL OR d.app = $3)", [userId, source, app]);
   } catch (error) {
     if (isMissingRelation(error)) {return;}
     throw error;

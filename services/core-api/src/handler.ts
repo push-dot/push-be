@@ -24,6 +24,7 @@ import { dispatchInterviews } from "./routes/interviews.ts";
 import { dispatchProjects } from "./routes/projects.ts";
 import { dispatchIntegrations, isGoogleCallback } from "./routes/integrations.ts";
 import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
+import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
 import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
 import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
@@ -133,6 +134,12 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
       return (await dispatchCodeRuns(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    if (path === CODE_NOTIFICATION) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeNotification(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
     // Code actions act on GitHub with the user's or the app's token: code-api only, like the run routes.
     if (path.startsWith(CODE_ACTIONS + "/")) {

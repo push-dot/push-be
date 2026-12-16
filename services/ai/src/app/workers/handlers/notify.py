@@ -188,7 +188,8 @@ def make_notify(query, push):
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
             "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id "
-            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push')", user_id, source)
+            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push') "
+            "AND ($3::text IS NULL OR d.app = $3)", user_id, source, payload.get("app"))
         messages = [
             {"to": row["token"], "title": title, "body": push_body,
              "data": data_for(row.get("app"), target)}
