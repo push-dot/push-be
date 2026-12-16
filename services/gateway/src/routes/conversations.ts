@@ -1,5 +1,5 @@
 import { decodeCursor, encodeCursor, formatCursorTimestamp, formatJsonTimestamp, pyJson } from "../time.ts";
-import type { DbValue, Deps, FrontEnv } from "../types.ts";
+import type { DbValue, Deps, FrontEnv, JsonObject } from "../types.ts";
 import { observabilityConfig, reportError } from "../observability.ts";
 
 type Row = Awaited<ReturnType<Deps["query"]>>[number];
@@ -557,18 +557,26 @@ const queuedJobId = (body: unknown): string => {
   return String(value.jobId ?? "");
 };
 
+const queuedUserMessage = (body: unknown): JsonObject | null => {
+  if (typeof body !== "object" || body === null || !("data" in body)) {return null;}
+  const { data } = body;
+  if (typeof data !== "object" || data === null || !("userMessage" in data)) {return null;}
+  const { userMessage } = data;
+  if (typeof userMessage !== "object" || userMessage === null) {return null;}
+  if (!("id" in userMessage) || !("text" in userMessage) || !("masked" in userMessage)) {return null;}
+  const { id, text, masked } = userMessage;
+  if (typeof id !== "string" || typeof text !== "string" || typeof masked !== "boolean") {return null;}
+  return { id, text, masked };
+};
+
 /** Queues the send in core and streams its job. `bot` is true for a send addressed by bot. */
 export const streamMessage = async (request: Request, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null): Promise<Response> => {
   const queued = await proxy(request, env.CORE, rid);
   if (queued.status !== 202) {return queued;}
-  let jobId: string;
-  try {
-    jobId = queuedJobId(await queued.json());
-  } catch {
-    jobId = "";
-  }
+  const body = await queued.json().catch(() => null) as unknown;
+  const jobId = queuedJobId(body);
   if (!parseUuid(jobId)) {return errorResponse(500, "INTERNAL", "internal error", rid);}
-  return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId);
+  return jobEvents(request, jobId, 0, env, deps, rid, bot, conversationId, queuedUserMessage(body));
 };
 
 // Each poll is a Neon read. Idle polls back off to MAX_POLL_MS; a full
@@ -595,7 +603,7 @@ const keepaliveFrame = (seq: number, at: unknown): string => "data: " + pyJson({
   turn: `keepalive:${crypto.randomUUID()}`,
 }) + "\n\n";
 
-const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null): Promise<Response> => {
+const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null, first: JsonObject | null = null): Promise<Response> => {
   const release = openStream(await sha256Hex(request.headers.get("authorization") || ""));
   if (!release) {return errorResponse(429, "RATE_LIMITED", "too many open streams", rid);}
   let after = start;
@@ -621,6 +629,9 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
         catch { open = false; }
       };
       send("retry: 400\n\n");
+      if (first) {
+        send("data: " + pyJson({ type: "user_message", id: first.id, text: first.text, masked: first.masked }) + "\n\n");
+      }
       let iteration = 0;
       try {
         let idle = 0;
