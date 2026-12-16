@@ -3,7 +3,7 @@
  * and a GitHub installation token, so they never run for a user's own bearer token: core accepts them
  * only with the internal secret and x-push-act-as (handler.ts routes them before the public flow).
  *
- * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token
+ * POST /api/v1/internal/code-runs                   reserve credits, issue a capped run key, mint the repo token (alongside)
  * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens and the container time, revoke the key
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
@@ -158,21 +158,46 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   const model = String(body.values.model);
   if (!CODE_MODEL_MICRO_PER_1M.has(model)) {throw fieldError("model", "is not a Code model");}
   const repo = repoOf(body.values.repoFullName);
+  // Steps of the start in ms, for the run's timing record (code-api agent.ts). Holds no secret.
+  const timingMs: JsonObject = {};
+  let mark = Date.now();
+  const lap = (step: string): void => {
+    const now = Date.now();
+    timingMs[step] = now - mark;
+    mark = now;
+  };
+  const installing = repo ? installationIdOf(ctx) : Promise.resolve(null);
+  // Read alongside the session, but awaited after its checks so they still answer first.
+  installing.catch(() => undefined);
   const session = await one(ctx.deps.query,
     "SELECT repo_full_name FROM code.code_sessions WHERE id = $1 AND owner_user_id = $2", [sessionId, ctx.user.id]);
   if (!session) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if ((session.repo_full_name ? String(session.repo_full_name) : null) !== repo) {throw fieldError("repoFullName", "is not this session's repository");}
-  const installationId = repo ? await installationIdOf(ctx) : null;
+  const installationId = await installing;
+  lap("lookup");
+  // The repository token is minted while credits are reserved and the key issued. A failed reservation
+  // drops it unread; a failed mint is awaited in the try below, which releases the reservation.
+  const minted = Date.now();
+  const minting = repo && installationId !== null
+    ? installationToken(ctx, installationId, { repo, permissions: CODE_PUSH }).then((token) => {
+      timingMs.github = Date.now() - minted;
+      return token;
+    })
+    : Promise.resolve(null);
+  minting.catch(() => undefined);
   await settleStale(ctx);
+  lap("stale");
   const reserved = await reserve(ctx, { runId, sessionId, model });
+  lap("reserve");
   let hash = "";
   try {
     const issued = await issueRunKey(ctx, runId, reserved);
     hash = issued.hash;
     await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
       [runId, hash, ctx.now.toISOString()]);
-    const githubToken = repo && installationId !== null ? await installationToken(ctx, installationId, { repo, permissions: CODE_PUSH }) : null;
-    return data(201, { runId, reservedMicro: reserved.toString(), openrouterKey: issued.key, githubToken }, ctx.rid);
+    lap("key");
+    const githubToken = await minting;
+    return data(201, { runId, reservedMicro: reserved.toString(), openrouterKey: issued.key, githubToken, timingMs }, ctx.rid);
   } catch (error) {
     if (hash) {await revokeKey(ctx, runId, hash);}
     await query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",

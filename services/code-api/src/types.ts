@@ -175,7 +175,7 @@ export interface CodeEnv {
   CODE_MAX_RUNS_PER_USER?: string;
   /** Most Code runs running at once across the account. Default 25. */
   CODE_MAX_RUNS_TOTAL?: string;
-  /** Container size of a Code session (sandbox.ts instanceOf): "standard-1" or "standard-2". Default "standard-2". */
+  /** Container size of a Code session (sandbox.ts instanceOf): "standard-1" or "standard-2". Default "standard-1". */
   CODE_INSTANCE?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;

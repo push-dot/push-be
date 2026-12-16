@@ -401,9 +401,14 @@ const BUNDLE_FILE = `${WORKSPACE}/.push/pending.bundle`;
  */
 const PREPARE_REPO = `set -euo pipefail
 cd ${WORKSPACE}
-if [ ! -d repo/.git ]; then git clone --quiet --no-tags "https://github.com/$PUSH_REPO.git" repo; fi
-cd repo
-git fetch --quiet --no-tags origin
+# A fresh clone is already current: only a kept checkout fetches.
+if [ -d repo/.git ]; then
+  cd repo
+  git fetch --quiet --no-tags origin
+else
+  git clone --quiet --no-tags "https://github.com/$PUSH_REPO.git" repo
+  cd repo
+fi
 base="$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')"
 git reset --quiet --hard 2>/dev/null || true
 git clean -fdq
@@ -476,10 +481,20 @@ export interface ContainerRunnerDeps {
 /** Cold-start phases measured in a run, in ms. Null when the run did not reach the phase, or (start, ready) the container was warm. */
 type PhaseMs = {
   grant: number | null;
+  /** core's own steps inside grant (lookup, stale, reserve, key, github; github overlaps reserve and key). */
+  grantSteps: JsonObject | null;
+  /** The probe that tells a warm container from a new one, before start. */
+  warmCheck: number | null;
   start: number | null;
   ready: number | null;
   clone: number | null;
+  /** After the checkout until the agent launches: plugins, push-action, attachments and their status events. */
+  setup: number | null;
   firstOutput: number | null;
+  /** The agent process, launch to exit. */
+  agent: number | null;
+  /** After the agent until the run's last event: diff, commit, bundle, publish draft and proposed actions. */
+  commit: number | null;
 };
 
 export class ContainerRunner implements AgentRunner {
@@ -512,7 +527,9 @@ export class ContainerRunner implements AgentRunner {
     let scrub = redactor([]);
     let started = false;
     const began = this.nowMs();
-    const ms: PhaseMs = { grant: null, start: null, ready: null, clone: null, firstOutput: null };
+    const ms: PhaseMs = {
+      grant: null, grantSteps: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
+    };
     let coldStart = false;
     /** Logs the run's timing as one line (code_run_timing) and returns it for the run's last event. Holds no secret or prompt. */
     const timing = (): JsonObject => {
@@ -524,9 +541,11 @@ export class ContainerRunner implements AgentRunner {
       await emit({ kind: "status", payload: { phase: "preparing", model } });
       const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName });
       ms.grant = this.nowMs() - began;
+      ms.grantSteps = grant.timing ?? null;
       started = true;
       scrub = redactor([grant.openrouterKey, grant.githubToken ?? ""]);
-      const boot = await this.ready(stop);
+      const { boot, checkMs } = await this.ready(stop);
+      ms.warmCheck = checkMs;
       if (boot) {
         this.agentSession = null;
         coldStart = true;
@@ -545,7 +564,8 @@ export class ContainerRunner implements AgentRunner {
           : { PATH, PUSH_REPO: "", PUSH_BRANCH: branch },
         signal: stop,
       }, scrub);
-      ms.clone = this.nowMs() - cloning;
+      const cloned = this.nowMs();
+      ms.clone = cloned - cloning;
       if (prepared.exitCode !== 0) {throw new RunError("REPO_CHECKOUT_FAILED", lastLines(prepared.lines));}
       const base = valueOf(prepared.lines, "base");
       await this.installPlugins(input.plugins, stop, scrub);
@@ -557,11 +577,14 @@ export class ContainerRunner implements AgentRunner {
       const prompt = promptWithAttachments(input.prompt, await this.placeAttachments(input.attachments ?? [], cwd, stop, scrub));
       const texts: Array<string> = [];
       const agentAt = this.nowMs();
+      ms.setup = agentAt - cloned;
       const emitAgent = (event: RunnerEvent): Promise<void> => {
         ms.firstOutput ??= this.nowMs() - agentAt;
         return emit(event);
       };
       const agentError = await this.agent(prompt, routed, grant.openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent);
+      const agentDone = this.nowMs();
+      ms.agent = agentDone - agentAt;
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
@@ -572,6 +595,7 @@ export class ContainerRunner implements AgentRunner {
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
       if (publishId) {done.publishId = publishId;}
+      ms.commit = this.nowMs() - agentDone;
       done.timing = timing();
       await emit({ kind: "done", payload: done });
       return "completed";
@@ -595,15 +619,20 @@ export class ContainerRunner implements AgentRunner {
     }
   }
 
-  /** The start timing when the container was (re)started, so its workspace and agent session are new. Null when it was warm. */
-  private async ready(signal: AbortSignal): Promise<ReadyTiming | null> {
+  /**
+   * `boot` is the start timing when the container was (re)started, so its workspace and agent session are new,
+   * and null when it was warm. `checkMs` is how long telling the two apart took.
+   */
+  private async ready(signal: AbortSignal): Promise<{ boot: ReadyTiming | null; checkMs: number }> {
+    const checking = this.nowMs();
     const probe = await this.sandbox.exec(["test", "-d", `${WORKSPACE}/.push`], { env: { PATH }, signal }).catch(() => null);
     const known = probe ? await probe.exitCode.catch(() => 1) === 0 : false;
-    if (known) {return null;}
+    const checkMs = this.nowMs() - checking;
+    if (known) {return { boot: null, checkMs };}
     const boot = await this.sandbox.ready(signal);
     const mark = await this.sandbox.exec(["mkdir", "-p", `${WORKSPACE}/.push`], { env: { PATH }, signal });
     await mark.exitCode;
-    return boot;
+    return { boot, checkMs };
   }
 
   private async agent(
@@ -708,7 +737,7 @@ export class ContainerRunner implements AgentRunner {
     const core = this.core(job.userId);
     const { token, as } = await core.pushToken(publish.runId);
     const scrub = redactor([token]);
-    if (await this.ready(signal)) {this.agentSession = null;}
+    if ((await this.ready(signal)).boot) {this.agentSession = null;}
     await this.placeBundle(job.bundle, signal, scrub);
     const cwd = `${WORKSPACE}/repo`;
     const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {

@@ -15,6 +15,8 @@ export interface RunGrant {
   openrouterKey: string;
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
+  /** How long each step of core's start took, in ms (core-api code-runs.ts timingMs). Null when core sent none. */
+  timing?: JsonObject | null;
 }
 
 export interface RunUsage {
@@ -55,6 +57,12 @@ function stringOf(value: Json | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
+/** The numbers of core's step timing, nothing else from it. */
+function stepsOf(value: Json | undefined): JsonObject | null {
+  if (!isJsonObject(value)) {return null;}
+  return Object.fromEntries(Object.entries(value).filter(([, ms]) => typeof ms === "number" && Number.isFinite(ms)));
+}
+
 export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
   const secret = tools.secret.trim();
   const binding = tools.binding;
@@ -75,7 +83,7 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (!openrouterKey) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       const githubToken = stringOf(answer.githubToken) || null;
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
-      return { openrouterKey, githubToken };
+      return { openrouterKey, githubToken, timing: stepsOf(answer.timingMs) };
     },
     async settle(runId, usage, instance) {
       await post(`${BASE}/${runId}/settle`, { usage: { ...usage }, instance });

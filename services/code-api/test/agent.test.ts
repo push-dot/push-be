@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { ACTION_RULES, ContainerRunner, OPENROUTER_MODEL, PUSH_ACTION, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
+import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
 import { DiffTally, presentPublish } from "../src/publish.ts";
@@ -65,11 +66,14 @@ const plugin = (id: string, parts: Array<{ path: string; body: string }>): Resol
 /** Answers each command the runner sends by what it is. `agent` scripts the OpenCode output. */
 class FakeSandbox implements Sandbox {
   readonly execs: Array<Exec> = [];
-  instance: Instance = "standard-2";
+  instance: Instance = "standard-1";
   /** A fake clock: ready() and the checkout move it forward by these. */
   clock = { now: 0 };
   boot: ReadyTiming = { startMs: 0, readyMs: 0 };
   cloneMs = 0;
+  /** How long the warm probe and the commit script move the fake clock. */
+  checkMs = 0;
+  commitMs = 0;
   readied = 0;
   marked = false;
   killed = 0;
@@ -95,7 +99,10 @@ class FakeSandbox implements Sandbox {
 
   async exec(argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> {
     this.execs.push({ argv, options });
-    if (argv[0] === "test") {return finished([], this.marked ? 0 : 1);}
+    if (argv[0] === "test") {
+      this.clock.now += this.checkMs;
+      return finished([], this.marked ? 0 : 1);
+    }
     if (argv[0] === "mkdir") {
       this.marked = true;
       return finished([]);
@@ -113,7 +120,10 @@ class FakeSandbox implements Sandbox {
       }
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
       if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
-      if (script.includes("rev-list")) {return finished([`ahead=${this.ahead}`]);}
+      if (script.includes("rev-list")) {
+        this.clock.now += this.commitMs;
+        return finished([`ahead=${this.ahead}`]);
+      }
       if (script.includes("actions.jsonl")) {return finished(this.proposals);}
     }
     if (argv[0] === "opencode") {
@@ -144,11 +154,12 @@ class FakeCore implements CoreRuns {
   settled: Array<{ runId: string; usage: RunUsage; instance: Instance }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
+  timing: JsonObject | null = null;
 
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }) {
     if (this.failStart) {return Promise.reject(this.failStart);}
     this.started.push(input);
-    return Promise.resolve({ openrouterKey: OR_KEY, githubToken: input.repoFullName ? GH_TOKEN : null });
+    return Promise.resolve({ openrouterKey: OR_KEY, githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
   }
 
   settle(runId: string, usage: RunUsage, instance: Instance) {
@@ -513,7 +524,10 @@ test("a run records its cold-start phases on the done event and logs them as one
   sandbox.instance = "standard-1";
   sandbox.boot = { startMs: 300, readyMs: 4700 };
   sandbox.cloneMs = 2500;
+  sandbox.checkMs = 50;
+  sandbox.commitMs = 600;
   const core = new FakeCore();
+  core.timing = { lookup: 120, stale: 60, reserve: 700, key: 900, github: 650 };
   const logged: Array<string> = [];
   const info = console.info;
   console.info = (message: string) => { logged.push(message); };
@@ -521,7 +535,13 @@ test("a run records its cold-start phases on the done event and logs them as one
     const runner = new ContainerRunner({ sandbox, core: () => core, nowMs: () => sandbox.clock.now });
     const events: Array<RunnerEvent> = [];
     assert.equal(await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal), "completed");
-    const timing = { instance: "standard-1", coldStart: true, ms: { grant: 0, start: 300, ready: 4700, clone: 2500, firstOutput: 7000, total: 19_500 } };
+    const timing = {
+      instance: "standard-1", coldStart: true,
+      ms: {
+        grant: 0, grantSteps: { lookup: 120, stale: 60, reserve: 700, key: 900, github: 650 }, warmCheck: 50, start: 300, ready: 4700,
+        clone: 2500, setup: 0, firstOutput: 7000, agent: 12_000, commit: 600, total: 20_150,
+      },
+    };
     assert.deepEqual(events.at(-1)?.payload.timing, timing);
     assert.equal(logged.length, 1);
     assert.deepEqual(JSON.parse(logged[0] ?? ""), { event: "code_run_timing", sessionId: SESSION, runId: core.settled[0]?.runId, ...timing });
@@ -543,7 +563,8 @@ test("a run records its cold-start phases on the done event and logs them as one
     assert.equal(outcome, "failed");
     assert.equal(failed.at(-1)?.payload.code, "AGENT_FAILED");
     assert.deepEqual(failed.at(-1)?.payload.timing, {
-      instance: "standard-2", coldStart: false, ms: { grant: 0, start: null, ready: null, clone: 400, firstOutput: null, total: 1300 },
+      instance: "standard-1", coldStart: false,
+      ms: { grant: 0, grantSteps: null, warmCheck: 0, start: null, ready: null, clone: 400, setup: 0, firstOutput: null, agent: 900, commit: null, total: 1300 },
     });
     assert.equal(logged.length, 1);
   } finally {
@@ -551,10 +572,10 @@ test("a run records its cold-start phases on the done event and logs them as one
   }
 });
 
-test("CODE_INSTANCE picks a size core bills; anything else falls back to standard-2", async () => {
+test("CODE_INSTANCE picks a size core bills; anything else falls back to standard-1", async () => {
   assert.equal(instanceOf("standard-1"), "standard-1");
   assert.equal(instanceOf(" standard-2 "), "standard-2");
-  for (const value of [undefined, "", "standard-3", "lite", "Standard-1", "huge"]) {assert.equal(instanceOf(value), "standard-2");}
+  for (const value of [undefined, "", "standard-3", "lite", "Standard-2 ", "Standard-1", "huge"]) {assert.equal(instanceOf(value), "standard-1");}
 
   let now = 1000;
   const starts: Array<string> = [];
@@ -813,4 +834,20 @@ test("proposal lines become drafts only when push-action could have written them
   assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "repo", number: 3 } })), null);
   assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "issue", number: -1 } })), null);
   assert.equal(actionDraftOf("[]"), null);
+});
+
+test("core's start answer gives the run its keys and only the numbers of its step timing", async () => {
+  const sent: Array<Request> = [];
+  const binding = {
+    fetch: async (request: Request) => {
+      sent.push(request);
+      return Response.json({ data: {
+        runId: "r", openrouterKey: OR_KEY, githubToken: GH_TOKEN, timingMs: { lookup: 80, github: 640, note: OR_KEY, bad: null },
+      } }, { status: 201 });
+    },
+  };
+  const core = coreRuns({ secret: "s3cr3t-internal", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
+  const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" });
+  assert.deepEqual(grant, { openrouterKey: OR_KEY, githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
+  assert.equal(sent.length, 1);
 });
