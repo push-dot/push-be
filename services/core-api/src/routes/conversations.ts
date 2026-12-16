@@ -572,7 +572,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   const body = await readObject(ctx.request);
   forbidExtra(body, ["optionId", "optionIds"]);
   const row = await one(ctx.deps.query,
-    `SELECT id, status, kind, options, job_id, expires_at FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
+    `SELECT id, status, kind, options, job_id, expires_at, tool_args FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
        SELECT 1 FROM company_members m JOIN conversations owned ON owned.company_id = m.company_id
        WHERE owned.id = approvals.conversation_id AND m.user_id = $3))`,
     [approvalId, conversationId, ctx.user.id]);
@@ -616,6 +616,23 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
         [approvalId, status]);
       throw error;
     }
+  }
+  // The evidence draft is answered here, not by a resumed AI run: add keeps it, skip deletes it,
+  // and edit leaves it PENDING for the app's evidence editor.
+  if (kind === "EVIDENCE_DRAFT") {
+    const raw: unknown = typeof row.tool_args === "string" ? JSON.parse(row.tool_args) : row.tool_args;
+    const args = isJsonObject(raw) ? raw : {};
+    const evidenceId = typeof args.evidenceId === "string" ? args.evidenceId : "";
+    if (evidenceId && optionId === "add") {
+      await query(ctx.deps.query,
+        "UPDATE career_evidence SET verification_status = 'USER_PROVIDED', updated_at = now() WHERE id = $1 AND user_id = $2",
+        [evidenceId, ctx.user.id]);
+    } else if (evidenceId && optionId === "skip") {
+      await query(ctx.deps.query,
+        "DELETE FROM career_evidence WHERE id = $1 AND user_id = $2 AND verification_status = 'PENDING'",
+        [evidenceId, ctx.user.id]);
+    }
+    return data(200, result, ctx.rid);
   }
   const resumes = RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
   if (!resumes) {return data(200, result, ctx.rid);}

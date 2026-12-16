@@ -842,6 +842,63 @@ test("through the session runtime: a run leaves a pending publish; approve pushe
   assert.equal(other.status, 409);
 });
 
+test("through the session runtime: a published project is posted to core once, and a core failure still returns 200", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("Added the test."), step(10, 5)]);
+  const core = new FakeCore();
+  const calls: Array<{ path: string; body: JsonObject }> = [];
+  let fail = false;
+  const binding = {
+    fetch: async (request: Request): Promise<Response> => {
+      const parsed: unknown = JSON.parse(await request.text());
+      calls.push({ path: new URL(request.url).pathname, body: isJsonObject(parsed) ? parsed : {} });
+      return fail
+        ? new Response(JSON.stringify({ error: { code: "NOPE", message: "no" } }), { status: 500 })
+        : new Response(JSON.stringify({ data: { evidenceId: "e", approvalId: null } }), { status: 201 });
+    },
+  };
+  const tools = { secret: "test-secret", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 };
+  const tasks: Array<Promise<unknown>> = [];
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), tools, (task) => tasks.push(task), bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "add a test" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  const approved = await approve(rt, id, "key-1");
+  assert.equal(approved.status, 200);
+  await Promise.all(tasks);
+  const publishedCalls = () => calls.filter((call) => call.path.endsWith("/published"));
+  assert.equal(publishedCalls().length, 1);
+  const published = await store.getPublish(id);
+  assert.ok(published);
+  assert.deepEqual(publishedCalls()[0], {
+    path: `/api/v1/internal/code-sessions/${id}/published`,
+    body: {
+      userId: USER,
+      sessionId: id,
+      publishId: published.id,
+      repo: published.repo,
+      prUrl: published.prUrl,
+      title: published.title,
+      summary: published.summary,
+      files: published.files.map((file) => file.path).slice(0, 20),
+    },
+  });
+
+  fail = true;
+  const otherTasks: Array<Promise<unknown>> = [];
+  const other = new SessionRuntime(store, new ContainerRunner({ sandbox: new FakeSandbox([text("Done."), step(1, 1)]), core: () => core }), () => new Date(AT), tools, (task) => otherTasks.push(task), new MemoryBucket());
+  const otherId = await liveSession(store);
+  await post(other, "/start", otherId, JSON.stringify({ text: "add a test" }));
+  await until(async () => (await store.getSession(otherId))?.status === "completed");
+  const failed = await approve(other, otherId, "key-2");
+  assert.equal(failed.status, 200);
+  await Promise.all(otherTasks);
+  const otherCalls = calls.filter((call) => call.path.endsWith("/published"));
+  assert.equal(otherCalls.length, 2);
+  assert.equal(otherCalls[1].path, `/api/v1/internal/code-sessions/${otherId}/published`);
+});
+
 test("through the session runtime: discard drops the commits; the next run starts without them", async () => {
   const store = new MemoryStore();
   const bucket = new MemoryBucket();

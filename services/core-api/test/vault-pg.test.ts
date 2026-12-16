@@ -1,7 +1,7 @@
 // The secure input vault on a migrated Postgres (BILLING_PG_URL): the app routes, the AI's act-as routes, the chat password
 // guard and every "하지 않을 것" limit of the plan. Sign-in is the dev token, so each statement runs for real.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { after, before, test } from "node:test";
 
@@ -110,9 +110,13 @@ const connectSite = async (s: Scene, domain: string): Promise<void> => {
 
 test("migration 0118 runs twice, and site_sessions refuses every Google domain", async (t) => {
   if (!db) {return t.skip(SKIP);}
-  const sql = readFileSync(resolve(import.meta.dirname, "../../../db/migrations/0118_vault.sql"), "utf8");
+  const migrations = resolve(import.meta.dirname, "../../../db/migrations");
+  const sql = readFileSync(resolve(migrations, "0118_vault.sql"), "utf8");
   await db.pg.query(sql);
   await db.pg.query(sql);
+  // 0118 recreates approvals_kind_chk without the kinds added after it, so restore the later migrations.
+  const later = readdirSync(migrations).filter((name) => name > "0118_vault.sql" && name.endsWith(".sql")).sort();
+  for (const name of later) {await db.pg.query(readFileSync(resolve(migrations, name), "utf8"));}
   const user = await db.person("PRO");
   for (const domain of ["accounts.google.com", "google.com", "mail.google.com", "GOOGLE.COM", "accounts.google.co.kr", "google.com."]) {
     await assert.rejects(rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, $2, decode('00', 'hex'), decode('00', 'hex'))", [user.id, domain]), /site_sessions_not_google_chk/, domain);
