@@ -335,7 +335,8 @@ def _choice(p: dict, resolution):
             question["multiple"] = True
         picker.update(questions=[question], answer="pick")
         if needs_button:
-            picker["submit"] = {"label": MULTI_PICK_SUBMIT if multiple else str(submit["label"])}
+            label = str((submit or {}).get("label") or "") or MULTI_PICK_SUBMIT
+            picker["submit"] = {"label": label}
         selected = {"q": []}
     if cancel is not None and "submit" in picker:
         picker["secondary"] = {"id": "cancel", "label": _close(str(cancel.get("label") or ""))}

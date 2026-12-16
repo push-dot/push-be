@@ -802,7 +802,7 @@ def test_unchecked_materials_are_dropped_from_the_inputs():
     assert set(kept) == {"postingId", "posting"}
 
 
-async def test_only_the_materials_the_card_offered_can_be_dropped():
+async def test_output_targets_answer_keeps_every_material():
     graph = _graph(_Approvals())
     config = _config()
     inputs = {"fileName": "a.pdf", "posting": {"description": "본문"}, "postingId": "p1"}
@@ -813,9 +813,9 @@ async def test_only_the_materials_the_card_offered_can_be_dropped():
     resume = {"option_id": "submit", "option_ids": ["submit", "resume", "m_file", "preserve"]}
     async for _mode, _chunk in graph.astream(Command(resume=resume), config, stream_mode=["values"]):
         pass
-    saved = (await graph.aget_state(config)).values["inputs"]
-    assert saved["posting"] == {"description": "본문"}
-    assert saved["postingId"] == "p1"
+    snap = await graph.aget_state(config)
+    assert snap.values["inputs"] == inputs
+    assert snap.values["output_targets"] == ["resume"]
 
 
 async def _craft_run(monkeypatch, changes):

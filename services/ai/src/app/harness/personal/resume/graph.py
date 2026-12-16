@@ -73,7 +73,6 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_items,
     verify_text,
-    without_materials,
 )
 from app.harness.personal.resume.prompts import phase_prompt_for_harness
 from app.harness.personal.resume.saved_posting import save_posting
@@ -1022,8 +1021,9 @@ def _choice(
     if phase == "strategy" and _strategy_ask(state):
         detail = detail or ask_title(_strategy_ask(state))
     if phase == "output_targets":
-        event["sections"] = intake_panel(state.get("inputs") or {}, state.get("analysis"))
-        event["submit"] = {"label": "이 말투로 쓰기"}
+        # One question per card: tone is the next card (g_tone), materials keep their default.
+        event["multiple"] = True
+        event["submit"] = {"label": "다음"}
     elif phase == "projects":
         event["submit"] = {"label": "만들기"}
     elif phase == "review":
@@ -1260,30 +1260,11 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
             update["template"] = option_id
         update["profile_photo"] = True
     if phase == "output_targets":
-        buckets = _section_answer(
-            intake_panel(state.get("inputs") or {}, state.get("analysis")),
-            answer,
-        )
-        picked = list(buckets.get("targets") or [])
-        if not picked:
-            picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
-            if not picked and option_id in _TARGET_IDS:
-                picked = [str(option_id)]
+        picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
+        if not picked and option_id in _TARGET_IDS:
+            picked = [str(option_id)]
         if picked:
             update["output_targets"] = picked
-        tone_ids = buckets.get("tone") or []
-        if tone_ids:
-            update["tone"] = str(tone_ids[0])
-        if "materials" in buckets:
-            offered = [
-                option["id"]
-                for section in intake_panel(state.get("inputs") or {}, state.get("analysis"))
-                if section["id"] == "materials"
-                for option in section["options"]
-            ]
-            update["inputs"] = without_materials(
-                state.get("inputs") or {}, [m for m in offered if m not in buckets["materials"]]
-            )
     if phase == "tone" and option_id and option_id != "submit":
         update["tone"] = str(option_id)
     if phase == "projects" and option_id:
@@ -1787,6 +1768,8 @@ def phase_instructions(phase: str, state: dict) -> str:
         targets = _targets(state)
         if targets != ["resume"]:
             text = f"{text}\n{_targets_note(targets)}"
+    if phase in {"mode_select", "intake"}:
+        text = f"{text}\n{_ONE_QUESTION_NOTE}"
     return text
 
 
@@ -1795,6 +1778,11 @@ _TARGET_FORMS = {
     "portfolio": "포트폴리오. 프로젝트마다 문제, 접근, 결과, 기술 선택 이유를 풀어 쓴다",
     "cover_letter": "자기소개서. 지원 동기와 경험을 문단 글로 쓰고 이력서 항목을 나열하지 않는다",
 }
+_ONE_QUESTION_NOTE = (
+    "선택지는 카드가 보여 준다. 말풍선에는 지금 카드의 질문으로 이어지는 짧은 문장 하나만 쓴다. "
+    "산출물, 말투, 자료 같은 다른 질문이나 선택지를 말풍선에 늘어놓지 않는다. "
+    "빠진 자료가 있으면 카드에 답한 뒤 따로 묻는다."
+)
 
 
 def _targets_note(targets: list[str]) -> str:
