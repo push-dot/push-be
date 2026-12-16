@@ -44,7 +44,7 @@ class BrokenStream extends MemoryStore {
   override async eventsAfter(): Promise<Array<CodeEvent>> { throw new Error("replay failed"); }
 }
 
-async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop; beatAgeMs?: number } = {}) {
+async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop } = {}) {
   const sent: Array<Sent> = [];
   const tasks: Array<Promise<unknown>> = [];
   const tools: ToolEnv = {
@@ -65,7 +65,6 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   await store.insertSession({
     id, ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: AT,
   });
-  if (options.beatAgeMs !== undefined) {runtime["beats"].set(id, Date.now() - options.beatAgeMs);}
   const abort = new AbortController();
   const res = await runtime.fetch(new Request("https://code-session/" + (options.stream || options.drop ? "message" : "start"), {
     method: "POST",
@@ -249,41 +248,7 @@ test("a done run logs one code push decision as sent", async () => {
   const lines = infos.filter((line) => line.includes("code_push_decision"));
   assert.equal(lines.length, 1);
   const decision: JsonObject = JSON.parse(lines[0] ?? "");
-  assert.deepEqual(decision, { event: "code_push_decision", sessionId, outcome: "done", beatAgeMs: null, result: "sent" });
-});
-
-test("a beat 1 s before the run end skips the push", async () => {
-  const infos: Array<string> = [];
-  const original = console.info;
-  console.info = (line: string) => { infos.push(String(line)); };
-  let sent = 0;
-  try {
-    sent = (await run("go [[publish]]", { beatAgeMs: 1000 })).sent.length;
-  } finally {
-    console.info = original;
-  }
-  assert.equal(sent, 0);
-  const lines = infos.filter((line) => line.includes("code_push_decision"));
-  assert.equal(lines.length, 1);
-  const decision: JsonObject = JSON.parse(lines[0] ?? "");
-  assert.equal(decision.result, "skipped");
-  assert.equal(Number(decision.beatAgeMs) < 30_000, true);
-  assert.equal("watchers" in decision, false);
-});
-
-test("a beat 31 s old does not skip the push", async () => {
-  const { sent } = await run("go [[publish]]", { beatAgeMs: 31_000 });
-  assert.equal(sent.length, 1);
-});
-
-test("POST /viewing is 204 for the session owner and 404 for another user", async () => {
-  const { runtime, id } = await run("go");
-  const viewing = (user: string): Promise<Response> => runtime.fetch(new Request("https://code-session/viewing", {
-    method: "POST",
-    headers: { "x-push-act-as": user, "x-code-session": id },
-  }));
-  assert.equal((await viewing(USER)).status, 204);
-  assert.equal((await viewing("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")).status, 404);
+  assert.deepEqual(decision, { event: "code_push_decision", sessionId, outcome: "done", result: "sent" });
 });
 
 test("a core error logs the push decision as failed without the secret", async () => {
@@ -299,12 +264,12 @@ test("a core error logs the push decision as failed without the secret", async (
   assert.equal(lines.length, 1);
   const decision: JsonObject = JSON.parse(lines[0] ?? "");
   assert.equal(decision.result, "failed");
-  assert.equal("beatAgeMs" in decision, true);
+  assert.equal("beatAgeMs" in decision, false);
   assert.equal("watchers" in decision, false);
   assert.equal(lines.some((line) => line.includes("s3cret")), false);
 });
 
-test("a push is sent while a stream is open but no beat", async () => {
+test("a push is sent while a stream is open", async () => {
   const { sent } = await run("go [[publish]] [[gate]]", { stream: true });
   assert.equal(sent.length, 1);
 });

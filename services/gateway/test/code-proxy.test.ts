@@ -224,26 +224,15 @@ test("publish read, approve and discard reach the code worker; approve keeps its
   }
 });
 
-test("viewing heartbeat reaches the code worker for POST and is denied for GET", async () => {
+test("POST /api/v1/code/sessions/<id>/viewing is denied like any unknown path", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
   const session = "5f0b1c3d-0000-4000-8000-000000000004";
-  const cases: Array<[string, number]> = [["POST", 1], ["GET", 0]];
-  for (const [method, forwards] of cases) {
-    resetLimits();
-    const { env, deps, seen } = harness("PRO");
-    const res = await handle(new Request(`https://push-be.example/api/v1/code/sessions/${session}/viewing`, {
-      method, headers: { authorization: "Bearer dev-token" },
-    }), env, deps);
-    assert.equal(seen.length, forwards, `${method} /viewing`);
-    if (!forwards) {
-      assert.equal(res.status, 404);
-      continue;
-    }
-    const forwarded = seen[0];
-    if (!forwarded) {throw new Error("missing forward");}
-    assert.equal(new URL(forwarded.url).pathname, `/api/v1/code/sessions/${session}/viewing`);
-    const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
-    assert.ok(!(verified instanceof Response));
-  }
+  const res = await handle(new Request(`https://push-be.example/api/v1/code/sessions/${session}/viewing`, {
+    method: "POST", headers: { authorization: "Bearer dev-token" },
+  }), env, deps);
+  assert.equal(res.status, 404);
+  assert.equal(seen.length, 0);
 });
 
 test("action list, approve and discard reach the code worker; approve keeps its Idempotency-Key and the status filter is signed", async () => {

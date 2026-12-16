@@ -65,8 +65,6 @@ const PING = ": ping\n\n";
 const KEEPALIVE_MS = 5000;
 /** A stream whose reader has not pulled for this long counts as gone: the client hung up without a cancel reaching us. */
 const STALL_MS = 15_000;
-/** A push is skipped only while the app's last viewing beat for the session is younger than this. */
-const VIEWING_MS = 30_000;
 
 function noop(): void {}
 
@@ -127,8 +125,6 @@ export class SessionRuntime {
   private readonly gates = new Map<string, Promise<void>>();
   /** The id of each live run, the push dedupe key. */
   private readonly runs = new Map<string, string>();
-  /** Last app viewing beat per session, from POST /viewing. */
-  private readonly beats = new Map<string, number>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
   private readonly runner: AgentRunner;
@@ -186,11 +182,6 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/cancel") {
       return this.cancel(sessionId, userId, rid);
-    }
-    if (request.method === "POST" && url.pathname === "/viewing") {
-      await this.owned(sessionId, userId);
-      this.beats.set(sessionId, Date.now());
-      return new Response(null, { status: 204 });
     }
     if (request.method === "POST" && url.pathname === "/publish/approve") {
       const body: unknown = await request.json().catch(() => null);
@@ -598,27 +589,21 @@ export class SessionRuntime {
     return null;
   }
 
-  /** Fire and forget: never delays or fails the run. Skipped while the app's last viewing beat is fresh. */
+  /** Fire and forget: never delays or fails the run. The app hides a push itself while it shows the session. */
   private pushFor(sessionId: string, kind: EventKind, payload: JsonObject): void {
     const push = this.pushOf(sessionId, kind, payload);
     if (!push) {return;}
-    const beat = this.beats.get(sessionId);
-    const beatAgeMs = beat === undefined ? null : Date.now() - beat;
     const task = (async (): Promise<void> => {
-      if (beatAgeMs !== null && beatAgeMs < VIEWING_MS) {
-        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, beatAgeMs, result: "skipped" }));
-        return;
-      }
       const session = await this.store.getSession(sessionId);
       if (!session) {
-        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, beatAgeMs, result: "no_session" }));
+        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "no_session" }));
         return;
       }
       await notifyCode(this.tools, session.ownerUserId, push);
-      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, beatAgeMs, result: "sent" }));
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "sent" }));
     })().catch((error: unknown) => {
       console.error(`code push failed: ${error instanceof HttpError ? error.code : "error"}`);
-      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, beatAgeMs, result: "failed", error: error instanceof HttpError ? error.code : "error" }));
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "failed", error: error instanceof HttpError ? error.code : "error" }));
     });
     this.waitUntil?.(task);
   }
