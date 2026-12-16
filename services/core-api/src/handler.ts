@@ -9,7 +9,7 @@ import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
-import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
+import { appleWebhook, billingStatus, googleWebhook, ledger, runTopupExpiry, verifyIap } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, getArtifact, patchConversation, postAttachment, postMessage, resolveApproval, withApprovalAnswerKey } from "./routes/conversations.ts";
 import { listUsage } from "./routes/usage.ts";
@@ -122,6 +122,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     }
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/billing/topup-expire") {
+      return await runTopupExpiry(base(request, env, deps, rid, url, now, anonymous()));
     }
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
