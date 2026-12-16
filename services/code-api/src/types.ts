@@ -181,6 +181,8 @@ export interface CodeEnv {
   CODE_IDLE_MS?: string;
   /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
   CODE_KEY_PROXY?: string;
+  /** "1": the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. Needs CODE_KEY_PROXY=1. */
+  CODE_EGRESS_ALLOWLIST?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;
 }

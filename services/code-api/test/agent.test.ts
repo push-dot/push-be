@@ -89,6 +89,7 @@ class FakeSandbox implements Sandbox {
   agent: (signal: AbortSignal) => AsyncIterable<string>;
   agentExit = 0;
   keyProxy?: KeyProxy;
+  allowlist?: boolean;
   diff: Array<string> = PATCH;
   ahead = 1;
   pushExit = 0;
@@ -718,6 +719,7 @@ test("CODE_INSTANCE picks a size core bills; anything else falls back to standar
     },
     setInactivityTimeout: async () => undefined,
     interceptOutboundHttps: async () => undefined,
+    interceptAllOutboundHttp: async () => undefined,
     exec: async () => {
       probes += 1;
       now += 1500;
@@ -1399,6 +1401,7 @@ function proxiedContainer(running: boolean, caExit: number) {
     start: () => { log.push("start"); },
     setInactivityTimeout: async () => undefined,
     interceptOutboundHttps: async (addr, binding) => { log.push(`intercept ${addr} ${JSON.stringify(binding)}`); },
+    interceptAllOutboundHttp: async () => undefined,
     exec: async (argv, options) => {
       if (options?.user === "root") {log.push(`root ${argv.join(" ")}`);}
       return { stdout: null, exitCode: Promise.resolve(options?.user === "root" ? caExit : 0), kill: () => undefined };
@@ -1438,4 +1441,46 @@ test("sandbox without the key proxy: no intercept and no root command", async ()
   await sandbox.ready(new AbortController().signal, { sessionId: "s-1", reason: "run" });
   assert.equal(sandbox.keyProxy, undefined);
   assert.deepEqual(log, ["start"]);
+});
+
+test("allowlist on: the agent and the clone get the CA env for every tool", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  sandbox.allowlist = true;
+  await run(sandbox, new FakeCore());
+  for (const env of [sandbox.envOf("opencode"), sandbox.envOf("bash")]) {
+    assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
+    for (const name of ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE", "PIP_CERT", "REQUESTS_CA_BUNDLE", "CARGO_HTTP_CAINFO"]) {
+      assert.equal(env[name], "/etc/ssl/certs/ca-certificates.crt", name);
+    }
+  }
+});
+
+test("allowlist off: no CA env on the clone", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  await run(sandbox, new FakeCore());
+  assert.equal(sandbox.envOf("bash").GIT_SSL_CAINFO, undefined);
+  assert.equal(sandbox.envOf("opencode").PIP_CERT, undefined);
+});
+
+test("networkBlocked: one network_blocked status per distinct host per run, none between runs", async () => {
+  const events: Array<RunnerEvent> = [];
+  const made: Array<ContainerRunner> = [];
+  const sandbox = new FakeSandbox(async function* () {
+    await made[0]?.networkBlocked("evil.example");
+    await made[0]?.networkBlocked("evil.example");
+    await made[0]?.networkBlocked("other.example");
+    await made[0]?.networkBlocked("bad host/../x");
+    yield* [text("Done."), step(1, 1)];
+  });
+  const runner = new ContainerRunner({ sandbox, core: () => new FakeCore() });
+  made.push(runner);
+  await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal);
+  const blocked = events.filter((event) => event.payload.phase === "network_blocked");
+  assert.deepEqual(blocked.map((event) => event.payload), [
+    { phase: "network_blocked", host: "evil.example", message: "evil.example에 접속하지 못했어요. 허용된 주소가 아니에요." },
+    { phase: "network_blocked", host: "other.example", message: "other.example에 접속하지 못했어요. 허용된 주소가 아니에요." },
+  ]);
+  assert.ok(blocked.every((event) => event.kind === "status"));
+  await runner.networkBlocked("late.example");
+  assert.equal(events.filter((event) => event.payload.phase === "network_blocked").length, 2);
 });

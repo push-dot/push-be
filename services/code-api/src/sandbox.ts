@@ -49,6 +49,8 @@ export interface ContainerLike {
   setInactivityTimeout(durationMs: number): Promise<void>;
   /** Sends the container's outbound HTTPS to `addr` through a Worker entrypoint. Register before start() so the CA file exists. */
   interceptOutboundHttps(addr: string, binding: EgressBinding): Promise<void>;
+  /** Sends all the container's plain HTTP (port 80) through a Worker entrypoint. */
+  interceptAllOutboundHttp(binding: EgressBinding): Promise<void>;
   exec(cmd: Array<string>, options?: {
     cwd?: string;
     env?: Record<string, string>;
@@ -109,6 +111,8 @@ export interface Sandbox {
   ready(signal: AbortSignal, why: StartWhy): Promise<ReadyTiming>;
   /** Present only when the key proxy is enabled (CODE_KEY_PROXY=1). */
   readonly keyProxy?: KeyProxy;
+  /** True when the container has no internet except through the EgressGate (CODE_EGRESS_ALLOWLIST=1). */
+  readonly allowlist?: boolean;
   exec(argv: Array<string>, options?: ExecOptions): Promise<SandboxProcess>;
 }
 
@@ -124,6 +128,21 @@ const MAX_LINE = 1_000_000;
 export const PROXIED_HOST = "openrouter.ai";
 export const CA_SOURCE = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 const CA_TRUSTED = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
+
+/**
+ * With the allowlist on, every tool in the container talks HTTPS through Cloudflare's CA. After update-ca-certificates the system
+ * store holds it; these point each tool at that store (node also gets the CA file itself, for its own bundled roots).
+ */
+const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+export const CA_ENV = {
+  NODE_EXTRA_CA_CERTS: CA_SOURCE,
+  SSL_CERT_FILE: SYSTEM_BUNDLE,
+  GIT_SSL_CAINFO: SYSTEM_BUNDLE,
+  CURL_CA_BUNDLE: SYSTEM_BUNDLE,
+  PIP_CERT: SYSTEM_BUNDLE,
+  REQUESTS_CA_BUNDLE: SYSTEM_BUNDLE,
+  CARGO_HTTP_CAINFO: SYSTEM_BUNDLE,
+} as const satisfies Record<string, string>;
 
 /** Builds the proxy's entrypoint stub for a key (ctx.exports.OpenRouterEgress({ props: { key } })). */
 export type EgressFactory = (key: string) => EgressBinding;
@@ -182,6 +201,7 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
 
 export function containerSandbox(
   container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory, idleMs: number = DEFAULT_IDLE_MS,
+  gate?: EgressBinding,
 ): Sandbox {
   const run = async (argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> => {
     const proc = await container.exec(argv, {
@@ -220,6 +240,7 @@ export function containerSandbox(
   return {
     instance,
     keyProxy,
+    allowlist: gate !== undefined,
     async ready(signal, why) {
       const begun = nowMs();
       const cold = !container.running;
@@ -228,8 +249,13 @@ export function containerSandbox(
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
         // Before start(), so Cloudflare writes its CA into the container. The empty key refuses requests until a run sets its own.
         if (egress) {await container.interceptOutboundHttps(PROXIED_HOST, egress(""));}
+        // After the hostname intercept: it must come first or it gets nothing. Everything else goes to the gate.
+        if (gate) {
+          await container.interceptOutboundHttps("*", gate);
+          await container.interceptAllOutboundHttp(gate);
+        }
         console.info(JSON.stringify({ event: "code_container_start", sessionId: why.sessionId, reason: why.reason, instance }));
-        container.start({ image, enableInternet: true, instance });
+        container.start({ image, enableInternet: !gate, instance });
       }
       await container.setInactivityTimeout(idleMs);
       const polling = nowMs();

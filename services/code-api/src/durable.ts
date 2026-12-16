@@ -6,7 +6,8 @@
 
 import { neon } from "@neondatabase/serverless";
 
-import { errorResponse, requestIdOf } from "./http.ts";
+import { BLOCKED_PATH } from "./egress.ts";
+import { data, errorResponse, requestIdOf } from "./http.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { ContainerRunner } from "./agent.ts";
@@ -24,7 +25,11 @@ interface DoState {
   /** This session's container (wrangler.jsonc containers, scheduling_policy durable_object). */
   container?: ContainerLike;
   /** This worker's exports: OpenRouterEgress is the key proxy's entrypoint (egress-entry.ts). */
-  exports?: { OpenRouterEgress?: (options: { props: { key: string } }) => EgressBinding };
+  exports?: {
+    OpenRouterEgress?: (options: { props: { key: string } }) => EgressBinding;
+    /** The allowlist's catch-all entrypoint (egress-entry.ts). */
+    EgressGate?: (options: { props: { sessionId: string } }) => EgressBinding;
+  };
 }
 
 export function toolEnv(env: CodeEnv, fetchImpl: typeof fetch, nowMs: () => number): ToolEnv {
@@ -40,6 +45,7 @@ export function toolEnv(env: CodeEnv, fetchImpl: typeof fetch, nowMs: () => numb
 
 export class CodeSession {
   private runtime: SessionRuntime | null = null;
+  private runner: AgentRunner | null = null;
   private readonly state: DoState;
   private readonly env: CodeEnv;
 
@@ -50,12 +56,23 @@ export class CodeSession {
 
   fetch(request: Request): Promise<Response> {
     const rid = requestIdOf(request);
+    // Only the EgressGate reaches this path (through the CODE_SESSIONS binding); the public routes never map to it.
+    if (request.method === "POST" && new URL(request.url).pathname === BLOCKED_PATH) {return this.blocked(request, rid);}
     if (!this.env.DATABASE_URL) {return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid));}
     if (!this.runtime) {
       const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
+      const sessionId = request.headers.get("x-code-session") || "";
+      let runner: AgentRunner;
+      try {
+        const gate = gateOf(this.state, this.env, sessionId);
+        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env), gate);
+      } catch (error) {
+        return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", error instanceof Error ? error.message : "sandbox is not configured", rid));
+      }
+      this.runner = runner;
       this.runtime = new SessionRuntime(
         postgresStore(neonQuery(this.env.DATABASE_URL)),
-        runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env)),
+        runner,
         () => new Date(),
         tools,
         (promise) => this.state.waitUntil(promise),
@@ -64,6 +81,13 @@ export class CodeSession {
       );
     }
     return this.runtime.fetch(request);
+  }
+
+  private async blocked(request: Request, rid: string): Promise<Response> {
+    const body: unknown = await request.json().catch(() => null);
+    const host = typeof body === "object" && body !== null && "host" in body && typeof body.host === "string" ? body.host : "";
+    await this.runner?.networkBlocked?.(host);
+    return data(202, { ok: true }, rid);
   }
 }
 
@@ -75,9 +99,23 @@ export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefine
   return (key) => make({ props: { key } });
 }
 
-function runnerOf(container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, idle: string | undefined, egress: EgressFactory | undefined): AgentRunner {
+/**
+ * The allowlist's gate for this session, or undefined when CODE_EGRESS_ALLOWLIST is not "1". The gate needs the key proxy:
+ * with no internet, openrouter.ai is reachable only through OpenRouterEgress.
+ */
+export function gateOf(state: DoState, env: CodeEnv, sessionId: string): EgressBinding | undefined {
+  if (env.CODE_EGRESS_ALLOWLIST !== "1") {return undefined;}
+  if (env.CODE_KEY_PROXY !== "1") {throw new Error("CODE_EGRESS_ALLOWLIST=1 needs CODE_KEY_PROXY=1: without the key proxy the container could not reach openrouter.ai");}
+  const make = state.exports?.EgressGate;
+  if (!make) {throw new Error("CODE_EGRESS_ALLOWLIST is on but the EgressGate export is missing");}
+  return make({ props: { sessionId } });
+}
+
+function runnerOf(
+  container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, idle: string | undefined, egress: EgressFactory | undefined, gate: EgressBinding | undefined,
+): AgentRunner {
   if (!container) {return NO_SANDBOX;}
-  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle)), core: (userId) => coreRuns(tools, userId) });
+  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle), gate), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {

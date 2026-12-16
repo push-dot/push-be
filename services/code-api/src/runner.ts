@@ -86,6 +86,8 @@ export interface AgentRunner {
   run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome>;
   /** Pushes the publish's commits to its branch and opens the pull request. */
   publish?(job: PublishJob, signal: AbortSignal): Promise<PublishResult>;
+  /** The container tried to reach a host the allowlist refuses. Dropped when no run is active. */
+  networkBlocked?(host: string): Promise<void>;
 }
 
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {
