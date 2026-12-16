@@ -155,6 +155,12 @@ class _Q:
         self.calls.append((sql, args))
         return self.value
 
+    async def fetchrow(self, sql, *args):
+        self.calls.append((sql, args))
+        if self.value is None or isinstance(self.value, dict):
+            return self.value
+        return {"content": self.value, "object_key": None}
+
 
 class _DB:
     def __init__(self, value):
@@ -172,6 +178,30 @@ async def test_image_bytes_reads_upload_by_key():
 
 async def test_image_bytes_missing_row_is_none():
     assert await image_bytes(_DB(None), KEY) is None
+
+
+async def test_image_bytes_reads_an_r2_image_through_core(monkeypatch):
+    import httpx
+
+    from app.infrastructure import images
+
+    seen = []
+
+    async def from_core(key, transport=None):
+        def handler(request):
+            seen.append(str(request.url))
+            return httpx.Response(200, content=b"\x89PNG r2")
+
+        return await original(key, httpx.MockTransport(handler))
+
+    original = images._from_core
+    monkeypatch.setattr(images, "_from_core", from_core)
+    monkeypatch.setenv("CORE_ORIGIN", "https://core.example/")
+    row = {"content": None, "object_key": f"images/{KEY}"}
+    assert await image_bytes(_DB(row), KEY) == b"\x89PNG r2"
+    assert seen == [f"https://core.example/api/v1/uploads/images/{KEY}"]
+    monkeypatch.delenv("CORE_ORIGIN")
+    assert await image_bytes(_DB(row), KEY) is None
 
 
 async def test_image_bytes_rejects_unsafe_keys_without_querying():

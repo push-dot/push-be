@@ -76,7 +76,7 @@ const worker = {
         },
       ));
     }
-    ctx.waitUntil(purgeFiles(deps.query, env.FILES, new Date()).catch((error: unknown) => {
+    ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));
   },

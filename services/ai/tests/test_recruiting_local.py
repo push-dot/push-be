@@ -29,9 +29,9 @@ async def test_image_bytes_reads_postgres_and_rejects_bad_keys():
     seen = []
 
     class Q:
-        async def fetchval(self, sql, *args):
+        async def fetchrow(self, sql, *args):
             seen.append(args)
-            return b"\x89PNG"
+            return {"content": b"\x89PNG", "object_key": None}
 
     class Db:
         def q(self):

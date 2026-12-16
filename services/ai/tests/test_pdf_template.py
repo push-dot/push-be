@@ -149,6 +149,9 @@ class _Db:
 
     async def fetchrow(self, sql, *args):
         self.calls.append((sql, args))
+        if "FROM upload_images" in sql:
+            content = self.images.get(args[0])
+            return None if content is None else {"content": content, "object_key": None}
         return {"avatar_key": self.avatar_key}
 
     async def fetchval(self, sql, *args):
