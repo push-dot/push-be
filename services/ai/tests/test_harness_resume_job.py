@@ -171,6 +171,13 @@ async def test_an_approved_apply_posts_a_json_body_core_accepts():
     tool = next(t for t in PERSONAL_TOOLS if t.name == "apply_to_posting")
     ctx = ToolContext(user_id=str(USER), company_id=None, conversation_id=str(CONV), job_id=JOB_A,
                       tool_call_id="call-1", db=None, core=core)
+    document = "22222222-2222-4222-8222-222222222222"
+    source = "33333333-3333-4333-8333-333333333333"
     await tool.run(ctx, tool.args_model.model_validate({"posting_id": POSTING}))
+    await tool.run(ctx, tool.args_model.model_validate(
+        {"posting_id": POSTING, "document_ids": [document], "source_ids": [source]}))
     # Staging: an empty body made core answer VALIDATION_ERROR "request body required".
-    assert _json.loads(seen[0].content) == {}
+    assert [_json.loads(request.content) for request in seen] == [
+        {"documentIds": [], "sourceIds": []},
+        {"documentIds": [document], "sourceIds": [source]},
+    ]

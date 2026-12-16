@@ -46,6 +46,16 @@ class PostingId(BaseModel):
     posting_id: UUID
 
 
+class ApplyArgs(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    posting_id: UUID
+    # core reads camelCase body keys, and its approval binding compares those same keys with the
+    # card's tool_args; the model still sees the field names in the tool schema.
+    document_ids: list[UUID] = Field(default_factory=list, max_length=5, alias="documentIds")
+    source_ids: list[UUID] = Field(default_factory=list, max_length=5, alias="sourceIds")
+
+
 class SearchPostings(BaseModel):
     q: str = ""
 
@@ -187,7 +197,8 @@ async def _event_revision(ctx: ToolContext, event_id: UUID) -> int:
     return int(row["revision"])
 
 
-def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None, revision=False):
+def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None,
+          revision=False, card_args=None):
     async def send(ctx: ToolContext, args):
         body = args.model_dump(mode="json", exclude_none=True, by_alias=True, exclude=set(drop))
         if revision:
@@ -211,7 +222,11 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
                 return {}
             raise
 
-    return ToolSpec(name, tier, model, run, lambda _args: summary, display=display)
+    return ToolSpec(
+        name, tier, model, run,
+        summary if callable(summary) else lambda _args: summary,
+        display=display, card_args=card_args,
+    )
 
 
 _PROFILE_NOW = (
@@ -232,6 +247,46 @@ async def _profile_rows(args, db) -> list[dict]:
         {"name": label, "from": str(_cell(now, key) or "") or "비어 있음", "to": str(patch[key])}
         for key, label in _PROFILE_FIELDS if patch.get(key) is not None
     ]
+
+
+_APPLY_OWNER = "SELECT user_id FROM conversations WHERE id = $1"
+_APPLY_DOCUMENTS = (
+    "SELECT id, title FROM documents "
+    "WHERE id = ANY($1) AND user_id = $2 AND status <> 'ARCHIVED'"
+)
+_APPLY_SOURCES = "SELECT id, file_name FROM sources WHERE id = ANY($1) AND user_id = $2"
+
+
+async def _apply_rows(args, db) -> list[dict]:
+    """The documents and files this apply attaches, by name; unknown or foreign ids are left out."""
+    raw = args if isinstance(args, dict) else args.model_dump()
+    document_ids = list(dict.fromkeys(raw.get("document_ids") or raw.get("documentIds") or []))
+    source_ids = list(dict.fromkeys(raw.get("source_ids") or raw.get("sourceIds") or []))
+    if not document_ids and not source_ids:
+        return [{"label": "첨부", "value": "첨부 없이 지원해요"}]
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id:
+        return []
+    owner = await db.q().fetchrow(_APPLY_OWNER, UUID(str(conversation_id)))
+    if owner is None:
+        return []
+    user_id = _cell(owner, "user_id")
+    rows: list[dict] = []
+    if document_ids:
+        found = await db.q().fetch(_APPLY_DOCUMENTS, document_ids, user_id)
+        titles = {_cell(row, "id"): _cell(row, "title") for row in found}
+        rows.extend(
+            {"label": "첨부 서류", "value": str(titles[document_id])}
+            for document_id in document_ids if document_id in titles
+        )
+    if source_ids:
+        found = await db.q().fetch(_APPLY_SOURCES, source_ids, user_id)
+        names = {_cell(row, "id"): _cell(row, "file_name") for row in found}
+        rows.extend(
+            {"label": "첨부 파일", "value": str(names[source_id])}
+            for source_id in source_ids if source_id in names
+        )
+    return rows
 
 
 def _svc():
@@ -742,6 +797,18 @@ def _page_summary(args: PageArgs | None) -> str:
     return f"{site_host(args.url)} 페이지를 읽어요" if args else "웹 페이지를 읽어요"
 
 
+def _apply_summary(args: ApplyArgs | None) -> str:
+    """The model reads this description; the card keeps the short summary."""
+    if args is None:
+        return (
+            "이 공고에 지원해요\n"
+            "지원할 때 그 공고용 서류가 있으면 그것을, 없으면 최신 기본 서류를 "
+            "document_ids로 넣고,\n"
+            "사용자가 올린 파일은 source_ids로 넣어요. 넣을 게 없으면 비워 둬요."
+        )
+    return "이 공고에 지원해요"
+
+
 def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
     return ToolSpec(name, tier, model, run, lambda _args: summary, approval_kind)
 
@@ -822,9 +889,10 @@ PERSONAL_TOOLS = [
     _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
     _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
-    _core("apply_to_posting", Tier.RISKY_WRITE, PostingId, "이 공고에 지원해요", "POST",
+    _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
-          write=True, drop=("posting_id",)),
+          write=True, drop=("posting_id",), display=_apply_rows,
+          card_args=lambda args: args.model_dump(mode="json", by_alias=True)),
     _core("accept_offer", Tier.RISKY_WRITE, OfferId, "제안을 수락해요", "POST",
           lambda args: f"/api/v1/me/offers/{args.offer_id}/accept",
           write=True, drop=("offer_id",)),
