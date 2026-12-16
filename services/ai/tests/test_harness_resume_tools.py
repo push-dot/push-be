@@ -14,6 +14,7 @@ from app.harness.personal.resume.graph import build_resume_graph
 from app.harness.personal.resume.tools import RESUME_TOOLS
 from app.harness.tools import ToolContext
 from tests.fakes import data_json
+from tests.r2_fake import object_key
 
 USER = str(uuid4())
 CONV = str(uuid4())
@@ -76,7 +77,8 @@ async def test_parse_attachment_reads_evidence_then_conversation_pdfs():
     evidence = {"title": "이력서", "source_text": "Python 3 years"}
     assert (await _call("parse_attachment", _ctx(_Rows(evidence=evidence)), {"attachment_id": str(uuid4())})) == {
         "title": "이력서", "text": "Python 3 years"}
-    pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf", "content": _pdf("Kotlin backend")}
+    pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf",
+           "object_key": object_key(_pdf("Kotlin backend"))}
     result = await _call("parse_attachment", _ctx(_Rows(attachment=pdf)), {"attachment_id": str(uuid4())})
     assert "Kotlin backend" in result["text"]
     assert await _call("parse_attachment", _ctx(_Rows()), {"attachment_id": str(uuid4())}) == {"error": "NOT_FOUND"}
@@ -85,17 +87,19 @@ async def test_parse_attachment_reads_evidence_then_conversation_pdfs():
 async def test_parse_attachment_reads_uploaded_sources_and_rejects_unreadable_ones():
     pytest.importorskip("reportlab")
     pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf",
-           "content": _pdf("Kotlin backend engineer with Spring")}
+           "object_key": object_key(_pdf("Kotlin backend engineer with Spring"))}
     result = await _call("parse_attachment", _ctx(_Rows(source=pdf)), {"attachment_id": str(uuid4())})
     assert result["title"] == "cv.pdf"
     assert "Kotlin backend" in result["text"]
-    text = {"file_name": "cv.txt", "mime_type": "text/plain", "content": ("가" * 20).encode()}
+    text = {"file_name": "cv.txt", "mime_type": "text/plain",
+            "object_key": object_key(("가" * 20).encode())}
     assert await _call("parse_attachment", _ctx(_Rows(source=text)), {"attachment_id": str(uuid4())}) == {
         "title": "cv.txt", "text": "가" * 20}
-    short = {"file_name": "cv.pdf", "mime_type": "application/pdf", "content": _pdf("short")}
+    short = {"file_name": "cv.pdf", "mime_type": "application/pdf",
+             "object_key": object_key(_pdf("short"))}
     assert await _call("parse_attachment", _ctx(_Rows(source=short)), {"attachment_id": str(uuid4())}) == {
         "error": "UNREADABLE_SOURCE"}
-    image = {"file_name": "a.png", "mime_type": "image/png", "content": b"x"}
+    image = {"file_name": "a.png", "mime_type": "image/png", "object_key": object_key(b"x")}
     assert await _call("parse_attachment", _ctx(_Rows(source=image)), {"attachment_id": str(uuid4())}) == {
         "error": "UNSUPPORTED_TYPE"}
 
@@ -560,12 +564,12 @@ async def test_parse_attachment_reads_an_r2_pdf_by_its_key(monkeypatch):
         return stored.get(key)
 
     monkeypatch.setattr(files, "get_object", fake_get)
-    row = {"file_name": "cv.pdf", "mime_type": "application/pdf", "content": None, "object_key": f"attachments/{CONV}/a1"}
+    row = {"file_name": "cv.pdf", "mime_type": "application/pdf", "object_key": f"attachments/{CONV}/a1"}
     result = await _call("parse_attachment", _ctx(_Rows(attachment=row)), {"attachment_id": str(uuid4())})
     assert "Go platform" in result["text"]
 
 
-async def test_put_pdf_writes_r2_and_keeps_only_the_key_when_configured(monkeypatch):
+async def test_put_pdf_writes_r2_and_keeps_only_the_key(monkeypatch):
     from app.infrastructure import files
 
     for name, value in {
@@ -592,12 +596,15 @@ async def test_put_pdf_writes_r2_and_keeps_only_the_key_when_configured(monkeypa
     await resume_tools._put_pdf(_ctx(_Db()), "05 final 이력서.pdf", b"%PDF-1")
     key = f"workspace/{CONV}/05%20final%20%EC%9D%B4%EB%A0%A5%EC%84%9C.pdf"
     assert puts == [(key, b"%PDF-1", "application/pdf")]
-    assert executed[0][2:] == (None, key)
+    assert executed[0][2:] == (key,)
 
 
-async def test_put_pdf_keeps_bytes_in_the_row_without_r2(monkeypatch):
+async def test_put_pdf_without_r2_fails_and_writes_no_row(monkeypatch):
+    from app.infrastructure import files
+
     for name in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_FILES_BUCKET"):
         monkeypatch.delenv(name, raising=False)
     db = _Rows()
-    await resume_tools._put_pdf(_ctx(db), "05_final_resume.pdf", b"%PDF-2")
-    assert db.files["05_final_resume.pdf"] == b"%PDF-2"
+    with pytest.raises(files.FilesUnavailable):
+        await resume_tools._put_pdf(_ctx(db), "05_final_resume.pdf", b"%PDF-2")
+    assert "05_final_resume.pdf" not in db.files

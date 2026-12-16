@@ -1,6 +1,6 @@
 """EvidenceStore and the reachable SourceStore reads.
 
-SourceStore.create/delete have no callers in Python (sources CRUD lives in
+SourceStore.delete has no callers in Python (sources CRUD lives in
 core-api)."""
 from uuid import uuid4
 
@@ -55,9 +55,15 @@ async def test_evidence_update_conflict_and_count():
     assert "NOT archived" in conn.last[1]
 
 
-async def test_source_get_and_content():
+async def test_source_get_and_content(monkeypatch):
+    from app.infrastructure import files
+
+    async def fake_get(key, transport=None):
+        return {"sources/u/s": b"pdf"}.get(key)
+
+    monkeypatch.setattr(files, "get_object", fake_get)
     r = row(_SOURCE_COLS, Source, user_id=USER)
-    db, conn = fake_db(r, {"content": memoryview(b"pdf")}, {"content": None}, None)
+    db, conn = fake_db(r, {"object_key": "sources/u/s"}, {"object_key": None}, None)
     s = SourceStore(db)
     assert (await s.get(USER, r["id"])).id == r["id"]
     assert_scoped(conn.last, USER)

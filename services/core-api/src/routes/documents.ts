@@ -792,11 +792,7 @@ const copyOntoBaseProfile = async (ctx: Ctx, doc: Row, id: string, sections: Arr
 
 const TEXT_SOURCE = new Set(["text/plain", "text/markdown"]);
 
-const sourceText = (value: unknown): string => {
-  if (value instanceof Uint8Array) {return Buffer.from(value).toString("utf8");}
-  if (typeof value !== "string" || value === "") {return "";}
-  return Buffer.from(value, "base64").toString("utf8");
-};
+const sourceText = (value: Uint8Array | null): string => (value ? Buffer.from(value).toString("utf8") : "");
 
 type ProfileDoc = { content: { type: "doc"; content: Array<unknown> }; blocks: Array<Block> };
 
@@ -847,7 +843,7 @@ const insertProfileDocument = async (
 
 const convertOwnedSource = async (ctx: Ctx, id: string): Promise<Response> => {
   const source = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, content, object_key, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2",
+    "SELECT id, file_name, mime_type, object_key, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2",
     [id, ctx.user.id]);
   if (!source) {throw notFound();}
   if (String(source.text_quality) === "UNREADABLE") {
@@ -858,7 +854,7 @@ const convertOwnedSource = async (ctx: Ctx, id: string): Promise<Response> => {
   const mime = String(source.mime_type || "");
   if (TEXT_SOURCE.has(mime)) {
     const key = objectKeyOf(source.object_key);
-    const built = mdToDoc(sourceText(key ? await readFile(ctx.env.FILES, key) : source.content));
+    const built = mdToDoc(sourceText(key ? await readFile(ctx.env.FILES, key) : null));
     const documentId = await insertProfileDocument(ctx, title, { id: crypto.randomUUID(), ...built });
     return data(200, { target: "application", documentId, applicationId: null }, ctx.rid);
   }

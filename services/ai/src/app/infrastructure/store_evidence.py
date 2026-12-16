@@ -62,13 +62,6 @@ class EvidenceStore(Store):
 
 
 class SourceStore(Store):
-    async def create(self, s: Source, content: bytes | None = None) -> None:
-        await self.q().execute(
-            f"INSERT INTO sources ({_SOURCE_COLS}, content) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-            s.id, s.user_id, s.file_name, s.mime_type, s.size, s.sha256, s.path,
-            s.status, s.created_at, content)
-
     async def get(self, user_id: UUID, id_: UUID) -> Source:
         return to_model(Source, await self.one(
             f"SELECT {_SOURCE_SELECT} FROM sources WHERE id = $1 AND user_id = $2", id_, user_id))
@@ -91,6 +84,6 @@ class SourceStore(Store):
 
     async def content(self, user_id: UUID, id_: UUID) -> bytes:
         row = await self.one(
-            "SELECT content, object_key FROM sources WHERE id = $1 AND user_id = $2",
+            "SELECT object_key FROM sources WHERE id = $1 AND user_id = $2",
             id_, user_id)
         return await stored_bytes(row)

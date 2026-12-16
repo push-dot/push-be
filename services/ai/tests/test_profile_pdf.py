@@ -15,6 +15,7 @@ from app.api.errors import domain_error_handler
 from app.api.routers.me import router
 from app.domain import entities as ent
 from app.domain.errors import DomainError
+from app.infrastructure import images
 from app.infrastructure.doc_render import profile_lines
 
 USER_ID = uuid4()
@@ -76,6 +77,8 @@ class _Db:
         return self
 
     async def fetchrow(self, sql, *args):
+        if "FROM upload_images" in sql:
+            return {"object_key": "images/" + args[0]} if args[0] in self.images else None
         assert "FROM users" in sql
         self.profile_args.append(args)
         return self.rows.get(args[0])
@@ -149,10 +152,15 @@ def test_export_works_for_a_user_without_a_profile_row():
     assert "Ada Kim" in _text(res.content)
 
 
-def test_photo_1_embeds_the_avatar_and_otherwise_it_is_left_out():
+def test_photo_1_embeds_the_avatar_and_otherwise_it_is_left_out(monkeypatch):
     pytest.importorskip("reportlab")  # photo embedding needs the local extra
     key = "ab" * 16 + ".png"
     db = _Db({USER_ID: {**ROW, "avatar_key": key}}, {key: _png()})
+
+    async def from_core(k):  # core's image route, which reads R2
+        return db.images.get(k)
+
+    monkeypatch.setattr(images, "_from_core", from_core)
     client = _client(db)
     plain = client.get("/api/v1/me/profile/pdf")
     stamped = client.get("/api/v1/me/profile/pdf", params={"photo": "1"})

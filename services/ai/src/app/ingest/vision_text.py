@@ -197,7 +197,7 @@ async def ensure_ocr_text(
     from app.ingest.text_quality import READABLE, UNREADABLE, assess_text_quality
 
     row = await db.q().fetchrow(
-        "SELECT content, object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "SELECT object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1 AND user_id = $2",
         source_id,
         user_id,

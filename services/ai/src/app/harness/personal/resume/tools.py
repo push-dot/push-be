@@ -110,7 +110,7 @@ async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
     if source is not None:
         return source
     attachment = await ctx.db.q().fetchrow(
-        "SELECT file_name, mime_type, content, object_key FROM conversation_attachments "
+        "SELECT file_name, mime_type, object_key FROM conversation_attachments "
         "WHERE id = $1 AND conversation_id = $2",
         args.attachment_id, UUID(ctx.conversation_id))
     if attachment is None:
@@ -392,17 +392,16 @@ _put_body = put_body
 
 
 async def _put_pdf(ctx: ToolContext, name: str, content: bytes) -> None:
-    # With R2 configured the PDF goes to the files bucket under a fixed key per name, so a rewrite
-    # replaces the object; without it (production today) the bytes stay in the row.
-    key = files.workspace_key(ctx.conversation_id, name) if files.configured() else None
-    if key:
-        await files.put_object(key, content, "application/pdf")
+    # The PDF goes to the files bucket under a fixed key per name, so a rewrite replaces the object.
+    # Without R2 config put_object raises FilesUnavailable; the bytes never go to Postgres.
+    key = files.workspace_key(ctx.conversation_id, name)
+    await files.put_object(key, content, "application/pdf")
     await ctx.db.q().execute(
-        "INSERT INTO workspace_files (conversation_id, name, content, object_key, updated_at) "
-        "VALUES ($1,$2,$3,$4,now()) "
+        "INSERT INTO workspace_files (conversation_id, name, object_key, updated_at) "
+        "VALUES ($1,$2,$3,now()) "
         "ON CONFLICT (conversation_id, name) DO UPDATE "
-        "SET content=EXCLUDED.content, object_key=EXCLUDED.object_key, updated_at=now()",
-        ctx.conversation_id, name, None if key else content, key,
+        "SET object_key=EXCLUDED.object_key, updated_at=now()",
+        ctx.conversation_id, name, key,
     )
 
 

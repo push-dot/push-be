@@ -81,7 +81,7 @@ const STORAGE_USAGE = `WITH owned (k, bytes) AS (
       FROM application_files f JOIN applications a ON a.id = f.application_id WHERE a.user_id = $1
     UNION ALL SELECT COALESCE(b.snapshot->>'object_key', 'source:' || b.id), (b.snapshot->>'size')::bigint
       FROM material_bin b WHERE b.user_id = $1 AND b.kind = 'file'
-    UNION ALL SELECT COALESCE(i.object_key, 'image:' || i.key), COALESCE(i.size, octet_length(i.content))
+    UNION ALL SELECT COALESCE(i.object_key, 'image:' || i.key), i.size
       FROM upload_images i WHERE i.user_id = $1
     UNION ALL SELECT x.object_key, x.size_bytes FROM code.code_attachments x WHERE x.owner_user_id = $1)
   SELECT (SELECT plan FROM users WHERE id = $1) AS plan,
@@ -99,7 +99,7 @@ export const storageUsage = async (q: Query, userId: string): Promise<StorageUsa
 
 // companies.plan is NULL once a subscription lapses (toss-billing.ts), so a set plan means paid.
 const COMPANY_USAGE = `SELECT (SELECT plan FROM companies WHERE id = $1) AS plan,
-    (SELECT COALESCE(sum(bytes), 0) FROM (SELECT max(COALESCE(c.size, octet_length(c.content))) AS bytes
+    (SELECT COALESCE(sum(bytes), 0) FROM (SELECT max(c.size) AS bytes
       FROM conversation_attachments c WHERE c.company_id = $1 GROUP BY COALESCE(c.object_key, 'attachment:' || c.id)) d)::bigint AS used_bytes`;
 
 export const companyStorageUsage = async (q: Query, companyId: string): Promise<StorageUsage> => {

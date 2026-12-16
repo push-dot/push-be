@@ -159,7 +159,7 @@ class _Q:
         self.calls.append((sql, args))
         if self.value is None or isinstance(self.value, dict):
             return self.value
-        return {"content": self.value, "object_key": None}
+        return {"object_key": None}
 
 
 class _DB:
@@ -170,9 +170,9 @@ class _DB:
         return self.query
 
 
-async def test_image_bytes_reads_upload_by_key():
-    db = _DB(memoryview(b"\x89PNG"))
-    assert await image_bytes(db, KEY) == b"\x89PNG"
+async def test_image_bytes_without_object_key_is_none():
+    db = _DB({"object_key": None})
+    assert await image_bytes(db, KEY) is None
     assert db.query.calls[0][1] == (KEY,)
 
 
@@ -197,7 +197,7 @@ async def test_image_bytes_reads_an_r2_image_through_core(monkeypatch):
     original = images._from_core
     monkeypatch.setattr(images, "_from_core", from_core)
     monkeypatch.setenv("CORE_ORIGIN", "https://core.example/")
-    row = {"content": None, "object_key": f"images/{KEY}"}
+    row = {"object_key": f"images/{KEY}"}
     assert await image_bytes(_DB(row), KEY) == b"\x89PNG r2"
     assert seen == [f"https://core.example/api/v1/uploads/images/{KEY}"]
     monkeypatch.delenv("CORE_ORIGIN")

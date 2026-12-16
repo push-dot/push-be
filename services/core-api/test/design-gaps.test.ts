@@ -6,6 +6,7 @@ import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import type { Json } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
 const POSTING = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -80,21 +81,24 @@ test("apply snapshots an owned source and a member can stream that file", async 
   const copied = seen.find((call) => call.sql.includes("INSERT INTO application_files"));
   assert.ok(copied);
   assert.match(copied.sql, /JOIN sources s ON s\.id = r\.id::uuid AND s\.user_id = \$2/);
-  assert.match(copied.sql, /s\.file_name.*s\.mime_type.*s\.size.*s\.page_count.*s\.path.*s\.content/s);
+  assert.match(copied.sql, /s\.file_name.*s\.mime_type.*s\.size.*s\.page_count.*s\.path.*s\.object_key/s);
+  assert.doesNotMatch(copied.sql, /s\.content/);
   assert.equal(copied.params.includes(JSON.stringify([SOURCE])), true);
   assert.equal(copied.params.includes(PDF), false);
 
   resetLimits();
   const streamSeen: Array<Call> = [];
+  const files = new MemoryBucket();
+  await files.put("sources/u/resume", PDF);
   const stream = await handle(
     new Request(`https://core.example/api/v1/postings/${POSTING}/applicants/${APP}/files/${FILE}`, {
       headers: { authorization: "Bearer secret-token" },
     }),
-    env(),
+    { ...env(), FILES: files },
     deps(authed(streamSeen, true, async (sql) => {
       if (sql.includes("company_members")) {return { rows: [{ id: POSTING }], rowCount: 1 };}
       if (sql.includes("application_files")) {
-        return { rows: [{ file_name: "resume.pdf", mime_type: "application/pdf", size: 4, content: PDF }], rowCount: 1 };
+        return { rows: [{ file_name: "resume.pdf", mime_type: "application/pdf", size: 4, object_key: "sources/u/resume" }], rowCount: 1 };
       }
       return empty;
     })),

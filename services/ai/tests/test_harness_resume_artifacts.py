@@ -5,9 +5,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.harness.personal.tools import bound_services
 from app.harness.personal.resume.tools import save_artifact
+from app.harness.personal.tools import bound_services
 from app.harness.tools import ToolContext
+from tests.r2_fake import STORE
 
 
 class _Files:
@@ -22,8 +23,8 @@ class _Files:
         row = self.rows.setdefault(key, {})
         if "SET body" in sql:
             row["body"] = args[2]
-        elif "SET content" in sql:
-            row["content"] = args[2]
+        elif "SET object_key" in sql:
+            row["object_key"] = args[2]
         return "INSERT 1"
 
     async def fetchrow(self, sql, *args):
@@ -77,7 +78,7 @@ async def test_final_resume_is_stored_in_the_database(tmp_path, monkeypatch):
     md = db.rows[(str(conversation_id), "05_final_resume.md")]
     pdf = db.rows[(str(conversation_id), "05_final_resume.pdf")]
     assert md["body"].startswith("# 이력서")
-    assert pdf["content"].startswith(b"%PDF")
+    assert STORE[pdf["object_key"]].startswith(b"%PDF")
     assert file_id
     assert docs.created
     assert docs.created[0].id

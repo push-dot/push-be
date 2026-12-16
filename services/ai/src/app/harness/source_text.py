@@ -33,7 +33,7 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     if owner is None or source is None:
         return None
     row = await db.q().fetchrow(
-        "SELECT file_name, mime_type, content, object_key, "
+        "SELECT file_name, mime_type, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1 AND user_id = $2",
         source,

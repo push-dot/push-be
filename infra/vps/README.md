@@ -146,11 +146,7 @@ install -m 0755 /opt/push-be/current/infra/vps/bin/check-compose /usr/local/lib/
 
 `harden.sh`는 다시 실행해도 안전하다. VPS의 `check-compose`와 `push-watchdog`은 root 소유 사본이라 저장소에서 바꿔도 `harden.sh`를 다시 실행해야 반영된다. Docker 저장소 키는 공개된 지문(`9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`)과 다르면 설치를 멈춘다. 실행할 때마다 키 목록을 통째로 바꾸고, 설정 파일을 다시 쓰고, 감시 기준선을 새로 잡는다. root가 필요하므로 Hostinger 콘솔에서 실행한다.
 
-Neon 스키마는 여전히 수동이다. `services/ai/scripts/migrate.py` 또는 마이그레이션 워크플로로 `db/migrations/` 전체를 순서대로 적용한다. 0027·0028은 인덱스를 만드는 동안 해당 테이블 쓰기를 잠깐 막으니 한가한 시간에 돌린다. 그다음 업로드 파일을 DB로 옮긴다. 다시 실행해도 안전하다.
-```bash
-docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/infra/vps/compose.yaml \
-  exec push-bot python scripts/migrate_blobs_to_db.py
-```
+Neon 스키마는 여전히 수동이다. `services/ai/scripts/migrate.py` 또는 마이그레이션 워크플로로 `db/migrations/` 전체를 순서대로 적용한다. 0027·0028은 인덱스를 만드는 동안 해당 테이블 쓰기를 잠깐 막으니 한가한 시간에 돌린다. 업로드 파일 바이트는 R2에만 있다. 0113은 R2로 옮기지 않은 바이트가 남아 있으면 멈추니 먼저 `scripts/r2-backfill.py`를 돌린다.
 `services/ai/scripts/seed_local.py`는 `APP_ENV=development`가 아니면 종료한다. 프로덕션에서 실행하지 않는다.
 
 ## 교체 런북

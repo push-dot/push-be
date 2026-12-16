@@ -244,9 +244,9 @@ async def test_saved_file_carries_the_bot_and_a_new_document_is_stamped_once():
     assert stored is True
     sql, args = db.calls[0]
     assert "created_by_bot_id" in sql
-    assert "SELECT bot_id FROM conversations WHERE id = $10" in sql
+    assert "SELECT bot_id FROM conversations WHERE id = $9" in sql
     assert args[2] == "이력서.pdf"
-    assert args[9] == UUID(CONV_ID)
+    assert args[8] == UUID(CONV_ID)
     assert bucket.list() == [{"kind": "file", "id": str(args[0]), "title": "이력서.pdf"}]
 
     broken = _Exec()
@@ -403,7 +403,7 @@ async def test_sync_stamps_a_new_document_and_skips_an_update():
     assert synced[0]["document_id"]
 
 
-async def test_with_r2_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_key(monkeypatch):
+async def test_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_key(monkeypatch):
     from app.harness.personal.resume import profile_document as docs
     from app.infrastructure import files
 
@@ -415,7 +415,6 @@ async def test_with_r2_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_ke
     async def delete(key):
         deletes.append(key)
 
-    monkeypatch.setattr(files, "configured", lambda: True)
     monkeypatch.setattr(files, "put_object", put)
     monkeypatch.setattr(files, "delete_object", delete)
     db = _Exec()
@@ -427,9 +426,8 @@ async def test_with_r2_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_ke
     sql, args = db.calls[0]
     key = f"sources/{USER}/{args[0]}"
     assert puts == [(key, b"%PDF", "application/pdf")]
-    assert "object_key" in sql
-    assert args[7] is None
-    assert args[10] == key
+    assert "object_key" in sql and "content" not in sql
+    assert args[9] == key
 
     broken = _Exec()
 
@@ -443,3 +441,18 @@ async def test_with_r2_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_ke
     finally:
         current_sources.reset(token)
     assert len(deletes) == 1 and deletes[0].startswith(f"sources/{USER}/")
+
+
+async def test_without_r2_the_pdf_is_not_saved_and_no_row_is_written(monkeypatch):
+    from app.harness.personal.resume import profile_document as docs
+
+    for name in ("R2_ENDPOINT", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_FILES_BUCKET"):
+        monkeypatch.delenv(name, raising=False)
+    db = _Exec()
+    _, token = _bind()
+    try:
+        saved = await docs._insert_source(db, {"user_id": str(USER)}, "이력서.pdf", b"%PDF", 1)
+    finally:
+        current_sources.reset(token)
+    assert saved is False
+    assert db.calls == []

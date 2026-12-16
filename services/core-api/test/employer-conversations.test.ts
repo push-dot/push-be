@@ -211,9 +211,9 @@ test("a null company plan is not ULTRA for pdf upload", async () => {
   assert.equal((await readJson<{ error: { details: { requiredPlan: string } } }>(res)).error.details.requiredPlan, "ULTRA");
 });
 
-test("ULTRA pdf upload stores a conversation_attachments row", async () => {
+test("without the FILES bucket an ULTRA pdf upload is 503 NOT_CONFIGURED and writes no row", async () => {
   resetLimits();
-  let params: Array<unknown> = [];
+  let params: Array<unknown> | null = null;
   const bytes = new TextEncoder().encode("%PDF-1.4");
   const form = new FormData();
   form.append("file", new File([bytes], "resume.pdf", { type: "application/pdf" }));
@@ -231,21 +231,12 @@ test("ULTRA pdf upload stores a conversation_attachments row", async () => {
     }
     return { rows: [], rowCount: 0 };
   }));
-  assert.equal(res.status, 201);
-  const body = await readJson<{ data: { id: string; fileName: string; mimeType: string; size: number } }>(res);
-  assert.equal(typeof body.data.id, "string");
-  assert.equal(body.data.size, bytes.byteLength);
-  assert.equal(body.data.fileName, "resume.pdf");
-  assert.equal(body.data.mimeType, "application/pdf");
-  assert.equal(params.includes(COMPANY), true);
-  assert.equal(params.includes(CONV), true);
-  assert.equal(params.includes("resume.pdf"), true);
-  assert.equal(params.includes("application/pdf"), true);
-  const stored = params.find((item): item is Uint8Array => item instanceof Uint8Array);
-  assert.equal(stored?.byteLength, bytes.byteLength);
+  assert.equal(res.status, 503);
+  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "NOT_CONFIGURED");
+  assert.equal(params, null);
 });
 
-test("with the FILES bucket a pdf upload goes to R2 and the row keeps only its key and size", async () => {
+test("an ULTRA pdf upload goes to R2 and the row keeps only its key and size", async () => {
   resetLimits();
   let params: Array<unknown> = [];
   const bucket = new MemoryBucket();
@@ -269,7 +260,8 @@ test("with the FILES bucket a pdf upload goes to R2 and the row keeps only its k
   assert.equal(res.status, 201);
   const id = (await readJson<{ data: { id: string } }>(res)).data.id;
   const key = `attachments/${CONV}/${id}`;
-  assert.deepEqual(params.slice(5), [null, key, bytes.byteLength, authRow.id]);
+  assert.deepEqual(params.slice(1, 5), [CONV, COMPANY, "cv.pdf", "application/pdf"]);
+  assert.deepEqual(params.slice(5), [key, bytes.byteLength, authRow.id]);
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
   assert.equal(bucket.objects.get(key)?.contentType, "application/pdf");
 });
@@ -859,7 +851,7 @@ const attach = async (pool: { plan: string | null; used_bytes: number }) => {
   const sqls: Array<string> = [];
   const form = new FormData();
   form.append("file", new File(["%PDF-1.4"], "cv.pdf", { type: "application/octet-stream" }));
-  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env(), ultraConversation(sqls, pool));
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env({ FILES: new MemoryBucket() }), ultraConversation(sqls, pool));
   return { res, sqls };
 };
 
