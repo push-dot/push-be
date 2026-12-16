@@ -712,8 +712,11 @@ export class SessionRuntime {
         keepalive = setInterval(() => {
           if (closed) {return;}
           try {
+            const at = this.now().getTime();
             controller.enqueue(encoder.encode(PING));
-            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= this.now().getTime();}
+            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= at;}
+            // A run can end with no push, so nothing would probe this listener: close it here.
+            if (stalledAt !== null && at - stalledAt > STALL_MS) {stop();}
           } catch {
             stop();
           }

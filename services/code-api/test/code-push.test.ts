@@ -93,18 +93,20 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
 
 const bodies = (sent: Array<Sent>) => sent.map((item) => item.body);
 
-/** A run that emits one status, waits for `release()`, then ends with a publish. */
+/** A run that emits one status, waits for `release()`, then ends with or without a publish. */
 class QuietRun implements AgentRunner {
   private readonly gate: Promise<void>;
   private open: () => void = () => undefined;
-  constructor() {
+  private readonly withPublish: boolean;
+  constructor(withPublish = true) {
+    this.withPublish = withPublish;
     this.gate = new Promise((resolve) => { this.open = resolve; });
   }
   release(): void { this.open(); }
   async run(_input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
     await emit({ kind: "status", payload: { phase: "running" } });
     await this.gate;
-    await emit({ kind: "done", payload: { summary: "ok", publishId: PUBLISH } });
+    await emit({ kind: "done", payload: this.withPublish ? { summary: "ok", publishId: PUBLISH } : { summary: "ok" } });
     return "completed";
   }
 }
@@ -113,7 +115,13 @@ class QuietRun implements AgentRunner {
  * Opens a stream on a quiet run, takes the first event, then advances `seconds`
  * with no events. `pull` reads each keepalive ping; otherwise the reader stops.
  */
-async function quiet(t: TestContext, options: { pull: boolean; seconds: number; watchIntervals?: boolean }) {
+async function quiet(t: TestContext, options: {
+  pull: boolean;
+  seconds: number;
+  watchIntervals?: boolean;
+  publish?: boolean;
+  inspect?: (state: { reader: ReadableStreamDefaultReader<Uint8Array>; runtime: SessionRuntime; id: string; active: () => number }) => Promise<void>;
+}) {
   t.mock.timers.enable({ apis: ["setInterval"] });
   let active = 0;
   if (options.watchIntervals) {
@@ -139,7 +147,7 @@ async function quiet(t: TestContext, options: { pull: boolean; seconds: number; 
       },
     },
   };
-  const runner = new QuietRun();
+  const runner = new QuietRun(options.publish);
   const store = new MemoryStore();
   await resolveEnabled(store, USER, AT);
   let clock = Date.parse(AT);
@@ -162,6 +170,7 @@ async function quiet(t: TestContext, options: { pull: boolean; seconds: number; 
     t.mock.timers.tick(5000);
     if (options.pull) {assert.equal((await reader.read()).done, false);}
   }
+  if (options.inspect) {await options.inspect({ reader, runtime, id, active: () => active });}
   const live = active;
   runner.release();
   if (options.pull) {
@@ -269,4 +278,25 @@ test("stop clears the keepalive interval", async (t) => {
   const { live, active } = await quiet(t, { pull: true, seconds: 0, watchIntervals: true });
   assert.equal(live, 1);
   assert.equal(active(), 0);
+});
+
+test("a stalled stream closes itself when the run ends with no push", async (t) => {
+  const { sent } = await quiet(t, {
+    pull: false,
+    seconds: 25,
+    publish: false,
+    watchIntervals: true,
+    inspect: async ({ reader, runtime, id, active }) => {
+      // The keepalive closes a gone reader on its own: no done, no push, no probe.
+      assert.equal(active(), 0);
+      assert.equal(runtime["hub"].watchers(id), 0);
+      let done = false;
+      for (let i = 0; i < 10; i += 1) {
+        const chunk = await reader.read();
+        if (chunk.done) { done = true; break; }
+      }
+      assert.equal(done, true);
+    },
+  });
+  assert.deepEqual(sent, []);
 });
