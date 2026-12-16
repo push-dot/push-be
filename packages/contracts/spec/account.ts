@@ -418,7 +418,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/billing/iap/verify", {
     tag: "billing",
     summary: "Verify an App Store / Google Play purchase",
-    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits and expiring 12 months after purchase. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.",
+    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits; it never expires. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.",
     body: body(obj({
       platform: enumOf("APP_STORE", "GOOGLE_PLAY"),
       productId: str,
@@ -696,8 +696,7 @@ export const schemas = {
     monthlyMicroCredits: int,
     spentMicroCredits: { type: "integer", description: "Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged" },
     usageByBot: { type: "array", description: "PERSONAL only: this UTC month's settled usage of each Bot, from the jobs that ran in its thread, biggest first. Usage outside a Bot thread and deleted Bots are not listed, so the sum can be below spentMicroCredits. Empty when no Bot used credits.", items: obj({ id: uuid, name: str, usedMicroCredits: int }, ["id", "name", "usedMicroCredits"]) },
-    topupMicroCredits: { type: "integer", description: "PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent, unexpired top-ups. 0 without any." },
-    topupExpiresAt: { ...nullable(dateTime), description: "PERSONAL only: when the oldest top-up with credits left expires, 12 months after its purchase; its unspent part is then taken away (EXPIRE ledger row). Null when topupMicroCredits is 0." },
+    topupMicroCredits: { type: "integer", description: "PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent top-ups. Purchased credits never expire. 0 without any." },
     audience: accountType,
     source: nullable(enumOf("STRIPE", "TOSS", "APP_STORE", "GOOGLE_PLAY")),
     sourceBundleId: { ...nullable(str), description: "PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription." },
@@ -711,7 +710,7 @@ export const schemas = {
   }, ["subscriptionStatus", "plan", "periodEndsAt", "balanceMicroCredits", "reservedMicroCredits", "monthlyMicroCredits", "spentMicroCredits", "audience", "source", "paymentsEnabled"]),
   LedgerEntry: obj({
     id: uuid,
-    type: { type: "string", description: "PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; EXPIRE: a push-bot top-up 12 months after purchase, negative, its unspent part (plan credits are spent first), referenceId the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null." },
+    type: { type: "string", description: "PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null." },
     amountMicroCredits: int,
     balanceAfter: int,
     referenceId: nullable(str),

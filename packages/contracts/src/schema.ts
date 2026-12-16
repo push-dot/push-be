@@ -724,7 +724,7 @@ export interface paths {
         put?: never;
         /**
          * Verify an App Store / Google Play purchase
-         * @description signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits and expiring 12 months after purchase. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.
+         * @description signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits; it never expires. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.
          */
         post: operations["postBillingIapVerify"];
         delete?: never;
@@ -5188,9 +5188,7 @@ export interface components {
             spentMicroCredits: number;
             /** @enum {string} */
             subscriptionStatus: "NONE" | "ACTIVE" | "CANCELED" | "PAST_DUE";
-            /** @description PERSONAL only: when the oldest top-up with credits left expires, 12 months after its purchase; its unspent part is then taken away (EXPIRE ledger row). Null when topupMicroCredits is 0. */
-            topupExpiresAt?: string | null;
-            /** @description PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent, unexpired top-ups. 0 without any. */
+            /** @description PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent top-ups. Purchased credits never expire. 0 without any. */
             topupMicroCredits?: number;
             /** @description PERSONAL only: this UTC month's settled usage of each Bot, from the jobs that ran in its thread, biggest first. Usage outside a Bot thread and deleted Bots are not listed, so the sum can be below spentMicroCredits. Empty when no Bot used credits. */
             usageByBot?: {
@@ -6779,7 +6777,7 @@ export interface components {
             /** @description Stripe hosted invoice or charge receipt. Null when unknown. */
             receiptUrl: string | null;
             referenceId: string | null;
-            /** @description PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; EXPIRE: a push-bot top-up 12 months after purchase, negative, its unspent part (plan credits are spent first), referenceId the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null. */
+            /** @description PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null. */
             type: string;
         };
         /** @description A material of the caller. doc is file and document, bookmark is posting, link is link. */

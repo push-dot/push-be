@@ -11,34 +11,26 @@ const USER = "12345678-1234-5678-1234-567812345678";
 const OTHER = "87654321-4321-4876-8321-876543218765";
 const PRODUCT = "push.bot.credits.topup";
 const BOUGHT = new Date("2026-10-21T00:00:00.000Z");
-const JOB_TOKEN = "job-token";
 
 interface Ledger { userId: string; type: string; amount: number; balanceAfter: number; reference: string; createdAt: string; seq: number }
 interface Sub { userId: string; productId: string; status: string }
 interface World { ledger: Array<Ledger>; subs: Map<string, Sub>; settled: number; query: Deps["query"] }
-interface Status { data: { balanceMicroCredits: number; topupMicroCredits: number; topupExpiresAt: string | null; plan: string } }
+interface Status { data: { balanceMicroCredits: number; topupMicroCredits: number; plan: string } }
 interface Failure { error: { code: string; details: { field?: string } | null } }
 
 const empty: QueryResult = { rows: [], rowCount: 0 };
 const rows = (list: QueryResult["rows"]): QueryResult => ({ rows: list, rowCount: list.length });
 
 const env: CoreEnv = {
-  APP_ENV: "production", PAYMENTS_ENABLED: "1", INTERNAL_JOB_TOKEN: JOB_TOKEN,
+  APP_ENV: "production", PAYMENTS_ENABLED: "1",
   APPLE_BUNDLE_ID: "app.push.mobile", IAP_PRODUCT_TOPUP: "push.credits.topup",
   APPLE_BOT_BUNDLE_ID: "app.push.bot", IAP_BOT_PRODUCT_TOPUP: PRODUCT,
-};
-
-// Postgres `+ interval '12 months'` for the mid-month dates used here.
-const yearAfter = (at: string): string => {
-  const date = new Date(at);
-  date.setUTCFullYear(date.getUTCFullYear() + 1);
-  return date.toISOString();
 };
 
 const lastBalance = (ledger: Array<Ledger>, userId: string): number => ledger.filter((row) => row.userId === userId).at(-1)?.balanceAfter ?? 0;
 
 const closedOf = (ledger: Array<Ledger>, row: Ledger): boolean =>
-  ledger.some((other) => other.userId === row.userId && (other.type === "REFUND" || other.type === "EXPIRE") && other.reference === row.reference);
+  ledger.some((other) => other.userId === row.userId && other.type === "REFUND" && other.reference === row.reference);
 
 const topupRows = (world: World, userId: string, productId: unknown): Array<Ledger> => world.ledger.filter((row) =>
   row.userId === userId && row.type === "PURCHASE" && world.subs.get(row.reference)?.userId === userId && world.subs.get(row.reference)?.productId === productId);
@@ -65,12 +57,7 @@ const ledgerQuery = (world: World, sql: string, params: Array<unknown>): QueryRe
   if (sql.startsWith("INSERT INTO billing_ledger")) {return insertLedger(world, params);}
   if (sql.includes("AS closed FROM billing_ledger l JOIN iap_subscriptions")) {
     return rows([...topupRows(world, String(params[0]), params[1])].reverse().map((row) => ({
-      reference_id: row.reference, amount_micro_credits: row.amount, expires_at: yearAfter(row.createdAt), closed: closedOf(world.ledger, row) })));
-  }
-  if (sql.startsWith("SELECT DISTINCT l.user_id")) {
-    const due = world.ledger.filter((row) => world.subs.get(row.reference)?.productId === params[0] && row.type === "PURCHASE"
-      && yearAfter(row.createdAt) <= String(params[1]) && !closedOf(world.ledger, row));
-    return rows([...new Set(due.map((row) => row.userId))].map((id) => ({ user_id: id })));
+      reference_id: row.reference, amount_micro_credits: row.amount, closed: closedOf(world.ledger, row) })));
   }
   if (sql.startsWith("SELECT balance_after FROM billing_ledger")) {return rows([{ balance_after: lastBalance(world.ledger, String(params[0])) }]);}
   if (sql.includes("AS settled FROM ai_usage")) {return rows([{ settled: world.settled }]);}
@@ -135,10 +122,6 @@ const status = async (world: World, at: Date): Promise<Status["data"]> => {
   return body.data;
 };
 
-const expire = (world: World, at: Date): Promise<Response> => handle(new Request("https://core.example/api/v1/internal/billing/topup-expire", {
-  method: "POST", headers: { authorization: `Bearer ${JOB_TOKEN}` },
-}), env, { query: world.query, now: () => at });
-
 const refund = (world: World, at: Date): Promise<Response> => handle(new Request("https://core.example/api/v1/billing/webhook/app-store", { method: "POST", body: "signed" }),
   env, { query: world.query, now: () => at, stores: storesOf(PRODUCT, "app.push.bot") });
 
@@ -158,7 +141,6 @@ test("a verified bot top-up grants 9,000,000 micro-credits once per transaction"
   const data = await status(world, BOUGHT);
   assert.equal(data.balanceMicroCredits, 36_000_000);
   assert.equal(data.topupMicroCredits, 9_000_000);
-  assert.equal(data.topupExpiresAt, "2027-10-21T00:00:00.000Z");
 });
 
 test("a top-up transaction verified from another account grants nothing", async () => {
@@ -196,40 +178,14 @@ test("plan credits are spent before top-up credits", async () => {
   world.settled = 36_000_000;
   const spent = await status(world, BOUGHT);
   assert.equal(spent.topupMicroCredits, 0);
-  assert.equal(spent.topupExpiresAt, null);
 });
 
-const open = (reference: string, expiresAt: string) => ({ reference, amount: 9_000_000n, expiresAt, closed: false });
+const open = (reference: string) => ({ reference, amount: 9_000_000n, closed: false });
 
 test("older top-ups are spent before newer ones and the plan credits before both", () => {
-  const left = topupsLeft([open("new", "2027-12-01"), open("old", "2027-11-01"), { ...open("refunded", "2027-10-01"), closed: true }], 12_000_000n);
+  const left = topupsLeft([open("new"), open("old"), { ...open("refunded"), closed: true }], 12_000_000n);
   assert.deepEqual(left.map((item) => [item.reference, item.left]), [["new", 9_000_000n], ["old", 3_000_000n], ["refunded", 0n]]);
-  assert.deepEqual(topupsLeft([open("a", "2027-12-01")], -5n).map((item) => item.left), [0n]);
-});
-
-test("the unspent part of a top-up expires 12 months after purchase, once", async () => {
-  resetLimits();
-  const world = worldOf();
-  await verify(world, BOUGHT);
-  world.settled = 30_000_000;
-  const early = await expire(world, hoursAfter(new Date("2027-10-21T00:00:00.000Z"), -1));
-  assert.equal(early.status, 200);
-  assert.equal(rowsOf(world, "EXPIRE").length, 0);
-  const due = new Date("2027-10-21T00:15:00.000Z");
-  assert.equal((await expire(world, due)).status, 200);
-  assert.deepEqual(rowsOf(world, "EXPIRE").map((row) => [row.reference, row.amount]), [["tx-top-1", -6_000_000]]);
-  await expire(world, hoursAfter(due, 1));
-  assert.equal(rowsOf(world, "EXPIRE").length, 1);
-  const data = await status(world, due);
-  assert.equal(data.balanceMicroCredits, 0);
-  assert.equal(data.topupMicroCredits, 0);
-});
-
-test("the expiry job needs the job token", async () => {
-  const world = worldOf();
-  const res = await handle(new Request("https://core.example/api/v1/internal/billing/topup-expire", { method: "POST", headers: { authorization: "Bearer nope" } }),
-    env, { query: world.query, now: () => BOUGHT });
-  assert.equal(res.status, 401);
+  assert.deepEqual(topupsLeft([open("a")], -5n).map((item) => item.left), [0n]);
 });
 
 test("an App Store refund takes back the unspent part of that top-up only", async () => {
@@ -244,9 +200,9 @@ test("an App Store refund takes back the unspent part of that top-up only", asyn
   const data = await status(world, hoursAfter(BOUGHT, 3));
   assert.equal(data.balanceMicroCredits, 2_000_000);
   assert.equal(data.topupMicroCredits, 0);
-  // A refunded top-up does not expire again.
-  await expire(world, new Date("2027-11-01T00:00:00.000Z"));
-  assert.equal(rowsOf(world, "EXPIRE").length, 0);
+  // A refunded top-up no longer counts toward the balance it shows.
+  world.settled = 0;
+  assert.equal((await status(world, hoursAfter(BOUGHT, 3))).topupMicroCredits, 0);
 });
 
 test("a refund after the plan credits are gone takes back only what is left", async () => {

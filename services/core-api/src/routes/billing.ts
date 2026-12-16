@@ -10,7 +10,6 @@ import type { CoreEnv, Ctx } from "../types.ts";
 import { allow } from "../ratelimit.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { TOSS_PRICES } from "../billing/toss.ts";
-import { requireJob } from "./notification-jobs.ts";
 
 export const EMPLOYER_PLANS = new Set(["BASIC", "PRO", "ULTRA"]);
 export const PACK_MICRO = 1500 * DISPLAY_MICRO;
@@ -110,41 +109,13 @@ const takeBack = async (ctx: Ctx, owner: { userId: string } | { companyId: strin
 const topupMicro = (env: CoreEnv, productId: string): number =>
   productId === env.IAP_BOT_PRODUCT_TOPUP ? BOT_TOPUP_MICRO : iapTopupMicro(env.IAP_TOPUP_CREDITS);
 
-// Closes one bot top-up (REFUND or EXPIRE row, referenceId the purchase's) with what is unspent of it; plan credits are spent first.
-// The caller holds the user row lock. A closed top-up writes nothing more.
-const closeTopup = async (ctx: Ctx, userId: string, referenceId: string, type: "REFUND" | "EXPIRE"): Promise<void> => {
+// Takes back what is unspent of one refunded bot top-up (REFUND row, referenceId the purchase's); plan credits are spent first.
+// The caller holds the user row lock. A refunded top-up writes nothing more.
+const refundTopup = async (ctx: Ctx, userId: string, referenceId: string): Promise<void> => {
   const available = await availableMicro(ctx.deps.query, userId);
   const topup = (await botTopups(ctx.deps.query, userId, ctx.env.IAP_BOT_PRODUCT_TOPUP, available)).find((item) => item.reference === referenceId);
   if (!topup || topup.closed) {return;}
-  await userLedger(ctx, userId, -Number(topup.left), referenceId, type);
-};
-
-const TOPUP_EXPIRE_BATCH = 100;
-const DUE_TOPUP_USERS = "SELECT DISTINCT l.user_id FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.type = 'PURCHASE' AND s.product_id = $1 AND l.created_at + interval '12 months' <= $2::timestamptz AND NOT EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type IN ('REFUND', 'EXPIRE') AND r.reference_id = l.reference_id) LIMIT " + TOPUP_EXPIRE_BATCH;
-
-/** Hourly: takes away the unspent part of bot top-ups bought 12 months ago or more, one EXPIRE row per top-up. */
-export const runTopupExpiry = async (ctx: Ctx): Promise<Response> => {
-  await requireJob(ctx);
-  const productId = ctx.env.IAP_BOT_PRODUCT_TOPUP;
-  if (!productId) {return data(200, { expired: 0 }, ctx.rid);}
-  const users = await query(ctx.deps.query, DUE_TOPUP_USERS, [productId, ctx.now.toISOString()]);
-  let expired = 0;
-  for (const row of users.rows) {
-    const userId = String(row.user_id);
-    try {
-      await inTransactionOf(ctx)(async (q) => {
-        const tx: Ctx = { ...ctx, deps: { ...ctx.deps, query: q } };
-        await boundTransaction(q, "15s");
-        await lockOwner(q, "PERSONAL", userId);
-        const due = (await botTopups(q, userId, productId, 0n)).filter((item) => !item.closed && Date.parse(item.expiresAt) <= ctx.now.getTime());
-        for (const item of due) {await closeTopup(tx, userId, item.reference, "EXPIRE");}
-        expired += due.length;
-      });
-    } catch {
-      console.error(JSON.stringify({ topupExpiryError: userId }));
-    }
-  }
-  return data(200, { expired }, ctx.rid);
+  await userLedger(ctx, userId, -Number(topup.left), referenceId, "REFUND");
 };
 
 // Most reads find the month already granted and skip the owner lock, so they never wait on a webhook.
@@ -257,8 +228,7 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     currentStore(ctx.deps.query, ctx.user.id, ctx.now),
     usageByBot(ctx, monthStart, monthEnd),
   ]);
-  const topups = (await botTopups(ctx.deps.query, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP, available))
-    .filter((item) => item.left > 0n && Date.parse(item.expiresAt) > ctx.now.getTime());
+  const topups = await botTopups(ctx.deps.query, ctx.user.id, ctx.env.IAP_BOT_PRODUCT_TOPUP, available);
   const platform = (store?.platform === null || store?.platform === undefined) ? "" : String(store.platform);
   const source = platform === "APP_STORE" || platform === "GOOGLE_PLAY"
     ? platform
@@ -273,7 +243,6 @@ export async function billingStatus(ctx: Ctx): Promise<Response> {
     spentMicroCredits,
     usageByBot: byBot,
     topupMicroCredits: Number(topups.reduce((sum, item) => sum + item.left, 0n)),
-    topupExpiresAt: topups.at(-1)?.expiresAt ?? null,
     audience: "PERSONAL",
     source,
     sourceBundleId: (platform && store?.bundle_id) ? String(store.bundle_id) : null,
@@ -514,7 +483,7 @@ const storeNote = async (
     if (!row?.user_id) {return;}
     // A refunded credit top-up is not the subscription: the plan stays and the pack's credits go.
     if (row.topup === true && ctx.env.IAP_BOT_PRODUCT_TOPUP && row.product_id === ctx.env.IAP_BOT_PRODUCT_TOPUP) {
-      await closeTopup(ctx, String(row.user_id), transactionId, "REFUND");
+      await refundTopup(ctx, String(row.user_id), transactionId);
       return;
     }
     if (row.topup === true) {

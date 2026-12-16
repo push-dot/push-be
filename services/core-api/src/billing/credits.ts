@@ -187,12 +187,12 @@ export const keyLevel = async (q: Query, companyId: string, key: string): Promis
 /** push-bot's App Store credit top-up (IAP_BOT_PRODUCT_TOPUP, $9.99): 1,500 credits. */
 export const BOT_TOPUP_MICRO = 1500 * DISPLAY_MICRO;
 
-// Bot top-ups this user bought (PURCHASE rows whose reference is the store transaction), newest first, with the date their unspent
-// part expires and whether a REFUND or EXPIRE row has already closed them. Other top-up products keep their credits for good.
-const BOT_TOPUPS = "SELECT l.reference_id, l.amount_micro_credits, l.created_at + interval '12 months' AS expires_at, EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type IN ('REFUND', 'EXPIRE') AND r.reference_id = l.reference_id) AS closed FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND s.product_id = $2 ORDER BY l.seq DESC";
+// Bot top-ups this user bought (PURCHASE rows whose reference is the store transaction), newest first, and whether a REFUND row
+// has already closed them. Purchased credits never expire.
+const BOT_TOPUPS = "SELECT l.reference_id, l.amount_micro_credits, EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type = 'REFUND' AND r.reference_id = l.reference_id) AS closed FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND s.product_id = $2 ORDER BY l.seq DESC";
 
-export interface TopupLeft { reference: string; left: bigint; expiresAt: string; closed: boolean }
-interface TopupRow { reference: string; amount: bigint; expiresAt: string; closed: boolean }
+export interface TopupLeft { reference: string; left: bigint; closed: boolean }
+interface TopupRow { reference: string; amount: bigint; closed: boolean }
 
 /**
  * What is unspent of each open top-up. Plan credits are spent first, then top-ups oldest first, so the available balance covers
@@ -203,7 +203,7 @@ export const topupsLeft = (rows: Array<TopupRow>, available: bigint): Array<Topu
   return rows.map((row) => {
     const left = row.closed ? 0n : (pool < row.amount ? pool : row.amount);
     pool -= left;
-    return { reference: row.reference, left, expiresAt: row.expiresAt, closed: row.closed };
+    return { reference: row.reference, left, closed: row.closed };
   });
 };
 
@@ -212,7 +212,6 @@ export const botTopups = async (q: Query, userId: string, productId: string | un
   const rows = (await q(BOT_TOPUPS, [userId, productId])).rows.map((row) => ({
     reference: String(row.reference_id),
     amount: BigInt(String(row.amount_micro_credits)),
-    expiresAt: storeExpiry(row.expires_at) ?? "",
     closed: row.closed === true,
   }));
   return topupsLeft(rows, available);
