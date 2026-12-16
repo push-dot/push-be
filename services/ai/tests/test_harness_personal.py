@@ -38,7 +38,6 @@ _TIERS = {
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
     "request_secure_input": Tier.READ,
-    "request_login_method": Tier.READ,
     "request_secret_use": Tier.READ,
     "bookmark_posting": Tier.SAFE_WRITE,
     "unbookmark_posting": Tier.SAFE_WRITE,
@@ -62,7 +61,6 @@ _TIERS = {
 
 _PYTHON = {
     "request_secure_input",
-    "request_login_method",
     "request_secret_use",
     "read_sources",
     "read_page",

@@ -1,7 +1,7 @@
 /**
  * The secure input vault, stage 1. Two surfaces:
  *  - /api/v1/vault/*: the app (a user's bearer token). It saves what the user typed into a secure card,
- *    answers a login-method or secret-use card, and lists and deletes what the user owns.
+ *    answers a secret-use card, and lists and deletes what the user owns.
  *  - /api/v1/internal/vault/*: the AI service (act-as). It opens a card, asks if a secret exists and, from the
  *    browser fill step only, reveals one. Reveal is the only path in the whole API that returns a value.
  * A value is never logged, never put in an error and never stored outside vault_secrets.
@@ -19,7 +19,6 @@ import { dataKeyOf, openFields, openJson, sealFields, sealJson, secretAad, siteS
 import type { SecretFields } from "../vault/crypto.ts";
 import { VAULT_KINDS, normalizeDomain, payloadAsksForRefused, refusedValue, urlMatchesDomain } from "../vault/guards.ts";
 import { forbidExtra } from "./conversations.ts";
-import { vaultVerificationCode } from "./integrations.ts";
 import { isJsonObject, readObject, textOf } from "./recruiting-shared.ts";
 
 const SECRETS = "/api/v1/vault/secrets";
@@ -193,6 +192,14 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
     await query(q,
       "INSERT INTO vault_secrets (id, user_id, kind, label, site_domain, mode, ciphertext, nonce, key_version, identity, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'base64'), decode($8, 'base64'), $9, $10, $11::timestamptz, $12::timestamptz)",
       [secretRef, ctx.user.id, kind, label, domain, mode, sealed.ciphertext, sealed.nonce, sealed.keyVersion, identityOf(asked), ctx.now.toISOString(), expiresAt]);
+    if (kind === "login") {
+      const loginSite = cardSite ?? bound;
+      if (loginSite) {
+        await query(q,
+          "INSERT INTO site_logins (user_id, domain, name, method, connected_at) VALUES ($1, $2, $3, 'password', $4::timestamptz) ON CONFLICT (user_id, domain) DO UPDATE SET method = 'password', name = EXCLUDED.name",
+          [ctx.user.id, loginSite.domain, loginSite.name, ctx.now.toISOString()]);
+      }
+    }
     await claim(q, ctx, req, "APPROVED", "done");
   });
   await resumeRun(ctx, req, { optionId: "done", secretRef }, async () => { await query(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [secretRef, ctx.user.id]); });
@@ -207,7 +214,7 @@ const answer = async (ctx: Ctx, status: "APPROVED" | "REJECTED", optionId: strin
 export const cancelRequest = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   forbidExtra(body, ["requestId"]);
-  const req = await pendingRequest(ctx, body.requestId, ["SECURE_INPUT", "LOGIN_METHOD"]);
+  const req = await pendingRequest(ctx, body.requestId, ["SECURE_INPUT"]);
   await answer(ctx, "REJECTED", "canceled", req);
   return data(200, { requestId: req.id, status: "canceled" }, ctx.rid);
 };
@@ -238,9 +245,7 @@ export const deleteSecret = async (ctx: Ctx, refRaw: string): Promise<Response> 
   return noContent(ctx.rid);
 };
 
-// ---------------------------------------------------------------- the app: sites and login methods
-
-const METHODS = ["google", "password"] as const;
+// ---------------------------------------------------------------- the app: sites
 
 const googleOf = async (ctx: Ctx): Promise<{ connected: boolean; email: string | null }> => {
   const [integration, user] = await Promise.all([
@@ -269,28 +274,6 @@ export const listSites = async (ctx: Ctx): Promise<Response> => {
   return data(200, { googleConnected: google.connected, googleEmail: google.email, items: rows.rows.map(siteItem) }, ctx.rid);
 };
 
-const requireGoogle = async (ctx: Ctx): Promise<void> => {
-  if (!(await googleOf(ctx)).connected) {throw new HttpError(409, "GOOGLE_NOT_CONNECTED", "no Google account is connected");}
-};
-
-export const answerLoginMethod = async (ctx: Ctx): Promise<Response> => {
-  const body = await readObject(ctx.request);
-  forbidExtra(body, ["requestId", "method"]);
-  const method = oneOf(METHODS, body.method, "method");
-  const req = await pendingRequest(ctx, body.requestId, ["LOGIN_METHOD"]);
-  const site = payloadSite(req.payload);
-  if (!site) {throw new HttpError(500, "INTERNAL", "internal error");}
-  if (method === "google") {await requireGoogle(ctx);}
-  await inTransaction(ctx)(async (q) => {
-    await query(q,
-      "INSERT INTO site_logins (user_id, domain, name, method, connected_at) VALUES ($1, $2, $3, $4, $5::timestamptz) ON CONFLICT (user_id, domain) DO UPDATE SET method = EXCLUDED.method, name = EXCLUDED.name",
-      [ctx.user.id, site.domain, site.name, method, ctx.now.toISOString()]);
-    await claim(q, ctx, req, "APPROVED", method);
-  });
-  await resumeRun(ctx, req, { optionId: method });
-  return data(200, { requestId: req.id, method }, ctx.rid);
-};
-
 const siteDomain = (raw: string): string => {
   let decoded: string;
   try { decoded = decodeURIComponent(raw); } catch { throw fieldError("domain", "must be a site domain"); }
@@ -299,19 +282,7 @@ const siteDomain = (raw: string): string => {
   return domain;
 };
 
-export const patchSite = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
-  const domain = siteDomain(domainRaw);
-  const body = await readObject(ctx.request);
-  forbidExtra(body, ["method"]);
-  const method = oneOf(METHODS, body.method, "method");
-  if (method === "google") {await requireGoogle(ctx);}
-  const row = await one(ctx.deps.query,
-    `UPDATE site_logins SET method = $3 WHERE user_id = $1 AND domain = $2 RETURNING ${SITE_COLS}`, [ctx.user.id, domain, method]);
-  if (!row) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  return data(200, siteItem(row), ctx.rid);
-};
-
-/** Disconnect: the site's secrets, its stored cookies and its login method go in one transaction. */
+/** Disconnect: the site's secrets, its stored cookies and its login go in one transaction. */
 export const deleteSite = async (ctx: Ctx, domainRaw: string): Promise<Response> => {
   const domain = siteDomain(domainRaw);
   await inTransaction(ctx)(async (q) => {
@@ -378,7 +349,7 @@ const saveSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> =
   const cookies = sessionCookies(body.cookies, domain);
   const origins = sessionOrigins(body.origins, domain);
   const login = await one(ctx.deps.query, "SELECT 1 AS ok FROM site_logins WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
-  if (!login) {throw new HttpError(409, "LOGIN_METHOD_REQUIRED", "choose a login method for this site first");}
+  if (!login) {throw new HttpError(409, "SITE_NOT_CONNECTED", "save the site login first");}
   await inTransaction(ctx)(async (q) => {
     const dataKey = await dataKeyOf(q, ctx.env.VAULT_MASTER_KEY, ctx.user.id, true);
     if (!dataKey) {throw new HttpError(500, "INTERNAL", "internal error");}
@@ -427,25 +398,20 @@ export const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
 
 // ---------------------------------------------------------------- the app: open requests after a reload
 
-const CARD_TYPES = new Map([["SECURE_INPUT", "request_secure_input"], ["LOGIN_METHOD", "request_login_method"], ["SECRET_USE", "request_secret_use"]]);
+const CARD_TYPES = new Map([["SECURE_INPUT", "request_secure_input"], ["SECRET_USE", "request_secret_use"]]);
 
 export const listRequests = async (ctx: Ctx): Promise<Response> => {
   if (ctx.url.searchParams.get("status") !== "pending") {throw fieldError("status", "must be pending");}
-  const [rows, google] = await Promise.all([
-    query(ctx.deps.query,
-      `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)
-       ORDER BY created_at DESC, id LIMIT ${LIST_LIMIT}`,
-      [ctx.user.id, VAULT_KINDS, ctx.now.toISOString()]),
-    googleOf(ctx),
-  ]);
+  const rows = await query(ctx.deps.query,
+    `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)
+     ORDER BY created_at DESC, id LIMIT ${LIST_LIMIT}`,
+    [ctx.user.id, VAULT_KINDS, ctx.now.toISOString()]);
   const items = rows.rows.map((row): JsonObject => {
     const payload = jsonOf(row.tool_args);
     const kind = String(row.kind);
     const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
     if (kind === "SECURE_INPUT") {
       Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
-    } else if (kind === "LOGIN_METHOD") {
-      Object.assign(frame, { site: payload.site ?? null, google: google.connected ? { email: google.email } : null });
     } else {
       Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
     }
@@ -458,15 +424,14 @@ export const listRequests = async (ctx: Ctx): Promise<Response> => {
 
 // ---------------------------------------------------------------- the AI: open a card, ask about a secret, reveal
 
-const AI_KINDS = ["SECURE_INPUT", "LOGIN_METHOD", "SECRET_USE"] as const;
+const AI_KINDS = ["SECURE_INPUT", "SECRET_USE"] as const;
 
 const OPTIONS: Record<(typeof AI_KINDS)[number], Array<JsonObject>> = {
   SECURE_INPUT: [{ id: "done", label: "완료" }, { id: "canceled", label: "취소" }],
-  LOGIN_METHOD: [{ id: "google", label: "Google 계정으로 로그인" }, { id: "password", label: "아이디·비밀번호 입력" }, { id: "canceled", label: "취소" }],
   SECRET_USE: [{ id: "approved", label: "허용" }, { id: "denied", label: "거부" }],
 };
 
-const CARD_TITLES: Record<(typeof AI_KINDS)[number], string> = { SECURE_INPUT: "보안 입력", LOGIN_METHOD: "로그인 방법", SECRET_USE: "저장한 정보 사용" };
+const CARD_TITLES: Record<(typeof AI_KINDS)[number], string> = { SECURE_INPUT: "보안 입력", SECRET_USE: "저장한 정보 사용" };
 
 const OWN_SECRET = `SELECT s.id, s.kind, s.label, s.site_domain, s.mode, s.expires_at, l.name AS site_name
   FROM vault_secrets s LEFT JOIN site_logins l ON l.user_id = s.user_id AND l.domain = s.site_domain
@@ -481,12 +446,6 @@ const requestPayload = async (ctx: Ctx, kind: (typeof AI_KINDS)[number], raw: Js
     const identity = raw.identity === undefined ? false : raw.identity;
     if (typeof identity !== "boolean") {throw fieldError("payload.identity", "must be true or false");}
     return { kind: secretKind, label: textOf(raw.label, "payload.label", 1, 100), site: siteJson(site), mode: oneOf(MODES, raw.mode ?? "persistent", "payload.mode"), identity };
-  }
-  if (kind === "LOGIN_METHOD") {
-    forbidExtra(raw, ["site"]);
-    const site = siteOf(raw.site, "payload.site");
-    if (!site) {throw fieldError("payload.site", "is required");}
-    return { site: siteJson(site) };
   }
   forbidExtra(raw, ["secretRef"]);
   const ref = requireUuid(String(raw.secretRef ?? ""), "payload.secretRef");
@@ -585,8 +544,6 @@ export const dispatchVaultInternal = async (ctx: Ctx, path: string): Promise<Res
   if (method === "GET" && status) {return secretStatus(ctx, status[1]);}
   const reveal = path.match(/^\/api\/v1\/internal\/vault\/secrets\/([^/]+)\/reveal$/);
   if (method === "POST" && reveal) {return revealSecret(ctx, reveal[1]);}
-const verification = path.match(/^\/api\/v1\/internal\/vault\/sites\/([^/]+)\/verification-code$/);
-  if (method === "POST" && verification) {return vaultVerificationCode(ctx, verification[1]);}
   const siteSession = path.match(/^\/api\/v1\/internal\/vault\/site-sessions\/([^/]+)$/);
   if (siteSession) {
     if (method === "PUT") {return saveSiteSession(ctx, siteSession[1]);}
@@ -606,10 +563,8 @@ export const dispatchVault = async (ctx: Ctx, path: string): Promise<Response | 
   if (method === "POST" && path === `${SECRETS}/cancel`) {return cancelRequest(ctx);}
   const secret = path.match(/^\/api\/v1\/vault\/secrets\/([^/]+)$/);
   if (method === "DELETE" && secret) {return deleteSecret(ctx, secret[1]);}
-  if (method === "POST" && path === "/api/v1/vault/login-method") {return answerLoginMethod(ctx);}
   if (method === "GET" && path === "/api/v1/vault/sites") {return listSites(ctx);}
   const site = path.match(/^\/api\/v1\/vault\/sites\/([^/]+)$/);
-  if (method === "PATCH" && site) {return patchSite(ctx, site[1]);}
   if (method === "DELETE" && site) {return deleteSite(ctx, site[1]);}
   if (method === "POST" && path === "/api/v1/vault/secret-use") {return answerSecretUse(ctx);}
   if (method === "GET" && path === "/api/v1/vault/requests") {return listRequests(ctx);}

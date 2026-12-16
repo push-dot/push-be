@@ -89,10 +89,10 @@ function isCore(method: string, path: string): boolean {
     return method === "POST";
   }
   if (path === "/api/v1/vault/secrets") {return method === "GET" || method === "POST";}
-  if (path === "/api/v1/vault/secrets/cancel" || path === "/api/v1/vault/login-method" || path === "/api/v1/vault/secret-use") {return method === "POST";}
+  if (path === "/api/v1/vault/secrets/cancel" || path === "/api/v1/vault/secret-use") {return method === "POST";}
   if (/^\/api\/v1\/vault\/secrets\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/vault/sites" || path === "/api/v1/vault/requests") {return method === "GET";}
-  if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
+  if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/ai/usage") {return method === "GET";}
   if (/^\/api\/v1\/ai\/jobs\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/documents\/[^/]+\/generate$/.test(path)) {return method === "POST";}
@@ -160,7 +160,6 @@ function isCore(method: string, path: string): boolean {
   if (method === "POST" && path === "/api/v1/internal/vault/requests") {return true;}
   if (method === "GET" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path)) {return true;}
-if (method === "POST" && /^\/api\/v1\/internal\/vault\/sites\/[^/]+\/verification-code$/.test(path)) {return true;}
   if (/^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/.test(path)) {
     return method === "PUT" || method === "GET" || method === "DELETE";
   }
