@@ -27,6 +27,8 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/me\/profile$/, new Set(["GET", "PATCH"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
+  // Bot tool update_application_stage: the user's own application stage, after the card (services/ai policy ASK_UNLESS_BYPASS).
+  [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],
   // Code session @ file mentions: code-api lists the session user's repository files.
   [/^\/api\/v1\/integrations\/github\/repo-files$/, new Set(["GET"])],

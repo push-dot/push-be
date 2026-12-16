@@ -149,6 +149,46 @@ test("act-as may keep a site's own session only with the named methods", () => {
   assert.equal(actAsAllowed("PUT", "/api/v1/internal/vault/site-sessions/saramin.co.kr/extra"), false);
 });
 
+test("act-as may move the user's own application stage but not read or delete it", async () => {
+  const application = "41414141-4141-4141-8141-414141414141";
+  assert.equal(actAsAllowed("PATCH", `/api/v1/applications/${application}`), true);
+  for (const method of ["GET", "DELETE"]) {
+    assert.equal(actAsAllowed(method, `/api/v1/applications/${application}`), false, method);
+    resetLimits();
+    const res = await handle(new Request(`https://core.example/api/v1/applications/${application}`, {
+      method,
+      headers: { "x-push-internal-secret": SECRET, "x-push-act-as": USER },
+    }), env(), deps(queryFor(null)));
+    assert.equal(res.status, 403, method);
+  }
+
+  const app = {
+    id: application, revision: 2, job_id: "51515151-5151-4151-8151-515151515151", company: "Acme", title: "Backend",
+    stage: "SCREENING", notes: "", applied_at: NOW, next_action_at: null, imported: false,
+    created_at: NOW, updated_at: NOW, stage_entered_at: { SCREENING: NOW },
+  };
+  const writes: Array<string> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("FROM applications WHERE id = $1 AND user_id = $2")) {return { rows: [app], rowCount: 1 };}
+    if (sql.includes("UPDATE applications")) {
+      writes.push(sql);
+      return { rows: [{ id: application }], rowCount: 1 };
+    }
+    return queryFor(null)(sql, params);
+  };
+  resetLimits();
+  const res = await handle(new Request(`https://core.example/api/v1/applications/${application}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-push-internal-secret": SECRET, "x-push-act-as": USER },
+    body: JSON.stringify({ expectedRevision: 2, stage: "INTERVIEW" }),
+  }), env(), deps(query));
+  assert.equal(res.status, 200);
+  const body = await jsonOf<{ data: { stage: string } }>(res);
+  assert.equal(body.data.stage, "INTERVIEW");
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /STAGE_CHANGED/);
+});
+
 test("act-as apply, offer accept and stage change need the approved card for that target", async () => {
   const posting = "21212121-2121-4121-8121-212121212121";
   const offer = "31313131-3131-4131-8131-313131313131";
