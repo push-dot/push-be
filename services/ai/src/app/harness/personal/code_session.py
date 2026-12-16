@@ -107,6 +107,30 @@ def plan_title(plan: str) -> str:
     return ""
 
 
+def blueprint_brief(project: dict) -> str:
+    """A chosen project blueprint as the plan text a Code card carries."""
+    title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
+    lines = [f"# {title}"]
+    for key, value in project.items():
+        if key in {"id", "title", "name"}:
+            continue
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        lines.append(f"## {key}")
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    lines.append("- " + ", ".join(f"{k}: {v}" for k, v in item.items()))
+                else:
+                    lines.append(f"- {item}")
+        elif isinstance(value, dict):
+            for item_key, item_value in value.items():
+                lines.append(f"- {item_key}: {item_value}")
+        else:
+            lines.append(str(value))
+    return "\n".join(lines)[:6000]
+
+
 def _section(plan: str, word: str) -> list[str]:
     lines: list[str] = []
     inside = False

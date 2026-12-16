@@ -12,7 +12,8 @@ from uuid import uuid4
 import pytest
 
 from app.harness.personal.code_session import (
-    PLAN_READ_TOOLS, code_build_card_request, code_session_request, plan_title, tap_summary)
+    PLAN_READ_TOOLS, blueprint_brief, code_build_card_request, code_session_request, plan_title,
+    tap_summary)
 from app.harness.personal.resume.subject import resume_request
 from app.harness.runtime import HarnessRuntime
 from tests.harness_fakes import Rows, ScriptedLC, managed_ai, run, service
@@ -308,6 +309,35 @@ def test_plan_title_is_the_first_heading():
     assert plan_title("무엇을 만들까요?") == ""
 
 
+def test_blueprint_brief_is_a_plan_titled_by_the_project():
+    project = {
+        "id": "p1",
+        "title": "결제 재시도 큐",
+        "category": "안정성",
+        "stack": ["Python", "Redis"],
+        "links": {"repo": "acme/pay", "demo": "https://demo.test"},
+        "milestones": [{"step": "재시도", "done": "yes"}],
+    }
+    brief = blueprint_brief(project)
+    assert plan_title(brief) == "결제 재시도 큐"
+    assert "## category\n안정성" in brief
+    assert "## stack\n- Python\n- Redis" in brief
+    assert "## links\n- repo: acme/pay\n- demo: https://demo.test" in brief
+    assert "- step: 재시도, done: yes" in brief
+    assert "## id" not in brief and "## title" not in brief
+
+
+def test_blueprint_brief_falls_back_to_name_then_the_default_title():
+    assert plan_title(blueprint_brief({"name": "카트메이트"})) == "카트메이트"
+    assert plan_title(blueprint_brief({"id": "p1", "category": "안정성"})) == "프로젝트 기획서"
+
+
+def test_blueprint_brief_is_cut_to_6000_characters():
+    brief = blueprint_brief({"title": "긴 기획서", "body": "가" * 7000})
+    assert len(brief) == 6000
+    assert brief.startswith("# 긴 기획서\n## body\n")
+
+
 def test_tap_summary_comes_from_the_plan():
     said = tap_summary(_TITLE, _PLAN)
     assert said.index("만든 것") < said.index("대신 정한 것") < said.index("확인이 필요한 점")
@@ -379,7 +409,7 @@ async def test_a_new_message_closes_a_waiting_code_card(monkeypatch):
     assert closes and closes[0][1] == "open_code"
 
 
-async def _tap(monkeypatch, option_id: str):
+async def _tap(monkeypatch, option_id: str, *, title: str = _TITLE, brief: str = _PLAN):
     monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
     _FakeCode.opened = []
     ScriptedLC.replies = [_PROFILE_EDIT, {"content": "프로필을 고칠게요."}]
@@ -388,7 +418,7 @@ async def _tap(monkeypatch, option_id: str):
     card_id = str(uuid4())
     rows.approvals[card_id] = {
         "id": card_id, "kind": "RESUME_GATE",
-        "tool_args": {"gate": "open_code", "title": _TITLE, "brief": _PLAN}}
+        "tool_args": {"gate": "open_code", "title": title, "brief": brief}}
     svc = service(rows)
     items = await run(
         HarnessRuntime(svc, model_cls=ScriptedLC),
@@ -412,6 +442,22 @@ async def test_tapping_code_opens_the_plan_as_the_brief_with_no_model_call(monke
     assert said.index("만든 것") < said.index("대신 정한 것") < said.index("확인이 필요한 점")
     assert ("custom", {"token": said}) in items
     assert _choices(items) == []
+
+
+async def test_tapping_code_on_a_blueprint_card_opens_that_blueprint(monkeypatch):
+    project = {
+        "id": "p1",
+        "title": "결제 재시도 큐",
+        "category": "안정성",
+        "stack": ["Python", "Redis"],
+    }
+    brief = blueprint_brief(project)
+    items, _ = await _tap(monkeypatch, "code", title=project["title"], brief=brief)
+    (session,) = _code_sessions(items)
+    assert (session["sessionId"], session["title"]) == (_SESSION_ID, "결제 재시도 큐")
+    (opened,) = _FakeCode.opened
+    assert (opened["title"], opened["prompt"]) == ("결제 재시도 큐", brief)
+    assert opened["prompt"].startswith("# 결제 재시도 큐\n## category\n안정성")
 
 
 async def test_tapping_code_makes_no_user_message(monkeypatch):
