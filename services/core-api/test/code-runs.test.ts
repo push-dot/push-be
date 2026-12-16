@@ -202,7 +202,7 @@ test("pull-request opens the run's branch against the base, or returns the one a
   const posted = opened.fetched.find((item) => item.url === "https://api.github.com/repos/ada/app/pulls");
   assert.deepEqual(JSON.parse(posted?.body ?? "{}"), draft);
   const minted = opened.fetched.find((item) => item.url.includes("/access_tokens"));
-  assert.deepEqual(JSON.parse(minted?.body ?? "{}"), { repositories: ["app"], permissions: { pull_requests: "write", metadata: "read" } });
+  assert.deepEqual(JSON.parse(minted?.body ?? "{}"), { repositories: ["app"], permissions: { contents: "read", pull_requests: "write", metadata: "read" } });
   const existing = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, draft, { run, pullStatus: 422 });
   assert.equal(existing.json.data?.url, "https://github.com/ada/app/pull/4");
   const foreign = await call(`/api/v1/internal/code-runs/${RUN}/pull-request`, { ...draft, head: "main" }, { run });

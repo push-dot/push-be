@@ -254,6 +254,8 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
     if (url) {return data(200, { url }, ctx.rid);}
   }
   if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  // GitHub's answer names the cause (permission, invalid head); it carries no token.
+  console.error("pull request open failed", { repo, status: res.status, answer: (await res.text()).slice(0, 500) });
   throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
 };
 

@@ -90,8 +90,8 @@ export interface TokenScope {
 
 /** Code runs: push the session branch and open its pull request. */
 export const CODE_PUSH = { contents: "write", pull_requests: "write", metadata: "read" } as const;
-/** Opening a pull request for a branch that is already pushed. */
-export const PULL_REQUEST_WRITE = { pull_requests: "write", metadata: "read" } as const;
+/** Opening a pull request for a branch that is already pushed. The head and base refs are read through contents. */
+export const PULL_REQUEST_WRITE = { contents: "read", pull_requests: "write", metadata: "read" } as const;
 /** Reading files of one repository. */
 export const CONTENTS_READ = { contents: "read", metadata: "read" } as const;
 
