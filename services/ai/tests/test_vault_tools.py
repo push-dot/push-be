@@ -114,6 +114,15 @@ async def test_forbidden_labels_refused_without_core_or_frame(monkeypatch, frame
     assert core.calls == [] and frames == []
 
 
+@pytest.mark.parametrize("label", ["구글 비밀번호", "Google password", "gmail 계정 비밀번호"])
+def test_google_account_password_is_forbidden(label):
+    assert vault.asks_forbidden(label)
+
+
+def test_site_own_password_label_is_not_forbidden():
+    assert not vault.asks_forbidden("사람인 비밀번호")
+
+
 @pytest.mark.parametrize("domain", [
     "accounts.google.com", "mail.google.com", "google.com", "ACCOUNTS.GOOGLE.COM.", "accounts.google.co.kr"])
 async def test_google_password_never_requested(monkeypatch, frames, domain):

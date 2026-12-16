@@ -227,6 +227,53 @@ async def test_tools_without_session(monkeypatch):
     assert await site_tools.site_close(ctx, SiteCloseArgs()) == {"status": "no_session"}
 
 
+class NoTouchLocator:
+    def __getattr__(self, name):
+        raise AssertionError(f"locator.{name} was called")
+
+
+class GuardedSession(FakeSession):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.element_calls = 0
+
+    def element(self, i):
+        self.element_calls += 1
+        return NoTouchLocator()
+
+
+ELEMENT_TOOLS = [
+    (site_tools.site_click, SiteClickArgs(i=0)),
+    (site_tools.site_type, SiteTypeArgs(i=0, text="x")),
+    (site_tools.site_select, SiteSelectArgs(i=0, value="x")),
+    (site_tools.site_upload, SiteUploadArgs(i=0, file_id=UUID(REF))),
+    (site_tools.site_fill_secret, SiteFillSecretArgs(secret_ref=REF, i=0, field="password")),
+    (
+        site_tools.site_submit,
+        SiteSubmitArgs(i=0, label="지원", url=f"https://{DOMAIN}/", fields=[]),
+    ),
+]
+ELEMENT_TOOL_IDS = ["click", "type", "select", "upload", "fill_secret", "submit"]
+
+
+@pytest.mark.parametrize("tool,args", ELEMENT_TOOLS, ids=ELEMENT_TOOL_IDS)
+async def test_tools_refuse_off_site_before_touching_an_element(monkeypatch, tool, args):
+    session = GuardedSession(on_site=False)
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    assert await tool(ctx_of(), args) == {"status": "left_site"}
+    assert session.element_calls == 0
+
+
+@pytest.mark.parametrize("tool,args", ELEMENT_TOOLS, ids=ELEMENT_TOOL_IDS)
+async def test_tools_refuse_blocked_page_before_touching_an_element(monkeypatch, tool, args):
+    session = GuardedSession(blocker="captcha")
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    assert await tool(ctx_of(), args) == {"status": "blocked", "reason": "captcha"}
+    assert session.element_calls == 0
+
+
 async def test_site_click_rejects_input_and_missing_element(monkeypatch):
     session = FakeSession(elements=[FakeLocator(tag="input")])
     monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))

@@ -270,6 +270,16 @@ async def _view(session: SiteSession) -> dict[str, Any]:
     return {"status": "ok", **await session.snapshot()}
 
 
+async def _refuse_page(session: SiteSession) -> dict[str, Any] | None:
+    """No element is touched off the site or on a captcha/extra-auth step."""
+    if not session.on_site():
+        return {"status": "left_site"}
+    blocker = await session.blocker()
+    if blocker is not None:
+        return {"status": "blocked", "reason": blocker}
+    return None
+
+
 async def site_open(ctx: ToolContext, args: SiteOpenArgs) -> dict[str, Any]:
     site = _site(args.site)
     if site is None or is_google(site["domain"]):
@@ -288,6 +298,9 @@ async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
@@ -340,6 +353,9 @@ async def site_type(ctx: ToolContext, args: SiteTypeArgs) -> dict[str, Any]:
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
@@ -398,6 +414,9 @@ async def site_select(ctx: ToolContext, args: SiteSelectArgs) -> dict[str, Any]:
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
@@ -474,6 +493,9 @@ async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
@@ -530,6 +552,9 @@ async def site_fill_secret(ctx: ToolContext, args: SiteFillSecretArgs) -> dict[s
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
@@ -592,6 +617,9 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
         return {"status": "no_session"}
+    refused = await _refuse_page(session)
+    if refused is not None:
+        return refused
     locator = session.element(args.i)
     if locator is None:
         return {"status": "bad_element"}
