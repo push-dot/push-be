@@ -31,7 +31,7 @@ import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
 import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { CA_SOURCE, SandboxError } from "./sandbox.ts";
-import type { ReadyTiming, Sandbox, SandboxProcess } from "./sandbox.ts";
+import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
 
 /**
@@ -636,7 +636,7 @@ export class ContainerRunner implements AgentRunner {
     input: RunInput, run: { githubToken: string | null; branch: string; cwd: string },
     stop: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>, ms: PhaseMs,
   ): Promise<{ base: string; files: Array<{ name: string; mediaType: string; kind: string; path: string }> }> {
-    const { boot, checkMs } = await this.ready(stop);
+    const { boot, checkMs } = await this.ready(stop, { sessionId: input.sessionId, reason: "run" });
     ms.warmCheck = checkMs;
     if (boot) {
       this.agentSession = null;
@@ -668,13 +668,13 @@ export class ContainerRunner implements AgentRunner {
    * `boot` is the start timing when the container was (re)started, so its workspace and agent session are new,
    * and null when it was warm. `checkMs` is how long telling the two apart took.
    */
-  private async ready(signal: AbortSignal): Promise<{ boot: ReadyTiming | null; checkMs: number }> {
+  private async ready(signal: AbortSignal, why: StartWhy): Promise<{ boot: ReadyTiming | null; checkMs: number }> {
     const checking = this.nowMs();
     const probe = await this.sandbox.exec(["test", "-d", `${WORKSPACE}/.push`], { env: { PATH }, signal }).catch(() => null);
     const known = probe ? await probe.exitCode.catch(() => 1) === 0 : false;
     const checkMs = this.nowMs() - checking;
     if (known) {return { boot: null, checkMs };}
-    const boot = await this.sandbox.ready(signal);
+    const boot = await this.sandbox.ready(signal, why);
     const mark = await this.sandbox.exec(["mkdir", "-p", `${WORKSPACE}/.push`], { env: { PATH }, signal });
     await mark.exitCode;
     return { boot, checkMs };
@@ -781,7 +781,7 @@ export class ContainerRunner implements AgentRunner {
     const core = this.core(job.userId);
     const { token, as } = await core.pushToken(publish.runId);
     const scrub = redactor([token]);
-    if ((await this.ready(signal)).boot) {this.agentSession = null;}
+    if ((await this.ready(signal, { sessionId: job.sessionId, reason: "publish" })).boot) {this.agentSession = null;}
     await this.placeBundle(job.bundle, signal, scrub);
     const cwd = `${WORKSPACE}/repo`;
     const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {

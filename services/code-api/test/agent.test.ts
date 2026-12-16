@@ -15,7 +15,7 @@ import type { Proposal, RunInput, RunnerEvent } from "../src/runner.ts";
 import { SandboxError, containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
-import type { ContainerLike, ExecOptions, Instance, ReadyTiming, KeyProxy, Sandbox, SandboxProcess } from "../src/sandbox.ts";
+import type { ContainerLike, ExecOptions, Instance, ReadyTiming, KeyProxy, Sandbox, SandboxProcess, StartWhy } from "../src/sandbox.ts";
 import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
@@ -78,6 +78,7 @@ class FakeSandbox implements Sandbox {
   checkMs = 0;
   commitMs = 0;
   readied = 0;
+  readyWhy: Array<StartWhy> = [];
   marked = false;
   killed = 0;
   agent: (signal: AbortSignal) => AsyncIterable<string>;
@@ -99,8 +100,9 @@ class FakeSandbox implements Sandbox {
   hangReady = false;
   readyAborted = false;
 
-  async ready(signal?: AbortSignal): Promise<ReadyTiming> {
+  async ready(signal: AbortSignal | undefined, why: StartWhy): Promise<ReadyTiming> {
     this.readied += 1;
+    this.readyWhy.push(why);
     if (this.hangReady && signal) {
       await new Promise<void>((_resolve, reject) => {
         signal.addEventListener("abort", () => {
@@ -376,6 +378,7 @@ test("the agent waits for both the key and the container: the container starts b
   // The key is still out; the container is up, cloned and set up, and the agent has not launched.
   assert.deepEqual(core.calls, ["start", "key"]);
   assert.equal(sandbox.readied, 1);
+  assert.equal(sandbox.readyWhy[0]?.reason, "run");
   assert.ok(sandbox.execs.some((exec) => (exec.argv[2] ?? "").includes("git clone")));
   assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
   answer();
@@ -493,6 +496,7 @@ test("an approved publish is restored from its bundle, pushed to the session bra
   const runner = new ContainerRunner({ sandbox, core: () => core });
   const result = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new TextEncoder().encode("b"), prUrl: null }, new AbortController().signal);
   assert.deepEqual(result, { prUrl: "https://github.com/ada/app/pull/7", publishedAs: "app" });
+  assert.deepEqual(sandbox.readyWhy, [{ sessionId: SESSION, reason: "publish" }]);
   assert.deepEqual(core.pushTokens, ["run-1"]);
   const push = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv[1] === "push");
   assert.deepEqual(push?.argv, ["git", "push", "--quiet", "origin", `c0ffee1:refs/heads/${branchOf(SESSION)}`]);
@@ -703,7 +707,7 @@ test("CODE_INSTANCE picks a size core bills; anything else falls back to standar
   const sandbox = containerSandbox(container, instanceOf("standard-1"), () => now);
   assert.equal(sandbox.instance, "standard-1");
   const signal = new AbortController().signal;
-  assert.deepEqual(await sandbox.ready(signal), { startMs: 40, readyMs: now - 1040 });
+  assert.deepEqual(await sandbox.ready(signal, { sessionId: "s-1", reason: "run" }), { startMs: 40, readyMs: now - 1040 });
   assert.deepEqual(starts, ["standard-1"]);
   assert.equal(probes, 3);
 });
@@ -1040,7 +1044,7 @@ const egressStub = (key: string) => ({ key, fetch: async () => new Response() })
 test("sandbox with the key proxy: intercept with an empty key before start, then trust the CA as root", async () => {
   const { container, log } = proxiedContainer(false, 0);
   const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
-  await sandbox.ready(new AbortController().signal);
+  await sandbox.ready(new AbortController().signal, { sessionId: "s-1", reason: "run" });
   assert.equal(log[0], 'intercept openrouter.ai {"key":""}');
   assert.equal(log[1], "start");
   assert.ok(log[2]?.startsWith("root sh -c ") && log[2].includes("update-ca-certificates"));
@@ -1064,7 +1068,7 @@ test("sandbox with the key proxy: a warm container without the CA is a SandboxEr
 test("sandbox without the key proxy: no intercept and no root command", async () => {
   const { container, log } = proxiedContainer(false, 0);
   const sandbox = containerSandbox(container);
-  await sandbox.ready(new AbortController().signal);
+  await sandbox.ready(new AbortController().signal, { sessionId: "s-1", reason: "run" });
   assert.equal(sandbox.keyProxy, undefined);
   assert.deepEqual(log, ["start"]);
 });

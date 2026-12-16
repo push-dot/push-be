@@ -13,7 +13,7 @@ import { ContainerRunner } from "./agent.ts";
 import { coreRuns } from "./core-runs.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
-import { containerSandbox, instanceOf } from "./sandbox.ts";
+import { containerSandbox, idleMsOf, instanceOf } from "./sandbox.ts";
 import type { ContainerLike, EgressBinding, EgressFactory } from "./sandbox.ts";
 import { SessionRuntime, capsOf } from "./session.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
@@ -55,7 +55,7 @@ export class CodeSession {
       const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
       this.runtime = new SessionRuntime(
         postgresStore(neonQuery(this.env.DATABASE_URL)),
-        runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, egressOf(this.state, this.env)),
+        runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env)),
         () => new Date(),
         tools,
         (promise) => this.state.waitUntil(promise),
@@ -75,9 +75,9 @@ export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefine
   return (key) => make({ props: { key } });
 }
 
-function runnerOf(container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, egress: EgressFactory | undefined): AgentRunner {
+function runnerOf(container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, idle: string | undefined, egress: EgressFactory | undefined): AgentRunner {
   if (!container) {return NO_SANDBOX;}
-  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress), core: (userId) => coreRuns(tools, userId) });
+  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle)), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {
