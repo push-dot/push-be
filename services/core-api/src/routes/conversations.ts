@@ -630,6 +630,19 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
       await query(ctx.deps.query,
         "UPDATE career_evidence SET verification_status = 'USER_PROVIDED', updated_at = now() WHERE id = $1 AND user_id = $2",
         [evidenceId, ctx.user.id]);
+      try {
+        const jobId = await enqueueResumeJob(ctx, {
+          conversationId, userId: ctx.user.id,
+          payload: { resume: { approvalId, optionId: "add" } },
+          idempotencyKey: `approval:${approvalId}`,
+        });
+        return data(202, { ...result, jobId }, ctx.rid);
+      } catch (error) {
+        await query(ctx.deps.query,
+          "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
+          [approvalId, status]);
+        throw error;
+      }
     } else if (evidenceId && optionId === "skip") {
       await query(ctx.deps.query,
         "DELETE FROM career_evidence WHERE id = $1 AND user_id = $2 AND verification_status = 'PENDING'",

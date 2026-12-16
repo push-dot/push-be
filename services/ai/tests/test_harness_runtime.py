@@ -153,6 +153,78 @@ async def test_resume_turn_saves_the_assistant_message():
     assert ("custom", {"token": "어떤 방식으로 쓸지 골라 주세요"}) in items
 
 
+async def test_evidence_add_resume_runs_the_graph_with_a_system_note():
+    from tests.harness_fakes import Rows
+
+    evidence_id = "22222222-2222-4222-8222-222222222222"
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    summary = "Added the test."
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {"evidenceId": evidence_id, "summary": summary},
+    }
+    ScriptedLC.replies = [{"content": "이력서에 넣을까요?"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "add"}))
+
+    state = await runtime._graph(REGISTRY["personal"]).aget_state(
+        {"configurable": {"thread_id": str(CONV)}})
+    notes = [m.content for m in state.values["messages"]
+             if isinstance(m, HumanMessage) and m.content.startswith("[시스템]")]
+    assert len(notes) == 1
+    assert evidence_id in notes[0]
+    assert summary in notes[0]
+
+
+async def test_evidence_add_resume_stores_no_user_system_note():
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {
+            "evidenceId": "22222222-2222-4222-8222-222222222222", "summary": "Added the test."},
+    }
+    ScriptedLC.replies = [{"content": "이력서에 넣을까요?"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "add"}))
+
+    assert not [m for m in svc.messages
+                if m.role == "USER" and m.text.startswith("[시스템]")]
+
+
+async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {
+            "evidenceId": "22222222-2222-4222-8222-222222222222", "summary": "Added the test."},
+    }
+    svc = service(rows)
+    runtime = HarnessRuntime(svc)
+
+    async def fail(*args, **kwargs):
+        raise AssertionError("the graph ran")
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", fail)
+    await run(runtime, _payload(
+        "", ai=None, job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": approval_id, "optionId": "skip"}))
+    assert svc.messages == []
+
+
 async def test_start_document_cancel_choice_resets_flow():
     from app.harness.personal import tools
     from app.harness.router import select_harness

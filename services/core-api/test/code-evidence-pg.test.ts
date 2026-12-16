@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { Row } from "../src/db.ts";
+import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
@@ -165,37 +166,69 @@ test("a session owned by someone else is 404, and a body userId mismatch is 403"
   assert.equal(mismatch.status, 403);
 });
 
-test("add keeps the evidence as USER_PROVIDED and resolves the card without a new AI job", async (t) => {
+test("add keeps the evidence as USER_PROVIDED and queues one resume turn", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
-  const { bot, thread, evidenceId, approvalId } = await openDraft(user);
-  const before = await count("SELECT count(*)::int AS n FROM ai_jobs WHERE conversation_id = $1::uuid", [thread]);
+  const { thread, evidenceId, approvalId } = await openDraft(user);
+  const before = await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]);
 
-  const answered = await db.call(user, "POST", `/bots/${bot}/approvals/${approvalId}`, { optionId: "add" });
-  assert.equal(answered.status, 200);
-  assert.deepEqual(answered.data, { id: approvalId, status: "APPROVED", optionId: "add" });
+  const answered = await db.call(
+    user, "POST", `/conversations/${thread}/approvals/${approvalId}`, { optionId: "add" },
+    { fetch: async () => new Response("{}") },
+    { env: { AI_ORIGIN: "https://ai.example.test" } },
+  );
+  assert.equal(answered.status, 202);
+  assert.deepEqual(
+    { id: answered.data.id, status: answered.data.status, optionId: answered.data.optionId },
+    { id: approvalId, status: "APPROVED", optionId: "add" },
+  );
+  assert.match(String(answered.data.jobId), /^[0-9a-f-]{36}$/);
   assert.equal((await rows("SELECT verification_status FROM career_evidence WHERE id = $1::uuid", [evidenceId]))[0].verification_status, "USER_PROVIDED");
   assert.deepEqual(await card(approvalId), { status: "APPROVED", option_id: "add" });
-  assert.equal(await count("SELECT count(*)::int AS n FROM ai_jobs WHERE conversation_id = $1::uuid", [thread]), before);
+  assert.equal(await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]), before + 1);
+  const job = (await rows("SELECT payload FROM chat_jobs WHERE id = $1::uuid", [String(answered.data.jobId)]))[0];
+  assert.deepEqual(asJsonObject(job.payload).resume, { approvalId, optionId: "add" });
 });
 
 test("skip deletes the still-PENDING evidence and edit leaves it for the editor", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
   const skipped = await openDraft(user);
+  const skipBefore = await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [skipped.thread]);
   const skip = await db.call(user, "POST", `/bots/${skipped.bot}/approvals/${skipped.approvalId}`, { optionId: "skip" });
   assert.equal(skip.status, 200);
   assert.deepEqual(skip.data, { id: skipped.approvalId, status: "APPROVED", optionId: "skip" });
   assert.equal(await count("SELECT count(*)::int AS n FROM career_evidence WHERE id = $1::uuid", [skipped.evidenceId]), 0);
   assert.deepEqual(await card(skipped.approvalId), { status: "APPROVED", option_id: "skip" });
+  assert.equal(await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [skipped.thread]), skipBefore);
 
   const editedUser = await db.person("PRO");
   const edited = await openDraft(editedUser);
+  const editBefore = await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [edited.thread]);
   const edit = await db.call(editedUser, "POST", `/bots/${edited.bot}/approvals/${edited.approvalId}`, { optionId: "edit" });
   assert.equal(edit.status, 200);
   assert.deepEqual(edit.data, { id: edited.approvalId, status: "APPROVED", optionId: "edit" });
   assert.equal((await rows("SELECT verification_status FROM career_evidence WHERE id = $1::uuid", [edited.evidenceId]))[0].verification_status, "PENDING");
   assert.deepEqual(await card(edited.approvalId), { status: "APPROVED", option_id: "edit" });
+  assert.equal(await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [edited.thread]), editBefore);
+});
+
+test("answering add twice is 409 and queues only one resume turn", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const { thread, approvalId } = await openDraft(user);
+  const before = await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]);
+  const answer = () => db!.call(
+    user, "POST", `/conversations/${thread}/approvals/${approvalId}`, { optionId: "add" },
+    { fetch: async () => new Response("{}") },
+    { env: { AI_ORIGIN: "https://ai.example.test" } },
+  );
+
+  assert.equal((await answer()).status, 202);
+  const second = await answer();
+  assert.equal(second.status, 409);
+  assert.equal(second.error?.code, "APPROVAL_ALREADY_RESOLVED");
+  assert.equal(await count("SELECT count(*)::int AS n FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]), before + 1);
 });
 
 test("a new message does not auto-reject the EVIDENCE_DRAFT card", async (t) => {
