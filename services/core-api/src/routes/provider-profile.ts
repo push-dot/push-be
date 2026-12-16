@@ -57,7 +57,7 @@ const fillPhoto = async (ctx: Ctx, userId: string, raw: string | null): Promise<
   if (row?.avatar_key) {return;}
   const bytes = await fetchPhoto(ctx, url);
   if (!bytes) {return;}
-  const key = await storeImage(ctx.deps.query, userId, bytes, at);
+  const key = await storeImage(ctx.deps.query, ctx.env.IMAGES, userId, bytes, at);
   if (!key) {return;}
   await query(ctx.deps.query, "UPDATE profiles SET avatar_key = $2, updated_at = $3 WHERE user_id = $1 AND avatar_key IS NULL", [userId, key, at]);
 };

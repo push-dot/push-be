@@ -57,6 +57,8 @@ export interface CoreEnv {
   INTERNAL_API_SECRET?: string;
   /** R2 bucket push-files: user file bytes (sources, application files). Unbound: new uploads keep bytes in Postgres. */
   FILES?: FilesBucket;
+  /** R2 bucket push-images: uploaded images (avatars, logos, posting and post images). Unbound: new images keep bytes in Postgres. */
+  IMAGES?: FilesBucket;
   /** code-api service binding. Preferred over CODE_ORIGIN. */
   CODE?: { fetch(input: Request): Promise<Response> };
   /** HTTPS origin of code-api when the service binding is unset. */

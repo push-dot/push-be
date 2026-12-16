@@ -1,9 +1,13 @@
-"""Uploaded images. New uploads live in Postgres (`upload_images`, written by
-push-be-core); files under STORAGE_DIR/images are the pre-migration copies."""
+"""Uploaded images. `upload_images` rows are written by push-be-core: newer ones keep their bytes in
+R2 (object_key), older ones in Postgres (content). R2 images are read through core's public image
+route on CORE_ORIGIN, so this service needs no key for the images bucket. Files under
+STORAGE_DIR/images are the pre-migration copies."""
 
 from __future__ import annotations
 
 import os
+
+import httpx
 
 
 def image_dir(storage_dir: str) -> str:
@@ -13,8 +17,23 @@ def image_dir(storage_dir: str) -> str:
 async def image_bytes(db, key: str) -> bytes | None:
     if not _safe_key(key):
         return None
-    content = await db.q().fetchval("SELECT content FROM upload_images WHERE key = $1", key)
-    return None if content is None else bytes(content)
+    row = await db.q().fetchrow("SELECT content, object_key FROM upload_images WHERE key = $1", key)
+    if row is None:
+        return None
+    if row["content"] is not None:
+        return bytes(row["content"])
+    if not row["object_key"]:
+        return None
+    return await _from_core(key)
+
+
+async def _from_core(key: str, transport: httpx.AsyncBaseTransport | None = None) -> bytes | None:
+    origin = os.environ.get("CORE_ORIGIN", "").strip().rstrip("/")
+    if not origin:
+        return None
+    async with httpx.AsyncClient(timeout=30, transport=transport) as client:
+        res = await client.get(f"{origin}/api/v1/uploads/images/{key}")
+    return res.content if res.status_code == 200 else None
 
 
 def media_type(key: str) -> str:
