@@ -8,6 +8,7 @@ import type { CoreEnv } from './handler.ts';
 import { requestIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import { purgeFiles } from "./files.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -75,6 +76,9 @@ const worker = {
         },
       ));
     }
+    ctx.waitUntil(purgeFiles(deps.query, env.FILES, new Date()).catch((error: unknown) => {
+      console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
   },
 };
 

@@ -78,6 +78,11 @@ x-ai-env: &ai-env
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
+  # User file bytes in R2 bucket push-files-staging (app/infrastructure/files.py).
+  R2_ENDPOINT: ${R2_ENDPOINT:-}
+  R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+  R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+  R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
   CHAT_MAX_OUTPUT_TOKENS: "4096"
   MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
   MODEL_PRO: deepseek/deepseek-v4.1-flash-1017

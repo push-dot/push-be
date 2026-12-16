@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 
@@ -32,7 +33,7 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     if owner is None or source is None:
         return None
     row = await db.q().fetchrow(
-        "SELECT file_name, mime_type, content, "
+        "SELECT file_name, mime_type, content, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1 AND user_id = $2",
         source,
@@ -43,9 +44,9 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     try:
         name = row["file_name"] or ""
         mime = row["mime_type"] or ""
-        content = bytes(row["content"] or b"")
     except (KeyError, IndexError, TypeError):
         return None
+    content = await stored_bytes(row)
     try:
         ocr_text = row["ocr_text"] or ""
     except (KeyError, IndexError):

@@ -192,11 +192,12 @@ async def ensure_ocr_text(
     Provider and timeout errors propagate so callers never persist UNREADABLE for a transient
     failure. A PDF that cannot be rendered or read is a quality failure and returns "".
     """
+    from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
     from app.ingest.text_quality import READABLE, UNREADABLE, assess_text_quality
 
     row = await db.q().fetchrow(
-        "SELECT content, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "SELECT content, object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1 AND user_id = $2",
         source_id,
         user_id,
@@ -211,7 +212,7 @@ async def ensure_ocr_text(
         return str(stored)
     if (row["mime_type"] or "") != "application/pdf":
         return ""
-    data = bytes(row["content"] or b"")
+    data = await stored_bytes(row)
     if not data:
         return ""
     try:

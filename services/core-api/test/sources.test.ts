@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder, USER as RECORDER_USER } from "../test-support/recorder.ts";
 
 import { handle } from '../src/handler.ts';
@@ -103,7 +104,7 @@ test("source upload retries without doc_kind when the column is missing", async 
   assert.equal(inserts.length, 2);
   assert.equal(inserts[0].params[10], "PORTFOLIO");
   assert.equal(inserts[1].sql.includes("doc_kind"), false);
-  assert.equal(inserts[1].params.length, 10);
+  assert.equal(inserts[1].params.length, 11);
 });
 
 test("source upload keeps the python validation errors", async () => {
@@ -492,4 +493,66 @@ test("a raw upload replays across file name encodings and MIME parameters of the
   const res = await handle(rawUpload("hello", { "content-type": "Text/Plain; charset=utf-8", "x-file-name": "UTF-8''" + name }), env, store.deps);
   assert.equal(res.status, 201);
   assert.deepEqual(await readJson(res), { data: { replayed: true } });
+});
+
+test("with the FILES bucket an upload puts the bytes in R2 and the row keeps only the key", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("hello resume");
+  const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+  assert.equal(res.status, 201);
+  const { data } = await readJson<{ data: JsonObject }>(res);
+  const key = `sources/${USER}/${String(data.id)}`;
+  assert.deepEqual([...bucket.objects.keys()], [key]);
+  assert.equal(bucket.objects.get(key)?.contentType, "text/plain");
+  assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
+  const insert = seen.find((call) => call.sql.includes("INSERT INTO sources"));
+  assert.equal(insert?.params[9], null);
+  assert.equal(insert?.params[11], key);
+});
+
+test("a failed insert removes the object it just put", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const base = deps([]);
+  const failing: Deps = { ...base, query: async (sql, params) => {
+    if (sql.includes("INSERT INTO sources")) {throw new Error("db down");}
+    return base.query(sql, params);
+  } };
+  const res = await handle(upload(new File(["x"], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
+  assert.equal(res.status, 500);
+  assert.equal(bucket.objects.size, 0);
+  assert.equal(bucket.deleted.length, 1);
+});
+
+const contentRequest = (id: string): Request => new Request(`https://core.example/api/v1/sources/${id}/content`, { headers: { authorization: "Bearer t" } });
+
+const contentDeps = (row: Row): Deps => {
+  const base = deps([]);
+  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT mime_type, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
+};
+
+test("source content reads an R2 object when the row has a key", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  await bucket.put("sources/u/1", new TextEncoder().encode("from r2"));
+  const res = await handle(contentRequest(KEY), { ...env, FILES: bucket }, contentDeps({ mime_type: "text/plain", object_key: "sources/u/1", content: "" }));
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "from r2");
+});
+
+test("source content falls back to the bytes in postgres for a row without a key", async () => {
+  resetLimits();
+  const res = await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps({ mime_type: "text/plain", object_key: null, content: btoa("legacy") }));
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "legacy");
+});
+
+test("source content is 404 when the object is gone and 503 when no bucket is bound", async () => {
+  resetLimits();
+  const row = { mime_type: "text/plain", object_key: "sources/u/missing", content: "" };
+  assert.equal((await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps(row))).status, 404);
+  resetLimits();
+  assert.equal((await handle(contentRequest(KEY), env, contentDeps(row))).status, 503);
 });

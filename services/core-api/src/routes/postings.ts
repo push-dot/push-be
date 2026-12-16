@@ -1,4 +1,5 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
+import { objectKeyOf, readFile } from "../files.ts";
 import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
@@ -565,9 +566,9 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     SELECT gen_random_uuid(), app.id, d.document_id, d.title, d.content, $9
     FROM app, jsonb_to_recordset($14::jsonb) AS d(document_id uuid, title text, content text)
   ), files AS (
-    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, content, created_at)
+    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, content, object_key, created_at)
     SELECT gen_random_uuid(), app.id, s.id, NULL, COALESCE(s.file_name, ''), COALESCE(s.mime_type, 'application/octet-stream'), COALESCE(s.size, 0),
-      s.page_count, COALESCE(s.path, s.id::text), s.content, $9
+      s.page_count, COALESCE(s.path, s.id::text), s.content, s.object_key, $9
     FROM app, jsonb_array_elements_text($15::jsonb) AS r(id) JOIN sources s ON s.id = r.id::uuid AND s.user_id = $2
   )
   SELECT id FROM app`;
@@ -1120,14 +1121,16 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
   const fileId = requireUuid(fileRaw, "fileId");
   await requirePostingMember(ctx, postingId);
   const row = await one(ctx.deps.query,
-    `SELECT f.file_name, f.mime_type, f.content
+    `SELECT f.file_name, f.mime_type, f.content, f.object_key
      FROM application_files f
      JOIN applications a ON a.id = f.application_id
      JOIN jobs j ON j.id = a.job_id
      WHERE f.id = $1 AND f.application_id = $2 AND j.source_posting_id = $3`,
     [fileId, applicationId, postingId]);
-  const bytes = fileBytes(row?.content);
-  if (!row || !bytes) {throw notFound();}
+  if (!row) {throw notFound();}
+  const key = objectKeyOf(row.object_key);
+  const bytes = key ? await readFile(ctx.env.FILES, key) : fileBytes(row.content);
+  if (!bytes) {throw notFound();}
   return new Response(bytes, {
     status: 200,
     headers: {

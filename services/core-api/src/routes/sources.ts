@@ -1,4 +1,5 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
+import { objectKeyOf, readFile, sourceKey } from "../files.ts";
 import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
@@ -60,16 +61,25 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;
-  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), base64(bytes)];
+  // With the FILES bucket bound the bytes go to R2 and the row keeps only the key.
+  const bucket = ctx.env.FILES;
+  const objectKey = bucket ? sourceKey(ctx.user.id, id) : null;
+  if (bucket && objectKey) {await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });}
+  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey ? null : base64(bytes)];
   try {
-    await query(ctx.deps.query,
-      "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11)",
-      [...stored, docKind]);
+    try {
+      await query(ctx.deps.query,
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, doc_kind, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11,$12)",
+        [...stored, docKind, objectKey]);
+    } catch (error) {
+      if (!isUndefinedColumn(error)) {throw error;}
+      await query(ctx.deps.query,
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11)",
+        [...stored, objectKey]);
+    }
   } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    await query(ctx.deps.query,
-      "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'))",
-      stored);
+    if (bucket && objectKey) {await bucket.delete(objectKey).catch(() => undefined);}
+    throw error;
   }
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
@@ -181,10 +191,12 @@ const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(at
 export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    "SELECT mime_type, encode(COALESCE(content, ''::bytea), 'base64') AS content FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT mime_type, object_key, encode(COALESCE(content, ''::bytea), 'base64') AS content FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   const mime = String(row.mime_type);
-  const body = fromBase64(String(row.content || "").replaceAll(/\s+/g, ""));
+  const key = objectKeyOf(row.object_key);
+  const body = key ? await readFile(ctx.env.FILES, key) : fromBase64(String(row.content || "").replaceAll(/\s+/g, ""));
+  if (!body) {throw notFound();}
   return new Response(body, {
     status: 200,
     headers: {
