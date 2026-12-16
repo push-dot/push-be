@@ -92,7 +92,8 @@ export const botsPg = async (url: string) => {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     }), { ...env, ...envExtra }, { query: queryAs(user, realLimits), transaction: pg.transaction, now: () => new Date(), ...extra });
-    const parsed: unknown = res.status === 204 ? {} : await res.json();
+    const text = await res.text();
+    const parsed: unknown = text === "" ? {} : JSON.parse(text);
     const json = isObject(parsed) ? parsed : {};
     return { status: res.status, data: isData(json.data) ? json.data : {}, error: errorOf(json.error), body: json };
   };
