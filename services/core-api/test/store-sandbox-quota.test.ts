@@ -22,7 +22,7 @@ const queryOf = (seen: Array<Call>, usage: Row | null = null): Deps["query"] => 
   if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
   if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
   if (sql.includes("INSERT INTO iap_subscriptions")) {return { rows: [{ user_id: USER }], rowCount: 1 };}
-  if (usage && /FROM (sources|upload_images) WHERE user_id/.test(sql) && sql.includes("count(*)")) {return { rows: [usage], rowCount: 1 };}
+  if (usage && sql.includes("AS used_bytes")) {return { rows: [usage], rowCount: 1 };}
   if (sql.includes("INSERT INTO ai_jobs")) {return { rows: [{ id: String(params[0]), queue: String(params[2]) }], rowCount: 1 };}
   return { rows: [], rowCount: 0 };
 };
@@ -88,26 +88,41 @@ const imageUpload = () => {
   });
 };
 
+const FREE_LIMIT = 200 << 20;
+
 const quotaCases: Array<[string, () => Request, string, Row]> = [
-  ["sources by count", sourceUpload, "INSERT INTO sources", { files: 100, bytes: 0 }],
-  ["sources by bytes", sourceUpload, "INSERT INTO sources", { files: 1, bytes: 300 << 20 }],
-  ["images by count", imageUpload, "INSERT INTO upload_images", { files: 300, bytes: 0 }],
-  ["images by bytes", imageUpload, "INSERT INTO upload_images", { files: 1, bytes: 200 << 20 }],
+  ["sources", sourceUpload, "INSERT INTO sources", { plan: "FREE", used_bytes: FREE_LIMIT - 4 }],
+  ["images", imageUpload, "INSERT INTO upload_images", { plan: "FREE", used_bytes: FREE_LIMIT - 5 }],
 ];
 
 for (const [name, request, insert, usage] of quotaCases) {
-  test(`upload over quota is refused with 413: ${name}`, async () => {
+  test(`upload over the storage quota is refused with 413 STORAGE_QUOTA_EXCEEDED: ${name}`, async () => {
     resetLimits();
     const seen: Array<Call> = [];
     const res = await handle(request(), { APP_ENV: "production" }, { query: queryOf(seen, usage), now: () => NOW });
     assert.equal(res.status, 413);
+    const body: { error: { code: string; details: unknown } } = await res.json();
+    assert.equal(body.error.code, "STORAGE_QUOTA_EXCEEDED");
+    assert.deepEqual(body.error.details, { limitBytes: FREE_LIMIT, usedBytes: usage.used_bytes });
     assert.equal(seen.some((c) => c.sql.includes(insert) || c.sql.includes("INSERT INTO ai_jobs")), false);
   });
 }
 
+test("the storage quota follows the plan: BASIC and PRO get 1 GiB, ULTRA 5 GiB", async () => {
+  for (const [plan, limit] of [["BASIC", 1 << 30], ["PRO", 1 << 30], ["ULTRA", 5 * 2 ** 30]] as const) {
+    resetLimits();
+    const full: Array<Call> = [];
+    const over = await handle(sourceUpload(), { APP_ENV: "production" }, { query: queryOf(full, { plan, used_bytes: limit - 4 }), now: () => NOW });
+    assert.equal(over.status, 413, plan);
+    resetLimits();
+    const fits = await handle(sourceUpload(), { APP_ENV: "production" }, { query: queryOf([], { plan, used_bytes: limit - 5 }), now: () => NOW });
+    assert.equal(fits.status, 201, plan);
+  }
+});
+
 test("upload under quota still succeeds", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(imageUpload(), { APP_ENV: "production" }, { query: queryOf(seen, { files: 5, bytes: 1000 }), now: () => NOW });
+  const res = await handle(imageUpload(), { APP_ENV: "production" }, { query: queryOf(seen, { plan: "FREE", used_bytes: 1000 }), now: () => NOW });
   assert.equal(res.status, 201);
 });

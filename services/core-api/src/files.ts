@@ -3,11 +3,22 @@
  * and the object key. The interface is the part of R2Bucket core uses, so tests pass an in-memory bucket.
  */
 import { HttpError } from "./http.ts";
-import { query } from "./db.ts";
+import { one, query } from "./db.ts";
 import type { Query } from "./db.ts";
 
 export interface FileObject {
   arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface ListedObject {
+  key: string;
+  uploaded: Date;
+}
+
+export interface ObjectList {
+  objects: Array<ListedObject>;
+  truncated: boolean;
+  cursor?: string;
 }
 
 export interface FilesBucket {
@@ -15,6 +26,8 @@ export interface FilesBucket {
   get(key: string): Promise<FileObject | null>;
   /** R2 takes up to 1000 keys per call. */
   delete(keys: string | Array<string>): Promise<void>;
+  /** R2 returns at most 1000 objects per call. */
+  list(options: { limit?: number; cursor?: string; startAfter?: string }): Promise<ObjectList>;
 }
 
 export const sourceKey = (userId: string, sourceId: string): string => `sources/${userId}/${sourceId}`;
@@ -76,4 +89,56 @@ export const purgeFiles = async (q: Query, buckets: Buckets, now: Date): Promise
     if (queued.length < PURGE_BATCH || keys.length === 0) {break;}
   }
   return purged;
+};
+
+const ORPHAN_AGE_MS = 24 * 60 * 60 * 1000;
+// One list page per bucket keeps a daily run well inside a Worker's limits; the saved position lets
+// the next run carry on, so a large bucket is still covered over several days.
+const SWEEP_LIMIT = 1000;
+const SWEEP_PREFIXES = {
+  files: ["sources/", "applications/", "attachments/", "workspace/"],
+  images: ["images/"],
+} as const;
+
+const QUEUE_ORPHANS = `INSERT INTO file_purges (object_key)
+  SELECT p.object_key FROM unnest($1::text[]) AS p(object_key) WHERE NOT (${REFERENCED})
+  ON CONFLICT (object_key) DO NOTHING`;
+
+const sweepBucket = async (q: Query, name: keyof typeof SWEEP_PREFIXES, bucket: FilesBucket, now: Date): Promise<number> => {
+  const saved = await one(q, "SELECT after_key FROM storage_sweeps WHERE bucket = $1", [name]);
+  let after = typeof saved?.after_key === "string" ? saved.after_key : "";
+  let cursor: string | undefined;
+  let seen = 0;
+  let queued = 0;
+  const cutoff = now.getTime() - ORPHAN_AGE_MS;
+  while (seen < SWEEP_LIMIT) {
+    const page = await bucket.list({ limit: SWEEP_LIMIT - seen, ...(cursor ? { cursor } : after ? { startAfter: after } : {}) });
+    seen += page.objects.length;
+    const old = page.objects
+      .filter((object) => object.uploaded.getTime() < cutoff && SWEEP_PREFIXES[name].some((prefix) => object.key.startsWith(prefix)))
+      .map((object) => object.key);
+    if (old.length > 0) {queued += (await query(q, QUEUE_ORPHANS, [old])).rowCount;}
+    // The end of the bucket: the next run starts over from the first key.
+    if (!page.truncated || !page.cursor || page.objects.length === 0) {
+      after = "";
+      break;
+    }
+    after = page.objects.at(-1)?.key ?? after;
+    cursor = page.cursor;
+  }
+  await query(q,
+    "INSERT INTO storage_sweeps (bucket, after_key) VALUES ($1, $2) ON CONFLICT (bucket) DO UPDATE SET after_key = EXCLUDED.after_key",
+    [name, after]);
+  return queued;
+};
+
+/**
+ * Queues for purge every object older than a day that no row references: an upload whose row was
+ * never written, or a key a failed delete left behind. The hourly purgeFiles removes them.
+ */
+export const sweepOrphans = async (q: Query, buckets: Buckets, now: Date): Promise<number> => {
+  let queued = 0;
+  if (buckets.files) {queued += await sweepBucket(q, "files", buckets.files, now);}
+  if (buckets.images) {queued += await sweepBucket(q, "images", buckets.images, now);}
+  return queued;
 };

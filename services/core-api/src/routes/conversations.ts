@@ -12,6 +12,7 @@ import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
+import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { rejectArchived } from "./documents.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -54,8 +55,6 @@ export const CANONICAL_ACCESS: AccessModes = {
   SUGGEST: "AUTO",
   CONFIRM_ACTIONS: "ALWAYS_ASK",
 };
-const PDF_MAX_BYTES = 10 * 1024 * 1024;
-const FORM_OVERHEAD_BYTES = 64 * 1024;
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
 const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
@@ -488,35 +487,37 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     throw new HttpError(403, "BUSINESS_NOT_VERIFIED", "company is not verified");
   }
   assertPlanAllows(row.plan, "pdf_attachment");
-  if (Number(ctx.request.headers.get("content-length") ?? 0) > PDF_MAX_BYTES + FORM_OVERHEAD_BYTES) {
-    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 10 MiB", { field: "file" });
+  if (declaredTooLarge(ctx.request, DOCUMENT_MAX_BYTES)) {
+    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 20 MiB", { field: "file" });
   }
   const form = await ctx.request.formData();
   const file = form.get("file");
   if (!(file instanceof File)) {
     throw new HttpError(400, "VALIDATION_ERROR", "file is required", { field: "file" });
   }
-  if (file.type !== "application/pdf") {
-    throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
-  }
-  if (file.size > PDF_MAX_BYTES) {
-    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 10 MiB", { field: "file" });
+  if (file.size > DOCUMENT_MAX_BYTES) {
+    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 20 MiB", { field: "file" });
   }
   const content = new Uint8Array(await file.arrayBuffer());
+  if (!isPdf(content)) {
+    throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
+  }
+  const mime = "application/pdf";
+  await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), content.byteLength);
   const id = crypto.randomUUID();
   // With the FILES bucket bound the bytes go to R2 and the row keeps the key; without it (production today) they stay in the row.
   const bucket = ctx.env.FILES;
   const key = bucket ? attachmentObjectKey(conversationId, id) : null;
-  if (bucket && key) {await bucket.put(key, content, { httpMetadata: { contentType: file.type } });}
+  if (bucket && key) {await bucket.put(key, content, { httpMetadata: { contentType: mime } });}
   try {
     await query(ctx.deps.query,
-      "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content, object_key, size) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [id, conversationId, String(row.company_id), file.name, file.type, key ? null : content, key, content.byteLength]);
+      "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [id, conversationId, String(row.company_id), file.name, mime, key ? null : content, key, content.byteLength, ctx.user.id]);
   } catch (error) {
     if (bucket && key) {await bucket.delete(key).catch(() => undefined);}
     throw error;
   }
-  return data(201, { id, fileName: file.name, mimeType: file.type, size: content.byteLength }, ctx.rid);
+  return data(201, { id, fileName: file.name, mimeType: mime, size: content.byteLength }, ctx.rid);
 };
 
 const cardOptionIds = (raw: unknown): Array<string> => {
