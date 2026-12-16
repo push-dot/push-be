@@ -574,3 +574,23 @@ test("run caps come from the env, falling back to 2 per user and 25 in all", () 
   assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "3", CODE_MAX_RUNS_TOTAL: "40" }), { perUser: 3, total: 40 });
   assert.deepEqual(capsOf({ CODE_MAX_RUNS_PER_USER: "0", CODE_MAX_RUNS_TOTAL: "x" }), { perUser: 2, total: 25 });
 });
+
+test("a run's stored events are capped: big events cut, one note after 4 MiB, done still delivered", async () => {
+  const store = new MemoryStore();
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      for (let i = 0; i < 70; i += 1) {await emit({ kind: "tool", payload: { name: "bash", output: "o".repeat(100_000) } });}
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "go" })));
+  const events = await store.eventsAfter(id, 0);
+  const tools = events.filter((event) => event.kind === "tool");
+  assert.ok(tools.length > 0 && tools.length < 70);
+  assert.equal(tools[0]?.payload.truncated, true);
+  assert.equal(events.filter((event) => event.payload.phase === "output_truncated").length, 1);
+  assert.equal(events.at(-1)?.kind, "done");
+});

@@ -5,6 +5,7 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
+import { RunOutputCap } from "./output-caps.ts";
 import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUrl } from "./actions.ts";
 import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
@@ -269,9 +270,12 @@ export class SessionRuntime {
         }
         input.attachments = files;
       }
+      const cap = new RunOutputCap();
       const outcome = await this.runner.run(input, async (event) => {
-        const kept = await this.record(sessionId, event.kind, event.payload);
-        if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
+        for (const out of cap.admit(event.kind, event.payload)) {
+          const kept = await this.record(sessionId, out.kind, out.payload);
+          if (kept && out.kind === "token" && typeof out.payload.text === "string") {tokens.push(out.payload.text);}
+        }
       }, ac.signal);
       await this.finish(sessionId, ac, outcome, tokens);
     } catch (error) {
