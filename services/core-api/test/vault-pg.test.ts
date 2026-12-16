@@ -250,14 +250,14 @@ test("a SECRET_USE approval covers its own secret only", async (t) => {
 test("an ephemeral secret is shown once and then gone, and an unused one expires", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
-  const requestId = await secureCard(s, { kind: "otp", label: "인증번호", site: null, mode: "ephemeral" });
-  const saved = await call(s.user, "POST", "/vault/secrets", { requestId, kind: "otp", mode: "ephemeral", fields: { code: CODE } }, { key: null });
+  const requestId = await secureCard(s, { kind: "otp", label: "인증번호", site: { domain: "saramin.co.kr" }, mode: "ephemeral" });
+  const saved = await call(s.user, "POST", "/vault/secrets", { requestId, kind: "otp", site: { domain: "saramin.co.kr" }, mode: "ephemeral", fields: { code: CODE } }, { key: null });
   assert.equal(saved.status, 201, saved.text);
   const secretRef = String(saved.data.secretRef);
   const [row] = await rows("SELECT extract(epoch FROM expires_at - created_at) AS ttl FROM vault_secrets WHERE id = $1::uuid", [secretRef]);
   assert.equal(Number(row.ttl), 600);
   await approveUse(s, secretRef);
-  const shown = await reveal(s, secretRef);
+  const shown = await reveal(s, secretRef, "https://saramin.co.kr/otp");
   assert.deepEqual(shown.data, { fields: { code: CODE } });
   assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE id = $1::uuid", [secretRef]), []);
   assert.equal((await reveal(s, secretRef)).error?.code, "SECRET_NOT_FOUND");
@@ -552,4 +552,20 @@ test("the same Idempotency-Key opens one card, and an answered card leaves PENDI
   assert.notEqual((await rows("SELECT status FROM approvals WHERE id = $1::uuid", [String(first.data.requestId)]))[0].status, "PENDING");
   const other = await call(s.user, "POST", "/internal/vault/requests", { conversationId: s.conversation, jobId: s.job, kind: "SECURE_INPUT", payload: LOGIN }, AI(s.user));
   assert.notEqual(other.data.requestId, first.data.requestId, "no key, a new card");
+});
+
+test("a secret saved without a site is never revealed", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  const requestId = await secureCard(s, { kind: "secret", label: "API 키", mode: "persistent" });
+  const saved = await call(s.user, "POST", "/vault/secrets", { requestId, kind: "secret", mode: "persistent", fields: { value: "api-key-unique-9f3" } }, { key: null });
+  assert.equal(saved.status, 201, saved.text);
+  const secretRef = String(saved.data.secretRef);
+  await approveUse(s, secretRef);
+  for (const url of ["https://example.com", undefined]) {
+    const answer = await reveal(s, secretRef, url);
+    assert.equal(answer.status, 403, answer.text);
+    assert.equal(answer.error?.code, "DOMAIN_REQUIRED");
+    assert.equal(answer.text.includes("api-key-unique-9f3") || answer.text.includes("fields"), false);
+  }
 });

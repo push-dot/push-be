@@ -463,7 +463,9 @@ const revealSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
   const approved = await one(ctx.deps.query, APPROVED_USE, [ctx.user.id, ref, new Date(ctx.now.getTime() - REVEAL_WINDOW_MS).toISOString()]);
   if (!approved) {throw revealRefused("SECRET_USE_NOT_APPROVED");}
   const domain = row.site_domain === null || row.site_domain === undefined ? null : String(row.site_domain);
-  if (domain !== null && (typeof body.url !== "string" || !urlMatchesDomain(body.url, domain))) {throw revealRefused("DOMAIN_MISMATCH");}
+  // A secret is injected only on the exact site it is bound to; one saved without a site is never shown.
+  if (domain === null) {throw revealRefused("DOMAIN_REQUIRED");}
+  if (typeof body.url !== "string" || !urlMatchesDomain(body.url, domain)) {throw revealRefused("DOMAIN_MISMATCH");}
   const kind = String(row.kind);
   const dataKey = await dataKeyOf(ctx.deps.query, ctx.env.VAULT_MASTER_KEY, ctx.user.id, false);
   if (!dataKey) {throw revealRefused("SECRET_NOT_FOUND");}
