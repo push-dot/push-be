@@ -59,6 +59,8 @@ export interface SessionHost {
 }
 
 const encoder = new TextEncoder();
+/** The comment line a probe writes. Clients ignore it; a write to a gone client fails. */
+const PING = ": ping\n\n";
 
 function noop(): void {}
 
@@ -82,12 +84,13 @@ function frame(event: CodeEvent): string {
 }
 
 class Hub {
-  private readonly listeners = new Map<string, Set<(event: CodeEvent) => void>>();
+  /** Each listener comes with a probe: false once its client is gone. */
+  private readonly listeners = new Map<string, Map<(event: CodeEvent) => void, () => boolean>>();
   private readonly idle = new Map<string, Set<() => void>>();
 
-  subscribe(id: string, fn: (event: CodeEvent) => void): () => void {
-    const set = this.listeners.get(id) ?? new Set();
-    set.add(fn);
+  subscribe(id: string, fn: (event: CodeEvent) => void, probe: () => boolean = () => true): () => void {
+    const set = this.listeners.get(id) ?? new Map<(event: CodeEvent) => void, () => boolean>();
+    set.set(fn, probe);
     this.listeners.set(id, set);
     return () => { set.delete(fn); };
   }
@@ -99,13 +102,18 @@ class Hub {
     return () => { set.delete(fn); };
   }
 
-  /** How many streams are open on this session right now. */
+  /** How many streams are open on this session right now. A dropped client may not have been noticed yet, so each one is probed first. */
   watchers(id: string): number {
-    return this.listeners.get(id)?.size ?? 0;
+    const set = this.listeners.get(id);
+    if (!set) {return 0;}
+    for (const [fn, probe] of set) {
+      if (!probe()) {set.delete(fn);}
+    }
+    return set.size;
   }
 
   publish(id: string, event: CodeEvent): void {
-    for (const fn of this.listeners.get(id) ?? []) {fn(event);}
+    for (const fn of this.listeners.get(id)?.keys() ?? []) {fn(event);}
   }
 
   markIdle(id: string): void {
@@ -171,12 +179,12 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/message") {
       const body: unknown = await request.json().catch(() => null);
-      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid);
+      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
       const after = /^\d+$/.test(header) ? Number(header) : 0;
-      return this.active(sessionId, userId, after, rid);
+      return this.active(sessionId, userId, after, rid, request.signal);
     }
     if (request.method === "POST" && url.pathname === "/cancel") {
       return this.cancel(sessionId, userId, rid);
@@ -221,11 +229,11 @@ export class SessionRuntime {
   }
 
   private async begin(
-    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "",
+    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal,
   ): Promise<Response> {
     const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model, attachments));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
-    return this.sse(sessionId, startSeq, rid);
+    return this.sse(sessionId, startSeq, rid, signal);
   }
 
   /** `model` was checked against the plan by the handler. Null keeps the session's model. */
@@ -605,7 +613,7 @@ export class SessionRuntime {
     await this.markCancelled(sessionId, "lost");
   }
 
-  private async active(sessionId: string, userId: string, after: number, rid: string): Promise<Response> {
+  private async active(sessionId: string, userId: string, after: number, rid: string, signal?: AbortSignal): Promise<Response> {
     await this.withLock(sessionId, async () => {
       const session = await this.owned(sessionId, userId);
       if (session.status !== "running") {throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");}
@@ -614,7 +622,7 @@ export class SessionRuntime {
         throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
       }
     });
-    return this.sse(sessionId, after, rid);
+    return this.sse(sessionId, after, rid, signal);
   }
 
   private async cancel(sessionId: string, userId: string, rid: string): Promise<Response> {
@@ -641,7 +649,7 @@ export class SessionRuntime {
     return data(200, { id: sessionId, status: fresh?.status ?? "idle" }, rid);
   }
 
-  private sse(sessionId: string, afterSeq: number, rid: string): Response {
+  private sse(sessionId: string, afterSeq: number, rid: string, signal?: AbortSignal): Response {
     let cursor = afterSeq;
     let unsub: () => void = noop;
     let offIdle: () => void = noop;
@@ -656,6 +664,7 @@ export class SessionRuntime {
           closed = true;
           unsub();
           offIdle();
+          signal?.removeEventListener("abort", stop);
           try { controller.close(); } catch { /* the client already hung up */ }
         };
         const send = (event: CodeEvent): void => {
@@ -667,10 +676,22 @@ export class SessionRuntime {
             stop();
           }
         };
+        const probe = (): boolean => {
+          if (closed) {return false;}
+          try {
+            controller.enqueue(encoder.encode(PING));
+            return true;
+          } catch {
+            stop();
+            return false;
+          }
+        };
         unsub = this.hub.subscribe(sessionId, (event) => {
           if (replaying) {buffered.push(event);}
           else {send(event);}
-        });
+        }, probe);
+        if (signal?.aborted) {stop();}
+        else {signal?.addEventListener("abort", stop, { once: true });}
         offIdle = this.hub.onIdle(sessionId, () => {
           idle = true;
           if (!replaying) {stop();}

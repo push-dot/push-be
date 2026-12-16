@@ -3,7 +3,8 @@
   "name": "code-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-17",
-  "compatibility_flags": ["nodejs_compat"],
+  // enable_request_signal: request.signal aborts when a client disconnects (default only from 2026-11-17); the SSE stream drops its listener then.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CODE service binding (or CODE_ORIGIN).
   "workers_dev": false,
