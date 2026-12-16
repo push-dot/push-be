@@ -157,11 +157,12 @@ class NotifyQuery:
         return args[0]
 
     async def fetch(self, sql, *args):
+        self.fetched = (sql, args)
         return [{"token": "ExponentPushToken[abc]"}]
 
 
 @pytest.mark.asyncio
-async def test_notify_stores_the_preview_and_pushes_the_fixed_sentence():
+async def test_notify_stores_the_preview_and_pushes_the_first_line():
     pushed = []
 
     async def push(messages):
@@ -172,8 +173,8 @@ async def test_notify_stores_the_preview_and_pushes_the_fixed_sentence():
     preview = "급여 명세는 비밀"
     payload = {
         "notificationId": str(NOTE), "userId": str(USER), "kind": "AI_DONE",
-        "title": "Bot 작업 완료", "body": preview,
-        "pushBody": "Push Bot이 작업을 마쳤어요",
+        "title": "Push Bot이 답했어요", "body": preview,
+        "pushBody": preview,
         "target": {"kind": "bot", "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"},
         "createdAt": "2026-10-22T00:00:00.000Z",
         "conversationId": str(CONV),
@@ -187,12 +188,27 @@ async def test_notify_stores_the_preview_and_pushes_the_fixed_sentence():
     assert CONV in args
     assert pushed == [{
         "to": "ExponentPushToken[abc]",
-        "title": "Bot 작업 완료",
-        "body": "Push Bot이 작업을 마쳤어요",
+        "title": "Push Bot이 답했어요",
+        "body": preview,
         "data": payload["target"],
     }]
-    assert preview not in pushed[0]["body"]
     assert result["pushed"] == 1
+    assert query.fetched[1] == (USER, "bot", None)
+
+
+@pytest.mark.asyncio
+async def test_notify_with_an_app_asks_only_for_that_apps_devices():
+    async def push(messages):
+        return len(messages)
+
+    query = NotifyQuery()
+    payload = {
+        "notificationId": str(NOTE), "userId": str(USER), "kind": "AI_DONE", "title": "t", "body": "b",
+        "target": {"kind": "code_session", "id": "s"}, "createdAt": "2026-10-22T00:00:00.000Z", "app": "push-bot",
+    }
+    await make_notify(lambda: query, push)(type("Ctx", (), {"job": {"payload": payload}})())
+    assert "d.app = $3" in query.fetched[0]
+    assert query.fetched[1] == (USER, "bot", "push-bot")
 
 
 class Gone(Exception):
@@ -210,7 +226,7 @@ async def test_notify_drops_the_push_when_the_thread_is_gone():
     query = NotifyQuery(error=Gone("fk"))
     payload = {
         "notificationId": str(NOTE), "userId": str(USER), "kind": "AI_DONE",
-        "title": "Bot 작업 완료", "body": "x", "pushBody": "Bot이 작업을 마쳤어요",
+        "title": "Bot이 답했어요", "body": "x", "pushBody": "x",
         "target": {"kind": "bot", "id": "b"}, "createdAt": "2026-10-22T00:00:00.000Z",
         "conversationId": str(CONV),
     }

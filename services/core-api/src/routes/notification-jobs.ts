@@ -37,15 +37,15 @@ const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = c.company_id AND m.user_id = $2)))`;
 
-const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz)
+export const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz)
   ON CONFLICT (dedupe_key) DO NOTHING RETURNING dedupe_key`;
 
 type Outcome = "done" | "waiting" | "failed";
 
-const OUTCOMES: Record<Outcome, { title: string; tail: string }> = {
-  done: { title: "Bot 작업 완료", tail: "작업을 마쳤어요" },
-  waiting: { title: "확인이 필요해요", tail: "확인을 기다려요" },
-  failed: { title: "작업을 마치지 못했어요", tail: "작업을 마치지 못했어요" },
+// A Bot's done title names the Bot (see botDoneTitle).
+const BOT_TITLES: Record<Exclude<Outcome, "done">, string> = {
+  waiting: "승인할 작업이 있어요",
+  failed: "답을 만들지 못했어요",
 };
 
 const AGENT_TITLES: Record<Exclude<Outcome, "done">, string> = {
@@ -59,11 +59,22 @@ const outcomeOf = (value: unknown): Outcome => {
   throw fieldError("outcome", "must be done, waiting or failed");
 };
 
-const pushSentence = (name: unknown, tail: string): string => {
+const HANGUL_FIRST = 0xAC_00;
+const HANGUL_COUNT = 11_172;
+const BATCHIM_STEP = 28;
+
+/** The name with its subject particle: 이 after a final consonant or a name ending in Bot (read 봇), else 가. */
+export const withSubject = (name: string): string => {
+  const syllable = (name.codePointAt(name.length - 1) ?? 0) - HANGUL_FIRST;
+  if (syllable >= 0 && syllable < HANGUL_COUNT) {return `${name}${syllable % BATCHIM_STEP === 0 ? "가" : "이"}`;}
+  return `${name}${/bot$/i.test(name) ? "이" : "가"}`;
+};
+
+/** "<name> Bot이 답했어요": a name already ending in 봇 or Bot is not given a second one. */
+const botDoneTitle = (name: unknown): string => {
   const text = String(name ?? "").trim();
-  if (!text) {return `Bot이 ${tail}`;}
-  if (text.endsWith("봇") || text.endsWith("Bot")) {return `${text}이 ${tail}`;}
-  return `${text} Bot이 ${tail}`;
+  const label = !text ? "Bot" : text.endsWith("봇") || text.endsWith("Bot") ? text : `${text} Bot`;
+  return `${withSubject(label)} 답했어요`;
 };
 
 const alreadyRead = (value: unknown): boolean => value === false || value === "f" || value === "false";
@@ -175,7 +186,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const company = row.company_id !== null && row.company_id !== undefined;
   if (!botId && !company && outcome !== "done") {return data(201, { id: null }, ctx.rid);}
   const key = outcome === "done" ? `ai-done:${jobId}` : `ai-${outcome}:${jobId}`;
-  const title = botId ? OUTCOMES[outcome].title
+  const title = botId ? (outcome === "done" ? botDoneTitle(row.display_name) : BOT_TITLES[outcome])
     : outcome !== "done" ? AGENT_TITLES[outcome]
     : ((body.title === null || body.title === undefined) || body.title === "" ? "AI 작업이 끝났어요" : String(body.title));
   if (title.length > 200) {throw fieldError("title", "must be at most 200 characters");}
@@ -187,7 +198,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
     target: botId ? { kind: "bot", id: botId } : { kind: "conversation", id: conversationId },
     conversationId,
   };
-  if (botId) {notice.pushBody = pushSentence(row.display_name, OUTCOMES[outcome].tail);}
+  if (botId) {notice.pushBody = outcome === "failed" ? plainLine(String(row.display_name ?? "")) || "Bot" : notice.body;}
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
     return claim ? sendNotification(scoped, notice) : null;
@@ -198,7 +209,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
 
 // With the redis queue a send only writes a notify job, so claim and send share one transaction and a crash rolls
 // both back for the next run. Otherwise a send is an Expo push a rollback cannot take back, so each claim commits first.
-const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
+export const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
   const transaction = ctx.deps.transaction;
   if (!queued(ctx) || !transaction) {return work(ctx);}
   return kickAfterCommit(() => transaction((q) => work({ ...ctx, deps: { ...ctx.deps, query: q } })));
