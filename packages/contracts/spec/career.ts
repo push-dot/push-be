@@ -443,7 +443,7 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/integrations/github", {
     tag: "integrations",
     summary: "Disconnect GitHub",
-    description: "Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.",
+    description: "Revokes the user's GitHub App user token at GitHub (a failed revoke does not block), deletes the stored user tokens, and marks the installation disconnected. The installation row stays so a later install of the same installation revives it.",
     responses: { 204: noContent },
   }),
   post("core", "/api/v1/integrations/github/install", {
@@ -451,6 +451,18 @@ export const routes: Array<Route> = [
     summary: "Start GitHub App installation",
     description: "Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.",
     responses: { 200: ok(obj({ installUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  post("core", "/api/v1/integrations/github/authorize", {
+    tag: "integrations",
+    summary: "Start GitHub App user authorization",
+    description: "For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.",
+    responses: { 200: ok(obj({ authorizeUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  get("core", "/api/v1/integrations/github/repos", {
+    tag: "integrations",
+    summary: "List repositories the GitHub App installation can access",
+    description: "Read with a metadata-only installation token, at most 1000 (10 pages of 100). 409 GITHUB_NOT_CONNECTED without an installation.",
+    responses: { 200: ok(arr(ref("GitHubRepo"))) },
   }),
   get("core", "/api/v1/integrations/github/repo-files", {
     tag: "integrations",
@@ -462,9 +474,9 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/github/app/callback", {
     tag: "integrations",
     summary: "GitHub App installation callback",
-    description: "GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.",
+    description: "GitHub redirects here after an install (setup_action, installation_id), after a user authorization (code), or both when the app requests user authorization during installation. Validates the state, stores installation_id, trades code for the user's tokens (stored encrypted), and redirects to push://integrations/github/callback?status=connected (install), updated (setup_action=update or nothing new) or authorized (code only). Every redirect carries &state=<state>. Failures redirect with status=error&reason=invalid_state|state_expired|missing_installation|authorization_denied|exchange_failed|not_configured.",
     auth: "public",
-    params: [query("state"), query("installation_id"), query("setup_action")],
+    params: [query("state"), query("installation_id"), query("setup_action"), query("code"), query("error")],
     responses: { 302: redirect("Redirect to push://integrations/github/callback with a status") },
   }),
 
@@ -714,7 +726,10 @@ export const schemas = {
     installationId: nullable(int),
     accountLogin: nullable(str),
     connectedAt: nullable(dateTime),
+    userAuthorized: { type: "boolean", description: "A GitHub App user token is stored and is live or can be refreshed" },
+    userLogin: nullable(str),
   }),
+  GitHubRepo: obj({ fullName: str, private: bool, defaultBranch: str }),
   CareerGoogleMessage: obj({
     id: uuid,
     threadId: str,

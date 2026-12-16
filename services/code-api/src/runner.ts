@@ -3,6 +3,7 @@
  * container. Tests drive the runtime with their own runner (test/mock-runner.ts).
  */
 
+import type { PublishedAs } from "./core-runs.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import type { Publish, PublishDraft } from "./publish.ts";
@@ -52,10 +53,17 @@ export interface PublishJob {
   prUrl: string | null;
 }
 
+/** What an approved publish became. */
+export interface PublishResult {
+  /** The pull request, or null without a base branch. */
+  prUrl: string | null;
+  publishedAs: PublishedAs;
+}
+
 export interface AgentRunner {
   run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome>;
-  /** Pushes the publish's commits to its branch and opens the pull request. Returns its link, or null without a base branch. */
-  publish?(job: PublishJob, signal: AbortSignal): Promise<string | null>;
+  /** Pushes the publish's commits to its branch and opens the pull request. */
+  publish?(job: PublishJob, signal: AbortSignal): Promise<PublishResult>;
 }
 
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {

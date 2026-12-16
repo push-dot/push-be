@@ -4,6 +4,7 @@
  * approves it, which pushes the branch and opens the pull request, or discards it.
  */
 
+import type { PublishedAs } from "./core-runs.ts";
 import type { JsonObject } from "./http.ts";
 
 export interface PublishError {
@@ -38,6 +39,8 @@ export interface Publish {
   /** R2 key of the bundle. Null once it is published or discarded. */
   objectKey: string | null;
   prUrl: string | null;
+  /** Whose token pushed it, once published. Null on rows published before this was stored: those were the app's. */
+  publishedAs: PublishedAs | null;
   error: PublishError | null;
   /** Idempotency-Key of the approve that published it. */
   idempotencyKey: string | null;
@@ -134,8 +137,7 @@ export function presentPublish(publish: Publish): JsonObject {
     diff: publish.diff,
     diffTruncated: publish.diffTruncated,
     pullRequest: publish.status === "PUBLISHED" ? pullRequestOf(publish.prUrl) : null,
-    // User tokens come with the GitHub sign-in PR. Until then every push uses the app installation.
-    publishedAs: publish.status === "PUBLISHED" ? "app" : null,
+    publishedAs: publish.status === "PUBLISHED" ? (publish.publishedAs ?? "app") : null,
     error: publish.error ? { code: publish.error.code, message: publish.error.message } : null,
     createdAt: publish.createdAt,
     publishedAt: publish.publishedAt,

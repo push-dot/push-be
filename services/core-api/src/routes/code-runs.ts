@@ -7,6 +7,10 @@
  * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens and the container time, revoke the key
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
+ *
+ * push-token and pull-request act as the user (their GitHub App user token, refreshed as needed) when they
+ * authorized the app, else as the app (a scoped installation token); both answers say which in `as`.
+ * The user token cannot be scoped per call, so these two routes are the only ones that hand it out.
  */
 
 import { strictBody, strictObject } from "../body.ts";
@@ -20,6 +24,7 @@ import { availableMicro } from "../jobs/credits.ts";
 import type { JsonObject } from "../json.ts";
 import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
 import { creditsFor } from "../credit-multiplier.ts";
+import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
@@ -53,6 +58,21 @@ const installationIdOf = async (ctx: Ctx): Promise<number> => {
   const id = Number(row?.installation_id);
   if (!row || !Number.isSafeInteger(id) || id <= 0) {throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");}
   return id;
+};
+
+type Permissions = typeof CODE_PUSH | typeof PULL_REQUEST_WRITE;
+
+interface PublishToken {
+  token: string;
+  as: "user" | "app";
+}
+
+/** The user's own token when they authorized the app, else the installation token scoped to the repository. */
+const publishToken = async (ctx: Ctx, repo: string, permissions: Permissions): Promise<PublishToken> => {
+  const installationId = await installationIdOf(ctx);
+  const user = await userAccessToken(ctx, ctx.user.id);
+  if (user) {return { token: user, as: "user" };}
+  return { token: await installationToken(ctx, installationId, { repo, permissions }), as: "app" };
 };
 
 /** Charges a model cost in micro-USD at CREDIT_MULTIPLIER, up to the reservation. */
@@ -229,7 +249,7 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   const row = await runRow(ctx, runId);
   const repo = row.repo_full_name ? String(row.repo_full_name) : "";
   if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
-  const token = await installationToken(ctx, await installationIdOf(ctx), { repo, permissions: PULL_REQUEST_WRITE });
+  const { token, as } = await publishToken(ctx, repo, PULL_REQUEST_WRITE);
   const http = ctx.deps.fetch ?? fetch;
   const res = await http(`https://api.github.com/repos/${repo}/pulls`, {
     method: "POST",
@@ -239,7 +259,7 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   if (res.ok) {
     const opened: unknown = await res.json();
     const url = isObject(opened) ? String(opened.html_url ?? "") : "";
-    if (url) {return data(201, { url }, ctx.rid);}
+    if (url) {return data(201, { url, as }, ctx.rid);}
     throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
   }
   // 422: a pull request for this branch is already open. Hand that one back.
@@ -251,7 +271,7 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
     const list: unknown = open.ok ? await open.json() : null;
     const first: unknown = Array.isArray(list) ? list[0] : null;
     const url = isObject(first) ? String(first.html_url ?? "") : "";
-    if (url) {return data(200, { url }, ctx.rid);}
+    if (url) {return data(200, { url, as }, ctx.rid);}
   }
   if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   // GitHub's answer names the cause (permission, invalid head); it carries no token.
@@ -259,14 +279,14 @@ const openPullRequest = async (ctx: Ctx, runId: string): Promise<Response> => {
   throw new HttpError(502, "GITHUB_API_ERROR", "could not open the pull request");
 };
 
-/** The user approved the run's changes: a token for that one repository, to push its branch. */
+/** The user approved the run's changes: a token to push its branch (theirs, or the app's for that one repository). */
 const pushToken = async (ctx: Ctx, runId: string): Promise<Response> => {
   await strictBody(ctx.request, {});
   const row = await runRow(ctx, runId);
   const repo = row.repo_full_name ? String(row.repo_full_name) : "";
   if (!repo) {throw new HttpError(409, "REPO_REQUIRED", "this session has no repository");}
-  const githubToken = await installationToken(ctx, await installationIdOf(ctx), { repo, permissions: CODE_PUSH });
-  return data(200, { githubToken }, ctx.rid);
+  const { token, as } = await publishToken(ctx, repo, CODE_PUSH);
+  return data(200, { githubToken: token, as }, ctx.rid);
 };
 
 export const dispatchCodeRuns = async (ctx: Ctx, path: string): Promise<Response | null> => {

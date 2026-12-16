@@ -135,6 +135,8 @@ test("act-as may list repository files for Code but not change the GitHub connec
   assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repo-files"), true);
   assert.equal(actAsAllowed("DELETE", "/api/v1/integrations/github"), false);
   assert.equal(actAsAllowed("POST", "/api/v1/integrations/github/install"), false);
+  assert.equal(actAsAllowed("POST", "/api/v1/integrations/github/authorize"), false);
+  assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repos"), false);
 });
 
 test("act-as apply, offer accept and stage change need the approved card for that target", async () => {

@@ -2374,7 +2374,7 @@ export interface paths {
         post?: never;
         /**
          * Disconnect GitHub
-         * @description Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.
+         * @description Revokes the user's GitHub App user token at GitHub (a failed revoke does not block), deletes the stored user tokens, and marks the installation disconnected. The installation row stays so a later install of the same installation revives it.
          */
         delete: operations["deleteIntegrationsGithub"];
         options?: never;
@@ -2391,11 +2391,31 @@ export interface paths {
         };
         /**
          * GitHub App installation callback
-         * @description GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.
+         * @description GitHub redirects here after an install (setup_action, installation_id), after a user authorization (code), or both when the app requests user authorization during installation. Validates the state, stores installation_id, trades code for the user's tokens (stored encrypted), and redirects to push://integrations/github/callback?status=connected (install), updated (setup_action=update or nothing new) or authorized (code only). Every redirect carries &state=<state>. Failures redirect with status=error&reason=invalid_state|state_expired|missing_installation|authorization_denied|exchange_failed|not_configured.
          */
         get: operations["getIntegrationsGithubAppCallback"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/authorize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start GitHub App user authorization
+         * @description For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.
+         */
+        post: operations["postIntegrationsGithubAuthorize"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2434,6 +2454,26 @@ export interface paths {
          * @description Files and folders on the default branch of a repository the user's GitHub App installation can read, for an @ file mention. Paths containing query (case ignored), at most 50, in tree order. An empty repository returns []. 409 GITHUB_NOT_CONNECTED without an installation, 404 when the installation cannot see the repository.
          */
         get: operations["getIntegrationsGithubRepoFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/repos": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List repositories the GitHub App installation can access
+         * @description Read with a metadata-only installation token, at most 1000 (10 pages of 100). 409 GITHUB_NOT_CONNECTED without an installation.
+         */
+        get: operations["getIntegrationsGithubRepos"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6666,6 +6706,14 @@ export interface components {
             /** @description Server has the GitHub App id and slug */
             enabled: boolean;
             installationId: number | null;
+            /** @description A GitHub App user token is stored and is live or can be refreshed */
+            userAuthorized: boolean;
+            userLogin: string | null;
+        };
+        GitHubRepo: {
+            defaultBranch: string;
+            fullName: string;
+            private: boolean;
         };
         GoogleIntegration: {
             /** @enum {string} */
@@ -12539,6 +12587,8 @@ export interface operations {
                 state?: string;
                 installation_id?: string;
                 setup_action?: string;
+                code?: string;
+                error?: string;
             };
             header?: never;
             path?: never;
@@ -12553,6 +12603,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsGithubAuthorize: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            authorizeUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            state: string;
+                        };
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -12610,6 +12691,29 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["RepoFile"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithubRepos: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["GitHubRepo"][];
                     };
                 };
             };

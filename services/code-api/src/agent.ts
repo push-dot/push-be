@@ -21,7 +21,7 @@ import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
-import type { AgentRunner, PublishJob, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
+import type { AgentRunner, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
 import { SandboxError } from "./sandbox.ts";
 import type { Sandbox, SandboxProcess } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
@@ -578,13 +578,13 @@ export class ContainerRunner implements AgentRunner {
   }
 
   /** Pushes an approved publish: the branch is rebuilt from its bundle, so a container that slept since the run is fine. */
-  async publish(job: PublishJob, signal: AbortSignal): Promise<string | null> {
+  async publish(job: PublishJob, signal: AbortSignal): Promise<PublishResult> {
     const { publish } = job;
     if (!publish.branch.startsWith("push/code-") || publish.branch === publish.baseBranch) {
       throw new RunError("PROTECTED_BRANCH", "only the session branch can be pushed");
     }
     const core = this.core(job.userId);
-    const token = await core.pushToken(publish.runId);
+    const { token, as } = await core.pushToken(publish.runId);
     const scrub = redactor([token]);
     if (await this.ready(signal)) {this.agentSession = null;}
     await this.placeBundle(job.bundle, signal, scrub);
@@ -598,14 +598,15 @@ export class ContainerRunner implements AgentRunner {
       cwd, env: { PATH, ...gitAuthEnv(token) }, signal,
     }, scrub);
     if (pushed.exitCode !== 0) {throw new RunError("PUSH_FAILED", lastLines(pushed.lines));}
-    if (job.prUrl) {return job.prUrl;}
-    if (!publish.baseBranch) {return null;}
+    if (job.prUrl) {return { prUrl: job.prUrl, publishedAs: as };}
+    if (!publish.baseBranch) {return { prUrl: null, publishedAs: as };}
     const body = [
       scrub(clip(publish.summary || publish.title, 4000)),
       "",
       `Push Code session: ${job.sessionId}`,
     ].join("\n");
-    return core.openPullRequest(publish.runId, { head: publish.branch, base: publish.baseBranch, title: publish.title, body });
+    const prUrl = await core.openPullRequest(publish.runId, { head: publish.branch, base: publish.baseBranch, title: publish.title, body });
+    return { prUrl, publishedAs: as };
   }
 
   private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string): Promise<void> {

@@ -6884,6 +6884,20 @@
                 "type": "null"
               }
             ]
+          },
+          "userAuthorized": {
+            "description": "A GitHub App user token is stored and is live or can be refreshed",
+            "type": "boolean"
+          },
+          "userLogin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6891,7 +6905,28 @@
           "connected",
           "installationId",
           "accountLogin",
-          "connectedAt"
+          "connectedAt",
+          "userAuthorized",
+          "userLogin"
+        ],
+        "type": "object"
+      },
+      "GitHubRepo": {
+        "properties": {
+          "defaultBranch": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "private": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fullName",
+          "private",
+          "defaultBranch"
         ],
         "type": "object"
       },
@@ -24793,7 +24828,7 @@
     },
     "/api/v1/integrations/github": {
       "delete": {
-        "description": "Marks the installation disconnected. The installation row stays so a later install of the same installation revives it; no GitHub token is stored.",
+        "description": "Revokes the user's GitHub App user token at GitHub (a failed revoke does not block), deletes the stored user tokens, and marks the installation disconnected. The installation row stays so a later install of the same installation revives it.",
         "operationId": "deleteIntegrationsGithub",
         "responses": {
           "204": {
@@ -24843,7 +24878,7 @@
     },
     "/api/v1/integrations/github/app/callback": {
       "get": {
-        "description": "GitHub redirects here after an install. Validates the state, stores installation_id, and redirects to push://integrations/github/callback?status=connected. setup_action=update redirects with status=updated. 401 UNAUTHENTICATED when the state is unknown or expired.",
+        "description": "GitHub redirects here after an install (setup_action, installation_id), after a user authorization (code), or both when the app requests user authorization during installation. Validates the state, stores installation_id, trades code for the user's tokens (stored encrypted), and redirects to push://integrations/github/callback?status=connected (install), updated (setup_action=update or nothing new) or authorized (code only). Every redirect carries &state=<state>. Failures redirect with status=error&reason=invalid_state|state_expired|missing_installation|authorization_denied|exchange_failed|not_configured.",
         "operationId": "getIntegrationsGithubAppCallback",
         "parameters": [
           {
@@ -24869,6 +24904,22 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24888,6 +24939,62 @@
         },
         "security": [],
         "summary": "GitHub App installation callback",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/authorize": {
+      "post": {
+        "description": "For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.",
+        "operationId": "postIntegrationsGithubAuthorize",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "authorizeUrl": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "authorizeUrl",
+                        "state",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Start GitHub App user authorization",
         "tags": [
           "integrations"
         ],
@@ -25001,6 +25108,43 @@
           }
         },
         "summary": "List files of a connected repository",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/repos": {
+      "get": {
+        "description": "Read with a metadata-only installation token, at most 1000 (10 pages of 100). 409 GITHUB_NOT_CONNECTED without an installation.",
+        "operationId": "getIntegrationsGithubRepos",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/GitHubRepo"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List repositories the GitHub App installation can access",
         "tags": [
           "integrations"
         ],
