@@ -6403,6 +6403,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "baseDocumentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -6422,6 +6433,17 @@
             "format": "uuid",
             "type": "string"
           },
+          "jobId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "kind": {
             "enum": [
               "RESUME",
@@ -6436,6 +6458,17 @@
             "type": "string"
           },
           "latestVersionId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "postingId": {
             "anyOf": [
               {
                 "format": "uuid",
@@ -7792,6 +7825,17 @@
           },
           {
             "properties": {
+              "baseDocumentId": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "createdBy": {
                 "anyOf": [
                   {
@@ -7820,6 +7864,16 @@
                   "AI"
                 ],
                 "type": "string"
+              },
+              "postingTitle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "title": {
                 "type": "string"

@@ -6764,15 +6764,18 @@ export interface components {
              * @description Archived list only. When the document was archived, equal to updatedAt.
              */
             archivedAt?: string;
+            baseDocumentId?: string | null;
             /** Format: date-time */
             createdAt: string;
             finalizedVersionId: string | null;
             /** Format: uuid */
             id: string;
+            jobId?: string | null;
             /** @enum {string} */
             kind: "RESUME" | "PORTFOLIO" | "COVER_LETTER" | "CAREER_STATEMENT" | "HUB_PROFILE";
             language: string;
             latestVersionId: string | null;
+            postingId?: string | null;
             /**
              * Format: date-time
              * @description Archived list only. updatedAt plus 30 days, when the row is purged.
@@ -7105,6 +7108,7 @@ export interface components {
              */
             updatedAt: string;
         } | {
+            baseDocumentId?: string | null;
             /** @description The bot that made it. null when the user made it, or when that bot was deleted. */
             createdBy: components["schemas"]["BotRef"] | null;
             docKind: string;
@@ -7114,6 +7118,7 @@ export interface components {
             kind: "document";
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
+            postingTitle?: string | null;
             title: string;
             /**
              * Format: date-time
