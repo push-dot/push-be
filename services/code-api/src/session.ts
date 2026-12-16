@@ -603,12 +603,23 @@ export class SessionRuntime {
   private pushFor(sessionId: string, kind: EventKind, payload: JsonObject): void {
     const push = this.pushOf(sessionId, kind, payload);
     if (!push) {return;}
+    let watching = 0;
     const task = (async (): Promise<void> => {
-      if (this.hub.watchers(sessionId) > 0) {return;}
+      watching = this.hub.watchers(sessionId);
+      if (watching > 0) {
+        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, watchers: watching, result: "skipped" }));
+        return;
+      }
       const session = await this.store.getSession(sessionId);
-      if (session) {await notifyCode(this.tools, session.ownerUserId, push);}
+      if (!session) {
+        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, watchers: watching, result: "no_session" }));
+        return;
+      }
+      await notifyCode(this.tools, session.ownerUserId, push);
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, watchers: watching, result: "sent" }));
     })().catch((error: unknown) => {
       console.error(`code push failed: ${error instanceof HttpError ? error.code : "error"}`);
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, watchers: watching, result: "failed", error: error instanceof HttpError ? error.code : "error" }));
     });
     this.waitUntil?.(task);
   }

@@ -234,6 +234,55 @@ test("a core error does not fail the run", async () => {
   assert.equal(errors.some((line) => line.includes("s3cret")), false);
 });
 
+test("a done run logs one code push decision as sent", async () => {
+  const infos: Array<string> = [];
+  const original = console.info;
+  console.info = (line: string) => { infos.push(String(line)); };
+  let sessionId = "";
+  try {
+    const { id } = await run("go [[publish]]");
+    sessionId = id;
+  } finally {
+    console.info = original;
+  }
+  const lines = infos.filter((line) => line.includes("code_push_decision"));
+  assert.equal(lines.length, 1);
+  const decision: JsonObject = JSON.parse(lines[0] ?? "");
+  assert.deepEqual(decision, { event: "code_push_decision", sessionId, outcome: "done", watchers: 0, result: "sent" });
+});
+
+test("an open app stream logs the push decision as skipped", async () => {
+  const infos: Array<string> = [];
+  const original = console.info;
+  console.info = (line: string) => { infos.push(String(line)); };
+  try {
+    await run("go [[publish]] [[gate]]", { stream: true });
+  } finally {
+    console.info = original;
+  }
+  const lines = infos.filter((line) => line.includes("code_push_decision"));
+  assert.equal(lines.length, 1);
+  const decision: JsonObject = JSON.parse(lines[0] ?? "");
+  assert.equal(decision.result, "skipped");
+  assert.equal(Number(decision.watchers) >= 1, true);
+});
+
+test("a core error logs the push decision as failed without the secret", async () => {
+  const infos: Array<string> = [];
+  const original = console.info;
+  console.info = (line: string) => { infos.push(String(line)); };
+  try {
+    await run("go [[publish]]", { status: 500 });
+  } finally {
+    console.info = original;
+  }
+  const lines = infos.filter((line) => line.includes("code_push_decision"));
+  assert.equal(lines.length, 1);
+  const decision: JsonObject = JSON.parse(lines[0] ?? "");
+  assert.equal(decision.result, "failed");
+  assert.equal(lines.some((line) => line.includes("s3cret")), false);
+});
+
 test("no push while the app has a stream open on the session", async () => {
   const { sent } = await run("go [[publish]] [[gate]]", { stream: true });
   assert.deepEqual(sent, []);
