@@ -136,10 +136,12 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
         return {"status": "refused"}
     if args.kind == "login" and site is None:
         return {"status": "refused", "error": "SITE_REQUIRED"}
+    # A saved login is named after its site, not the card title the model wrote.
+    label = f"{site['name']} 로그인" if args.kind == "login" else args.label
     mode = "ephemeral" if args.kind == "otp" else args.mode
     identity = args.kind == "secret" and bool(_IDENTITY_LABEL.search(args.label))
     payload = {
-        "kind": args.kind, "label": args.label, "site": site, "mode": mode, "identity": identity}
+        "kind": args.kind, "label": label, "site": site, "mode": mode, "identity": identity}
     try:
         shown, answer = await _ask(
             ctx, "request_secure_input", "SECURE_INPUT", payload,

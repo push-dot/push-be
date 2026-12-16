@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
+import { uuid5Url } from "../src/http.ts";
 import { resetLimits } from "../src/ratelimit.ts";
 
 const jsonOf = <T>(res: Response): Promise<T> => res.json();
@@ -62,6 +63,43 @@ function message(key: string): Request {
     }),
   });
 }
+
+test("the send-message response carries the stored user text, masked when a password was typed", async () => {
+  for (const [text, stored, masked] of [
+    ["비번은 abcd1234! 이야", "비번은 •••• 이야", true],
+    ["그냥 안녕", "그냥 안녕", false],
+  ] as const) {
+    resetLimits();
+    const paid = paidQuery();
+    const calls: Array<{ sql: string; params: Array<unknown> }> = [];
+    const query: Deps["query"] = async (sql, params = []) => {
+      calls.push({ sql, params });
+      return paid(sql, params);
+    };
+    const res = await handle(new Request("https://core.example/api/v1/conversations/" + USER + "/messages", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret-token",
+        "content-type": "application/json",
+        "idempotency-key": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ text, accessMode: "AUTO" }),
+    }), env({ AI_ORIGIN: "https://ai.example.test/" }), {
+      query,
+      now: () => NOW,
+      fetch: async () => new Response("{}"),
+    });
+    assert.equal(res.status, 202);
+    const body = await jsonOf<{ data: { id: string; userMessage: { id: string; text: string; masked: boolean } } }>(res);
+    assert.deepEqual(body.data.userMessage, {
+      id: await uuid5Url("push:chat:" + body.data.id + ":user"),
+      text: stored,
+      masked,
+    });
+    const insert = calls.find((call) => call.sql.includes("INSERT INTO messages"));
+    assert.equal(insert?.params[6], stored);
+  }
+});
 
 test("AI_ORIGIN unset throws 500 and does not schedule", async () => {
   resetLimits();

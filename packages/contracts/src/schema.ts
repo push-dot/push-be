@@ -11623,6 +11623,12 @@ export interface operations {
                             type: "CHAT_MESSAGE";
                             /** Format: date-time */
                             updatedAt: string;
+                            userMessage?: {
+                                /** Format: uuid */
+                                id: string;
+                                masked: boolean;
+                                text: string;
+                            };
                         };
                     };
                 };

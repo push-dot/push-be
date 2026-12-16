@@ -393,6 +393,7 @@ export const enqueueChatMessage = async (
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
     inputRequest: null,
+    userMessage: { id: messageId, text, masked: guarded.found },
     createdAt: now,
     updatedAt: now,
   }, ctx.rid);
@@ -469,7 +470,8 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     return enqueueChatMessage(ctx, conversationId, draft, body.text);
   }
   const guarded = scrubChatText(body.text);
-  const payload = { ...draft, text: guarded.text };
+  const text = guarded.text;
+  const payload = { ...draft, text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
@@ -491,6 +493,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
     inputRequest: null,
+    userMessage: { id: messageId, text, masked: guarded.found },
     createdAt: now,
     updatedAt: now,
   }, ctx.rid);

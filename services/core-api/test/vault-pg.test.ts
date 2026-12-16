@@ -497,6 +497,9 @@ test("a password typed into the chat never reaches the message, the job or the A
     const jobId = String(sent.data.id);
     const [message] = await rows("SELECT id, text FROM messages WHERE conversation_id = $1::uuid", [s.conversation]);
     assert.equal(message.text, "사람인 비밀번호는 •••• 이야 로그인해줘", queue);
+    assert.deepEqual(sent.data.userMessage, {
+      id: message.id, text: "사람인 비밀번호는 •••• 이야 로그인해줘", masked: true,
+    }, queue);
     const [job] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [jobId]);
     assert.equal(isRow(job.payload) ? job.payload.text : null, "사람인 비밀번호는 •••• 이야 로그인해줘", queue);
     assert.equal(JSON.stringify(job.payload).includes("Hunter2"), false);
@@ -506,6 +509,10 @@ test("a password typed into the chat never reaches the message, the job or the A
 
     const plain = await call(s.user, "POST", `/conversations/${s.conversation}/messages`, { text: "비밀번호 변경하는 법 알려줘" }, options);
     assert.equal(plain.status, 202);
+    const [plainMessage] = await rows("SELECT id FROM messages WHERE conversation_id = $1::uuid AND text = $2", [s.conversation, "비밀번호 변경하는 법 알려줘"]);
+    assert.deepEqual(plain.data.userMessage, {
+      id: plainMessage.id, text: "비밀번호 변경하는 법 알려줘", masked: false,
+    }, queue);
     assert.deepEqual(await rows("SELECT type FROM chat_events WHERE job_id = $1::uuid AND type = 'secret_in_chat'", [String(plain.data.id)]), []);
   }
   const s = await scene();
