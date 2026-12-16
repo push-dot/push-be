@@ -1,3 +1,4 @@
+import { creditsFor } from "./credit-multiplier.ts";
 import { one } from "./db.ts";
 import type { Query } from "./db.ts";
 import { HttpError } from "./http.ts";
@@ -11,7 +12,7 @@ export const RUN_CAP_MICRO = new Map<string, bigint>([
   ["ULTRA", 15_000_000n],
 ]);
 
-/** D8: cache reads at 0.1x the input rate (2 micro/token), everything else as today. */
+/** Model cost in micro-USD. D8: cache reads at 0.1x the input rate (2 micro/token), everything else as today. */
 export const costMicro = (usage: { input: number; output: number; cacheRead: number; cacheWrite: number }): bigint =>
   BigInt(usage.input) * 2n + BigInt(usage.cacheWrite) * 2n + BigInt(usage.output) * 8n + (BigInt(usage.cacheRead) * 2n) / 10n;
 
@@ -58,7 +59,7 @@ export const markKeyRevoked = async (ctx: Ctx, runId: string): Promise<void> => 
 
 export type RunUsage = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
-/** Charges the reported usage against the reservation. A second call is a no-op. */
+/** Charges the reported usage at CREDIT_MULTIPLIER against the reservation. A second call is a no-op. */
 export const settleRunCredits = async (ctx: Ctx, run: { id: string; user_id: string }, usage: RunUsage): Promise<bigint | null> =>
   withTransaction(ctx, async (q) => {
     const now = ctx.now.toISOString();
@@ -68,7 +69,7 @@ export const settleRunCredits = async (ctx: Ctx, run: { id: string; user_id: str
              input_tokens = $3, output_tokens = $4, cache_read_tokens = $5, cache_write_tokens = $6, updated_at = $7
        WHERE run_id = $1 AND status = 'RESERVED'
        RETURNING settled_micro`,
-      [run.id, costMicro(usage).toString(), usage.input, usage.output, usage.cacheRead, usage.cacheWrite, now]);
+      [run.id, creditsFor(costMicro(usage)).toString(), usage.input, usage.output, usage.cacheRead, usage.cacheWrite, now]);
     if (!claimed) {return null;}
     const charged = BigInt(String(claimed.settled_micro ?? "0"));
     await q(

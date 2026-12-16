@@ -115,7 +115,7 @@ test("start reserves the plan cap, issues a key capped at it, and mints the repo
   const insert = calls.find((item) => item.sql.startsWith("INSERT INTO code_run_credits"));
   assert.deepEqual(insert?.params.slice(0, 5), [RUN, SESSION, USER, "anthropic/claude-sonnet-5-5", "15000000"]);
   const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
-  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 15 });
+  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 6 });  // 15M micro-credits pay for $6 at x2.5
   assert.ok(calls.some((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash")));
   const minted = fetched.find((item) => item.url.endsWith("/app/installations/42/access_tokens"));
   assert.deepEqual(JSON.parse(minted?.body ?? "{}"), {
@@ -167,7 +167,8 @@ test("a reservation left by a dead runner is settled at its key's spend on the n
   });
   assert.equal(res.status, 201);
   const settled = calls.find((item) => item.sql.includes("'SETTLED'") && item.params[0] === "old-run");
-  assert.equal(settled?.params[1], "123456");
+  // $0.123456 of key spend, charged x2.5.
+  assert.equal(settled?.params[1], "308640");
   const usage = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
   assert.equal(usage?.params[2], "anthropic/claude-opus-5-5");
   assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/old-hash")));
@@ -178,12 +179,12 @@ test("settle charges the tokens at the model's price, records ai_usage, and revo
   const usage = { input: 1000, output: 500, reasoning: 100, cacheRead: 10_000, cacheWrite: 0 };
   const { res, json, calls, fetched } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage }, { run });
   assert.equal(res.status, 200);
-  // 1000 x 2 + 10000 x 0.2 + 600 x 10 micro-credits per token.
-  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "10000" });
+  // (1000 x 2 + 10000 x 0.2 + 600 x 10 micro-USD per token) x 2.5.
+  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "25000" });
   const update = calls.find((item) => item.sql.includes("'SETTLED'"));
-  assert.deepEqual(update?.params.slice(0, 7), [RUN, "10000", 1000, 600, 10_000, 0, NOW]);
+  assert.deepEqual(update?.params.slice(0, 7), [RUN, "25000", 1000, 600, 10_000, 0, NOW]);
   const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
-  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "10000"]);
+  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "25000"]);
   assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/hash-1")));
   const bad = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage: { ...usage, input: -1 } }, { run });
   assert.equal(bad.res.status, 400);

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import math
 from datetime import datetime
+from fractions import Fraction
 from typing import Optional
 from uuid import UUID
 
@@ -42,7 +44,8 @@ OPENAI_MODELS = [
                 label="DeepSeek V4.1 Flash 1017"),
 ]
 
-# micro-credits per 1M tokens (input, output); 1_000_000 micro = 1 USD, no margin.
+# Model list price in micro-USD per 1M tokens (input, output).
+# A use is charged at CREDIT_MULTIPLIER.
 # Each price is the most expensive standard endpoint among the pinned providers
 # (plan_levers._US_PROVIDERS), read 2026-12-14 from openrouter.ai/api/v1/models/<model>/endpoints.
 # Opt-in speed tiers (fast, ultrafast, spot, flex) are left out: a pinned call never asks for them.
@@ -72,6 +75,11 @@ MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
 }
 
 
+# Credits charged per micro-USD of model cost.
+# core-api credit-multiplier.ts CREDIT_MULTIPLIER is the same value.
+CREDIT_MULTIPLIER = Fraction(5, 2)
+
+
 def ai_cost_micro_credits(provider: str, model: str, in_tokens: int, out_tokens: int) -> int:
     if provider != "OPENAI":
         return 0
@@ -80,7 +88,8 @@ def ai_cost_micro_credits(provider: str, model: str, in_tokens: int, out_tokens:
         # A priceless model is a CI failure; at run time bill the dearest rate rather than nothing.
         logging.getLogger(__name__).error("no price for model %r", model)
         rates = max(MODEL_MICRO_PER_1M.values())
-    return (in_tokens * rates[0] + out_tokens * rates[1]) // 1_000_000
+    cost = Fraction(in_tokens * rates[0] + out_tokens * rates[1], 1_000_000)
+    return math.ceil(cost * CREDIT_MULTIPLIER)
 
 
 USAGE_RESERVED = "RESERVED"

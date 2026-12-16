@@ -256,7 +256,7 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   const reserved = calls.find((c) => c.sql.startsWith("INSERT INTO project_run_credits"));
   assert.equal(reserved?.params[2], "1800000");
   const issued = outbound.find((c) => c.url.endsWith("/api/v1/keys") && c.method === "POST");
-  assert.match(String(issued?.body), /"limit":1\.8/);
+  assert.match(String(issued?.body), /"limit":0\.72/);
   const secretPut = secretCalls.find((c) => c.method === "PUT");
   assert.ok(secretPut);
   const put = outbound.find((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT");
@@ -350,7 +350,7 @@ test("a successful credit run settles the reported tokens, capping at the reserv
     repository: { full_name: "ada/proj", html_url: "https://github.com/ada/proj" },
   }), ENV, { query: db.query, now: () => NOW, fetch: fetchFor(() => null) });
   assert.equal(res.status, 202);
-  assert.equal(settlementCost, "30000000");
+  assert.equal(settlementCost, "75000000");
   assert.equal(usageInsert?.[4], "12000000");
   assert.equal(usageInsert?.[6], 10_000_000);
   assert.ok(secretCalls.some((c) => c.method === "DELETE"));

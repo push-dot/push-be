@@ -1,3 +1,4 @@
+import { creditsFor } from "../credit-multiplier.ts";
 import { HttpError } from "../http.ts";
 
 export type JobType = "chat" | "employer_ai" | "document" | "fit" | "ingest" | "notify";
@@ -19,6 +20,7 @@ const ESTIMATE_MICRO: Record<JobType, bigint> = {
   notify: 0n,
 };
 
+// Estimates are model cost in micro-USD; estimateMicro holds them at CREDIT_MULTIPLIER.
 // Chat holds at least the p95 of settled chat jobs at the per-model prices in services/ai ai_usage.py
 // (staging ai_usage, 226 settled jobs, 2026-12-14): FREE deepseek 120,556, PRO sonnet 581,646, ULTRA opus 1,163,292.
 // test_model_prices.py in services/ai fails when these fall below that. BASIC (employer) runs sonnet like PRO.
@@ -67,11 +69,11 @@ export const assertPlanAllows = (plan: unknown, gate: Gate): void => {
 };
 
 export const estimateMicro = (type: JobType, plan: Plan): bigint => {
-  if (type === "chat") {return CHAT_RESERVE_MICRO[plan];}
+  if (type === "chat") {return creditsFor(CHAT_RESERVE_MICRO[plan]);}
   const base = ESTIMATE_MICRO[type];
-  if (plan === "ULTRA") {return base * 2n;}
-  if (plan === "PRO") {return base + base / 2n;}
-  return base;
+  if (plan === "ULTRA") {return creditsFor(base * 2n);}
+  if (plan === "PRO") {return creditsFor(base + base / 2n);}
+  return creditsFor(base);
 };
 
 export const queueDepthLimit = (plan: Plan): number => DEPTH_LIMIT[plan];

@@ -19,6 +19,7 @@ import { HttpError, data, fieldError, requireUuid } from "../http.ts";
 import { availableMicro } from "../jobs/credits.ts";
 import type { JsonObject } from "../json.ts";
 import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
+import { creditsFor } from "../credit-multiplier.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
@@ -54,6 +55,7 @@ const installationIdOf = async (ctx: Ctx): Promise<number> => {
   return id;
 };
 
+/** Charges a model cost in micro-USD at CREDIT_MULTIPLIER, up to the reservation. */
 const charge = async (q: Query, ctx: Ctx, run: { runId: string; model: string }, cost: bigint, usage: CodeRunUsage | null): Promise<bigint | null> => {
   const now = ctx.now.toISOString();
   const claimed = await one(q,
@@ -62,7 +64,7 @@ const charge = async (q: Query, ctx: Ctx, run: { runId: string; model: string },
            input_tokens = $3, output_tokens = $4, cache_read_tokens = $5, cache_write_tokens = $6, updated_at = $7
      WHERE run_id = $1 AND user_id = $8 AND status = 'RESERVED'
      RETURNING settled_micro`,
-    [run.runId, cost.toString(), usage?.input ?? null, usage ? usage.output + usage.reasoning : null,
+    [run.runId, creditsFor(cost).toString(), usage?.input ?? null, usage ? usage.output + usage.reasoning : null,
       usage?.cacheRead ?? null, usage?.cacheWrite ?? null, now, ctx.user.id]);
   if (!claimed) {return null;}
   const charged = BigInt(String(claimed.settled_micro ?? "0"));
