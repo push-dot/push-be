@@ -32,8 +32,8 @@ import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
 import type { AgentRunner, CheckpointStore, PublishJob, PublishResult, RunInput, RunOutcome, RunnerEvent } from "./runner.ts";
-import { SandboxError } from "./sandbox.ts";
-import type { ReadyTiming, Sandbox, SandboxProcess } from "./sandbox.ts";
+import { CA_SOURCE, SandboxError } from "./sandbox.ts";
+import type { ReadyTiming, Sandbox, SandboxProcess, StartWhy } from "./sandbox.ts";
 import type { AttachmentFile } from "./types.ts";
 
 /**
@@ -41,6 +41,9 @@ import type { AttachmentFile } from "./types.ts";
  * /api/v1/models, 2026-12-16). OpenCode gives a model it does not know a 0 output limit and text-only
  * input, so each one is declared with its limits, tool calling, and image input (all six take images).
  */
+/** What the agent gets as OPENROUTER_API_KEY when the key proxy adds the real one. */
+export const PROXIED_KEY = "push-proxied";
+
 export const OPENROUTER_MODEL: ReadonlyMap<string, string> = new Map([
   ["deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1017"],
   ["anthropic/claude-haiku-5-5", "anthropic/claude-haiku-5.5"],
@@ -576,6 +579,7 @@ export class ContainerRunner implements AgentRunner {
     const stop = AbortSignal.any([signal, wall]);
     let scrub = redactor([]);
     let started = false;
+    let proxied = false;
     const began = this.nowMs();
     const ms: PhaseMs = {
       grant: null, grantSteps: null, key: null, warmCheck: null, start: null, ready: null, clone: null, setup: null, firstOutput: null, agent: null, commit: null,
@@ -621,11 +625,16 @@ export class ContainerRunner implements AgentRunner {
         ms.firstOutput ??= this.nowMs() - agentAt;
         return emit(event);
       };
+      const proxy = this.sandbox.keyProxy;
+      if (proxy) {
+        proxied = true;
+        await proxy.setKey(openrouterKey);
+      }
       const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
       let agentError: string | null = null;
       let ended = false;
       try {
-        agentError = await this.agent(prompt, routed, openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+        agentError = await this.agent(prompt, routed, proxy ? PROXIED_KEY : openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
         ended = agentError === null;
       } finally {
         // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
@@ -659,6 +668,12 @@ export class ContainerRunner implements AgentRunner {
       await emit({ kind: "error", payload: failure });
       return "failed";
     } finally {
+      // A finished run's key must not stay usable through the container's intercept.
+      if (proxied) {
+        await this.sandbox.keyProxy?.setKey("").catch((error: unknown) => {
+          console.error(`code run ${runId} key proxy reset failed: ${error instanceof SandboxError ? error.code : "error"}`);
+        });
+      }
       if (started) {
         await core.settle(runId, usage, this.sandbox.instance).catch((error: unknown) => {
           // core settles it from the key's own spend on the user's next run.
@@ -676,7 +691,7 @@ export class ContainerRunner implements AgentRunner {
     input: RunInput, run: { githubToken: string | null; branch: string; cwd: string },
     stop: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>, ms: PhaseMs,
   ): Promise<{ base: string; files: Array<{ name: string; mediaType: string; kind: string; path: string }> }> {
-    const { boot, checkMs } = await this.ready(stop);
+    const { boot, checkMs } = await this.ready(stop, { sessionId: input.sessionId, reason: "run" });
     ms.warmCheck = checkMs;
     if (boot) {
       this.agentSession = null;
@@ -709,13 +724,13 @@ export class ContainerRunner implements AgentRunner {
    * `boot` is the start timing when the container was (re)started, so its workspace and agent session are new,
    * and null when it was warm. `checkMs` is how long telling the two apart took.
    */
-  private async ready(signal: AbortSignal): Promise<{ boot: ReadyTiming | null; checkMs: number }> {
+  private async ready(signal: AbortSignal, why: StartWhy): Promise<{ boot: ReadyTiming | null; checkMs: number }> {
     const checking = this.nowMs();
     const probe = await this.sandbox.exec(["test", "-d", `${WORKSPACE}/.push`], { env: { PATH }, signal }).catch(() => null);
     const known = probe ? await probe.exitCode.catch(() => 1) === 0 : false;
     const checkMs = this.nowMs() - checking;
     if (known) {return { boot: null, checkMs };}
-    const boot = await this.sandbox.ready(signal);
+    const boot = await this.sandbox.ready(signal, why);
     const mark = await this.sandbox.exec(["mkdir", "-p", `${WORKSPACE}/.push`], { env: { PATH }, signal });
     await mark.exitCode;
     return { boot, checkMs };
@@ -730,9 +745,7 @@ export class ContainerRunner implements AgentRunner {
     const argv = ["opencode", "run", "--format", "json", "--model", `push/${model}`, "--dangerously-skip-permissions"];
     if (this.agentSession) {argv.push("--session", this.agentSession);}
     argv.push("--", prompt);
-    const proc = await this.sandbox.exec(argv, {
-      cwd,
-      env: {
+    const base = {
         PATH: path,
         HOME: "/home/agent",
         CI: "1",
@@ -744,9 +757,10 @@ export class ContainerRunner implements AgentRunner {
         // The repository's own opencode.json must not reroute the model or the key.
         OPENCODE_DISABLE_PROJECT_CONFIG: "1",
         ...GIT_IDENTITY,
-      },
-      signal,
-    });
+    };
+    // Bun (opencode) honours NODE_EXTRA_CA_CERTS: the proxy's TLS is signed by Cloudflare's CA.
+    const env = key === PROXIED_KEY ? { ...base, NODE_EXTRA_CA_CERTS: CA_SOURCE, SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : base;
+    const proc = await this.sandbox.exec(argv, { cwd, env, signal });
     let timer = setTimeout(() => silent.abort(), this.limits.silentMs);
     const onStop = (): void => proc.kill();
     signal.addEventListener("abort", onStop, { once: true });
@@ -875,7 +889,7 @@ export class ContainerRunner implements AgentRunner {
     const core = this.core(job.userId);
     const { token, as } = await core.pushToken(publish.runId);
     const scrub = redactor([token]);
-    if ((await this.ready(signal)).boot) {this.agentSession = null;}
+    if ((await this.ready(signal, { sessionId: job.sessionId, reason: "publish" })).boot) {this.agentSession = null;}
     await this.placeBundle(job.bundle, signal, scrub);
     const cwd = `${WORKSPACE}/repo`;
     const prepared = await this.collect(["bash", "-c", PREPARE_REPO], {
