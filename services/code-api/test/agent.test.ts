@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PUSH_ACTION, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
@@ -997,7 +997,7 @@ test("with a repository the agent gets push-action; what it proposed becomes pen
   // The tool is installed before the agent starts, reaches the agent through PATH, and carries no secret.
   const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && String(exec.options.stdin ?? "").includes("push-action"));
   assert.ok(install, "push-action is installed");
-  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: ACTION_RULES });
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: `${REPLY_RULES}\n${ACTION_RULES}` });
   assert.ok(sandbox.execs.indexOf(install) < sandbox.execs.findIndex((exec) => exec.argv[0] === "opencode"));
   const agentEnv = sandbox.envOf("opencode");
   assert.ok(agentEnv.PATH?.startsWith("/workspace/.push/bin:"));
@@ -1006,7 +1006,7 @@ test("with a repository the agent gets push-action; what it proposed becomes pen
   assert.ok(!JSON.stringify(events).includes(OR_KEY));
 });
 
-test("without a repository there is no push-action and no proposals are read", async () => {
+test("without a repository push-action is installed off PATH and no proposals are read", async () => {
   const sandbox = new FakeSandbox([text("Done.")]);
   sandbox.proposals = [line({ type: "issue", title: "x", body: null, target: null })];
   const drafts: Array<ActionDraft> = [];
@@ -1014,8 +1014,17 @@ test("without a repository there is no push-action and no proposals are read", a
   assert.equal(outcome, "completed");
   assert.deepEqual(drafts, []);
   assert.ok(!events.some((event) => event.kind === "action_pending"));
-  assert.ok(!sandbox.execs.some((exec) => String(exec.options.stdin ?? "").includes("push-action")));
+  assert.ok(sandbox.execs.some((exec) => String(exec.options.stdin ?? "").includes("push-action")), "push-action is installed");
   assert.ok(!sandbox.envOf("opencode").PATH?.includes(".push/bin"));
+});
+
+test("without a repository the agent still gets the reply rules in AGENTS.md", async () => {
+  const sandbox = new FakeSandbox([text("Done.")]);
+  const { outcome } = await run(sandbox, new FakeCore(), { repoFullName: null });
+  assert.equal(outcome, "completed");
+  const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && exec.argv.join(" ").includes("AGENTS.md"));
+  assert.ok(install, "AGENTS.md is written");
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: REPLY_RULES });
 });
 
 test("proposal lines become drafts only when push-action could have written them", () => {
