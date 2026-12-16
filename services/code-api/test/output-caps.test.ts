@@ -31,17 +31,18 @@ test("escaped text that grows in JSON still fits", () => {
   assert.ok(jsonBytes(out) <= MAX_EVENT_BYTES);
 });
 
-test("after the run cap: one note, then token/tool/diff dropped, control events kept", () => {
+test("after the run cap: one note, then tool/diff dropped, tokens kept, control events kept", () => {
   const cap = new RunOutputCap(1000, MAX_EVENT_BYTES);
   const big = { text: "y".repeat(600) };
-  assert.equal(cap.admit("token", big).length, 1);
-  const noted = cap.admit("token", big);
+  assert.equal(cap.admit("tool", big).length, 1);
+  const noted = cap.admit("tool", big);
   assert.equal(noted.length, 1);
   assert.deepEqual(noted[0], {
     kind: "status",
     payload: { phase: "output_truncated", limitBytes: 1000, message: "출력이 너무 많아 이후 내용은 저장하지 않았어요. 작업은 계속돼요." },
   });
-  for (const kind of ["token", "tool", "diff"] as const) {assert.deepEqual(cap.admit(kind, big), []);}
+  for (const kind of ["tool", "diff"] as const) {assert.deepEqual(cap.admit(kind, big), []);}
+  assert.equal(cap.admit("token", big).length, 1);
   for (const kind of ["status", "done", "error", "cancelled", "publish_pending", "action_pending"] as const) {
     assert.equal(cap.admit(kind, { a: "z".repeat(700) }).length, 1);
   }

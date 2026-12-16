@@ -594,3 +594,25 @@ test("a run's stored events are capped: big events cut, one note after 4 MiB, do
   assert.equal(events.filter((event) => event.payload.phase === "output_truncated").length, 1);
   assert.equal(events.at(-1)?.kind, "done");
 });
+
+test("tokens after the run cap are stored, streamed and saved in full", async () => {
+  const store = new MemoryStore();
+  const parts = Array.from({ length: 5 }, (_, i) => `답변 ${i} ${"가".repeat(2000)}\n`);
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      for (let i = 0; i < 70; i += 1) {await emit({ kind: "tool", payload: { name: "bash", output: "o".repeat(100_000) } });}
+      for (const text of parts) {await emit({ kind: "token", payload: { text } });}
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const body = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "go" })));
+  assert.match(body, /output_truncated/);
+  assert.match(body, /답변 4 /);
+  const events = await store.eventsAfter(id, 0);
+  assert.equal(events.filter((event) => event.kind === "token").length, 5);
+  const messages = await store.listMessages(id);
+  assert.equal(messages[1]?.body, parts.join(""));
+});

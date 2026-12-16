@@ -85,6 +85,8 @@ export class RunOutputCap {
   admit(kind: EventKind, payload: JsonObject): Array<{ kind: EventKind; payload: JsonObject }> {
     const capped = capPayload(payload, this.maxEventBytes);
     const size = jsonBytes(capped);
+    // The assistant's reply is never dropped and does not count toward the run total.
+    if (kind === "token") {return [{ kind, payload: capped }];}
     if (CONTROL.has(kind)) {
       this.used += size;
       return [{ kind, payload: capped }];
