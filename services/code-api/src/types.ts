@@ -95,6 +95,8 @@ export interface SessionStore {
   /** Removes the session. Messages and events go with it. Used when a start never begins. */
   deleteSession(id: string): Promise<void>;
   setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
+  /** Sessions running now, for this user and for everyone. Ones last touched before `since` are ignored: their run died. */
+  runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }>;
   setModel(id: string, model: string, at: string): Promise<void>;
   setPrUrl(id: string, prUrl: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
@@ -154,6 +156,10 @@ export interface CodeEnv {
   /** One object, named "replay", holding nonces for the signature window. */
   CODE_NONCES?: SessionNamespace;
   APP_ENV?: string;
+  /** Most Code runs one user may have running at once. Default 2. */
+  CODE_MAX_RUNS_PER_USER?: string;
+  /** Most Code runs running at once across the account. Default 25. */
+  CODE_MAX_RUNS_TOTAL?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;
 }
