@@ -16,7 +16,7 @@
 
 import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
-import { CODE_MODEL_MICRO_PER_1M, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
+import { CODE_MODEL_MICRO_PER_1M, CONTAINER_MICRO_PER_100_SECONDS, DEFAULT_CONTAINER_INSTANCE, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
 import type { CodeRunUsage } from "../code-run-prices.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
@@ -210,14 +210,18 @@ const runRow = async (ctx: Ctx, runId: string) => {
 };
 
 const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
-  const body = await strictBody(ctx.request, { usage: { kind: "object", required: true } });
+  const body = await strictBody(ctx.request, { usage: { kind: "object", required: true }, instance: { kind: "str" } });
   const usage = usageOf(body);
+  // The container size the run used. A runner that sends none ran standard-2.
+  const instance = body.present.has("instance") ? String(body.values.instance) : DEFAULT_CONTAINER_INSTANCE;
+  if (!CONTAINER_MICRO_PER_100_SECONDS.has(instance)) {throw fieldError("instance", "is not a priced container instance");}
   const row = await runRow(ctx, runId);
   const model = String(row.model);
   const tokens = codeRunCostMicro(model, usage);
-  if (tokens === null) {throw new HttpError(500, "INTERNAL", "internal error");}
   // The reservation is made when the run starts, so start to settle is the time its container was active.
-  const cost = tokens + containerCostMicro(ctx.now.getTime() - new Date(String(row.created_at)).getTime());
+  const container = containerCostMicro(ctx.now.getTime() - new Date(String(row.created_at)).getTime(), instance);
+  if (tokens === null || container === null) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const cost = tokens + container;
   const charged = await withTransaction(ctx, (q) => charge(q, ctx, { runId, model }, cost, usage));
   const hash = String(row.managed_key_hash ?? "");
   if (hash && row.key_revoked !== true) {await revokeKey(ctx, runId, hash);}

@@ -11,10 +11,10 @@ import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
 import type { Proposal, RunInput, RunnerEvent } from "../src/runner.ts";
-import { linesOf } from "../src/sandbox.ts";
+import { containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
-import type { ExecOptions, Sandbox, SandboxProcess } from "../src/sandbox.ts";
+import type { ContainerLike, ExecOptions, Instance, ReadyTiming, Sandbox, SandboxProcess } from "../src/sandbox.ts";
 import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
@@ -65,6 +65,11 @@ const plugin = (id: string, parts: Array<{ path: string; body: string }>): Resol
 /** Answers each command the runner sends by what it is. `agent` scripts the OpenCode output. */
 class FakeSandbox implements Sandbox {
   readonly execs: Array<Exec> = [];
+  instance: Instance = "standard-2";
+  /** A fake clock: ready() and the checkout move it forward by these. */
+  clock = { now: 0 };
+  boot: ReadyTiming = { startMs: 0, readyMs: 0 };
+  cloneMs = 0;
   readied = 0;
   marked = false;
   killed = 0;
@@ -82,8 +87,10 @@ class FakeSandbox implements Sandbox {
     this.agent = Array.isArray(agent) ? async function* () { yield* agent; } : agent;
   }
 
-  async ready(): Promise<void> {
+  async ready(): Promise<ReadyTiming> {
     this.readied += 1;
+    this.clock.now += this.boot.startMs + this.boot.readyMs;
+    return this.boot;
   }
 
   async exec(argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> {
@@ -100,7 +107,10 @@ class FakeSandbox implements Sandbox {
     if (argv[0] === "base64") {return finished([btoa("bundle-1")]);}
     if (argv[0] === "bash") {
       const script = argv[2] ?? "";
-      if (script.includes("git clone") || script.includes("git init")) {return finished(["base=main", `head=${this.head}`]);}
+      if (script.includes("git clone") || script.includes("git init")) {
+        this.clock.now += this.cloneMs;
+        return finished(["base=main", `head=${this.head}`]);
+      }
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
       if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
       if (script.includes("rev-list")) {return finished([`ahead=${this.ahead}`]);}
@@ -131,7 +141,7 @@ class FakeSandbox implements Sandbox {
 
 class FakeCore implements CoreRuns {
   started: Array<{ runId: string; sessionId: string; model: string; repoFullName: string | null }> = [];
-  settled: Array<{ runId: string; usage: RunUsage }> = [];
+  settled: Array<{ runId: string; usage: RunUsage; instance: Instance }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
 
@@ -141,8 +151,8 @@ class FakeCore implements CoreRuns {
     return Promise.resolve({ openrouterKey: OR_KEY, githubToken: input.repoFullName ? GH_TOKEN : null });
   }
 
-  settle(runId: string, usage: RunUsage) {
-    this.settled.push({ runId, usage: { ...usage } });
+  settle(runId: string, usage: RunUsage, instance: Instance) {
+    this.settled.push({ runId, usage: { ...usage }, instance });
     return Promise.resolve();
   }
 
@@ -491,6 +501,84 @@ test("plugin bundles install under one folder per plugin; unsafe paths are skipp
     { path: "skills/pstack/poteto-mode/SKILL.md", body: "a" },
     { path: "agents/pstack/x.md", body: "b" },
   ]);
+});
+
+test("a run records its cold-start phases on the done event and logs them as one line, without secrets or the prompt", async () => {
+  const sandbox = new FakeSandbox(async function* () {
+    sandbox.clock.now += 7000;
+    yield text("first words");
+    sandbox.clock.now += 5000;
+    yield step(1, 1);
+  });
+  sandbox.instance = "standard-1";
+  sandbox.boot = { startMs: 300, readyMs: 4700 };
+  sandbox.cloneMs = 2500;
+  const core = new FakeCore();
+  const logged: Array<string> = [];
+  const info = console.info;
+  console.info = (message: string) => { logged.push(message); };
+  try {
+    const runner = new ContainerRunner({ sandbox, core: () => core, nowMs: () => sandbox.clock.now });
+    const events: Array<RunnerEvent> = [];
+    assert.equal(await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal), "completed");
+    const timing = { instance: "standard-1", coldStart: true, ms: { grant: 0, start: 300, ready: 4700, clone: 2500, firstOutput: 7000, total: 19_500 } };
+    assert.deepEqual(events.at(-1)?.payload.timing, timing);
+    assert.equal(logged.length, 1);
+    assert.deepEqual(JSON.parse(logged[0] ?? ""), { event: "code_run_timing", sessionId: SESSION, runId: core.settled[0]?.runId, ...timing });
+    assert.ok(!logged[0]?.includes(OR_KEY) && !logged[0]?.includes(GH_TOKEN) && !logged[0]?.includes("Rename"));
+    assert.equal(core.settled[0]?.instance, "standard-1");
+
+    // A warm container has no start or ready phase; a failed run keeps its timing on the error event.
+    logged.length = 0;
+    const warm = new FakeSandbox(async function* () {
+      warm.clock.now += 900;
+      yield step(1, 1);
+    });
+    warm.marked = true;
+    warm.agentExit = 2;
+    warm.cloneMs = 400;
+    const failed: Array<RunnerEvent> = [];
+    const outcome = await new ContainerRunner({ sandbox: warm, core: () => new FakeCore(), nowMs: () => warm.clock.now })
+      .run(input(), async (event) => { failed.push(event); }, new AbortController().signal);
+    assert.equal(outcome, "failed");
+    assert.equal(failed.at(-1)?.payload.code, "AGENT_FAILED");
+    assert.deepEqual(failed.at(-1)?.payload.timing, {
+      instance: "standard-2", coldStart: false, ms: { grant: 0, start: null, ready: null, clone: 400, firstOutput: null, total: 1300 },
+    });
+    assert.equal(logged.length, 1);
+  } finally {
+    console.info = info;
+  }
+});
+
+test("CODE_INSTANCE picks a size core bills; anything else falls back to standard-2", async () => {
+  assert.equal(instanceOf("standard-1"), "standard-1");
+  assert.equal(instanceOf(" standard-2 "), "standard-2");
+  for (const value of [undefined, "", "standard-3", "lite", "Standard-1", "huge"]) {assert.equal(instanceOf(value), "standard-2");}
+
+  let now = 1000;
+  const starts: Array<string> = [];
+  let probes = 0;
+  const container: ContainerLike = {
+    running: false,
+    images: { agent: "registry/agent:1" },
+    start(options) {
+      starts.push(options.instance);
+      now += 40;
+    },
+    setInactivityTimeout: async () => undefined,
+    exec: async () => {
+      probes += 1;
+      now += 1500;
+      return { stdout: null, exitCode: Promise.resolve(probes < 3 ? 1 : 0), kill: () => undefined };
+    },
+  };
+  const sandbox = containerSandbox(container, instanceOf("standard-1"), () => now);
+  assert.equal(sandbox.instance, "standard-1");
+  const signal = new AbortController().signal;
+  assert.deepEqual(await sandbox.ready(signal), { startMs: 40, readyMs: now - 1040 });
+  assert.deepEqual(starts, ["standard-1"]);
+  assert.equal(probes, 3);
 });
 
 test("sandbox output splits into lines across chunks", async () => {
