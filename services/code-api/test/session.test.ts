@@ -545,7 +545,7 @@ test("run caps: a user's third run and a run past the service cap answer 429 COD
   assert.equal((await call(rt, "/start", "POST", USER, second, JSON.stringify({ text: "two" }))).status, 202);
   const mine = await call(rt, "/start", "POST", USER, third, JSON.stringify({ text: "three" }));
   assert.equal(mine.status, 429);
-  const mineBody = await mine.json() as { error: { code: string; details: { scope: string; limit: number } } };
+  const mineBody: { error: { code: string; details: { scope: string; limit: number } } } = await mine.json();
   assert.equal(mineBody.error.code, "CODE_BUSY");
   assert.deepEqual(mineBody.error.details, { scope: "user", limit: 2 });
   assert.equal((await store.getSession(third))?.status, "idle");
@@ -556,7 +556,8 @@ test("run caps: a user's third run and a run past the service cap answer 429 COD
   const late = await sessionId(store, "33333333-3333-4333-8333-333333333333");
   const full = await call(rt, "/start", "POST", "33333333-3333-4333-8333-333333333333", late, JSON.stringify({ text: "y" }));
   assert.equal(full.status, 429);
-  assert.deepEqual((await full.json() as { error: { details: unknown } }).error.details, { scope: "service", limit: 3 });
+  const fullBody: { error: { details: unknown } } = await full.json();
+  assert.deepEqual(fullBody.error.details, { scope: "service", limit: 3 });
   held.release();
 });
 

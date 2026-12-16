@@ -34,12 +34,16 @@ export const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
 /** A run lasts at most 30 minutes. A session still marked running after this lost its run and is not counted. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
 
+function positiveOr(raw: string | undefined, fallback: number): number {
+  const value = Number(raw);
+  return raw && Number.isSafeInteger(value) && value > 0 ? value : fallback;
+}
+
 export function capsOf(env: { CODE_MAX_RUNS_PER_USER?: string; CODE_MAX_RUNS_TOTAL?: string }): RunCaps {
-  const read = (raw: string | undefined, fallback: number): number => {
-    const value = Number(raw);
-    return raw && Number.isSafeInteger(value) && value > 0 ? value : fallback;
+  return {
+    perUser: positiveOr(env.CODE_MAX_RUNS_PER_USER, DEFAULT_CAPS.perUser),
+    total: positiveOr(env.CODE_MAX_RUNS_TOTAL, DEFAULT_CAPS.total),
   };
-  return { perUser: read(env.CODE_MAX_RUNS_PER_USER, DEFAULT_CAPS.perUser), total: read(env.CODE_MAX_RUNS_TOTAL, DEFAULT_CAPS.total) };
 }
 
 export interface SessionHost {
