@@ -314,6 +314,7 @@ export const REPLY_RULES = `# Replies to the user
 
 Reply in the user's language. In Korean, use 해요체.
 한 문단은 두 문장까지 쓰고, 문단 사이에는 빈 줄을 하나 둬요. 앱이 빈 줄마다 말풍선을 나눠요. 목록은 한 줄에 하나씩 써요. 사용자에게 묻는 말은 줄을 바꿔 따로 써요.
+질문과 본문은 보통 글씨로 써요. 제목(#)과 굵은 글씨(**)는 쓰지 않아요. 제목 모양은 카드 제목만 써요.
 `;
 
 /** Installs push-action and the rules (JSON from stdin), and empties the proposals of an earlier run. */
