@@ -87,6 +87,17 @@ async def test_secure_input_not_done(monkeypatch, frames, option, status):
     assert frames[-1]["mode"] == "ephemeral"
 
 
+async def test_otp_secure_input_sends_ephemeral_payload(monkeypatch, frames):
+    answers(monkeypatch, option_id="canceled")
+    core = FakeCore()
+    result = await vault.request_secure_input(
+        ctx_of(core), vault.SecureInputArgs(kind="otp", label="인증 코드", mode="ephemeral"))
+    assert result == {"status": "canceled"}
+    body = core.calls[0][2]["json"]
+    assert body["kind"] == "SECURE_INPUT"
+    assert body["payload"]["kind"] == "otp" and body["payload"]["mode"] == "ephemeral"
+
+
 @pytest.mark.parametrize("label", [
     "주민등록번호", "주민 등록 번호", "주민번호 뒷자리", "RRN", "resident registration number",
     "카드번호", "신용카드 번호", "체크카드 비밀번호", "card number", "Credit-Card Number", "CVC",
@@ -111,8 +122,6 @@ async def test_google_password_never_requested(monkeypatch, frames, domain):
     assert await vault.request_secure_input(
         ctx_of(core), vault.SecureInputArgs(kind="login", label="로그인", site=site)
     ) == {"status": "refused"}
-    assert await vault.request_login_method(ctx_of(core), vault.LoginMethodArgs(site=site)) == {
-        "status": "refused"}
     assert await vault.request_secret_use(
         ctx_of(core), vault.SecretUseArgs(secret_ref=REF, site=site, label="x")) == {
         "status": "refused"}
@@ -157,41 +166,6 @@ async def test_resumed_run_does_not_show_the_card_again(monkeypatch, frames):
     assert [f["status"] for f in frames] == ["done"]
 
 
-async def test_login_method_with_google(monkeypatch, frames):
-    answers(monkeypatch, option_id="google")
-    core = FakeCore({"googleConnected": True, "googleEmail": "me@gmail.com"})
-    site = vault.SiteArg(domain="saramin.co.kr", name="사람인")
-    result = await vault.request_login_method(ctx_of(core), vault.LoginMethodArgs(site=site))
-    assert result == {"status": "done", "method": "google"}
-    assert frames[0] == {
-        "type": "request_login_method", "requestId": RID,
-        "site": {"domain": "saramin.co.kr", "name": "사람인"}, "google": {"email": "me@gmail.com"},
-        "status": "pending", "expiresAt": "2026-12-16T12:10:00Z"}
-
-
-async def test_login_method_without_google_account(monkeypatch, frames):
-    answers(monkeypatch, option_id="google")
-    site = vault.SiteArg(domain="saramin.co.kr")
-    result = await vault.request_login_method(ctx_of(FakeCore()), vault.LoginMethodArgs(site=site))
-    assert frames[0]["google"] is None
-    assert result == {"status": "expired"}
-
-
-async def test_login_method_survives_unreadable_sites(monkeypatch, frames):
-    answers(monkeypatch, option_id="password")
-
-    class Broken(FakeCore):
-        async def call(self, method, path, **kwargs):
-            if path.endswith("/sites"):
-                raise CoreError(403, "FORBIDDEN", "no")
-            return await super().call(method, path, **kwargs)
-
-    result = await vault.request_login_method(
-        ctx_of(Broken()), vault.LoginMethodArgs(site=vault.SiteArg(domain="saramin.co.kr")))
-    assert result == {"status": "done", "method": "password"}
-    assert frames[0]["google"] is None
-
-
 @pytest.mark.parametrize("option,status", [("approved", "approved"), ("denied", "denied"), (None, "expired")])
 async def test_secret_use(monkeypatch, frames, option, status):
     answers(monkeypatch, option_id=option)
@@ -215,7 +189,7 @@ async def test_nothing_stored_or_returned_carries_a_value(monkeypatch, frames):
 
 
 def test_tool_args_cannot_carry_a_value():
-    for model in (vault.SecureInputArgs, vault.LoginMethodArgs, vault.SecretUseArgs):
+    for model in (vault.SecureInputArgs, vault.SecretUseArgs):
         fields = set(model.model_fields)
         assert not fields & {"value", "password", "code", "fields", "secret", "text", "username"}
 
@@ -227,6 +201,12 @@ def test_tools_are_registered_and_wait_alone():
     # Only site_fill_secret fills, and it returns the fill result, never the value.
     assert [n for n in names if "fill" in n] == ["site_fill_secret"]
     assert not [n for n in names if "reveal" in n]
+
+
+def test_removed_login_method_and_code_tools():
+    names = {tool.name for tool in PERSONAL_TOOLS}
+    assert "request_" + "login_method" not in names
+    assert "fill_" + "login_code" not in names
 
 
 def test_only_fill_secret_reaches_the_reveal_route():
@@ -249,3 +229,5 @@ def test_prompt_rules():
     text = (SRC / "harness" / "personal" / "prompt.md").read_text()
     assert "request_secure_input" in text and "secret_in_chat" in text
     assert "채팅으로 물어보지 않아요" in text and "주민등록번호" in text
+    assert "request_secure_input(kind=otp, mode=ephemeral)" in text
+    assert "메일이나 문자를 검색하거나 읽지 않아요" in text

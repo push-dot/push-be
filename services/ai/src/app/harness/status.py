@@ -61,7 +61,6 @@ STEPS = (
 # The status line of a tool while it runs, keyed by tool name. A short noun and "는 중", no period.
 TOOL_STATUS = {
     "request_secure_input": "보안 입력을 준비하는 중",
-    "request_login_method": "로그인 방법을 묻는 중",
     "request_secret_use": "비밀 사용을 확인하는 중",
     "site_open": "사이트를 여는 중",
     "site_click": "사이트에서 누르는 중",

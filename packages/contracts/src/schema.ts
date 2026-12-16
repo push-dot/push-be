@@ -4963,26 +4963,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/vault/login-method": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Answer a login-method card
-         * @description Stores the user's choice for the site and resumes the run with optionId google or password. google needs a connected Google account (409 GOOGLE_NOT_CONNECTED). 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
-         */
-        post: operations["postVaultLoginMethod"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/vault/requests": {
         parameters: {
             query?: never;
@@ -5057,7 +5037,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Cancel an open secure card or login-method card
+         * Cancel an open secure card
          * @description The run resumes with optionId canceled. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
          */
         post: operations["postVaultSecretsCancel"];
@@ -5119,16 +5099,12 @@ export interface paths {
         post?: never;
         /**
          * Disconnect a site
-         * @description In one transaction: the site's login method, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.
+         * @description In one transaction: the site's saved login, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.
          */
         delete: operations["deleteVaultSitesByDomain"];
         options?: never;
         head?: never;
-        /**
-         * Change the login method of a site
-         * @description 404 NOT_FOUND for a site the user has not connected. 409 GOOGLE_NOT_CONNECTED for google without a Google account.
-         */
-        patch: operations["patchVaultSitesByDomain"];
+        patch?: never;
         trace?: never;
     };
     "/health": {
@@ -8037,18 +8013,6 @@ export interface components {
             notifyOffer: boolean;
             profilePublic: boolean;
         };
-        VaultLoginMethodAnswered: {
-            /** @enum {string} */
-            method: "google" | "password";
-            /** Format: uuid */
-            requestId: string;
-        };
-        VaultLoginMethodBody: {
-            /** @enum {string} */
-            method: "google" | "password";
-            /** Format: uuid */
-            requestId: string;
-        };
         VaultRequestAnswered: {
             /** Format: uuid */
             requestId: string;
@@ -8059,7 +8023,7 @@ export interface components {
             /** Format: uuid */
             requestId: string;
         };
-        /** @description A stream frame of an open request without seq, at and turn: request_secure_input, request_login_method or request_secret_use. status is pending. */
+        /** @description A stream frame of an open request without seq, at and turn: request_secure_input or request_secret_use. status is pending. */
         VaultRequestFrame: {
             expiresAt?: string | null;
             /** Format: uuid */
@@ -8067,7 +8031,7 @@ export interface components {
             /** @enum {string} */
             status: "pending";
             /** @enum {string} */
-            type: "request_secure_input" | "request_login_method" | "request_secret_use";
+            type: "request_secure_input" | "request_secret_use";
         } & {
             [key: string]: unknown;
         };
@@ -8118,10 +8082,6 @@ export interface components {
             /** @enum {string} */
             method: "google" | "password";
             name: string;
-        };
-        VaultSiteMethodBody: {
-            /** @enum {string} */
-            method: "google" | "password";
         };
     };
     responses: {
@@ -17949,36 +17909,6 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    postVaultLoginMethod: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultLoginMethodBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["VaultLoginMethodAnswered"];
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
     getVaultRequests: {
         parameters: {
             query?: {
@@ -18179,35 +18109,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    patchVaultSitesByDomain: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                domain: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultSiteMethodBody"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["VaultSiteLogin"];
-                    };
-                };
             };
             default: components["responses"]["Error"];
         };

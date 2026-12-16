@@ -20,7 +20,6 @@ from app.harness.status import waiting
 from app.harness.tools import ToolContext, ToolSpec, emit
 
 _REQUESTS = "/api/v1/internal/vault/requests"
-_SITES = "/api/v1/vault/sites"
 GATE_KIND = "VAULT_REQUEST"
 
 # Never asked for, in any form: 주민등록번호 and card numbers. Spaces and hyphens inside a word do
@@ -50,10 +49,6 @@ class SecureInputArgs(BaseModel):
     label: str = Field(min_length=1, max_length=80, description="무엇을 받는지. 예: 사람인 로그인")
     site: SiteArg | None = None
     mode: Literal["persistent", "ephemeral"] = "persistent"
-
-
-class LoginMethodArgs(BaseModel):
-    site: SiteArg
 
 
 class SecretUseArgs(BaseModel):
@@ -150,34 +145,6 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     return {"status": status}
 
 
-async def _google_email(ctx: ToolContext) -> str | None:
-    """The Google account the card offers: None when none is connected or it cannot be read."""
-    try:
-        sites = await ctx.core.call("GET", _SITES, user_id=ctx.user_id, company_id=ctx.company_id)
-    except Exception:
-        return None
-    email = sites.get("googleEmail") if isinstance(sites, dict) else None
-    return email if sites.get("googleConnected") and isinstance(email, str) and email else None
-
-
-async def request_login_method(ctx: ToolContext, args: LoginMethodArgs) -> dict:
-    site = _site(args.site)
-    if site is None or is_google(site["domain"]):
-        return {"status": "refused"}
-    email = await _google_email(ctx)
-    google = {"email": email} if email else None
-    shown, answer = await _ask(
-        ctx, "request_login_method", "LOGIN_METHOD", {"site": site},
-        {"site": site, "google": google}, "로그인 방법")
-    option = answer.get("option_id")
-    if option in ("google", "password") and (option == "password" or google is not None):
-        _resolved(shown, "done")
-        return {"status": "done", "method": option}
-    status = "canceled" if option == "canceled" else "expired"
-    _resolved(shown, status)
-    return {"status": status}
-
-
 async def request_secret_use(ctx: ToolContext, args: SecretUseArgs) -> dict:
     site = _site(args.site)
     if site is None or is_google(site["domain"]) or asks_forbidden(args.label):
@@ -195,9 +162,6 @@ VAULT_TOOLS = [
     ToolSpec(
         "request_secure_input", Tier.READ, SecureInputArgs, request_secure_input,
         lambda _args: "보안 입력 카드를 열어요"),
-    ToolSpec(
-        "request_login_method", Tier.READ, LoginMethodArgs, request_login_method,
-        lambda _args: "로그인 방법을 물어요"),
     ToolSpec(
         "request_secret_use", Tier.READ, SecretUseArgs, request_secret_use,
         lambda _args: "저장한 비밀을 써도 되는지 물어요"),

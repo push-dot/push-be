@@ -211,3 +211,27 @@ async def test_wrong_secret_kind_and_ref(page):
     out = await fill_secret(
         page, "../x", page.locator("#p"), field="password", core=Core(), user_id="u")
     assert out["reason"] == "bad_secret_ref"
+
+
+async def test_ephemeral_otp_is_filled_once(page):
+    await page.goto("https://login.example.test/login")
+
+    class Ephemeral(Core):
+        def __init__(self):
+            super().__init__(kind="otp", fields={"code": "123456"})
+            self.revealed = False
+
+        async def call(self, method, path, **kwargs):
+            if path.endswith("/status"):
+                return {"kind": "otp", "domain": self.domain, "mode": "ephemeral", "exists": True}
+            if self.revealed:
+                raise CoreError(404, "SECRET_NOT_FOUND", "gone")
+            self.revealed = True
+            return await super().call(method, path, **kwargs)
+
+    core = Ephemeral()
+    first = await fill_secret(page, REF, page.locator("#o"), field="otp", core=core, user_id="u")
+    assert first == {"filled": True, "reason": "ok"}
+    assert await value_of(page, "#o") == "123456"
+    second = await fill_secret(page, REF, page.locator("#o"), field="otp", core=core, user_id="u")
+    assert second == {"filled": False, "reason": "reveal_secret_not_found"}

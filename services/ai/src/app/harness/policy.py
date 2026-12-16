@@ -61,7 +61,7 @@ APPLY_THEN_REVIEW = frozenset({"update_my_profile"})
 
 # Tools that stop the run on their own card and wait for the person (vault cards). They never run
 # in a parallel read batch, and their results (a status, a secretRef) hold no outside text.
-WAITING_TOOLS = frozenset({"request_secure_input", "request_login_method", "request_secret_use"})
+WAITING_TOOLS = frozenset({"request_secure_input", "request_secret_use"})
 
 # Reads whose results hold only what the user or their own company wrote.
 TRUSTED_READS = frozenset({
