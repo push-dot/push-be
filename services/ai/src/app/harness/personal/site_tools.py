@@ -51,6 +51,7 @@ _CLASSIFY = """el => {
     tag: tag,
     type: (el.getAttribute('type') || '').toLowerCase(),
     label: label,
+    href: el.tagName.toLowerCase() === 'a' ? (el.getAttribute('href') || '') : '',
     formId: form && form.dataset.pushVault ? form.dataset.pushVault : '',
     inForm: !!form,
   };
@@ -194,6 +195,14 @@ async def _load_user_file(ctx: ToolContext, file_id: UUID) -> dict[str, Any] | N
     return {"name": name, "mime": mime, "size": size, "data": data}
 
 
+def _navigation_link(info: dict[str, Any]) -> bool:
+    """A real link navigation is a GET, so its words never make it submit-like."""
+    href = str(info.get("href") or "").strip()
+    if not href or href.startswith("#"):
+        return False
+    return not href.lower().startswith("javascript:")
+
+
 def _submit_like(info: dict[str, Any], label: str) -> bool:
     tag = info.get("tag")
     kind = info.get("type") or ""
@@ -201,6 +210,8 @@ def _submit_like(info: dict[str, Any], label: str) -> bool:
         return True
     if tag == "input" and kind in ("submit", "image"):
         return True
+    if tag == "a" and _navigation_link(info):
+        return False
     low = label.lower()
     return any(word in low for word in _SUBMIT_WORDS)
 
