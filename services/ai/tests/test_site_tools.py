@@ -251,6 +251,14 @@ async def test_tools_without_session(monkeypatch):
     assert await site_tools.site_fill_secret(
         ctx, SiteFillSecretArgs(secret_ref=REF, i=0, field="password")
     ) == {"status": "no_session"}
+    assert await site_tools.site_submit(
+        ctx,
+        SiteSubmitArgs(i=0, label="지원하기", url=f"https://{DOMAIN}/", fields=[]),
+    ) == {
+        "status": "no_session",
+        "submitted": False,
+        "note": "제출하지 않았어요. 열린 사이트가 없어요.",
+    }
     assert await site_tools.site_close(ctx, SiteCloseArgs()) == {"status": "no_session"}
 
 
@@ -288,7 +296,15 @@ async def test_tools_refuse_off_site_before_touching_an_element(monkeypatch, too
     session = GuardedSession(on_site=False)
     monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
 
-    assert await tool(ctx_of(), args) == {"status": "left_site"}
+    result = await tool(ctx_of(), args)
+    if tool is site_tools.site_submit:
+        assert result == {
+            "status": "left_site",
+            "submitted": False,
+            "note": "제출하지 않았어요. 사이트를 벗어나 있어서 누르지 않았어요.",
+        }
+    else:
+        assert result == {"status": "left_site"}
     assert session.element_calls == 0
 
 
@@ -297,7 +313,16 @@ async def test_tools_refuse_blocked_page_before_touching_an_element(monkeypatch,
     session = GuardedSession(blocker="captcha")
     monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
 
-    assert await tool(ctx_of(), args) == {"status": "blocked", "reason": "captcha"}
+    result = await tool(ctx_of(), args)
+    if tool is site_tools.site_submit:
+        assert result == {
+            "status": "blocked",
+            "reason": "captcha",
+            "submitted": False,
+            "note": "제출하지 않았어요. 보안문자나 추가 인증이 나와서 누르지 않았어요.",
+        }
+    else:
+        assert result == {"status": "blocked", "reason": "captcha"}
     assert session.element_calls == 0
 
 
@@ -471,6 +496,9 @@ def test_site_tools_registered_and_prompt_mentions_fill_secret():
     assert "site_type, site_select, site_upload로 먼저 채워 둬요" in prompt
     assert "결제나 회원 탈퇴는 확인을 받아도 하지 않아요" in prompt
     assert "바로 site_submit을 불러 카드를 열어요" in prompt
+    assert "submitted: true가 없으면 제출하지 않은 거예요" in prompt
+    assert "결과의 note를 그대로 전해요" in prompt
+    assert "changed면 filled에 맞춰 승인 카드를 다시 열어요" in prompt
 
 
 def session_for(site_browser, page, core=None) -> SiteSession:
@@ -684,13 +712,22 @@ async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, 
     i = await index_of(session, "지원하기")
     url = page.url
 
-    assert await site_tools.site_submit(
+    changed = await site_tools.site_submit(
         ctx_of(), SiteSubmitArgs(i=i, label="다른 버튼", url=url, fields=[])
-    ) == {"status": "changed"}
-    assert await site_tools.site_submit(
+    )
+    assert changed == {
+        "status": "changed",
+        "submitted": False,
+        "note": site_tools._SUBMIT_NOTES["changed"],
+        "filled": [],
+    }
+    changed = await site_tools.site_submit(
         ctx_of(),
         SiteSubmitArgs(i=i, label="지원하기", url="https://evil.example.test/", fields=[]),
-    ) == {"status": "changed"}
+    )
+    assert changed["status"] == "changed"
+    assert changed["submitted"] is False
+    assert changed["filled"] == []
     assert not [method for method, _url in seen if method == "POST"]
 
     result = await site_tools.site_submit(
@@ -698,7 +735,8 @@ async def test_site_submit_checks_label_and_url_then_clicks(site_browser, page, 
     )
 
     assert result["status"] == "ok"
-    assert ("POST", f"https://{DOMAIN}/apply") in seen
+    assert result["submitted"] is True
+    assert seen.count(("POST", f"https://{DOMAIN}/apply")) == 1
 
 
 async def test_site_submit_tier_and_card_rows():
@@ -956,14 +994,20 @@ async def test_site_submit_requires_the_exact_filled_fields(site_browser, page, 
             fields=[{"label": "title", "value": "other", "kind": "text"}],
         ),
     )
-    assert changed == {"status": "changed"}
+    assert changed["status"] == "changed"
+    assert changed["submitted"] is False
+    assert changed["note"] == (
+        "제출하지 않았어요. 승인 카드 뒤에 페이지나 입력값이 달라져서 누르지 않았어요."
+    )
+    assert changed["filled"] == [{"label": "title", "value": "hello", "kind": "text"}]
     assert seen == before
 
     result = await site_tools.site_submit(
         ctx_of(), SiteSubmitArgs(i=i, label="지원하기", url=page.url, fields=fields)
     )
     assert result["status"] == "ok"
-    assert ("POST", f"https://{DOMAIN}/apply") in seen
+    assert result["submitted"] is True
+    assert seen.count(("POST", f"https://{DOMAIN}/apply")) == 1
 
 
 @pytest.mark.parametrize(
@@ -1006,8 +1050,110 @@ async def test_site_submit_refuses_a_forbidden_button(site_browser, page, monkey
         ctx_of(), SiteSubmitArgs(i=i, label="결제하기", url=page.url, fields=[])
     )
 
-    assert result == {"status": "not_allowed", "label": "결제하기"}
+    assert result == {
+        "status": "not_allowed",
+        "submitted": False,
+        "note": "제출하지 않았어요. 이 버튼은 사용자가 사이트에서 직접 눌러야 해요.",
+        "label": "결제하기",
+    }
     assert seen == before
+
+
+async def test_site_submit_bad_element_reports_not_submitted(monkeypatch):
+    session = FakeSession(elements=[])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(i=0, label="지원하기", url=f"https://{DOMAIN}/", fields=[]),
+    )
+
+    assert result == {
+        "status": "bad_element",
+        "submitted": False,
+        "note": "제출하지 않았어요. 누를 버튼을 찾지 못했어요.",
+    }
+
+
+async def test_site_submit_forbidden_button_reports_not_submitted(monkeypatch):
+    button = FakeLocator(tag="button", label="결제하기")
+    session = FakeSession(elements=[button])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(i=0, label="결제하기", url=session.page.url, fields=[]),
+    )
+
+    assert result == {
+        "status": "not_allowed",
+        "submitted": False,
+        "note": "제출하지 않았어요. 이 버튼은 사용자가 사이트에서 직접 눌러야 해요.",
+        "label": "결제하기",
+    }
+    assert button.clicks == []
+
+
+async def test_site_submit_click_failure_reports_not_submitted(monkeypatch):
+    def fail_click():
+        raise RuntimeError("click failed")
+
+    locator = FakeLocator(tag="button", label="지원하기", on_click=fail_click)
+    session = FakeSession(elements=[locator])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(i=0, label="지원하기", url=f"https://{DOMAIN}/", fields=[]),
+    )
+
+    assert result == {
+        "status": "click_failed",
+        "submitted": False,
+        "note": "제출하지 않았어요. 버튼을 누르려다 실패했어요.",
+    }
+    assert locator.clicks == [10000]
+
+
+async def test_site_submit_changed_fields_report_not_submitted_without_clicking(monkeypatch):
+    field = FakeLocator(tag="input", label="title")
+    button = FakeLocator(tag="button", label="지원하기")
+    session = FakeSession(elements=[field, button])
+    session._filled[0] = {"label": "title", "value": "hello", "kind": "text"}
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(
+            i=1,
+            label="지원하기",
+            url=session.page.url,
+            fields=[{"label": "title", "value": "other", "kind": "text"}],
+        ),
+    )
+
+    assert result["status"] == "changed"
+    assert result["submitted"] is False
+    assert result["note"] == (
+        "제출하지 않았어요. 승인 카드 뒤에 페이지나 입력값이 달라져서 누르지 않았어요."
+    )
+    assert result["filled"] == [{"label": "title", "value": "hello", "kind": "text"}]
+    assert button.clicks == []
+
+
+async def test_site_submit_success_reports_submitted_and_clicks_once(monkeypatch):
+    button = FakeLocator(tag="button", label="지원하기")
+    session = FakeSession(elements=[button])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(i=0, label="지원하기", url=session.page.url, fields=[]),
+    )
+
+    assert result["status"] == "ok"
+    assert result["submitted"] is True
+    assert button.clicks == [10000]
 
 
 async def test_snapshot_clears_filled_only_when_the_url_changes(site_browser, page):

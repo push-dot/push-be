@@ -79,6 +79,16 @@ _SUBMIT_NEXT = (
     "아직 승인 카드는 없어요. "
     "같은 버튼을 site_submit으로 불러야 사용자에게 승인 카드가 열려요."
 )
+_SUBMIT_NOTES = {
+    "no_session": "제출하지 않았어요. 열린 사이트가 없어요.",
+    "bad_element": "제출하지 않았어요. 누를 버튼을 찾지 못했어요.",
+    "not_allowed": "제출하지 않았어요. 이 버튼은 사용자가 사이트에서 직접 눌러야 해요.",
+    "changed": "제출하지 않았어요. 승인 카드 뒤에 페이지나 입력값이 달라져서 누르지 않았어요.",
+    "left_site": "제출하지 않았어요. 사이트를 벗어나 있어서 누르지 않았어요.",
+    "blocked": "제출하지 않았어요. 보안문자나 추가 인증이 나와서 누르지 않았어요.",
+    "click_failed": "제출하지 않았어요. 버튼을 누르려다 실패했어요.",
+}
+_NOT_SUBMITTED = "제출하지 않았어요."
 
 
 class _BadElement(Exception):
@@ -667,39 +677,49 @@ def _submitted_fields(args: SiteSubmitArgs) -> list[dict[str, str]]:
     ]
 
 
+def _not_submitted(status: str, **extra: Any) -> dict[str, Any]:
+    """A site_submit result that did not click, with a note the model can quote."""
+    return {"status": status, "submitted": False, "note": _SUBMIT_NOTES[status], **extra}
+
+
 async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
     """Click a submit-like element after the user approved this exact page, label and fields."""
     session = BROWSER.session_of(ctx.user_id)
     if session is None:
-        return {"status": "no_session"}
+        return _not_submitted("no_session")
     refused = await _refuse_page(session)
     if refused is not None:
-        return refused
+        status = str(refused.get("status") or "")
+        return {
+            **refused,
+            "submitted": False,
+            "note": _SUBMIT_NOTES.get(status, _NOT_SUBMITTED),
+        }
     locator = session.element(args.i)
     if locator is None:
-        return {"status": "bad_element"}
+        return _not_submitted("bad_element")
     try:
         info = await locator.evaluate(_CLASSIFY)
     except Exception:
-        return {"status": "bad_element"}
+        return _not_submitted("bad_element")
     if not isinstance(info, dict):
-        return {"status": "bad_element"}
+        return _not_submitted("bad_element")
     label = _label_text(info.get("label"))
     if _forbidden(str(info.get("label") or "")):
-        return {"status": "not_allowed", "label": label}
+        return _not_submitted("not_allowed", label=label)
     if label != args.label or session.page.url != args.url:
-        return {"status": "changed"}
+        return _not_submitted("changed", filled=_filled_fields(session))
     if _submitted_fields(args) != _filled_fields(session):
-        return {"status": "changed"}
+        return _not_submitted("changed", filled=_filled_fields(session))
     try:
         await locator.click(timeout=10000)
     except Exception:
-        return {"status": "click_failed"}
+        return _not_submitted("click_failed")
     with contextlib.suppress(Exception):
         await session.page.wait_for_load_state("domcontentloaded", timeout=15000)
     if not session.on_site():
-        return {"status": "left_site"}
-    return await _view(session)
+        return {"status": "left_site", "submitted": True}
+    return {**await _view(session), "submitted": True}
 
 
 async def site_close(ctx: ToolContext, _args: SiteCloseArgs) -> dict[str, Any]:
