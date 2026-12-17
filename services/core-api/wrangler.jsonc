@@ -17,6 +17,12 @@
   "services": [
     { "binding": "CODE", "service": "code-api" }
   ],
+  // User files (FILES, private) and images (IMAGES, served by core). With the buckets bound, new uploads go to R2;
+  // scripts/r2-backfill.py moves the bytes already in Postgres.
+  "r2_buckets": [
+    { "binding": "FILES", "bucket_name": "push-files" },
+    { "binding": "IMAGES", "bucket_name": "push-images" }
+  ],
   "vars": {
     "APP_ENV": "production",
     // "1" opens Toss checkout, top-up and IAP verify. 사업자 정보가 약관 4조에 표시돼 있어 켬 (약관 11조7항).
@@ -59,8 +65,7 @@
       "services": [
         { "binding": "CODE", "service": "code-api-staging" }
       ],
-      // User files (FILES) and images (IMAGES). Production has neither binding yet: until push-files and push-images exist
-      // and are bound there, production uploads keep their bytes in Postgres.
+      // User files (FILES) and images (IMAGES), the staging buckets.
       "r2_buckets": [
         { "binding": "FILES", "bucket_name": "push-files-staging" },
         { "binding": "IMAGES", "bucket_name": "push-images-staging" }
