@@ -236,6 +236,16 @@ async def test_request_log_carries_request_id_and_datadog_trace_ids(
     assert line["dd.env"] == "production"
 
 
+def test_sanitize_event_drops_a_cancelled_call() -> None:
+    assert sanitize_event(
+        {"exception": {"values": [{"type": "TimeoutError"}, {"type": "CancelledError"}]}}) is None
+
+
+def test_sanitize_event_keeps_other_errors() -> None:
+    event = {"exception": {"values": [{"type": "RuntimeError"}]}}
+    assert sanitize_event(event) is not None
+
+
 def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

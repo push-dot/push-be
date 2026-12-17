@@ -42,6 +42,13 @@ def _is_first_chunk_timeout(err: BaseException) -> bool:
     return isinstance(err, StreamChunkTimeoutError)
 
 
+def _worth_fallback(err: BaseException) -> bool:
+    """Silent first chunk, or provider 429/5xx: one retry on MODEL_FALLBACK."""
+    from app.framework.provider_failure import _status_of
+
+    return _is_first_chunk_timeout(err) or _status_of(err) in (429, 502, 503, 504)
+
+
 class StubModel:
     def __init__(self, text: str):
         self.text = text
@@ -134,7 +141,7 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            if retry is not None and _is_first_chunk_timeout(err):
+            if retry is not None and _worth_fallback(err):
                 return await retry()
             raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
@@ -164,7 +171,7 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            if not _is_first_chunk_timeout(err):
+            if not _worth_fallback(err):
                 raise provider_failure(err, self.ai.provider, self.ai.model) from None
             runnable, invoke = await self._on_fallback(messages, tools=False)
             try:
@@ -201,7 +208,7 @@ class GateModel:
             except DomainError:
                 raise
             except Exception as err:
-                if attempt == 0 and not sent and _is_first_chunk_timeout(err):
+                if attempt == 0 and not sent and _worth_fallback(err):
                     model_name = self._fallback_model()
                     # The retry is billed on the model that actually answers it.
                     self.turn["model"] = model_name

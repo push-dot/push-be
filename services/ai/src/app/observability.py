@@ -234,8 +234,13 @@ def get_datadog_trace_context() -> dict[str, str]:
     }
 
 
-def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
+def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any] | None:
     """Sentry before_send: drop bodies and query strings, mask credentials and headers."""
+    exception = event.get("exception")
+    values = exception.get("values") if isinstance(exception, dict) else None
+    if values and isinstance(values[-1], dict) and values[-1].get("type") == "CancelledError":
+        # Our own timeouts cancel slow provider calls on purpose; a cancel is not a bug.
+        return None
     from app.api.errors import redact
 
     request = event.get("request")

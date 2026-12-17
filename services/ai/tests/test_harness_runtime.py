@@ -622,6 +622,30 @@ async def test_gate_model_ainvoke_retries_a_silent_first_chunk_on_the_fallback()
     assert turn["model"] == "anthropic/claude-haiku-5-5"
 
 
+async def test_gate_model_ainvoke_falls_back_on_a_503():
+    class Busy:
+        models: ClassVar[list[str]] = []
+
+        def __init__(self, **kwargs):
+            self.model = kwargs["model"]
+            type(self).models.append(self.model)
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            if len(type(self).models) == 1:
+                err = RuntimeError("busy")
+                err.status_code = 503
+                raise err
+            return AIMessage(content="답")
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=Busy)
+    assert (await model.ainvoke([HumanMessage("hi")])).content == "답"
+    assert Busy.models == ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
 async def test_gate_model_ainvoke_does_not_retry_other_errors():
     calls = []
 
