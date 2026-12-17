@@ -47,7 +47,10 @@ def _choice(items: list) -> dict:
 def _bag(*drop: str) -> dict:
     state = {
         "status": "done",
-        "inputs": {"job": "backend"},
+        "inputs": {
+            "job": "backend",
+            "fit_posting": {"required": ["Python"], "preferred": [], "keywords": []},
+        },
         "analysis": {"role": "backend"},
         "drafts": {"resume": "기존 초안"},
         "artifacts": {"note": "kept"},
