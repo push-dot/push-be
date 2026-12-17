@@ -149,7 +149,12 @@ def test_fastapi_process_loads_fastapi_instrumentation() -> None:
 def test_openai_integration_is_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    openai_integration = pytest.importorskip("sentry_sdk.integrations.openai")
+    from sentry_sdk.integrations import DidNotEnable
+
+    try:
+        import sentry_sdk.integrations.openai as openai_integration
+    except (ImportError, DidNotEnable):
+        pytest.skip("openai is not installed")
 
     captured: dict[str, object] = {}
     monkeypatch.setattr(
