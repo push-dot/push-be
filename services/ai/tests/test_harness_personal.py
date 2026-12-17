@@ -13,7 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import calendar_window
+from app.harness.personal.tools import calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -185,6 +185,23 @@ async def test_core_tool_paths(name):
         assert seen[0].headers["idempotency-key"]
     if seen[0].content:
         assert set(json.loads(seen[0].content)) <= _CORE_FIELDS
+
+
+def test_now_note_gives_kst_date_weekday_and_time():
+    now = datetime(2026, 12, 17, 6, 15, tzinfo=UTC)
+    assert now_note(now) == (
+        "지금은 2026년 12월 17일 목요일 15:15, 한국 시간(Asia/Seoul)이에요. "
+        "오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. 이번 주는 2026-12-14(월)부터예요.")
+
+
+def test_now_note_rolls_the_date_over_at_kst_midnight():
+    now = datetime(2026, 12, 17, 15, 30, tzinfo=UTC)
+    assert "12월 18일 금요일" in now_note(now)
+
+
+def test_calendar_window_starts_on_the_same_monday_as_the_note():
+    now = datetime(2026, 12, 17, 6, 15, tzinfo=UTC)
+    assert calendar_window(None, None, now)[0] == "2026-12-14T00:00:00+09:00"
 
 
 def test_calendar_window_defaults_to_this_week_monday_kst():

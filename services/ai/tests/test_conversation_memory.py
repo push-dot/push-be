@@ -114,8 +114,8 @@ async def test_a_personal_turn_sends_recalled_turns_and_saves_its_own(monkeypatc
     past = cm.PAST_NOTE + as_data(
         "사용자: 백엔드 공고\nBot: 세 곳이에요", "past_conversations", None
     )
-    assert sent[1] == SystemMessage(content=past)
-    assert sent[2] == SystemMessage(content=as_data("원격 근무를 원해요", "user_memories", None))
+    assert sent[2] == SystemMessage(content=past)
+    assert sent[3] == SystemMessage(content=as_data("원격 근무를 원해요", "user_memories", None))
     assert saved == [(USER, CONV, _stable_ids(job)[1], "그 공고 다시", "기억한 사실만 답해요.")]
 
 
