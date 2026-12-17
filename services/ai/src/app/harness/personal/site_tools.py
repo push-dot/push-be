@@ -24,6 +24,7 @@ from app.browser.site_session import (
     SiteSession,
     _is_site_host,
 )
+from app.harness.approval import approval_conversation_id
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
 from app.harness.personal.vault import SiteArg, _site, is_google
 from app.harness.policy import Tier
@@ -293,7 +294,7 @@ class SiteUploadArgs(BaseModel):
 
 class SiteSubmitField(BaseModel):
     label: str
-    value: str
+    value: str = Field(description="file이면 site_upload 결과의 파일 이름")
     kind: Literal["text", "select", "file", "secret"]
 
 
@@ -600,6 +601,7 @@ async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
     except Exception:
         return {"status": "bad_element"}
     session._filled[args.i] = {"label": label, "value": name, "kind": "file"}
+    session._file_ids[args.i] = str(args.file_id)
     if aborted:
         return {
             "status": "needs_approval",
@@ -610,7 +612,11 @@ async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
             "next": "site_submit",
             "note": _SUBMIT_NEXT,
         }
-    return await _view(session)
+    return {
+        **(await _view(session)),
+        "filled": {"label": label, "value": name, "kind": "file"},
+        "note": f"site_submit의 fields에는 이 칸을 값 '{name}'(kind file)으로 넣어요.",
+    }
 
 
 async def site_fill_secret(ctx: ToolContext, args: SiteFillSecretArgs) -> dict[str, Any]:
@@ -654,13 +660,50 @@ async def site_fill_secret(ctx: ToolContext, args: SiteFillSecretArgs) -> dict[s
     return result
 
 
+_CARD_OWNER = "SELECT user_id FROM conversations WHERE id = $1"
+_CARD_FILE_NAME = "SELECT file_name FROM sources WHERE id = $1 AND user_id = $2"
+
+
+def _uuid_value(value: str) -> bool:
+    """A canonical UUID only, so a file name that merely resembles one stays as it is."""
+    try:
+        return str(UUID(value)) == value.lower()
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+async def _card_file_name(db: Any, value: str) -> str | None:
+    """The card user's own file name for a source id; reads the name, never the bytes."""
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id:
+        return None
+    try:
+        owner = await db.q().fetchrow(_CARD_OWNER, UUID(str(conversation_id)))
+        if owner is None:
+            return None
+        row = await db.q().fetchrow(_CARD_FILE_NAME, UUID(value), owner["user_id"])
+    except Exception:
+        return None
+    if row is None:
+        return None
+    try:
+        name = str(row["file_name"] or "")
+    except (KeyError, IndexError, TypeError):
+        return None
+    return name or None
+
+
 async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, str]]:
     """The approval card: which page, which button, and everything the form will send."""
     rows = [
         {"label": "사이트", "value": args.url},
         {"label": "누를 버튼", "value": args.label},
     ]
-    rows.extend({"label": field.label, "value": field.value} for field in args.fields)
+    for field in args.fields:
+        value = field.value
+        if field.kind == "file" and _uuid_value(value):
+            value = await _card_file_name(_db, value) or value
+        rows.append({"label": field.label, "value": value})
     rows.append(
         {
             "label": "되돌릴 수 없어요",
@@ -670,11 +713,18 @@ async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, st
     return rows
 
 
-def _submitted_fields(args: SiteSubmitArgs) -> list[dict[str, str]]:
-    return [
-        {"label": field.label, "value": field.value, "kind": field.kind}
-        for field in args.fields
-    ]
+def _submitted_fields(session: SiteSession, args: SiteSubmitArgs) -> list[dict[str, str]]:
+    """The submitted fields, with an uploaded file's source id read as its file name."""
+    fields = []
+    for field in args.fields:
+        value = field.value
+        if field.kind == "file" and value in session._file_ids.values():
+            index = next(i for i, file_id in session._file_ids.items() if file_id == value)
+            filled = session._filled.get(index)
+            if filled is not None:
+                value = filled["value"]
+        fields.append({"label": field.label, "value": value, "kind": field.kind})
+    return fields
 
 
 def _not_submitted(status: str, **extra: Any) -> dict[str, Any]:
@@ -709,7 +759,7 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
         return _not_submitted("not_allowed", label=label)
     if label != args.label or session.page.url != args.url:
         return _not_submitted("changed", filled=_filled_fields(session))
-    if _submitted_fields(args) != _filled_fields(session):
+    if _submitted_fields(session, args) != _filled_fields(session):
         return _not_submitted("changed", filled=_filled_fields(session))
     try:
         await locator.click(timeout=10000)
