@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from itertools import pairwise
 from typing import ClassVar
 
@@ -10,13 +11,16 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from app.framework.untrusted import as_data
 from app.harness import memory
 from app.harness.memory import (
+    CHUNK_TOKENS,
     COMPACT_ABOVE,
+    HARD_LIMIT,
     KEEP_RECENT,
     SUMMARY_MAX,
     compact,
     estimate_tokens,
     memory_update,
     message_text,
+    plan_chunk,
     plan_compaction,
 )
 from app.harness.registry import REGISTRY
@@ -161,7 +165,8 @@ async def test_compact_rewrites_the_summary_and_stops():
     assert "결정" in done.summary
     assert "거절" in model.seen[0][0].content
     kept = [message for message in messages if message.id not in set(done.remove_ids)]
-    assert await compact(kept, done.summary, model) is None
+    nxt = await compact(kept, done.summary, model)
+    assert nxt is not None and not set(nxt.remove_ids) & set(done.remove_ids)
 
 
 async def test_compact_continues_when_the_model_fails(caplog):
@@ -210,33 +215,33 @@ class _Slow:
         return AIMessage(content="늦은 요약")
 
 
-async def test_failed_summary_is_not_retried_for_a_while():
+def _clear_state() -> None:
     memory._failed_at.clear()
+    memory._inflight.clear()
+    memory._ready.clear()
+
+
+def _mid() -> list:
+    # Over COMPACT_ABOVE but under HARD_LIMIT: a summary is started, not dropped.
+    return _over_budget()[:8]
+
+
+async def test_failed_summary_is_not_retried_for_a_while():
+    _clear_state()
     llm = _CountingBoom()
-    assert await memory_update(_over_budget(), "", llm, thread="t1") is None
-    assert await memory_update(_over_budget(), "", llm, thread="t1") is None
+    assert await memory_update(_mid(), "", llm, thread="t1") is None
+    await memory.settle()
+    assert await memory_update(_mid(), "", llm, thread="t1") is None
     assert llm.calls == 1
 
 
 async def test_empty_summary_counts_as_failed():
-    memory._failed_at.clear()
+    _clear_state()
     llm = _CountingEmpty()
-    assert await memory_update(_over_budget(), "", llm, thread="t2") is None
-    assert await memory_update(_over_budget(), "", llm, thread="t2") is None
+    assert await memory_update(_mid(), "", llm, thread="t2") is None
+    await memory.settle()
+    assert await memory_update(_mid(), "", llm, thread="t2") is None
     assert llm.calls == 1
-
-
-async def test_slow_summary_is_cut_at_the_timeout(monkeypatch):
-    memory._failed_at.clear()
-    monkeypatch.setattr(memory, "SUMMARY_TIMEOUT_SECONDS", 0.05)
-    result = await asyncio.wait_for(memory_update(_over_budget(), "", _Slow(), thread="t3"), 0.5)
-    assert result is None
-
-
-async def test_cancelled_summary_is_handled(monkeypatch):
-    memory._failed_at.clear()
-    monkeypatch.setattr(memory, "SUMMARY_TIMEOUT_SECONDS", 0.05)
-    assert await memory_update(_over_budget(), "", _Slow(), thread="t9") is None
 
 
 async def test_without_thread_there_is_no_backoff():
@@ -261,7 +266,7 @@ async def test_two_hundred_turns_stay_within_one_turn_of_the_budget():
         drop = set(done.remove_ids)
         messages = [message for message in messages if message.id not in drop]
         summary = done.summary
-        assert _held(messages) <= KEEP_RECENT
+        assert _held(messages) <= COMPACT_ABOVE + CHUNK_TOKENS
         assert estimate_tokens(summary) <= SUMMARY_MAX
     assert model.calls >= 1
     steps = [sizes[0], *[cur - prev for prev, cur in pairwise(sizes)]]
@@ -293,7 +298,7 @@ async def test_summary_call_uses_the_cheapest_pinned_model():
     llm = GateLLM()
     done = await compact(_over_budget(), "기존 요약", llm)
     assert done is not None
-    assert seen == ["deepseek/deepseek-v4.1-flash-1017"]
+    assert seen == ["deepseek/deepseek-v4.1-flash-1214"]
     assert llm.added == [4]
 
 
@@ -327,7 +332,11 @@ async def _series(off: bool, monkeypatch):
         async def _off(messages, summary, llm, thread=None):
             return None
 
+        async def _off_update(*args, **kwargs):
+            return None
+
         monkeypatch.setattr("app.harness.memory.compact", _off)
+        monkeypatch.setattr("app.harness.graph.memory_update", _off_update)
     svc = service()
     runtime = HarnessRuntime(svc, model_cls=UsageLC)
     agents: list[int] = []
@@ -347,6 +356,7 @@ async def _series(off: bool, monkeypatch):
                 "context": {},
             },
         )
+        await memory.settle()
         fresh = UsageLC.calls[before:]
         assert fresh, index
         assert len(svc.ai.settled) == settled + 1
@@ -368,16 +378,17 @@ async def test_sixty_turn_thread_stays_under_the_budget(monkeypatch):
     assert not str(sent[0].content).startswith(summary)
     assert isinstance(sent[1], SystemMessage)
     assert sent[1].content == as_data(summary, "summary", None)
-    assert "deepseek/deepseek-v4.1-flash-1017" in UsageLC.models
+    assert "deepseek/deepseek-v4.1-flash-1214" in UsageLC.models
     stored = _held(values["messages"], summary)
-    assert stored <= COMPACT_ABOVE + 20
+    assert stored <= COMPACT_ABOVE + CHUNK_TOKENS + 20
     fixed = estimate_tokens(message_text(sent[0]))
     _, off_agent, off_row = await _series(True, monkeypatch)
-    limit = COMPACT_ABOVE + COMPACT_ABOVE // 10 + fixed
+    limit = COMPACT_ABOVE + CHUNK_TOKENS + COMPACT_ABOVE // 10 + fixed
     assert all(tokens <= limit for tokens in on_agent)
     assert all(tokens <= limit for tokens in on_row)
     assert on_agent[59] * 5 <= off_agent[59] * 2
-    assert on_row[59] * 5 <= off_row[59] * 2
+    # The rolling summary trails by up to one chunk, so billed tokens run a little higher.
+    assert on_row[59] * 20 <= off_row[59] * 9
     print(
         json.dumps(
             {
@@ -391,3 +402,82 @@ async def test_sixty_turn_thread_stays_under_the_budget(monkeypatch):
             }
         )
     )
+
+
+async def test_detached_summary_applies_on_the_next_turn():
+    _clear_state()
+    model = _SummaryModel("다음 턴에 쓸 요약.")
+    messages = _mid()
+    assert await memory_update(messages, "", model, thread="d1") is None
+    await memory.settle()
+    result = await memory_update(messages, "", model, thread="d1")
+    assert result is not None
+    assert result["summary"] == "다음 턴에 쓸 요약."
+    ids = [message.id for message in messages]
+    removed = [removal.id for removal in result["messages"]]
+    assert removed and ids[: len(removed)] == removed
+
+
+async def test_one_summary_in_flight_per_thread():
+    _clear_state()
+
+    class _Gate:
+        def __init__(self):
+            self.calls = 0
+            self.event = asyncio.Event()
+
+        async def ainvoke(self, messages, **kwargs):
+            self.calls += 1
+            await self.event.wait()
+            return AIMessage(content="요약")
+
+    gate = _Gate()
+    assert await memory_update(_mid(), "", gate, thread="d2") is None
+    assert await memory_update(_mid(), "", gate, thread="d2") is None
+    await asyncio.sleep(0)
+    assert gate.calls == 1
+    gate.event.set()
+    await memory.settle()
+
+
+async def test_chunk_folds_only_the_oldest_part():
+    messages = []
+    for index in range(40):
+        messages.append(_human(_bulk(2000), f"h{index}"))
+        messages.append(_ai(_bulk(2000), f"a{index}"))
+    prefix = plan_chunk(messages, "")
+    assert prefix is not None
+    tokens = sum(estimate_tokens(message_text(message)) for message in prefix)
+    assert tokens <= CHUNK_TOKENS + 1_000
+    assert len(prefix) < len(messages) / 2
+
+
+async def test_deadline_is_control_flow(monkeypatch, caplog):
+    _clear_state()
+    caplog.set_level(logging.INFO, logger="app.harness.memory")
+    monkeypatch.setattr(memory, "SUMMARY_DEADLINE_SECONDS", 0.05)
+    assert await memory_update(_mid(), "", _Slow(), thread="d3") is None
+    await memory.settle()
+    records = [r for r in caplog.records if r.name == "app.harness.memory"]
+    assert not [r for r in records if r.levelno >= logging.WARNING]
+    assert any(r.getMessage() == "thread summary deadline" for r in records)
+    assert memory._backed_off("d3")
+
+
+async def test_stale_summary_is_not_applied():
+    _clear_state()
+    memory._ready["d4"] = (["x"], "old", "new")
+    result = await memory_update(_mid(), "other", _SummaryModel(), thread="d4")
+    assert result is None or result.get("summary") != "new"
+
+
+async def test_huge_thread_without_summary_drops_oldest_turns():
+    _clear_state()
+    messages = _over_budget()
+    assert _held(messages, "기존 요약") > HARD_LIMIT
+    result = await memory_update(messages, "기존 요약", _Boom(), thread="d5")
+    assert result is not None
+    removed = [removal.id for removal in result["messages"]]
+    assert removed[0] == "h0"
+    assert removed == [message.id for message in messages[: len(removed)]]
+    assert result["summary"] == "기존 요약"
