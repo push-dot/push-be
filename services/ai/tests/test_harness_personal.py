@@ -85,6 +85,7 @@ _PYTHON = {
     "search_career_context",
     "start_document",
     "find_matching_postings",
+    "search_postings",
     "open_code_session",
     "site_open",
     "site_click",
@@ -103,7 +104,6 @@ T = "66666666-6666-4666-8666-666666666666"
 U = "33333333-3333-4333-8333-333333333333"
 
 _CORE = {
-    "search_postings": ({}, ("GET", "/api/v1/postings")),
     "get_posting": ({"posting_id": P}, ("GET", f"/api/v1/postings/{P}")),
     "list_bookmarks": ({}, ("GET", "/api/v1/me/bookmarks")),
     "bookmark_posting": ({"posting_id": P}, ("POST", f"/api/v1/postings/{P}/bookmark")),
@@ -179,6 +179,60 @@ async def test_core_tool_paths(name):
         assert seen[0].headers["idempotency-key"]
     if seen[0].content:
         assert set(json.loads(seen[0].content)) <= _CORE_FIELDS
+
+
+def _search_postings_tool(handler):
+    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "search_postings")
+    core = CoreClient("http://core.test", "secret", httpx.MockTransport(handler))
+    ctx = ToolContext(user_id="user-1", company_id=None, conversation_id="conv-1",
+                      job_id="job-1", tool_call_id="call-1", db=None, core=core)
+    return tool, ctx
+
+
+async def test_search_postings_retries_word_by_word_when_the_phrase_finds_nothing():
+    a = {"id": "a", "title": "백엔드 엔지니어 (Kotlin)"}
+    b = {"id": "b", "title": "프론트엔드 개발자"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        q = request.url.params.get("q")
+        seen.append(q)
+        found = {"백엔드 개발자": [], "백엔드": [a], "개발자": [b, a]}[q]
+        return httpx.Response(200, json={"data": found})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드 개발자"}))
+    assert result["data"] == [a, b]
+    assert result["note"] == "'백엔드 개발자' 전체로는 없어서 단어마다 찾았어요."
+    assert seen == ["백엔드 개발자", "백엔드", "개발자"]
+
+
+async def test_search_postings_single_word_returns_the_first_result_unchanged():
+    a = {"id": "a", "title": "백엔드 엔지니어 (Kotlin)"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("q"))
+        return httpx.Response(200, json={"data": [a]})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드"}))
+    assert result == {"data": [a]}
+    assert seen == ["백엔드"]
+
+
+async def test_search_postings_phrase_hit_uses_one_call():
+    a = {"id": "a", "title": "백엔드 개발자"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("q"))
+        return httpx.Response(200, json={"data": [a]})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드 개발자"}))
+    assert result == {"data": [a]}
+    assert seen == ["백엔드 개발자"]
 
 
 _CORE_FIELDS = {
