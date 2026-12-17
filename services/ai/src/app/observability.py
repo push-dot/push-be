@@ -143,6 +143,7 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
         # so leave it off in the lightweight workers.
         auto_enabling_integrations=fastapi,
     )
+    _leave_model_errors_to_the_app()
 
 
 def _signal_endpoint(settings: ObservabilitySettings, signal: str) -> str:
@@ -234,13 +235,21 @@ def get_datadog_trace_context() -> dict[str, str]:
     }
 
 
-def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any] | None:
+def _leave_model_errors_to_the_app() -> None:
+    """The app retries a failed model call on MODEL_FALLBACK and cancels slow ones on purpose
+    (thread summary cap, subagent limits); a call that really fails is reported by
+    provider_failure. So the LangChain integration keeps its spans but captures no errors."""
+    try:
+        from sentry_sdk.integrations.langchain import LangchainIntegration
+    except Exception:
+        return
+    # shortcut: private SDK set (no public option); test_observability pins it, so an SDK
+    # upgrade that drops it fails CI instead of silently reporting handled errors again.
+    LangchainIntegration._ignored_exceptions.add(BaseException)  # type: ignore[arg-type]
+
+
+def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
     """Sentry before_send: drop bodies and query strings, mask credentials and headers."""
-    exception = event.get("exception")
-    values = exception.get("values") if isinstance(exception, dict) else None
-    if values and isinstance(values[-1], dict) and values[-1].get("type") == "CancelledError":
-        # Our own timeouts cancel slow provider calls on purpose; a cancel is not a bug.
-        return None
     from app.api.errors import redact
 
     request = event.get("request")

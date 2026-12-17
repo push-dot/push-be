@@ -646,6 +646,32 @@ async def test_gate_model_ainvoke_falls_back_on_a_503():
     assert Busy.models == ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
 
 
+async def test_gate_model_ainvoke_reports_when_the_fallback_also_fails(caplog):
+    class AlwaysBusy:
+        models: ClassVar[list[str]] = []
+
+        def __init__(self, **kwargs):
+            type(self).models.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            err = RuntimeError("busy")
+            err.status_code = 503
+            raise err
+
+    AlwaysBusy.models = []
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=AlwaysBusy)
+    with caplog.at_level("ERROR"), pytest.raises(DomainError) as err:
+        await model.ainvoke([HumanMessage("hi")])
+    assert err.value.code == "PROVIDER_ERROR"
+    assert AlwaysBusy.models == ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    records = [r for r in caplog.records if r.getMessage() == "provider call failed"]
+    assert records and all(r.levelname == "ERROR" and r.exc_info is None for r in records)
+
+
 async def test_gate_model_ainvoke_does_not_retry_other_errors():
     calls = []
 

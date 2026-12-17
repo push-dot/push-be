@@ -17,6 +17,7 @@ import pytest
 
 from app.api.errors import RequestIDMiddleware
 from app.observability import (
+    _leave_model_errors_to_the_app,
     get_datadog_trace_context,
     init_observability,
     sanitize_event,
@@ -145,6 +146,18 @@ def test_fastapi_process_loads_fastapi_instrumentation() -> None:
     )
 
 
+def test_langchain_integration_leaves_model_errors_to_the_app() -> None:
+    from sentry_sdk.integrations.langchain import LangchainIntegration
+
+    _leave_model_errors_to_the_app()
+    assert BaseException in LangchainIntegration._ignored_exceptions
+
+
+def test_sanitize_event_still_sends_errors() -> None:
+    event = {"exception": {"values": [{"type": "RuntimeError", "value": "x"}]}}
+    assert isinstance(sanitize_event(event), dict)
+
+
 def test_sentry_before_send_masks_headers_body_and_credentials() -> None:
     event = {
         "request": {
@@ -234,16 +247,6 @@ async def test_request_log_carries_request_id_and_datadog_trace_ids(
     assert line["dd.span_id"] == str(context.span_id)
     assert line["dd.service"] == "svc"
     assert line["dd.env"] == "production"
-
-
-def test_sanitize_event_drops_a_cancelled_call() -> None:
-    assert sanitize_event(
-        {"exception": {"values": [{"type": "TimeoutError"}, {"type": "CancelledError"}]}}) is None
-
-
-def test_sanitize_event_keeps_other_errors() -> None:
-    event = {"exception": {"values": [{"type": "RuntimeError"}]}}
-    assert sanitize_event(event) is not None
 
 
 def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
