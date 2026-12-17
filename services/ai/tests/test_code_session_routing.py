@@ -10,19 +10,22 @@ import json
 from uuid import uuid4
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from app.harness.personal.code_session import (
     PLAN_READ_TOOLS,
     blueprint_brief,
     code_build_card_request,
     code_session_request,
+    plan_fallback_title,
+    plan_reply,
     plan_title,
     tap_summary,
     titled_brief,
 )
 from app.harness.personal.resume.subject import resume_request
 from app.harness.runtime import HarnessRuntime
-from tests.harness_fakes import Rows, ScriptedLC, managed_ai, run, service
+from tests.harness_fakes import CONV, Rows, ScriptedLC, managed_ai, run, service
 from tests.test_harness_runtime import _payload
 
 _BOT = uuid4()
@@ -195,7 +198,7 @@ async def test_code_request_after_draft_opens_code_session(monkeypatch):
         monkeypatch, _drafted(), "이 공고에 맞춘 포트폴리오 웹사이트를 코드로 만들어 줘"
     )
     assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
-    assert _choices(items) == []
+    assert [choice["gate"] for choice in _choices(items)] == ["open_code"]
     assert (saved["status"], saved["phase"]) == ("done", "present")
 
 
@@ -204,7 +207,7 @@ async def test_code_request_mid_flow_opens_code_session_without_steering(monkeyp
         monkeypatch, _drafted("active", "publish"), "포트폴리오 웹사이트를 코드로 만들어 줘"
     )
     assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
-    assert _choices(items) == []
+    assert [choice["gate"] for choice in _choices(items)] == ["open_code"]
     # The document flow is left where it was, not advanced by the code request.
     assert (saved["status"], saved["phase"]) == ("active", "publish")
 
@@ -266,7 +269,7 @@ async def test_plain_chat_code_request_opens_code_session(monkeypatch):
         monkeypatch, None, "포트폴리오 웹사이트를 코드로 만들어 줘"
     )
     assert [event["sessionId"] for event in _code_sessions(items)] == [_SESSION_ID]
-    assert _choices(items) == []
+    assert [choice["gate"] for choice in _choices(items)] == ["open_code"]
     assert saved.get("status") != "active"
 
 
@@ -340,6 +343,27 @@ def test_plan_title_is_the_first_heading():
     assert plan_title("무엇을 만들까요?") == ""
 
 
+def test_plan_reply_adds_the_fallback_title_and_drops_the_preface_and_code_question():
+    title, plan = plan_reply(
+        "기획서 초안을 정리했어요.\n\n첫 화면: 이름\n\n경력: A사\n\n"
+        "이 기획대로 Code 세션을 열까요?",
+        "웹사이트 기획서",
+    )
+    assert title == "웹사이트 기획서"
+    assert plan.startswith("# 웹사이트 기획서\n\n첫 화면")
+    assert "열까요?" not in plan
+
+
+def test_plan_reply_drops_the_preface_before_the_models_own_heading():
+    assert plan_reply("앞말\n# 소개 사이트\n## 구성\n- 헤더", "x") == (
+        "소개 사이트", "# 소개 사이트\n\n## 구성\n- 헤더")
+
+
+def test_plan_fallback_title_uses_web_words_from_the_request():
+    assert plan_fallback_title("Build me a one-page website") == "웹사이트 기획서"
+    assert plan_fallback_title("앱으로 만들어줘") == "앱 기획서"
+
+
 def test_titled_brief_starts_with_the_session_title_heading():
     brief = titled_brief("간단한 소개 페이지", "소개 페이지를 만들어요.\n\n## 구성\n- 헤더")
     assert brief.startswith("# 간단한 소개 페이지\n\n소개 페이지를 만들어요.")
@@ -400,15 +424,15 @@ async def _plan_turn(monkeypatch, text=_AMBIGUOUS, replies=None, rows=None, mode
 @pytest.mark.parametrize("mode", ["AUTO", "BYPASS"])
 async def test_build_request_shows_the_plan_then_the_code_or_close_card(monkeypatch, mode):
     items, rows, svc = await _plan_turn(monkeypatch, mode=mode)
-    assert ("custom", {"token": _PLAN}) in items
+    assert ("custom", {"token": _PLAN.strip()}) in items
     (card,) = _choices(items)
     assert (card["gate"], card["title"], card["kind"]) == (
         "open_code", "이 기획서로 Code에서 만들까요?", "RESUME_GATE")
     assert [(o["id"], o["label"]) for o in card["options"]] == [("code", "Code로 만들기"), ("close", "닫기")]
     assert _code_sessions(items) == []
     insert = next(a for sql, a in rows.executed if sql.lstrip().startswith("INSERT INTO approvals"))
-    assert insert[-1] == {"gate": "open_code", "title": _TITLE, "brief": _PLAN}
-    assert svc.messages[-1].text == _PLAN
+    assert insert[-1] == {"gate": "open_code", "title": _TITLE, "brief": _PLAN.strip()}
+    assert svc.messages[-1].text == _PLAN.strip()
 
 
 async def test_plan_turn_binds_read_tools_only(monkeypatch):
@@ -428,9 +452,27 @@ async def test_plan_turn_refuses_a_write_tool_the_model_names_anyway(monkeypatch
     assert not [sql for sql, _ in rows.executed if "profile" in sql.lower()]
 
 
-async def test_a_reply_without_a_plan_heading_gets_no_card(monkeypatch):
-    items, _, _ = await _plan_turn(monkeypatch, replies=[{"content": "어떤 공고인지 알려 주세요."}])
-    assert _choices(items) == []
+async def test_a_reply_without_a_plan_heading_still_gets_the_plan_and_code_card(monkeypatch):
+    raw = (
+        "기획서 초안을 정리했어요.\n\n첫 화면: 이름\n\n경력: A사\n\n"
+        "이 기획대로 Code 세션을 열까요?"
+    )
+    items, _, svc = await _plan_turn(monkeypatch, replies=[{"content": raw}])
+    plan = "# 웹사이트 기획서\n\n첫 화면: 이름\n\n경력: A사"
+    tokens = [
+        chunk for mode, chunk in items
+        if mode == "custom" and isinstance(chunk, dict) and "token" in chunk
+    ]
+    assert tokens == [{"token": plan}]
+    assert not [chunk for chunk in tokens if "열까요?" in chunk["token"]]
+    (choice,) = _choices(items)
+    assert choice["gate"] == "open_code"
+    assert [option["label"] for option in choice["options"]] == ["Code로 만들기", "닫기"]
+    saved = svc._checkpointer.get_tuple({"configurable": {"thread_id": str(CONV)}})
+    messages = saved.checkpoint["channel_values"]["messages"]
+    replies = [message for message in messages if isinstance(message, AIMessage)]
+    assert len(replies) == 1
+    assert replies[0].content == plan
 
 
 async def test_non_bot_thread_shows_no_plan_card(monkeypatch):
