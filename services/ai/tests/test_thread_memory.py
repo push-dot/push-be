@@ -233,6 +233,12 @@ async def test_slow_summary_is_cut_at_the_timeout(monkeypatch):
     assert result is None
 
 
+async def test_cancelled_summary_is_handled(monkeypatch):
+    memory._failed_at.clear()
+    monkeypatch.setattr(memory, "SUMMARY_TIMEOUT_SECONDS", 0.05)
+    assert await memory_update(_over_budget(), "", _Slow(), thread="t9") is None
+
+
 async def test_without_thread_there_is_no_backoff():
     llm = _CountingBoom()
     assert await memory_update(_over_budget(), "", llm) is None

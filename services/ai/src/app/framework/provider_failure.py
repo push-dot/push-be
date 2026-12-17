@@ -69,7 +69,7 @@ def provider_failure(err: BaseException, provider: str, model: str,
     status = _status_of(err)
     category = category_of(err)
     user_msg = "AI provider credits are insufficient for this request" if category == CREDIT else msg
-    log.warning(
+    log.error(
         "provider call failed",
         extra={"provider": provider, "model": model, "providerStatus": status, "cause": category,
                "providerCode": _safe_code(err), "errorType": type(err).__name__})
