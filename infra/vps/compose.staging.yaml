@@ -86,6 +86,8 @@ x-ai-env: &ai-env
   CHAT_MAX_OUTPUT_TOKENS: "4096"
   MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
   MODEL_FALLBACK: anthropic/claude-haiku-5-5
+  # langchain-openai first-chunk timeout (default 120 s = the whole subagent limit); leaves room for the fallback.
+  LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S: "45"
   MODEL_PRO: deepseek/deepseek-v4.1-flash-1017
   MODEL_ULTRA: deepseek/deepseek-v4.1-flash-1017
   MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
