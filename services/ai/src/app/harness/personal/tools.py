@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -89,6 +91,47 @@ class CalendarUpdate(_Camel):
     title: str | None = None
     starts_at: str | None = None
     ends_at: str | None = None
+
+
+class CalendarRange(BaseModel):
+    start: str | None = Field(
+        default=None,
+        description="조회 시작 시각, RFC3339 (예: 2026-12-14T00:00:00+09:00). "
+                    "없으면 이번 주 월요일 0시(한국 시간)")
+    end: str | None = Field(
+        default=None,
+        description="조회 끝 시각, RFC3339, start보다 뒤. "
+                    "없으면 start에서 14일 뒤")
+
+
+KST = ZoneInfo("Asia/Seoul")
+
+
+def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[str, str]:
+    def parse(value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=KST)
+        return parsed
+
+    start_at = parse(start)
+    if start_at is None:
+        local = now.astimezone(KST)
+        start_at = (local - timedelta(days=local.weekday())).replace(
+            hour=0, minute=0, second=0, microsecond=0)
+    end_at = parse(end)
+    if end_at is None:
+        end_at = start_at + timedelta(days=14)
+    if end_at <= start_at:
+        end_at = start_at + timedelta(days=1)
+    if end_at - start_at > timedelta(days=366):
+        end_at = start_at + timedelta(days=366)
+    return start_at.isoformat(), end_at.isoformat()
 
 
 # APPLIED is left out on purpose: core only reaches it through submissions.
@@ -995,8 +1038,12 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/me/offers"),
     _core("get_offer", Tier.READ, OfferId, "제안 내용을 봐요", "GET",
           lambda args: f"/api/v1/me/offers/{args.offer_id}", drop=("offer_id",)),
-    _core("list_calendar_events", Tier.READ, EmptyArgs, "일정을 봐요", "GET",
-          lambda _args: "/api/v1/calendar/events"),
+    _core("list_calendar_events", Tier.READ, CalendarRange, "일정을 봐요", "GET",
+          lambda args: "/api/v1/calendar/events?" + urlencode(dict(zip(
+              ("from", "to"),
+              calendar_window(args.start, args.end, datetime.now(UTC)),
+              strict=True))),
+          drop=("start", "end")),
     _core("get_my_profile", Tier.READ, EmptyArgs, "내 프로필을 봐요", "GET",
           lambda _args: "/api/v1/me/profile"),
     _core("search_profiles", Tier.READ, ProfileSearch, "허브 프로필을 찾아요", "GET",
