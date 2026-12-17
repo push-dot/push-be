@@ -591,6 +591,58 @@ async def test_gate_model_does_not_retry_a_timeout_after_a_chunk_streamed():
     assert err.value.code == "PROVIDER_ERROR"
 
 
+class _InvokeTimeoutThenAnswer:
+    """First ainvoke gets the first-chunk timeout; the next one answers."""
+
+    models: ClassVar[list[str]] = []
+
+    def __init__(self, **kwargs):
+        self.model = kwargs["model"]
+        type(self).models.append(self.model)
+        self.attempt = len(type(self).models)
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def ainvoke(self, messages, **kwargs):
+        if self.attempt == 1:
+            raise _first_chunk_timeout(self.model)
+        return AIMessage(content="답")
+
+
+async def test_gate_model_ainvoke_retries_a_silent_first_chunk_on_the_fallback():
+    _InvokeTimeoutThenAnswer.models = []
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_InvokeTimeoutThenAnswer)
+    assert (await model.ainvoke([HumanMessage("hi")])).content == "답"
+    assert _InvokeTimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    assert turn["model"] == "anthropic/claude-haiku-5-5"
+
+
+async def test_gate_model_ainvoke_does_not_retry_other_errors():
+    calls = []
+
+    class Boom:
+        def __init__(self, **kwargs):
+            calls.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            raise RuntimeError("boom")
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=Boom)
+    with pytest.raises(DomainError) as err:
+        await model.ainvoke([HumanMessage("hi")])
+    assert err.value.code == "PROVIDER_ERROR"
+    assert calls == ["anthropic/claude-sonnet-5-5"]
+
+
 async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model():
     built = []
 

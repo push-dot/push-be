@@ -127,18 +127,31 @@ class GateModel:
         self.turn["output_tokens"] = self.turn.get("output_tokens", 0) + added
         stats.record(self.turn, self.tier, usage.get("input_tokens", 0), added)
 
-    async def _call(self, runnable, messages, invoke):
+    async def _call(self, runnable, messages, invoke, *, retry=None):
         try:
             async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
                 return await runnable.ainvoke(messages, **invoke)
         except DomainError:
             raise
         except Exception as err:
+            if retry is not None and _is_first_chunk_timeout(err):
+                return await retry()
             raise provider_failure(err, self.ai.provider, self.ai.model) from None
+
+    async def _on_fallback(self, messages, *, tools: bool = True):
+        """One retry on MODEL_FALLBACK after a silent first chunk; billed on the answering model."""
+        model = self._fallback_model()
+        self.turn["model"] = model
+        return await self._open(messages, tools=tools, model=model)
 
     async def ainvoke(self, messages, **kwargs):
         runnable, invoke = await self._open(messages)
-        reply = await self._call(runnable, messages, invoke)
+
+        async def retry():
+            again, again_invoke = await self._on_fallback(messages)
+            return await self._call(again, messages, again_invoke)
+
+        reply = await self._call(runnable, messages, invoke, retry=retry)
         self._add_usage(reply)
         return reply
 
@@ -151,7 +164,16 @@ class GateModel:
         except DomainError:
             raise
         except Exception as err:
-            raise provider_failure(err, self.ai.provider, self.ai.model) from None
+            if not _is_first_chunk_timeout(err):
+                raise provider_failure(err, self.ai.provider, self.ai.model) from None
+            runnable, invoke = await self._on_fallback(messages, tools=False)
+            try:
+                async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
+                    raw, parsed = await astructured_reply(runnable, schema, messages, **invoke)
+            except DomainError:
+                raise
+            except Exception as again:
+                raise provider_failure(again, self.ai.provider, self.ai.model) from None
         self._add_usage(raw)
         if parsed is None:
             raise provider_error("AI provider returned an unreadable answer")
