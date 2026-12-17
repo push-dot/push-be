@@ -591,6 +591,108 @@ async def test_gate_model_does_not_retry_a_timeout_after_a_chunk_streamed():
     assert err.value.code == "PROVIDER_ERROR"
 
 
+class _InvokeTimeoutThenAnswer:
+    """First ainvoke gets the first-chunk timeout; the next one answers."""
+
+    models: ClassVar[list[str]] = []
+
+    def __init__(self, **kwargs):
+        self.model = kwargs["model"]
+        type(self).models.append(self.model)
+        self.attempt = len(type(self).models)
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def ainvoke(self, messages, **kwargs):
+        if self.attempt == 1:
+            raise _first_chunk_timeout(self.model)
+        return AIMessage(content="답")
+
+
+async def test_gate_model_ainvoke_retries_a_silent_first_chunk_on_the_fallback():
+    _InvokeTimeoutThenAnswer.models = []
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_InvokeTimeoutThenAnswer)
+    assert (await model.ainvoke([HumanMessage("hi")])).content == "답"
+    assert _InvokeTimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    assert turn["model"] == "anthropic/claude-haiku-5-5"
+
+
+async def test_gate_model_ainvoke_falls_back_on_a_503():
+    class Busy:
+        models: ClassVar[list[str]] = []
+
+        def __init__(self, **kwargs):
+            self.model = kwargs["model"]
+            type(self).models.append(self.model)
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            if len(type(self).models) == 1:
+                err = RuntimeError("busy")
+                err.status_code = 503
+                raise err
+            return AIMessage(content="답")
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=Busy)
+    assert (await model.ainvoke([HumanMessage("hi")])).content == "답"
+    assert Busy.models == ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
+async def test_gate_model_ainvoke_reports_when_the_fallback_also_fails(caplog):
+    class AlwaysBusy:
+        models: ClassVar[list[str]] = []
+
+        def __init__(self, **kwargs):
+            type(self).models.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            err = RuntimeError("busy")
+            err.status_code = 503
+            raise err
+
+    AlwaysBusy.models = []
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=AlwaysBusy)
+    with caplog.at_level("ERROR"), pytest.raises(DomainError) as err:
+        await model.ainvoke([HumanMessage("hi")])
+    assert err.value.code == "PROVIDER_ERROR"
+    assert AlwaysBusy.models == ["anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    records = [r for r in caplog.records if r.getMessage() == "provider call failed"]
+    assert records and all(r.levelname == "ERROR" and r.exc_info is None for r in records)
+
+
+async def test_gate_model_ainvoke_does_not_retry_other_errors():
+    calls = []
+
+    class Boom:
+        def __init__(self, **kwargs):
+            calls.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def ainvoke(self, messages, **kwargs):
+            raise RuntimeError("boom")
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=Boom)
+    with pytest.raises(DomainError) as err:
+        await model.ainvoke([HumanMessage("hi")])
+    assert err.value.code == "PROVIDER_ERROR"
+    assert calls == ["anthropic/claude-sonnet-5-5"]
+
+
 async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model():
     built = []
 

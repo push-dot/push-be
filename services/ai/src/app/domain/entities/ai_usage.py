@@ -58,6 +58,8 @@ MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
     # fireworks/us 0.45 / 1.80 USD
     "deepseek/deepseek-v4.1-flash": (450_000, 1_800_000),
     "deepseek/deepseek-v4.1-flash-1017": (450_000, 1_800_000),
+    # together 0.24 / 0.96 USD (highest non-speed-tier pinned endpoint, read 2026-12-18)
+    "deepseek/deepseek-v4.1-flash-1214": (240_000, 960_000),
     # anthropic 0.10 / 0.50 USD
     "anthropic/claude-haiku-5-5": (100_000, 500_000),
     # anthropic 2 / 10 USD
