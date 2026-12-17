@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+from time import monotonic
 
 from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langgraph.types import Command
@@ -14,6 +16,13 @@ _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거�
 COMPACT_ABOVE = 24_000
 KEEP_RECENT = 12_000
 SUMMARY_MAX = 1_500
+# The summary call runs before the reply, so it gets a short cap; a failed or empty summary
+# is not retried for a while, so one bad thread does not slow every turn.
+SUMMARY_TIMEOUT_SECONDS = 8
+RETRY_AFTER_SECONDS = 1_800
+# shortcut: process-local; another worker process retries on its own.
+# Move to a DB row if workers multiply.
+_failed_at: dict[str, float] = {}
 
 
 class Compaction:
@@ -124,8 +133,9 @@ async def _invoke(llm, messages):
 
     config = _config_of(llm)
     model = getattr(config, "model_free", None) or _SUMMARY_MODEL
+    # No reasoning: a reasoning model can spend the whole output on thinking and return no summary.
     lc = chat_model_for(
-        PlanLevers(model, "LOW", "", "", "", 0),
+        PlanLevers(model, "", "", "", "", 0),
         web_search=False,
         streaming=False,
         config=config,
@@ -136,9 +146,13 @@ async def _invoke(llm, messages):
     return reply
 
 
-async def compact(messages: list, summary: str, llm) -> Compaction | None:
+async def compact(
+    messages: list, summary: str, llm, thread: str | None = None
+) -> Compaction | None:
     prefix = plan_compaction(messages, summary)
     if not prefix or llm is None:
+        return None
+    if thread and monotonic() - _failed_at.get(thread, -RETRY_AFTER_SECONDS) < RETRY_AFTER_SECONDS:
         return None
     ids = []
     for message in prefix:
@@ -147,18 +161,28 @@ async def compact(messages: list, summary: str, llm) -> Compaction | None:
             return None
         ids.append(mid)
     try:
-        reply = await _invoke(llm, [HumanMessage(content=_prompt(summary or "", prefix))])
-    except Exception:
-        logging.getLogger(__name__).warning("thread summary failed")
+        reply = await asyncio.wait_for(
+            _invoke(llm, [HumanMessage(content=_prompt(summary or "", prefix))]),
+            SUMMARY_TIMEOUT_SECONDS,
+        )
+    except Exception as err:
+        logging.getLogger(__name__).warning("thread summary failed: %s", type(err).__name__)
+        if thread:
+            _failed_at[thread] = monotonic()
         return None
     text = _cap(message_text(reply)).strip()
     if not text:
+        logging.getLogger(__name__).warning("thread summary empty")
+        if thread:
+            _failed_at[thread] = monotonic()
         return None
     return Compaction(ids, text)
 
 
-async def memory_update(messages: list, summary: str, llm) -> dict | None:
-    done = await compact(messages, summary, llm)
+async def memory_update(
+    messages: list, summary: str, llm, thread: str | None = None
+) -> dict | None:
+    done = await compact(messages, summary, llm, thread)
     if done is None:
         return None
     return {

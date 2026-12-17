@@ -878,6 +878,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 list(state.get("messages") or []),
                 state.get("summary") or "",
                 turn_model.get() or model,
+                thread=str(state.get("conversation_id") or "") or None,
             )
 
             def finish(result):
