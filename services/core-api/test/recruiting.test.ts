@@ -137,6 +137,81 @@ test("posting filters become SQL parameters", async () => {
   }
 });
 
+const DEADLINE_CLAUSE = "p.deadline IS NULL OR p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date";
+const EXPIRED = "33333333-3333-4333-8333-333333333333";
+const ALWAYS = "44444444-4444-4444-8444-444444444444";
+
+const postingRow = (id: string, deadline: string | null) => ({
+  id, company: "Push", title: "백엔드 엔지니어 (Kotlin)", job_category: "dev", image_key: null,
+  skills: ["Kotlin"], career_min: 0, career_max: null, location: "서울", employment_type: "full_time",
+  deadline, source_url: null, created_at: "2026-10-01T00:00:00Z", revision: 1, preferred: [],
+  closed_at: null, status: "OPEN", bookmarked: false, applied: false, description: "",
+  requirements: [], work_conditions: {}, applicant_count: 0, new_applicant_count: 0,
+  created_by_name: null, draft_source: null,
+});
+
+const deadlineExtra = (): Deps["query"] => async (sql) => {
+  const live = sql.includes(DEADLINE_CLAUSE);
+  if (sql.includes("count(*)::int AS total")) {
+    return { rows: [{ total: live ? 1 : 2 }], rowCount: 1 };
+  }
+  if (sql.includes("FROM job_postings p") && sql.includes("ORDER BY")) {
+    const rows = live
+      ? [postingRow(ALWAYS, null)]
+      : [postingRow(EXPIRED, "2026-10-17"), postingRow(ALWAYS, null)];
+    return { rows, rowCount: rows.length };
+  }
+  if (sql.includes("p.description") && sql.includes("p.id = $1")) {
+    return { rows: [postingRow(EXPIRED, "2026-10-17")], rowCount: 1 };
+  }
+  return { rows: [], rowCount: 0 };
+};
+
+test("posting list hides a past-deadline OPEN posting and keeps a null deadline", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(new Request("https://core.example/api/v1/postings", {
+    headers: { authorization: "Bearer secret-token" },
+  }), env(), deps(authed(seen, false, deadlineExtra())));
+  assert.equal(res.status, 200);
+  const body = await jsonOf<{ data: Array<{ id: string }>; page: { total: number } }>(res);
+  assert.deepEqual(body.data.map((row) => row.id), [ALWAYS]);
+  assert.equal(body.page.total, 1);
+  const list = seen.find((call) => call.sql.includes("FROM job_postings p") && call.sql.includes("ORDER BY"));
+  assert.ok(list, "expected a job_postings list query");
+  assert.match(list.sql, /p\.deadline IS NULL OR p\.deadline >=/);
+});
+
+test("posting search hides a past-deadline OPEN posting and keeps a null deadline", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(new Request(
+    "https://core.example/api/v1/search?q=" + encodeURIComponent("백엔드") + "&type=postings",
+    { headers: { authorization: "Bearer secret-token" } },
+  ), env(), deps(authed(seen, false, deadlineExtra())));
+  assert.equal(res.status, 200);
+  const body = await jsonOf<{ data: Array<{ id: string }>; page: { total: number } }>(res);
+  assert.deepEqual(body.data.map((row) => row.id), [ALWAYS]);
+  assert.equal(body.page.total, 1);
+  const search = seen.find((call) => call.sql.includes("FROM job_postings p") && call.sql.includes("ILIKE"));
+  assert.ok(search, "expected a job_postings search query");
+  assert.match(search.sql, /p\.deadline IS NULL OR p\.deadline >=/);
+});
+
+test("posting detail still opens a past-deadline posting", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(new Request(`https://core.example/api/v1/postings/${EXPIRED}`, {
+    headers: { authorization: "Bearer secret-token" },
+  }), env(), deps(authed(seen, false, deadlineExtra())));
+  assert.equal(res.status, 200);
+  const body = await jsonOf<{ data: { id: string } }>(res);
+  assert.equal(body.data.id, EXPIRED);
+  const detail = seen.find((call) => call.sql.includes("p.description") && call.sql.includes("p.id = $1"));
+  assert.ok(detail, "expected a job_postings detail query");
+  assert.doesNotMatch(detail.sql, /p\.deadline IS NULL OR/);
+});
+
 test("bookmarking the same posting twice is idempotent", async () => {
   resetLimits();
   const seen: Array<Call> = [];
