@@ -211,6 +211,18 @@ def test_calendar_window_bad_start_falls_back_to_default():
         "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
 
 
+def test_calendar_window_naive_start_reads_as_kst():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-14", None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
+
+
+def test_calendar_window_naive_start_mixes_with_aware_end():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-14T00:00:00", "2026-12-20T00:00:00+09:00", now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-20T00:00:00+09:00")
+
+
 def _search_postings_tool(handler):
     tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "search_postings")
     core = CoreClient("http://core.test", "secret", httpx.MockTransport(handler))

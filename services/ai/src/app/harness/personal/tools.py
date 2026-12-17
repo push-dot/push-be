@@ -112,9 +112,12 @@ def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[
         if value is None:
             return None
         try:
-            return datetime.fromisoformat(value)
+            parsed = datetime.fromisoformat(value)
         except ValueError:
             return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=KST)
+        return parsed
 
     start_at = parse(start)
     if start_at is None:
