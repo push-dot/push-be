@@ -813,12 +813,16 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             """The Code tap runs open_code_session itself, with the plan on the tapped card as the
             brief: no model call, so no other tool can run."""
             from app.harness.personal.code_session import (
-                OpenCodeSessionArgs, tap_failure, tap_summary)
+                OpenCodeSessionArgs,
+                tap_failure,
+                tap_summary,
+                titled_brief,
+            )
 
             stored = await _stored_plan(db, state.get("code_tap"))
             title = stored.get("title") or "Code"
             plan = stored.get("brief") or ""
-            args = OpenCodeSessionArgs(title=title, prompt=plan)
+            args = OpenCodeSessionArgs(title=title, prompt=titled_brief(title, plan))
             tool = tools_by_name["open_code_session"]
             summary = structured[tool.name].metadata["summary"](args)
             working(tool_status(tool.name))

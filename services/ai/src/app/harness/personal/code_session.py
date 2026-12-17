@@ -107,6 +107,14 @@ def plan_title(plan: str) -> str:
     return ""
 
 
+def titled_brief(title: str, plan: str) -> str:
+    """The plan as the Code session's first message: "# <title>", a blank line, then the body."""
+    lines = (plan or "").strip().splitlines()
+    heading = rf"^#\s+{re.escape(title)}\s*#*\s*$"
+    body = [line for line in lines if not re.match(heading, line.strip())]
+    return f"# {title}\n\n" + "\n".join(body).strip()
+
+
 def blueprint_brief(project: dict) -> str:
     """A chosen project blueprint as the plan text a Code card carries."""
     title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
