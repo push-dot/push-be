@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
-from uuid import UUID, uuid4
 import logging
 import re
 import unicodedata
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
 from urllib.parse import unquote, urlsplit
+from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
@@ -522,6 +523,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.tools import CARD_LABEL as labels
 
     async def agent(state: dict) -> dict:
+        # personal.tools imports this module, so the import stays lazy.
+        from app.harness.personal.tools import now_note
         messages = list(state.get("messages") or [])
         content = spec.prompt
         lines = []
@@ -570,6 +573,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if about:
             # After the fixed system prompt, so its cached prefix stays the same across threads.
             messages = [messages[0], SystemMessage(content=about), *messages[1:]]
+        # 시각은 분마다 바뀌니 고정 프롬프트 캐시를 깨지 않게 별도 메시지로 둬요.
+        messages = [
+            messages[0],
+            SystemMessage(content=now_note(datetime.now(UTC))),
+            *messages[1:],
+        ]
         remembered = (state.get("summary") or "").strip()
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))

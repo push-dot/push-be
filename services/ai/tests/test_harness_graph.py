@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -118,6 +118,20 @@ async def test_auto_runs_safe_and_asks_risky():
         {"id": "reject", "label": "닫기"},
     ]
     assert approval["toolName"] == "apply_to_posting"
+
+
+async def test_agent_messages_carry_kst_now_after_the_fixed_prompt():
+    runs = []
+    model = ScriptedChat([{"content": "done"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    sent = model.seen[-1]
+    assert isinstance(sent[0], SystemMessage) and sent[0].content == "help"
+    notes = [
+        message for message in sent
+        if isinstance(message, SystemMessage) and str(message.content).startswith("지금은 ")
+    ]
+    assert len(notes) == 1
 
 
 async def test_resume_approve_executes_once():

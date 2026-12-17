@@ -105,6 +105,22 @@ class CalendarRange(BaseModel):
 
 
 KST = ZoneInfo("Asia/Seoul")
+_WEEKDAYS = "월화수목금토일"
+
+
+def _week_start(local: datetime) -> datetime:
+    """Monday 00:00 of local's week, keeping its tzinfo."""
+    return (local - timedelta(days=local.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+
+
+def now_note(now: datetime) -> str:
+    """Today's date, weekday and time in KST, for the agent prompt."""
+    local = now.astimezone(KST)
+    return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
+            f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
+            f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
+            f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요.")
 
 
 def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[str, str]:
@@ -121,9 +137,7 @@ def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[
 
     start_at = parse(start)
     if start_at is None:
-        local = now.astimezone(KST)
-        start_at = (local - timedelta(days=local.weekday())).replace(
-            hour=0, minute=0, second=0, microsecond=0)
+        start_at = _week_start(now.astimezone(KST))
     end_at = parse(end)
     if end_at is None:
         end_at = start_at + timedelta(days=14)

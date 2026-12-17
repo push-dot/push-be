@@ -108,4 +108,4 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
     })
     sent = UsageLC.seen[-1]
     assert isinstance(sent[0], SystemMessage) and "원격 근무" not in str(sent[0].content)
-    assert sent[1] == SystemMessage(content=as_data("원격 근무를 원해요\n연봉은 6천 이상", "user_memories", None))
+    assert sent[2] == SystemMessage(content=as_data("원격 근무를 원해요\n연봉은 6천 이상", "user_memories", None))
