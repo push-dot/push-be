@@ -763,6 +763,31 @@ async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
     return {"items": result.get("items") or [], "text": result.get("text") or ""}
 
 
+async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
+    """Core matches q as one substring; a phrase with no hit is retried word by word."""
+    async def search(q: str) -> dict:
+        path = "/api/v1/postings" + ("?" + urlencode({"q": q}) if q else "")
+        result = await ctx.core.call(
+            "GET", path, user_id=ctx.user_id, company_id=ctx.company_id, json=None,
+            idempotency_key=None, approval_id=None)
+        return result or {}
+
+    q = args.q.strip()
+    result = await search(q)
+    found = list(result.get("data") or [])
+    words = [w for w in q.split() if len(w) >= 2]
+    if found or len(words) < 2:
+        return result
+    seen, merged = set(), []
+    for word in words:
+        for item in (await search(word)).get("data") or []:
+            key = item.get("id")
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+    return {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
+
+
 async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
     svc = _svc()
     if svc is None or getattr(svc, "ai", None) is None:
@@ -958,9 +983,7 @@ CARD_LABEL = {
 }
 
 PERSONAL_TOOLS = [
-    _core("search_postings", Tier.READ, SearchPostings, "공고를 찾아요", "GET",
-          lambda args: "/api/v1/postings" + ("?" + urlencode({"q": args.q}) if args.q else ""),
-          drop=("q",)),
+    _spec("search_postings", Tier.READ, SearchPostings, _search_postings, "공고를 찾아요"),
     _spec("find_matching_postings", Tier.READ, MatchArgs, _find_matching_postings, "공고를 찾아요"),
     _core("get_posting", Tier.READ, PostingId, "공고 내용을 봐요", "GET",
           lambda args: f"/api/v1/postings/{args.posting_id}", drop=("posting_id",)),
