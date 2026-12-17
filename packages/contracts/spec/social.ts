@@ -294,7 +294,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/notifications", {
     tag,
     summary: "List notifications",
-    params: [...pageParams, query("source", enumOf("bot", "push"), "Only notifications from this source. Bot notifications are the AI_DONE ones. Anything else is 400.")],
+    params: [...pageParams, query("source", enumOf("bot", "push"), "Only notifications from this source, plus every NOTICE. Bot notifications are the AI_DONE ones. Anything else is 400.")],
     responses: { 200: okPage(ref("Notification")) },
   }),
   post("core", "/api/v1/me/notifications/read", {
@@ -307,8 +307,14 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/notifications/unread", {
     tag,
     summary: "Count unread notifications",
-    params: [query("source", enumOf("bot", "push"), "Count only this source. Anything else is 400.")],
+    params: [query("source", enumOf("bot", "push"), "Count only this source, plus every NOTICE. Anything else is 400.")],
     responses: { 200: ok(obj({ count: int })) },
+  }),
+  get("core", "/api/v1/me/notice", {
+    tag,
+    summary: "Get the notice to show as a banner",
+    description: "The newest operator notice sent to me whose effective day (Asia/Seoul) has not come yet, or null. A client hides it once the user closes it.",
+    responses: { 200: ok(nullable(ref("CurrentNotice"))) },
   }),
   get("core", "/api/v1/me/settings", {
     tag,
@@ -560,21 +566,28 @@ export const schemas = {
   Device: obj({ token: str, platform: enumOf("ios", "android"), app: enumOf("push", "push-bot") }),
   Notification: obj({
     id: uuid,
-    type: { type: "string", description: "OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE" },
+    type: { type: "string", description: "OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE, NOTICE. NOTICE is an operator notice (terms or privacy policy change); its target is {kind: notice, id: key, url, effectiveOn}" },
     title: str,
     body: str,
     target: {
       type: "object",
       description: "Navigation target. Empty object when missing.",
       properties: {
-        kind: { type: "string", enum: ["offer", "post", "posting", "calendar", "activity", "conversation", "bot"], description: "activity: id is an application id. bot: id is a bot id" },
+        kind: { type: "string", enum: ["offer", "post", "posting", "calendar", "activity", "conversation", "bot", "notice"], description: "activity: id is an application id. bot: id is a bot id. notice: id is the notice key, url opens the change, effectiveOn is the effective day" },
         id: str,
       },
       additionalProperties: true,
     },
-    source: { ...enumOf("bot", "push"), description: "bot: from a Bot (type AI_DONE). push: everything else" },
+    source: { ...enumOf("bot", "push"), description: "bot: from a Bot (type AI_DONE). push: everything else. A NOTICE is push and is listed under either source" },
     readAt: nullable(dateTime),
     createdAt: dateTime,
+  }),
+  CurrentNotice: obj({
+    key: str,
+    title: str,
+    body: str,
+    url: { type: "string", description: "https page with the change" },
+    effectiveOn: { ...date, description: "Effective day, Asia/Seoul: the send day + 30" },
   }),
   UserSettings: obj({
     notifyDeadline: bool,

@@ -163,11 +163,17 @@ const requestBody = (body: unknown, headers: Headers): BodyInit | undefined => {
   return form;
 };
 
+const strip = (node: Json, keys: Array<string>): Json => {
+  if (Array.isArray(node)) {return node.map((item) => strip(item, keys));}
+  if (!node || typeof node !== "object") {return node;}
+  return Object.fromEntries(Object.entries(node).filter(([key]) => !keys.includes(key)).map(([key, child]) => [key, strip(child, keys)]));
+};
+
 const drop = (value: Json, keys: Array<string> = []): Json => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {return value;}
   const inner = value.data;
   if (!keys.length || !inner || typeof inner !== "object") {return value;}
-  return { ...value, data: Object.fromEntries(Object.entries(inner).filter(([key]) => !keys.includes(key))) };
+  return { ...value, data: strip(inner, keys) };
 };
 
 const fakeFetch = (rules: Array<HttpRule>): typeof fetch => async (input, init) => {
@@ -194,7 +200,7 @@ const actual = async (res: Response, known: Set<string>, ignore?: Array<string>)
 
 const nothing = async (): Promise<void> => undefined;
 
-export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "production" }): Promise<{ ran: boolean; mismatches: Array<string> }> => {
+export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "production" }, ignore: Array<string> = []): Promise<{ ran: boolean; mismatches: Array<string> }> => {
   const cases = read(`${group}.cases.json`, listOf(isCase));
   const env: CoreEnv = existsSync(resolve(DIR, `${group}.env.json`)) ? { ...base, ...read(`${group}.env.json`, isEnv) } : base;
   const fetchImpl = existsSync(resolve(DIR, `${group}.http.json`)) ? fakeFetch(read(`${group}.http.json`, listOf(isHttpRule))) : undefined;
@@ -244,8 +250,9 @@ export const parityGroup = async (group: string, base: CoreEnv = { APP_ENV: "pro
         body: requestBody(item.body, headers),
       }), env, { query, now: () => NOW, fetch: fetchImpl });
       const order = (text: string): string => (item.sortKeys ? JSON.stringify(sortedKeys(parseJson(text))) : text);
-      const want = order(expected(golden[index], known, item.ignoreKeys));
-      const got = order(await actual(res, known, item.ignoreKeys));
+      const ignoreKeys = [...ignore, ...(item.ignoreKeys ?? [])];
+      const want = order(expected(golden[index], known, ignoreKeys));
+      const got = order(await actual(res, known, ignoreKeys));
       if (res.status !== golden[index].status || got !== want) {
         mismatches.push(`${item.name}: status ${res.status} vs ${golden[index].status}\n  core:   ${got}\n  golden: ${want}`);
       }

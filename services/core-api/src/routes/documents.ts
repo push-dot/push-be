@@ -1,6 +1,7 @@
 import { strictBody, strictObject } from "../body.ts";
+import { objectKeyOf, readFile } from "../files.ts";
 import type { DbValue, QueryResult } from "../db.ts";
-import { isMissingRelation, one, query } from "../db.ts";
+import { isMissingRelation, isUnique, one, query } from "../db.ts";
 import { searchFields } from "../hangul.ts";
 import { blocksOf, codePointSlice, computeQuality, hunkEdits, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
 import type { Block, Quality } from '../document-content.ts';
@@ -11,7 +12,7 @@ import { listPage, pageOf, pageResult, ts } from "../page.ts";
 import { httpsUrl, unprocessable } from "./recruiting-shared.ts";
 import type { Ctx } from "../types.ts";
 
-const DOC_COLS = "id, user_id, revision, application_id, title, kind, template, language, status, latest_version_id, finalized_version_id, created_at, updated_at";
+const DOC_COLS = "id, user_id, revision, application_id, title, kind, template, language, status, latest_version_id, finalized_version_id, created_at, updated_at, base_document_id, posting_id, job_id";
 const VERSION_COLS = "id, user_id, document_id, application_id, number, content, blocks, change_note, quality, created_at";
 const PROPOSAL_COLS = "id, user_id, document_id, source_version_id, source_revision, selection, replacement, evidence_refs, claim_status, applied_at, created_at";
 const EXPORT_COLS = "id, user_id, document_id, version_id, format, template, language, content, blocks, content_hash, status, renderer_version, result, created_at, updated_at";
@@ -49,6 +50,9 @@ const documentDto = (row: Row) => ({
   finalizedVersionId: str(row.finalized_version_id),
   createdAt: ts(row.created_at),
   updatedAt: ts(row.updated_at),
+  baseDocumentId: str(row.base_document_id),
+  postingId: str(row.posting_id),
+  jobId: str(row.job_id),
 });
 
 /** Archived list rows only. purgeAt is updated_at plus the 30-day retention window. */
@@ -303,7 +307,7 @@ export const createDocument = async (ctx: Ctx): Promise<Response> => {
     latest_version_id: null, finalized_version_id: null, created_at: now, updated_at: now,
   };
   await query(ctx.deps.query,
-    `INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,$3,$4,$5,$6,$7,'DRAFT',NULL,NULL,$8,$8)`,
+    `INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,$3,$4,$5,$6,$7,'DRAFT',NULL,NULL,$8,$8,NULL,NULL,NULL)`,
     [row.id, ctx.user.id, row.application_id, title, kind, row.template, row.language, now]);
   return data(201, documentDto(row), ctx.rid);
 };
@@ -395,6 +399,29 @@ export const applyRevision = async (ctx: Ctx, idRaw: string, proposalRaw: string
   return data(200, await saveVersion(ctx, doc, expected, edit.content, edit.blocks, "applied proposal " + proposalId, { proposalId }), ctx.rid);
 };
 
+type EditTarget = { postingId: string; jobId: null } | { postingId: null; jobId: string };
+
+const editTarget = (body: Row): EditTarget | null => {
+  const hasPosting = body.postingId !== undefined && body.postingId !== null;
+  const hasJob = body.jobId !== undefined && body.jobId !== null;
+  if (hasPosting && hasJob) {throw fieldError("postingId", "send postingId or jobId, not both");}
+  if (hasPosting) {return { postingId: requireUuid(String(body.postingId), "postingId"), jobId: null };}
+  if (hasJob) {return { postingId: null, jobId: requireUuid(String(body.jobId), "jobId") };}
+  return null;
+};
+
+const requireTarget = async (ctx: Ctx, target: EditTarget): Promise<void> => {
+  const found = target.postingId !== null
+    ? await one(ctx.deps.query, "SELECT 1 FROM job_postings WHERE id = $1", [target.postingId])
+    : await one(ctx.deps.query, "SELECT 1 FROM jobs WHERE id = $1 AND user_id = $2", [target.jobId, ctx.user.id]);
+  if (!found) {throw notFound();}
+};
+
+const findCopy = async (ctx: Ctx, baseId: string, targetId: string): Promise<Row | null> =>
+  one(ctx.deps.query,
+    `SELECT ${DOC_COLS} FROM documents WHERE user_id = $1 AND base_document_id = $2 AND COALESCE(posting_id, job_id) = $3 AND status <> 'ARCHIVED'`,
+    [ctx.user.id, baseId, targetId]);
+
 /** Chat edits (the harness `edit_document` tool): `DocumentService.apply_hunks`. */
 export const applyEdits = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
@@ -403,13 +430,50 @@ export const applyEdits = async (ctx: Ctx, idRaw: string): Promise<Response> => 
   if (!isRow(parsed)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
   const body = parsed;
   const edits = hunkEdits(Array.isArray(body.hunks) ? body.hunks : []);
+  const target = editTarget(body);
+  const targetId = target === null ? null : target.postingId ?? target.jobId;
   const doc = await loadMutable(ctx, id);
+  if (target !== null) {await requireTarget(ctx, target);}
+  let editDoc = doc;
+  let forkBase: Row | null = null;
+  if (target !== null && targetId !== null) {
+    const baseId = str(doc.base_document_id);
+    if (baseId !== null) {
+      const same = target.postingId !== null ? str(doc.posting_id) === target.postingId : str(doc.job_id) === target.jobId;
+      if (!same) {throw fieldError("postingId", "this document is a copy for another posting");}
+    } else {
+      const copy = await findCopy(ctx, id, targetId);
+      if (copy) {editDoc = copy;}
+      else {forkBase = doc;}
+    }
+  }
   const expectedVersion = body.revisionId ? String(body.revisionId) : "";
-  if (nil(doc.latest_version_id) || (expectedVersion && expectedVersion !== String(doc.latest_version_id))) {throw conflict(doc.revision);}
-  const src = await loadVersion(ctx, id, String(doc.latest_version_id));
+  if (nil(editDoc.latest_version_id) || (expectedVersion && expectedVersion !== String(editDoc.latest_version_id))) {throw conflict(editDoc.revision);}
+  const src = await loadVersion(ctx, String(editDoc.id), String(editDoc.latest_version_id));
   const edit = replaced(src.content, blocksOf(src.blocks), edits);
-  if (!edit.applied) {throw conflict(doc.revision);}
-  return data(200, await saveVersion(ctx, doc, Number(doc.revision), edit.content, edit.blocks, "applied chat edit"), ctx.rid);
+  if (!edit.applied) {throw conflict(editDoc.revision);}
+  if (forkBase === null) {
+    return data(200, await saveVersion(ctx, editDoc, Number(editDoc.revision), edit.content, edit.blocks, "applied chat edit"), ctx.rid);
+  }
+  const now = ts(ctx.now);
+  const copyRow: Row = {
+    id: crypto.randomUUID(), user_id: ctx.user.id, revision: 1, application_id: forkBase.application_id ?? null,
+    title: forkBase.title, kind: forkBase.kind, template: forkBase.template, language: forkBase.language,
+    status: "DRAFT", latest_version_id: null, finalized_version_id: null, created_at: now, updated_at: now,
+    base_document_id: String(forkBase.id), posting_id: target?.postingId ?? null, job_id: target?.jobId ?? null,
+  };
+  try {
+    await query(ctx.deps.query,
+      `INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,$3,$4,$5,$6,$7,'DRAFT',NULL,NULL,$8,$8,$9,$10,$11)`,
+      [copyRow.id, ctx.user.id, copyRow.application_id, copyRow.title, copyRow.kind, copyRow.template, copyRow.language, now,
+        copyRow.base_document_id, copyRow.posting_id, copyRow.job_id]);
+  } catch (error) {
+    if (!isUnique(error)) {throw error;}
+    const found = await findCopy(ctx, String(forkBase.id), String(targetId));
+    if (!found) {throw conflict(doc.revision);}
+    return data(200, await saveVersion(ctx, found, Number(found.revision), edit.content, edit.blocks, "posting copy"), ctx.rid);
+  }
+  return data(200, await saveVersion(ctx, copyRow, 1, edit.content, edit.blocks, "posting copy"), ctx.rid);
 };
 
 export const reviewDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -504,12 +568,21 @@ export const archiveDoc = async (ctx: Ctx, id: string, revision: number | null):
  * dropped its search nodes, so it is read again. Its new status, or null when nothing moved, as for `archiveDoc`.
  */
 export const unarchiveDoc = async (ctx: Ctx, id: string, revision: number | null): Promise<string | null> => {
-  const row = await one(ctx.deps.query,
-    `UPDATE documents SET revision = revision + 1,
-       status = CASE WHEN finalized_version_id IS NOT NULL THEN 'FINALIZED' ELSE 'DRAFT' END, updated_at = $3
-     WHERE id = $1 AND user_id = $2 AND status = 'ARCHIVED' AND ($4::bigint IS NULL OR revision = $4)
-     RETURNING status`,
-    [id, ctx.user.id, ts(ctx.now), revision]);
+  let row: Row | null;
+  try {
+    row = await one(ctx.deps.query,
+      `UPDATE documents SET revision = revision + 1,
+         status = CASE WHEN finalized_version_id IS NOT NULL THEN 'FINALIZED' ELSE 'DRAFT' END, updated_at = $3
+       WHERE id = $1 AND user_id = $2 AND status = 'ARCHIVED' AND ($4::bigint IS NULL OR revision = $4)
+       RETURNING status`,
+      [id, ctx.user.id, ts(ctx.now), revision]);
+  } catch (error) {
+    if (isUnique(error)) {
+      const current = await one(ctx.deps.query, "SELECT revision FROM documents WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+      throw conflict(current?.revision ?? revision ?? 0);
+    }
+    throw error;
+  }
   if (!row) {return null;}
   await enqueueIngest(ctx, { documentId: id });
   return String(row.status);
@@ -828,14 +901,14 @@ const insertProfileDocument = async (
   const versionId = version?.id ?? null;
   if (!version) {
     await query(ctx.deps.query,
-      `INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,NULL,$3,$4,'SIMPLE','ko','DRAFT',NULL,NULL,$5,$5)`,
+      `INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,NULL,$3,$4,'SIMPLE','ko','DRAFT',NULL,NULL,$5,$5,NULL,NULL,NULL)`,
       [docId, ctx.user.id, title, "HUB_PROFILE", now]);
     return docId;
   }
   const quality = computeQuality(version.blocks);
   await query(ctx.deps.query,
     `WITH doc AS (
-       INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,NULL,$3,$4,'SIMPLE','ko','DRAFT',$5,NULL,$6,$6)
+       INSERT INTO documents (${DOC_COLS}) VALUES ($1,$2,1,NULL,$3,$4,'SIMPLE','ko','DRAFT',$5,NULL,$6,$6,NULL,NULL,NULL)
        RETURNING id
      )
      INSERT INTO document_versions (${VERSION_COLS})
@@ -846,13 +919,18 @@ const insertProfileDocument = async (
 
 const convertOwnedSource = async (ctx: Ctx, id: string): Promise<Response> => {
   const source = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, content FROM sources WHERE id = $1 AND user_id = $2",
+    "SELECT id, file_name, mime_type, content, object_key, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2",
     [id, ctx.user.id]);
   if (!source) {throw notFound();}
+  if (String(source.text_quality) === "UNREADABLE") {
+    throw new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text",
+      { field: "sourceId", textQuality: "UNREADABLE" });
+  }
   const title = clip(String(source.file_name || "프로필"), 300);
   const mime = String(source.mime_type || "");
   if (TEXT_SOURCE.has(mime)) {
-    const built = mdToDoc(sourceText(source.content));
+    const key = objectKeyOf(source.object_key);
+    const built = mdToDoc(sourceText(key ? await readFile(ctx.env.FILES, key) : source.content));
     const documentId = await insertProfileDocument(ctx, title, { id: crypto.randomUUID(), ...built });
     return data(200, { target: "application", documentId, applicationId: null }, ctx.rid);
   }
@@ -992,9 +1070,6 @@ const readShare = async (ctx: Ctx, token: string): Promise<Response> => {
     blocks: blocksOf(jsonValue(row.blocks)),
   }, ctx.rid);
 };
-
-export const isDocumentEdit = (method: string, path: string): boolean =>
-  method === "POST" && /^\/api\/v1\/documents\/[^/]+\/edits$/.test(path);
 
 export const dispatchDocuments = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;

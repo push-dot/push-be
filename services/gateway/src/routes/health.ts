@@ -1,6 +1,18 @@
-import type { Deps } from "../types.ts";
+import type { Deps, FrontEnv } from "../types.ts";
 import { clientIp, errorResponse, jsonResponse } from "../http.ts";
 import { allowShared } from "../middleware/ratelimit.ts";
+
+/** Unauthenticated liveness for `/health` and `/api/v1/health`. No database or rate limit. */
+export function liveness(request: Request, env: FrontEnv, rid: string): Response {
+  if (request.method === "HEAD") {
+    return new Response(null, { status: 200, headers: { "x-request-id": rid } });
+  }
+  const version = (env.SENTRY_RELEASE || "").trim();
+  const body = version
+    ? ({ status: "ok", service: "gateway", version } as const)
+    : ({ status: "ok", service: "gateway" } as const);
+  return jsonResponse(200, body, rid);
+}
 
 export async function health(
   request: Request, deps: Deps, path: string, rid: string,

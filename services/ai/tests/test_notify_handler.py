@@ -14,8 +14,10 @@ from app.workers.handlers.notify import (
     RECEIPT_KEEP,
     RECEIPTS_KEY,
     check_receipts,
+    data_for,
     expo_push,
     make_notify,
+    navigate_of,
 )
 from tests.test_queue_worker import FIRST, SECOND, USER, MemoryJobs, queued, worker
 
@@ -286,7 +288,7 @@ async def test_notify_handler_stores_source_and_filters_devices_by_it(extra, kin
 
     await make_notify(lambda: db, push)(type("C", (), {"job": {"payload": payload}})())
     assert db.rows[NOTE][-1] == source
-    assert db.fetched == [(USER, source)]
+    assert db.fetched == [(USER, source, None)]
 
 
 @pytest.mark.asyncio
@@ -307,5 +309,30 @@ async def test_notify_gives_push_bot_devices_the_target_as_navigate():
     await make_notify(lambda: TwoApps(), push)(SimpleNamespace(job=job))
     assert {m["to"]: m["data"] for m in pushed} == {
         "push-app": {"kind": "bot", "id": "b/1"},
-        "bot-app": {"kind": "bot", "id": "b/1", "navigate": "/notification/bot/b%2F1"},
+        "bot-app": {"kind": "bot", "id": "b/1", "navigate": "/bots/b%2F1"},
     }
+
+
+@pytest.mark.parametrize("target,expected", [
+    ({"kind": "code_session", "id": "c1"}, "/code/c1"),
+    ({"kind": "bot", "id": "b1"}, "/bots/b1"),
+    ({"kind": "posting", "id": "p1"}, "/notification/posting/p1"),
+])
+def test_navigate_of_matches_core_rule(target, expected):
+    assert navigate_of(target) == expected
+
+
+def test_push_app_devices_get_no_navigate():
+    assert data_for("push", {"kind": "bot", "id": "b1"}) == {"kind": "bot", "id": "b1"}
+
+
+@pytest.mark.asyncio
+async def test_notify_job_app_selects_only_that_apps_devices():
+    db = RecordingQuery()
+    payload = {**notify_job(FIRST)["payload"], "app": "push-bot"}
+
+    async def push(messages):
+        return len(messages)
+
+    await make_notify(lambda: db, push)(type("C", (), {"job": {"payload": payload}})())
+    assert db.fetched == [(USER, "push", "push-bot")]

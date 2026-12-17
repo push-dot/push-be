@@ -384,6 +384,14 @@ test("apple native verifies nonce audience and expiry", async () => {
   assert.equal((await errOf(wrongAud)).error.message, "invalid identity token");
 
   prepare();
+  const bot = await handle(new Request("https://core.example/api/v1/auth/apple/native", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identityToken: signJwt(claims({ aud: "app.push.bot" })), nonce: NONCE }),
+  }), env({ APPLE_BOT_BUNDLE_ID: "app.push.bot" }), deps(createDb()));
+  assert.equal(bot.status, 200);
+
+  prepare();
   const missing = await handle(new Request("https://core.example/api/v1/auth/apple/native", {
     method: "POST",
     headers: { "content-type": "application/json" },

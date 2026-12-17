@@ -37,7 +37,7 @@ const callback = async (accountType: "EMPLOYER" | "PERSONAL", userinfo: { email:
   return { status: res.status, location: res.headers.get("location") ?? "", inserts };
 };
 
-const BLOCKED = "https://web.example/auth/callback?error=EMPLOYER_WORKSPACE_REQUIRED";
+const BLOCKED = "https://web.example/auth/callback?error=EMPLOYER_WORKSPACE_REQUIRED&state=s1";
 
 test("google employer with a workspace account gets an exchange code", async () => {
   const res = await callback("EMPLOYER", { email: "ada@acme.co.kr", hd: "acme.co.kr" });

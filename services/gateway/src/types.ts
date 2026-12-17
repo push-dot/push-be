@@ -23,6 +23,13 @@ export interface FrontEnv {
   DATABASE_URL?: string;
   CORE?: { fetch(input: Request): Promise<Response> };
   APP_ENV?: string;
+  // Optional observability. Empty leaves Sentry and Datadog off.
+  SENTRY_DSN?: string;
+  SENTRY_TRACES_SAMPLE_RATE?: string;
+  SENTRY_ENVIRONMENT?: string;
+  SENTRY_RELEASE?: string;
+  DD_API_KEY?: string;
+  DD_SITE?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;
@@ -38,6 +45,12 @@ export interface FrontEnv {
   AI_SHARED_SECRET?: string;
   /** AI worker act-as HMAC key (same value as core). Signed requests keep their act-as headers to core. */
   INTERNAL_API_SECRET?: string;
+  /** code-api service binding. Preferred over CODE_ORIGIN. */
+  CODE?: { fetch(input: Request): Promise<Response> };
+  /** HTTPS origin of code-api when the service binding is unset. */
+  CODE_ORIGIN?: string;
+  /** Shared HMAC secret. The code-api worker rejects unsigned requests. */
+  CODE_HMAC_SECRET?: string;
   /** Comma list. When set, a signed internal call must also come from one of these CF-Connecting-IP values. */
   INTERNAL_ALLOWED_IPS?: string;
 }
@@ -49,6 +62,8 @@ export interface Deps {
   limits?: { user: number; public: number; windowMs: number };
   waitUntil?: (promise: Promise<unknown>) => void;
   fetch?: typeof fetch;
+  /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
+  capture?: (error: unknown, tags: Record<string, string>) => void;
 }
 
 export interface User {

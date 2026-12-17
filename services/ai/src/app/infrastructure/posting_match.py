@@ -15,6 +15,7 @@ POSTING_MATCH_SQL = (
     "AND user_node.source_type = ANY($2::text[]) "
     "AND ($3::uuid IS NULL OR user_node.document_id = $3) "
     "WHERE p.status = 'OPEN' AND p.closed_at IS NULL "
+    "AND (p.deadline IS NULL OR p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date) "
     "GROUP BY p.id "
     "ORDER BY similarity DESC "
     "LIMIT $4"

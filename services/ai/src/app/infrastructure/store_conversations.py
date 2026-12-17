@@ -97,6 +97,10 @@ class ConversationStore(Store):
             m.id, m.user_id, m.conversation_id, m.role, m.text, dump(m.attachments),
             m.operation_id, m.created_at)
 
+    async def message_exists(self, message_id: UUID) -> bool:
+        return await self.q().fetchval(
+            "SELECT 1 FROM messages WHERE id = $1", message_id) is not None
+
     async def upsert_user_message(self, m: Message) -> None:
         """Insert the user message, or fill in the row written at enqueue.
 

@@ -39,7 +39,7 @@ JSON 하나로 답한다: {"questions": [{"requirement": 요구사항 그대로,
 
 
 def _question(requirement: str) -> str:
-    return f"{requirement} 관련 경험을 구체적으로 말씀해 주세요."
+    return f"{requirement} 경험이 있다면 구체적으로 들려주세요."
 
 
 def _cap(text: str) -> str:

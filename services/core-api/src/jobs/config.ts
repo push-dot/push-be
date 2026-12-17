@@ -1,3 +1,4 @@
+import { creditsFor } from "../credit-multiplier.ts";
 import { HttpError } from "../http.ts";
 
 export type JobType = "chat" | "employer_ai" | "document" | "fit" | "ingest" | "notify";
@@ -8,15 +9,26 @@ export type Plan = "FREE" | "BASIC" | "PRO" | "ULTRA";
 
 export type Audience = "PERSONAL" | "EMPLOYER";
 
-export type Gate = "employer_interview" | "pdf_attachment";
+export type Gate = "employer_interview" | "pdf_attachment" | "code_session";
 
 const ESTIMATE_MICRO: Record<JobType, bigint> = {
-  chat: 60_000n,
+  chat: 0n, // unused: chat reserves from CHAT_RESERVE_MICRO
   employer_ai: 120_000n,
   document: 80_000n,
   fit: 20_000n,
   ingest: 0n,
   notify: 0n,
+};
+
+// Estimates are model cost in micro-USD; estimateMicro holds them at CREDIT_MULTIPLIER.
+// Chat holds at least the p95 of settled chat jobs at the per-model prices in services/ai ai_usage.py
+// (staging ai_usage, 226 settled jobs, 2026-12-14): FREE deepseek 120,556, PRO sonnet 581,646, ULTRA opus 1,163,292.
+// test_model_prices.py in services/ai fails when these fall below that. BASIC (employer) runs sonnet like PRO.
+const CHAT_RESERVE_MICRO: Record<Plan, bigint> = {
+  FREE: 125_000n,
+  BASIC: 600_000n,
+  PRO: 600_000n,
+  ULTRA: 1_200_000n,
 };
 
 const DEPTH_LIMIT: Record<Plan, number> = {
@@ -40,6 +52,7 @@ const PLAN_RANK: Record<Plan, number> = { FREE: 0, BASIC: 1, PRO: 2, ULTRA: 3 };
 const REQUIRED_PLAN: Record<Gate, { plan: Plan; message: string }> = {
   employer_interview: { plan: "PRO", message: "interview requires the PRO plan" },
   pdf_attachment: { plan: "ULTRA", message: "pdf attachments require the ULTRA plan" },
+  code_session: { plan: "PRO", message: "code sessions require the PRO plan" },
 };
 
 export const planTier = (value: unknown): Plan => {
@@ -56,10 +69,11 @@ export const assertPlanAllows = (plan: unknown, gate: Gate): void => {
 };
 
 export const estimateMicro = (type: JobType, plan: Plan): bigint => {
+  if (type === "chat") {return creditsFor(CHAT_RESERVE_MICRO[plan]);}
   const base = ESTIMATE_MICRO[type];
-  if (plan === "ULTRA") {return base * 2n;}
-  if (plan === "PRO") {return base + base / 2n;}
-  return base;
+  if (plan === "ULTRA") {return creditsFor(base * 2n);}
+  if (plan === "PRO") {return creditsFor(base + base / 2n);}
+  return creditsFor(base);
 };
 
 export const queueDepthLimit = (plan: Plan): number => DEPTH_LIMIT[plan];

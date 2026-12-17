@@ -255,12 +255,12 @@ def _approval(p: dict, resolution):
             parts.append(_text("detail", str(p["summary"])))
         for index, row in enumerate(_list(p.get("rows"))):
             if isinstance(row, dict):
-                parts.append(
-                    _text(
-                        f"row{index}",
-                        f"{row.get('name', '')} · {row.get('from', '')} → {row.get('to', '')}",
-                    )
+                text = (
+                    f"{row.get('label', '')} · {row.get('value', '')}"
+                    if "value" in row
+                    else f"{row.get('name', '')} · {row.get('from', '')} → {row.get('to', '')}"
                 )
+                parts.append(_text(f"row{index}", text))
         if p.get("foot"):
             parts.append(_text("foot", str(p["foot"]), "caption"))
         pair = len(options) == 2
@@ -335,11 +335,15 @@ def _choice(p: dict, resolution):
             question["multiple"] = True
         picker.update(questions=[question], answer="pick")
         if needs_button:
-            picker["submit"] = {"label": MULTI_PICK_SUBMIT if multiple else str(submit["label"])}
+            label = str((submit or {}).get("label") or "") or MULTI_PICK_SUBMIT
+            picker["submit"] = {"label": label}
         selected = {"q": []}
     if cancel is not None and "submit" in picker:
         picker["secondary"] = {"id": "cancel", "label": _close(str(cancel.get("label") or ""))}
-    return [_bound(picker)], {**_answer_state(resolution), "selected": selected}
+    data = {**_answer_state(resolution), "selected": selected}
+    if p.get("blueprintId"):
+        data["blueprintId"] = str(p["blueprintId"])
+    return [_bound(picker)], data
 
 
 def _plan(p: dict, _resolution):

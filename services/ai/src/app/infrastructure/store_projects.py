@@ -51,20 +51,30 @@ class ProjectStore(Store):
             dump(b.skills), b.problem, b.solution, dump(b.tasks), dump(b.completion_criteria),
             dump(b.metrics), dump(b.estimated_effort), b.state, b.created_at, b.updated_at)
 
+    async def create_graph_blueprint(self, id_: UUID, user_id: UUID, chat_thread_id: Optional[UUID],
+                                     title: str, content: dict) -> None:
+        await self.q().execute(
+            "INSERT INTO project_blueprints (id, user_id, revision, source, chat_thread_id, title, "
+            "content, state, created_at, updated_at) "
+            "VALUES ($1,$2,1,'GRAPH',$3,$4,$5::jsonb,'DRAFT',now(),now())",
+            id_, user_id, chat_thread_id, title, dump(content))
+
     async def get_blueprint(self, user_id: UUID, id_: UUID) -> ProjectBlueprint:
         return _blueprint(await self.one(
-            f"SELECT {_BP_COLS} FROM project_blueprints WHERE id = $1 AND user_id = $2",
+            f"SELECT {_BP_COLS} FROM project_blueprints "
+            "WHERE id = $1 AND user_id = $2 AND source = 'GAP'",
             id_, user_id))
 
     async def count_blueprints(self, user_id: UUID) -> int:
         return await self.q().fetchval(
             "SELECT count(*) FROM project_blueprints "
-            "WHERE user_id = $1 AND state <> $2",
+            "WHERE user_id = $1 AND state <> $2 AND source = 'GAP'",
             user_id, BLUEPRINT_ARCHIVED)
 
     async def list_blueprints(self, user_id: UUID, application_id: Optional[UUID], page) -> Page:
         c = Conds()
         c.add("user_id = {}", user_id)
+        c.add("source = {}", "GAP")
         if application_id:
             c.add("application_id = {}", application_id)
         c.cursor(page)

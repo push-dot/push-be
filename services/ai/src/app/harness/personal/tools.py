@@ -3,16 +3,18 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError
+from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
@@ -28,7 +30,11 @@ from app.harness.kstyle.stage import Task, run_stage
 from app.harness.kstyle.subagent import Corpus, light_model, single_call
 from app.harness.kstyle.verify import unsupported_numbers
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
+from app.harness.source_text import read_source_text
 from app.harness.status import waiting
+from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.site_tools import SITE_TOOLS
+from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
@@ -40,6 +46,16 @@ class EmptyArgs(BaseModel):
 
 class PostingId(BaseModel):
     posting_id: UUID
+
+
+class ApplyArgs(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    posting_id: UUID
+    # core reads camelCase body keys, and its approval binding compares those same keys with the
+    # card's tool_args; the model still sees the field names in the tool schema.
+    document_ids: list[UUID] = Field(default_factory=list, max_length=5, alias="documentIds")
+    source_ids: list[UUID] = Field(default_factory=list, max_length=5, alias="sourceIds")
 
 
 class SearchPostings(BaseModel):
@@ -75,6 +91,88 @@ class CalendarUpdate(_Camel):
     title: str | None = None
     starts_at: str | None = None
     ends_at: str | None = None
+
+
+class CalendarRange(BaseModel):
+    start: str | None = Field(
+        default=None,
+        description="조회 시작 시각, RFC3339 (예: 2026-12-14T00:00:00+09:00). "
+                    "없으면 이번 주 월요일 0시(한국 시간)")
+    end: str | None = Field(
+        default=None,
+        description="조회 끝 시각, RFC3339, start보다 뒤. "
+                    "없으면 start에서 14일 뒤")
+
+
+KST = ZoneInfo("Asia/Seoul")
+_WEEKDAYS = "월화수목금토일"
+
+
+def _week_start(local: datetime) -> datetime:
+    """Monday 00:00 of local's week, keeping its tzinfo."""
+    return (local - timedelta(days=local.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+
+
+def now_note(now: datetime) -> str:
+    """Today's date, weekday and time in KST, for the agent prompt."""
+    local = now.astimezone(KST)
+    return (f"지금은 {local.year}년 {local.month}월 {local.day}일 {_WEEKDAYS[local.weekday()]}요일 "
+            f"{local:%H:%M}, 한국 시간(Asia/Seoul)이에요. "
+            f"오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. "
+            f"이번 주는 {_week_start(local):%Y-%m-%d}(월)부터예요.")
+
+
+def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[str, str]:
+    def parse(value: str | None) -> datetime | None:
+        if value is None:
+            return None
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=KST)
+        return parsed
+
+    start_at = parse(start)
+    if start_at is None:
+        start_at = _week_start(now.astimezone(KST))
+    end_at = parse(end)
+    if end_at is None:
+        end_at = start_at + timedelta(days=14)
+    if end_at <= start_at:
+        end_at = start_at + timedelta(days=1)
+    if end_at - start_at > timedelta(days=366):
+        end_at = start_at + timedelta(days=366)
+    return start_at.isoformat(), end_at.isoformat()
+
+
+# APPLIED is left out on purpose: core only reaches it through submissions.
+Stage = Literal[
+    "DISCOVERED", "PREPARING", "READY", "SCREENING", "INTERVIEW", "OFFER",
+    "ACCEPTED", "REJECTED", "WITHDRAWN",
+]
+
+
+class StageArgs(_Camel):
+    application_id: UUID
+    stage: Stage
+    note: str | None = Field(default=None, max_length=500)
+
+
+_STAGE_KO = {
+    "DISCOVERED": "관심",
+    "PREPARING": "준비 중",
+    "READY": "지원 준비 완료",
+    "APPLIED": "지원함",
+    "SCREENING": "서류 심사",
+    "INTERVIEW": "면접",
+    "OFFER": "합격 제안",
+    "ACCEPTED": "입사 확정",
+    "REJECTED": "불합격",
+    "WITHDRAWN": "지원 취소",
+}
 
 
 class EventId(BaseModel):
@@ -121,6 +219,12 @@ class EditDocumentArgs(BaseModel):
     before: str = ""
     after: str = ""
     instruction: str = ""
+    posting_id: UUID | None = Field(
+        default=None,
+        description="이 공고에 맞춘 수정이면 공고 id. 원본은 두고 공고용 사본을 고쳐요.")
+    job_id: UUID | None = Field(
+        default=None,
+        description="사용자가 저장한 공고(jobs)에 맞춘 수정이면 그 id.")
 
 
 class SourcesArgs(BaseModel):
@@ -183,7 +287,8 @@ async def _event_revision(ctx: ToolContext, event_id: UUID) -> int:
     return int(row["revision"])
 
 
-def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None, revision=False):
+def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), display=None,
+          revision=False, card_args=None):
     async def send(ctx: ToolContext, args):
         body = args.model_dump(mode="json", exclude_none=True, by_alias=True, exclude=set(drop))
         if revision:
@@ -207,7 +312,11 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
                 return {}
             raise
 
-    return ToolSpec(name, tier, model, run, lambda _args: summary, display=display)
+    return ToolSpec(
+        name, tier, model, run,
+        summary if callable(summary) else lambda _args: summary,
+        display=display, card_args=card_args,
+    )
 
 
 _PROFILE_NOW = (
@@ -228,6 +337,84 @@ async def _profile_rows(args, db) -> list[dict]:
         {"name": label, "from": str(_cell(now, key) or "") or "비어 있음", "to": str(patch[key])}
         for key, label in _PROFILE_FIELDS if patch.get(key) is not None
     ]
+
+
+_APPLY_OWNER = "SELECT user_id FROM conversations WHERE id = $1"
+_APPLY_DOCUMENTS = (
+    "SELECT id, title FROM documents "
+    "WHERE id = ANY($1) AND user_id = $2 AND status <> 'ARCHIVED'"
+)
+_APPLY_SOURCES = "SELECT id, file_name FROM sources WHERE id = ANY($1) AND user_id = $2"
+
+
+async def _apply_rows(args, db) -> list[dict]:
+    """The documents and files this apply attaches, by name; unknown or foreign ids are left out."""
+    raw = args if isinstance(args, dict) else args.model_dump()
+    document_ids = list(dict.fromkeys(raw.get("document_ids") or raw.get("documentIds") or []))
+    source_ids = list(dict.fromkeys(raw.get("source_ids") or raw.get("sourceIds") or []))
+    if not document_ids and not source_ids:
+        return [{"label": "첨부", "value": "첨부 없이 지원해요"}]
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id:
+        return []
+    owner = await db.q().fetchrow(_APPLY_OWNER, UUID(str(conversation_id)))
+    if owner is None:
+        return []
+    user_id = _cell(owner, "user_id")
+    rows: list[dict] = []
+    if document_ids:
+        found = await db.q().fetch(_APPLY_DOCUMENTS, document_ids, user_id)
+        titles = {_cell(row, "id"): _cell(row, "title") for row in found}
+        rows.extend(
+            {"label": "첨부 서류", "value": str(titles[document_id])}
+            for document_id in document_ids if document_id in titles
+        )
+    if source_ids:
+        found = await db.q().fetch(_APPLY_SOURCES, source_ids, user_id)
+        names = {_cell(row, "id"): _cell(row, "file_name") for row in found}
+        rows.extend(
+            {"label": "첨부 파일", "value": str(names[source_id])}
+            for source_id in source_ids if source_id in names
+        )
+    return rows
+
+
+_STAGE_APPLICATION = (
+    "SELECT a.stage, coalesce(j.title, p.title, '') AS title "
+    "FROM applications a "
+    "JOIN jobs j ON j.id = a.job_id "
+    "LEFT JOIN job_postings p ON p.id = j.source_posting_id "
+    "WHERE a.id = $1 AND a.user_id = $2"
+)
+
+
+async def _stage_rows(args, db) -> list[dict]:
+    """The application and its old -> new stage for the approval card."""
+    raw = args if isinstance(args, dict) else args.model_dump()
+    application_id = raw.get("application_id") or raw.get("applicationId")
+    stage = raw.get("stage")
+    note = raw.get("note")
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id or application_id is None or stage is None:
+        return []
+    try:
+        application_id = UUID(str(application_id))
+    except ValueError:
+        return []
+    owner = await db.q().fetchrow(_APPLY_OWNER, UUID(str(conversation_id)))
+    if owner is None:
+        return []
+    row = await db.q().fetchrow(_STAGE_APPLICATION, application_id, _cell(owner, "user_id"))
+    if row is None:
+        return []
+    old = str(_cell(row, "stage") or "")
+    rows = [
+        {"label": "지원", "value": str(_cell(row, "title") or "")},
+        {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
+    ]
+    if note:
+        rows.append({"label": "메모", "value": str(note)})
+    return rows
 
 
 def _svc():
@@ -295,9 +482,26 @@ async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict:
 async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
-    if document_svc is None:
+    failure = None
+    if document_svc is not None:
+        try:
+            return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+        except DomainError as err:
+            failure = err
+    found = await read_source_text(ctx.db, ctx.user_id, args.document_id)
+    if found is None:
+        if failure is not None:
+            raise failure
         return {}
-    return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+    if found.get("error") == "UNREADABLE_SOURCE":
+        raise unreadable_source()
+    if found.get("error"):
+        return {"error": found["error"]}
+    return {
+        "id": str(args.document_id),
+        "title": found.get("title") or "",
+        "text": found.get("text") or "",
+    }
 
 
 def _diff(args: EditDocumentArgs) -> dict:
@@ -371,7 +575,7 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
         "id": approval_id,
         "kind": "DOCUMENT_EDIT",
         "title": "수정 적용",
-        "summary": f"{_changed_lines(hunks)}줄을 고쳤어요. 적용하면 문서에 바로 반영돼요.",
+        "summary": f"{_changed_lines(hunks)}줄을 고쳤어요. 적용하면 문서에 바로 바뀌어요.",
         "documentId": document_id,
         "options": [
             {"id": "apply", "label": "적용"},
@@ -382,6 +586,8 @@ def _document_event(job_id: str, tool_call_id: str, document_id: str, hunks: lis
 
 
 async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
+    if args.posting_id and args.job_id:
+        return {"error": "ONE_POSTING_ONLY"}
     if args.before == args.after:
         return {"error": "NOTHING_TO_CHANGE"}
     # A number in the new text must come from the old text, the document or what the user said.
@@ -414,12 +620,28 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
         if answer.get("option_id") != "apply":
             return {"skipped": True}
     diff = _diff(args)
+    target = (
+        {"postingId": str(args.posting_id)} if args.posting_id
+        else {"jobId": str(args.job_id)} if args.job_id
+        else None
+    )
     try:
-        applied = await apply_edit(ctx.core, ctx.user_id, diff)
+        applied = await apply_edit(ctx.core, ctx.user_id, diff, target=target)
     except DomainError as err:
         return {"error": err.code}
     emit(diff)
-    return {"diff": diff, "versionId": str((applied.get("version") or {}).get("id") or "")}
+    document_id = str((applied.get("document") or {}).get("id") or args.document_id)
+    result = {
+        "diff": diff,
+        "versionId": str((applied.get("version") or {}).get("id") or ""),
+        "documentId": document_id,
+    }
+    if document_id != str(args.document_id):
+        result["note"] = (
+            "공고용 사본을 고쳤어요. 원본은 그대로예요. "
+            "다음 수정과 지원에는 이 documentId를 써요."
+        )
+    return result
 
 
 async def _resume_row(ctx: ToolContext):
@@ -511,6 +733,29 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return enter_flow("resume_flow", resume=state)
 
 
+_APPLICATION_FOR_STAGE = "SELECT revision, notes FROM applications WHERE id = $1 AND user_id = $2"
+
+
+async def _update_stage(ctx: ToolContext, args: StageArgs) -> dict:
+    if ctx.db is None:
+        raise CoreError(503, "UNAVAILABLE", "no database")
+    row = await ctx.db.q().fetchrow(_APPLICATION_FOR_STAGE, args.application_id, ctx.user_id)
+    if row is None:
+        raise CoreError(404, "NOT_FOUND", "resource not found")
+    body = {"stage": args.stage, "expectedRevision": int(_cell(row, "revision"))}
+    if args.note:
+        existing = str(_cell(row, "notes") or "")
+        body["notes"] = f"{existing}\n{args.note}" if existing else args.note
+    return await ctx.core.call(
+        "PATCH",
+        f"/api/v1/applications/{args.application_id}",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json=body,
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+
+
 async def _list_applications(ctx: ToolContext, _args: EmptyArgs) -> dict:
     svc = _svc()
     application_svc = getattr(svc, "application_svc", None) if svc else None
@@ -573,6 +818,31 @@ async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
         conditions["documentId"] = str(args.document_id)
     result = await run_quick_match(ctx.db, ctx.user_id, conditions, job_id=ctx.usage_job_id) or {}
     return {"items": result.get("items") or [], "text": result.get("text") or ""}
+
+
+async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
+    """Core matches q as one substring; a phrase with no hit is retried word by word."""
+    async def search(q: str) -> dict:
+        path = "/api/v1/postings" + ("?" + urlencode({"q": q}) if q else "")
+        result = await ctx.core.call(
+            "GET", path, user_id=ctx.user_id, company_id=ctx.company_id, json=None,
+            idempotency_key=None, approval_id=None)
+        return result or {}
+
+    q = args.q.strip()
+    result = await search(q)
+    found = list(result.get("data") or [])
+    words = [w for w in q.split() if len(w) >= 2]
+    if found or len(words) < 2:
+        return result
+    seen, merged = set(), []
+    for word in words:
+        for item in (await search(word)).get("data") or []:
+            key = item.get("id")
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+    return {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
 
 
 async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
@@ -650,7 +920,15 @@ async def _open_source(ctx: ToolContext, url: str) -> tuple[dict | None, dict | 
 async def _open_document(ctx: ToolContext, document_id: UUID) -> tuple[dict | None, dict | None]:
     lines = await _document_lines(ctx, document_id)
     if lines is None:
-        return None, {"documentId": str(document_id), "error": "NOT_FOUND"}
+        found = await read_source_text(ctx.db, ctx.user_id, document_id)
+        if found is None:
+            return None, {"documentId": str(document_id), "error": "NOT_FOUND"}
+        if found.get("error"):
+            return None, {"documentId": str(document_id), "error": found["error"]}
+        return {
+            "source": f"source:{document_id}",
+            "text": str(found.get("text") or "")[:_SOURCE_CAP],
+        }, None
     return {"source": f"document:{document_id}", "text": "\n".join(lines)[:_SOURCE_CAP]}, None
 
 
@@ -713,6 +991,18 @@ def _page_summary(args: PageArgs | None) -> str:
     return f"{site_host(args.url)} 페이지를 읽어요" if args else "웹 페이지를 읽어요"
 
 
+def _apply_summary(args: ApplyArgs | None) -> str:
+    """The model reads this description; the card keeps the short summary."""
+    if args is None:
+        return (
+            "이 공고에 지원해요\n"
+            "지원할 때 그 공고용 서류가 있으면 그것을, 없으면 최신 기본 서류를 "
+            "document_ids로 넣고,\n"
+            "사용자가 올린 파일은 source_ids로 넣어요. 넣을 게 없으면 비워 둬요."
+        )
+    return "이 공고에 지원해요"
+
+
 def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
     return ToolSpec(name, tier, model, run, lambda _args: summary, approval_kind)
 
@@ -720,6 +1010,14 @@ def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
 # What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
 # 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
 CARD_LABEL = {
+    "site_open": "사이트 열기",
+    "site_click": "사이트에서 누르기",
+    "site_type": "사이트에 입력",
+    "site_select": "사이트에서 선택",
+    "site_upload": "사이트에 파일 올리기",
+    "site_submit": "사이트에서 제출",
+    "site_fill_secret": "저장한 정보 넣기",
+    "site_close": "사이트 닫기",
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",
@@ -729,6 +1027,7 @@ CARD_LABEL = {
     "prepare_interview": "면접 준비",
     "remember": "기억하기",
     "apply_to_posting": "지원하기",
+    "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
     "decline_offer": "제안 거절",
     "send_offer_message": "제안 답장",
@@ -741,9 +1040,7 @@ CARD_LABEL = {
 }
 
 PERSONAL_TOOLS = [
-    _core("search_postings", Tier.READ, SearchPostings, "공고를 찾아요", "GET",
-          lambda args: "/api/v1/postings" + ("?" + urlencode({"q": args.q}) if args.q else ""),
-          drop=("q",)),
+    _spec("search_postings", Tier.READ, SearchPostings, _search_postings, "공고를 찾아요"),
     _spec("find_matching_postings", Tier.READ, MatchArgs, _find_matching_postings, "공고를 찾아요"),
     _core("get_posting", Tier.READ, PostingId, "공고 내용을 봐요", "GET",
           lambda args: f"/api/v1/postings/{args.posting_id}", drop=("posting_id",)),
@@ -755,8 +1052,12 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/me/offers"),
     _core("get_offer", Tier.READ, OfferId, "제안 내용을 봐요", "GET",
           lambda args: f"/api/v1/me/offers/{args.offer_id}", drop=("offer_id",)),
-    _core("list_calendar_events", Tier.READ, EmptyArgs, "일정을 봐요", "GET",
-          lambda _args: "/api/v1/calendar/events"),
+    _core("list_calendar_events", Tier.READ, CalendarRange, "일정을 봐요", "GET",
+          lambda args: "/api/v1/calendar/events?" + urlencode(dict(zip(
+              ("from", "to"),
+              calendar_window(args.start, args.end, datetime.now(UTC)),
+              strict=True))),
+          drop=("start", "end")),
     _core("get_my_profile", Tier.READ, EmptyArgs, "내 프로필을 봐요", "GET",
           lambda _args: "/api/v1/me/profile"),
     _core("search_profiles", Tier.READ, ProfileSearch, "허브 프로필을 찾아요", "GET",
@@ -766,6 +1067,7 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/posts"),
     _spec("get_fit_score", Tier.READ, FitArgs, _get_fit_score, "공고와 얼마나 맞는지 봐요"),
     _spec("search_career_context", Tier.READ, CareerQuery, _search_career, "내 경력 자료를 찾아요"),
+    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _core("bookmark_posting", Tier.SAFE_WRITE, PostingId, "공고를 저장해요", "POST",
@@ -784,9 +1086,12 @@ PERSONAL_TOOLS = [
     _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
     _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
-    _core("apply_to_posting", Tier.RISKY_WRITE, PostingId, "이 공고에 지원해요", "POST",
+    _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
-          write=True, drop=("posting_id",)),
+          write=True, drop=("posting_id",), display=_apply_rows,
+          card_args=lambda args: args.model_dump(mode="json", by_alias=True)),
+    ToolSpec("update_application_stage", Tier.SAFE_WRITE, StageArgs, _update_stage,
+             lambda _args: "지원 단계를 바꿔요", display=_stage_rows),
     _core("accept_offer", Tier.RISKY_WRITE, OfferId, "제안을 수락해요", "POST",
           lambda args: f"/api/v1/me/offers/{args.offer_id}/accept",
           write=True, drop=("offer_id",)),
@@ -812,4 +1117,6 @@ PERSONAL_TOOLS = [
     _core("delete_calendar_event", Tier.RISKY_WRITE, EventId, "일정을 삭제해요", "DELETE",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
+    *VAULT_TOOLS,
+    *SITE_TOOLS,
 ]

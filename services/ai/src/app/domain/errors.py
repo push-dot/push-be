@@ -16,12 +16,16 @@ IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
 PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
 VERIFICATION_FAILED = "VERIFICATION_FAILED"
 DOCUMENT_NOT_FINALIZED = "DOCUMENT_NOT_FINALIZED"
+UNREADABLE_SOURCE = "UNREADABLE_SOURCE"
 RATE_LIMITED = "RATE_LIMITED"
 CREDIT_EXHAUSTED = "CREDIT_EXHAUSTED"
 PROVIDER_ERROR = "PROVIDER_ERROR"
 NOT_CONFIGURED = "NOT_CONFIGURED"
 TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
 INTERNAL = "INTERNAL"
+
+# The reply a failed turn leaves when it streamed nothing of its own.
+FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요."
 
 
 class DomainError(Exception):
@@ -91,6 +95,11 @@ def integration_required(msg: str) -> DomainError:
 
 def document_not_finalized(msg: str) -> DomainError:
     return DomainError(422, DOCUMENT_NOT_FINALIZED, msg)
+
+
+def unreadable_source() -> DomainError:
+    return DomainError(422, UNREADABLE_SOURCE, "the source has no readable text",
+                       {"field": "sourceId", "textQuality": "UNREADABLE"})
 
 
 def provider_error(msg: str) -> DomainError:

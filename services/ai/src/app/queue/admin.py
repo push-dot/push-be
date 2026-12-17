@@ -40,6 +40,27 @@ _TURN_ROWS = "SELECT id, type, payload FROM chat_events WHERE job_id = $1 ORDER 
 _SET_TEXT = "UPDATE chat_events SET payload = jsonb_set(payload, '{text}', to_jsonb($2::text)) WHERE id = $1"
 _DROP_ROWS = "DELETE FROM chat_events WHERE id = ANY($1::bigint[])"
 
+# A notice goes to every account that is not being deleted, or only to the listed ones.
+_NOTICE_USERS = "u.deletion_requested_at IS NULL AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[]))"
+_NOTICE_AUDIENCE = (
+    "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
+    "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
+    "count(*) FILTER (WHERE u.is_employer AND u.email IS NOT NULL)::int AS emails, "
+    "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS + ") AS devices "
+    "FROM users u WHERE " + _NOTICE_USERS
+)
+_CLAIM_NOTICE = (
+    "INSERT INTO notice_broadcasts (key, title, body, target, effective_on, user_ids, created_at) "
+    "VALUES ($2, $3, $4, $5, $6, $1::uuid[], $7) ON CONFLICT (key) DO NOTHING RETURNING key"
+)
+_WRITE_NOTICES = (
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, source) "
+    "SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' FROM users u WHERE " + _NOTICE_USERS
+)
+_NOTICE_DEVICES = "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS
+_NOTICE_EMAILS = "SELECT u.email FROM users u WHERE u.is_employer AND u.email IS NOT NULL AND " + _NOTICE_USERS
+_FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, emailed = $3, finished_at = $4 WHERE key = $1"
+
 
 def _iso(value):
     return value.isoformat().replace("+00:00", "Z") if value is not None else None
@@ -157,6 +178,25 @@ class AdminJobs:
                     await self.conn.execute(_DROP_ROWS, dropped)
             compacted += 1
         return compacted
+
+    async def notice_audience(self, user_ids) -> dict:
+        return dict(await self.conn.fetchrow(_NOTICE_AUDIENCE, user_ids))
+
+    async def claim_notice(self, notice, now):
+        """(recipients, devices, employer emails) of a first send, None when the key was sent before."""
+        async with self.conn.transaction():
+            if await self.conn.fetchval(_CLAIM_NOTICE, notice.user_ids, notice.key, notice.title, notice.body,
+                                        notice.target, notice.effective_on, now) is None:
+                return None
+            tag = await self.conn.execute(_WRITE_NOTICES, notice.user_ids, notice.title, notice.body, notice.target, now)
+            recipients = int(tag.split()[-1])
+            await self.conn.execute("UPDATE notice_broadcasts SET recipients = $2 WHERE key = $1", notice.key, recipients)
+            devices = [dict(row) for row in await self.conn.fetch(_NOTICE_DEVICES, notice.user_ids)]
+            emails = [row["email"] for row in await self.conn.fetch(_NOTICE_EMAILS, notice.user_ids)]
+        return recipients, devices, emails
+
+    async def finish_notice(self, key, pushed, emailed, now) -> None:
+        await self.conn.execute(_FINISH_NOTICE, key, pushed, emailed, now)
 
     async def sweep_orphan_checkpoints(self) -> int:
         """Erases the model memory of deleted threads that the delete's trigger could not see (0057).

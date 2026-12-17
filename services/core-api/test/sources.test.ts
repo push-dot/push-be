@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder, USER as RECORDER_USER } from "../test-support/recorder.ts";
 
 import { handle } from '../src/handler.ts';
@@ -17,6 +18,7 @@ const readJson = async <T>(res: Response): Promise<T> => {
 const USER = "12345678-1234-5678-1234-567812345678";
 const KEY = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const NOW = new Date("2026-10-22T00:00:00Z");
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 
 type Call = { sql: string; params: Array<unknown> };
 
@@ -59,7 +61,8 @@ test("source upload stores the bytes in postgres and enqueues an ingest job", as
   assert.equal(res.status, 201);
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "jobId"]);
+  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "jobId"]);
+  assert.equal(body.data.textQuality, "UNKNOWN");
   assert.equal(body.data.fileName, "cv.txt");
   assert.equal(body.data.mimeType, "text/plain");
   assert.equal(body.data.size, bytes.length);
@@ -102,7 +105,7 @@ test("source upload retries without doc_kind when the column is missing", async 
   assert.equal(inserts.length, 2);
   assert.equal(inserts[0].params[10], "PORTFOLIO");
   assert.equal(inserts[1].sql.includes("doc_kind"), false);
-  assert.equal(inserts[1].params.length, 10);
+  assert.equal(inserts[1].params.length, 11);
 });
 
 test("source upload keeps the python validation errors", async () => {
@@ -114,7 +117,7 @@ test("source upload keeps the python validation errors", async () => {
   const noFile = await handle(upload(null), env, deps([]));
   assert.deepEqual((await readJson<{ error: { details: unknown } }>(noFile)).error.details, { field: "file" });
   resetLimits();
-  const image = await handle(upload(new File(["x"], "a.png", { type: "image/png" })), env, deps([]));
+  const image = await handle(upload(new File([PNG], "a.png", { type: "image/png" })), env, deps([]));
   const err = (await readJson<{ error: { code: string; message: string } }>(image)).error;
   assert.equal(image.status, 400);
   assert.equal(err.message, "unsupported file type image/png");
@@ -182,9 +185,10 @@ test("the source library reads one bounded page from each side and merges them",
     return null;
   });
   const res = await handle(new Request("https://core.example/api/v1/sources?limit=2", { headers: { authorization: "Bearer t" } }), ENV, { query, now: () => NOW });
-  const body = await readJson<{ data: Array<{ id: string; kind: string | null }>; page: { hasMore: boolean } }>(res);
+  const body = await readJson<{ data: Array<{ id: string; kind: string | null; textQuality: string }>; page: { hasMore: boolean } }>(res);
   assert.deepEqual(body.data.map((item) => item.id), [E2, E1]);
   assert.deepEqual(body.data.map((item) => item.kind), ["HUB_PROFILE", "PORTFOLIO"]);
+  assert.deepEqual(body.data.map((item) => item.textQuality), ["READABLE", "UNKNOWN"]);
   assert.equal(body.page.hasMore, true);
   for (const c of calls.filter((x) => x.sql.includes("FROM sources") || x.sql.includes("FROM documents"))) {assert.match(c.sql, /LIMIT \$2$/);}
 });
@@ -255,12 +259,28 @@ test("renaming a source trims the name, updates only the caller's upload and ret
   const res = await handle(patchSource(E1, { fileName: "  김서준_이력서.pdf  " }), ENV, { query, now: () => NOW });
   assert.equal(res.status, 200);
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, {
-    id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2, createdAt: "2026-10-04T00:00:00Z",
+    id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2,
+    textQuality: "UNKNOWN", createdAt: "2026-10-04T00:00:00Z",
     origin: "UPLOAD", kind: "RESUME", company: null, postingTitle: null,
   });
   const update = calls.find((c) => c.sql.startsWith("UPDATE sources SET file_name"))!;
   assert.match(update.sql, /WHERE id = \$1::uuid AND user_id = \$2 RETURNING/);
   assert.deepEqual(update.params, [E1, RECORDER_USER, "김서준_이력서.pdf"]);
+});
+
+test("get source returns the stored text quality", async () => {
+  resetLimits();
+  const { handle } = await import("../src/handler.ts");
+  const { query } = recorder((sql) => sql.includes("FROM sources WHERE id") ? [{
+    id: E1, file_name: "cv.pdf", mime_type: "application/pdf", size: 9, sha256: "abc",
+    status: "STORED", created_at: "2026-10-04T00:00:00Z", text_quality: "READABLE",
+  }] : null);
+  const res = await handle(new Request(`https://core.example/api/v1/sources/${E1}`, {
+    headers: { authorization: "Bearer t" },
+  }), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: { textQuality: string } }>(res);
+  assert.equal(body.data.textQuality, "READABLE");
 });
 
 test("renaming is 404 for an id that is not the caller's upload, including an AI document", async () => {
@@ -351,7 +371,7 @@ test("a raw upload rejects a missing or malformed X-File-Name, a missing kind an
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "%0A" }), "X-File-Name"],
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "caf\u00e9.txt" }), "X-File-Name"],
     [rawUpload("x", { "content-type": "text/plain", "x-file-name": "a.txt" }, "https://core.example/api/v1/sources"), "kind"],
-    [rawUpload("x", { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
+    [rawUpload(PNG, { "content-type": "image/png", "x-file-name": "a.png" }), "file"],
   ];
   for (const [request, field] of cases) {
     resetLimits();
@@ -367,7 +387,9 @@ test("a raw upload accepts exactly 20 MiB and refuses one byte more with the sam
   const limit = 20 << 20;
   resetLimits();
   const seen: Array<Call> = [];
-  const ok = await handle(rawUpload(new Uint8Array(limit), { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
+  const pdf = new Uint8Array(limit);
+  pdf.set(new TextEncoder().encode("%PDF-1.7"));
+  const ok = await handle(rawUpload(pdf, { "content-type": "application/pdf", "x-file-name": "a.pdf" }), env, deps(seen));
   assert.equal(ok.status, 201);
   assert.equal(Number((await readJson<{ data: JsonObject }>(ok)).data.size), limit);
   resetLimits();
@@ -474,4 +496,75 @@ test("a raw upload replays across file name encodings and MIME parameters of the
   const res = await handle(rawUpload("hello", { "content-type": "Text/Plain; charset=utf-8", "x-file-name": "UTF-8''" + name }), env, store.deps);
   assert.equal(res.status, 201);
   assert.deepEqual(await readJson(res), { data: { replayed: true } });
+});
+
+test("with the FILES bucket an upload puts the bytes in R2 and the row keeps only the key", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("hello resume");
+  const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+  assert.equal(res.status, 201);
+  const { data } = await readJson<{ data: JsonObject }>(res);
+  const key = `sources/${USER}/${String(data.id)}`;
+  assert.deepEqual([...bucket.objects.keys()], [key]);
+  assert.equal(bucket.objects.get(key)?.contentType, "text/plain");
+  assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
+  const insert = seen.find((call) => call.sql.includes("INSERT INTO sources"));
+  assert.equal(insert?.params[9], null);
+  assert.equal(insert?.params[11], key);
+});
+
+test("a failed insert removes the object it just put", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const base = deps([]);
+  const failing: Deps = { ...base, query: async (sql, params) => {
+    if (sql.includes("INSERT INTO sources")) {throw new Error("db down");}
+    return base.query(sql, params);
+  } };
+  const res = await handle(upload(new File(["x"], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
+  assert.equal(res.status, 500);
+  assert.equal(bucket.objects.size, 0);
+  assert.equal(bucket.deleted.length, 1);
+});
+
+const contentRequest = (id: string): Request => new Request(`https://core.example/api/v1/sources/${id}/content`, { headers: { authorization: "Bearer t" } });
+
+const contentDeps = (row: Row): Deps => {
+  const base = deps([]);
+  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT mime_type, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
+};
+
+test("source content reads an R2 object when the row has a key", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  await bucket.put("sources/u/1", new TextEncoder().encode("from r2"));
+  const res = await handle(contentRequest(KEY), { ...env, FILES: bucket }, contentDeps({ mime_type: "text/plain", object_key: "sources/u/1", content: "" }));
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "from r2");
+});
+
+test("source content falls back to the bytes in postgres for a row without a key", async () => {
+  resetLimits();
+  const res = await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps({ mime_type: "text/plain", object_key: null, content: btoa("legacy") }));
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "legacy");
+});
+
+test("source content is 404 when the object is gone and 503 when no bucket is bound", async () => {
+  resetLimits();
+  const row = { mime_type: "text/plain", object_key: "sources/u/missing", content: "" };
+  assert.equal((await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps(row))).status, 404);
+  resetLimits();
+  assert.equal((await handle(contentRequest(KEY), env, contentDeps(row))).status, 503);
+});
+
+test("a source's type comes from its bytes: a PDF sent as octet-stream is stored as a PDF", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(rawUpload(new TextEncoder().encode("%PDF-1.7 cv"), { "content-type": "application/octet-stream", "x-file-name": "cv" }), env, deps(seen));
+  assert.equal(res.status, 201);
+  assert.equal((await readJson<{ data: JsonObject }>(res)).data.mimeType, "application/pdf");
+  assert.equal(stored(seen)?.params[3], "application/pdf");
 });

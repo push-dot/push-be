@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { recorder } from "../test-support/recorder.ts";
+import { ctxFor, readJson, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
 const ENV = { APP_ENV: "production" };
@@ -57,4 +57,88 @@ test("submitted evidence is marked self-reported, never verified", async () => {
   assert.equal(body.data.status, "PENDING");
   assert.equal(body.data.verificationMethod, "SELF_REPORTED");
   assert.ok(calls.some((c) => c.sql.includes("INSERT INTO project_evidence") && c.sql.includes("'SELF_REPORTED'")));
+});
+
+const bpAccessCtx = (query: ReturnType<typeof recorder>["query"], plan: string, body: unknown = { path: "CREDIT" }) => {
+  const base = ctxFor({ query }, ENV, NOW);
+  return {
+    ...base,
+    request: new Request("https://core.example/api/v1/projects/blueprints/x/access", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+    url: new URL("https://core.example/api/v1/projects/blueprints/x/access"),
+    user: { ...base.user, plan },
+  };
+};
+
+test("a PRO blueprint records the credit path", async () => {
+  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const BP = "44444444-4444-4444-8444-444444444446";
+  const { query, calls } = recorder((sql) => {
+    if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
+    if (sql.includes("billing_ledger")) {return [{ balance_after: "27000000" }];}
+    if (sql.startsWith("UPDATE project_blueprints SET access_path")) {return [{ id: BP, state: "DRAFT", access_path: "CREDIT" }];}
+    return null;
+  });
+  const res = await recordBlueprintAccess(bpAccessCtx(query, "PRO"), BP);
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: { status: string; path: string } }>(res);
+  assert.deepEqual(body.data, { id: BP, status: "DRAFT", path: "CREDIT" });
+  assert.ok(calls.some((c) => c.sql.startsWith("UPDATE project_blueprints SET access_path")));
+});
+
+test("a FREE blueprint gets one credit trial and the second use asks for a plan", async () => {
+  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const BP = "44444444-4444-4444-8444-444444444447";
+  const { query } = recorder((sql) => {
+    if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
+    if (sql.startsWith("SELECT 1 AS used")) {return [{ used: 1 }];}
+    return null;
+  });
+  await assert.rejects(
+    () => recordBlueprintAccess(bpAccessCtx(query, "FREE"), BP),
+    (err: { status: number; code: string }) => err.status === 403 && err.code === "PLAN_REQUIRED",
+  );
+});
+
+test("a FREE blueprint can always take the BYOK path", async () => {
+  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const BP = "44444444-4444-4444-8444-444444444448";
+  const { query, calls } = recorder((sql) => {
+    if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: null }];}
+    if (sql.startsWith("UPDATE project_blueprints SET access_path")) {return [{ id: BP, state: "DRAFT", access_path: "BYOK" }];}
+    return null;
+  });
+  const res = await recordBlueprintAccess(bpAccessCtx(query, "FREE", { path: "BYOK" }), BP);
+  assert.equal(res.status, 200);
+  assert.ok(!calls.some((c) => c.sql.includes("billing_ledger")));
+});
+
+test("a blueprint keeps the path it already recorded", async () => {
+  const { recordBlueprintAccess } = await import("../src/routes/projects.ts");
+  const BP = "44444444-4444-4444-8444-444444444449";
+  const { query } = recorder((sql) => {
+    if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: "CREDIT" }];}
+    return null;
+  });
+  const same = await recordBlueprintAccess(bpAccessCtx(query, "FREE", { path: "CREDIT" }), BP);
+  assert.equal(same.status, 200);
+  await assert.rejects(
+    () => recordBlueprintAccess(bpAccessCtx(query, "PRO", { path: "BYOK" }), BP),
+    (err: { status: number; code: string }) => err.status === 409 && err.code === "ACCESS_PATH_LOCKED",
+  );
+});
+
+test("the blueprint status route returns the recorded path", async () => {
+  const { getBlueprintAccess } = await import("../src/routes/projects.ts");
+  const BP = "44444444-4444-4444-8444-44444444444a";
+  const { query } = recorder((sql) => {
+    if (sql.startsWith("SELECT id, state, access_path")) {return [{ id: BP, state: "DRAFT", access_path: "BYOK" }];}
+    return null;
+  });
+  const res = await getBlueprintAccess(ctxFor({ query }, ENV, NOW), BP);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await readJson(res), { data: { id: BP, status: "DRAFT", path: "BYOK" } });
 });

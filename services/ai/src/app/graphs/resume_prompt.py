@@ -3,6 +3,8 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from app.korean_style import REPLY_STYLE
+
 _RES = Path(__file__).resolve().parent.parent / "resources" / "super-resume"
 
 _PHASE_SKILLS = {
@@ -78,6 +80,7 @@ def phase_prompt_for_harness(phase: str) -> str:
     parts.append(
         "[현재 단계] 지금 실행할 단계는 " + label + "이다. "
         "이 단계의 산출물만 만들고, 다음 단계는 사용자 응답 후에 진행한다.")
+    parts.append(REPLY_STYLE)
     if phase in {"publish", "present"}:
         parts.append(
             "PDF로 만들지 묻지 않는다. 산출물은 Push 프로필(허브형 서류)이다. "

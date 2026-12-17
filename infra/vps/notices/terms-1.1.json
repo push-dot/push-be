@@ -1,0 +1,12 @@
+{
+  "key": "terms-1.1",
+  "title": "약관과 개인정보 처리방침이 {effectiveOn}에 바뀌어요",
+  "body": "Push Bot 앱, 인증 문자 업체 변경 등이 담겼어요. 바뀌는 내용을 확인해 보세요.",
+  "url": "https://push.devcyjoon.tech/terms",
+  "mail": {
+    "subject": "[Push] 이용약관과 개인정보 처리방침이 {effectiveOn}부터 바뀌어요",
+    "text": "안녕하세요, Push예요.\nPush 이용약관과 개인정보 처리방침이 {effectiveOn}부터 바뀌어요. 바뀌는 내용을 미리 알려 드려요.\n\n바뀌는 내용\n1. Push Bot 앱이 서비스에 들어가요\n- Push Bot은 Bot만 따로 쓰는 iOS 앱이에요. Push와 같은 계정으로, 같은 방법(Google, Apple, GitHub 계정, 휴대폰 번호)으로 로그인해요.\n- Push Bot에는 선착순 200명이 들어올 수 있어요. 들어온 사람은 초대 링크 2개를 받고, 나머지는 대기명단에 올라가요. 대기명단에 올라도 입장을 보장하지 않아요.\n- Push와 Push Bot은 같은 계정이라, 한 곳에서 탈퇴하면 두 곳 모두 탈퇴돼요.\n2. 인증 문자를 보내는 업체가 바뀌어요\n- 솔라피 주식회사에서 네이버클라우드 주식회사로 바뀌어요.\n- 휴대폰 번호와 인증번호는 말레이시아에 있는 중계 서버(HOSTINGER)를 거쳐 네이버클라우드(한국)로 가요. 중계 서버는 전달한 뒤 저장하지 않아요.\n3. 새로 처리하는 정보와 보관 기간을 적었어요\n- Bot 기억, Bot 예약, Push Bot 입장·초대 기록을 처리해요.\n- 알림을 받을 때 등록한 앱(Push, Push Bot)을 함께 저장해요.\n4. 지난 기업 결제 기록을 Stripe가 보관해요\n- 예전에 Stripe로 결제한 기업의 결제 기록을 Stripe, Inc.(미국)가 5년 동안 보관해요. 새 결제에는 Stripe를 쓰지 않아요.\n\n자세한 내용은 아래에서 볼 수 있어요.\n이용약관: https://push.devcyjoon.tech/terms\n개인정보 처리방침: https://push.devcyjoon.tech/privacy\n\n바뀐 내용에 동의하지 않으면 {effectiveOn} 전에 탈퇴할 수 있어요. 그때까지 거부 의사를 밝히지 않으면 바뀐 약관에 동의한 것으로 봐요.\n궁금한 점은 support@push.devcyjoon.tech로 보내 주세요.\n",
+    "html": "<p>안녕하세요, Push예요.</p><p>Push 이용약관과 개인정보 처리방침이 {effectiveOn}부터 바뀌어요. 바뀌는 내용을 미리 알려 드려요.</p><h3>바뀌는 내용</h3><ol><li><strong>Push Bot 앱이 서비스에 들어가요</strong><ul><li>Push Bot은 Bot만 따로 쓰는 iOS 앱이에요. Push와 같은 계정으로, 같은 방법(Google, Apple, GitHub 계정, 휴대폰 번호)으로 로그인해요.</li><li>Push Bot에는 선착순 200명이 들어올 수 있어요. 들어온 사람은 초대 링크 2개를 받고, 나머지는 대기명단에 올라가요. 대기명단에 올라도 입장을 보장하지 않아요.</li><li>Push와 Push Bot은 같은 계정이라, 한 곳에서 탈퇴하면 두 곳 모두 탈퇴돼요.</li></ul></li><li><strong>인증 문자를 보내는 업체가 바뀌어요</strong><ul><li>솔라피 주식회사에서 네이버클라우드 주식회사로 바뀌어요.</li><li>휴대폰 번호와 인증번호는 말레이시아에 있는 중계 서버(HOSTINGER)를 거쳐 네이버클라우드(한국)로 가요. 중계 서버는 전달한 뒤 저장하지 않아요.</li></ul></li><li><strong>새로 처리하는 정보와 보관 기간을 적었어요</strong><ul><li>Bot 기억, Bot 예약, Push Bot 입장·초대 기록을 처리해요.</li><li>알림을 받을 때 등록한 앱(Push, Push Bot)을 함께 저장해요.</li></ul></li><li><strong>지난 기업 결제 기록을 Stripe가 보관해요</strong><ul><li>예전에 Stripe로 결제한 기업의 결제 기록을 Stripe, Inc.(미국)가 5년 동안 보관해요. 새 결제에는 Stripe를 쓰지 않아요.</li></ul></li></ol><p>자세한 내용은 아래에서 볼 수 있어요.</p><ul><li><a href=\"https://push.devcyjoon.tech/terms\">이용약관</a></li><li><a href=\"https://push.devcyjoon.tech/privacy\">개인정보 처리방침</a></li></ul><p>바뀐 내용에 동의하지 않으면 {effectiveOn} 전에 탈퇴할 수 있어요. 그때까지 거부 의사를 밝히지 않으면 바뀐 약관에 동의한 것으로 봐요.</p><p>궁금한 점은 support@push.devcyjoon.tech로 보내 주세요.</p>"
+  },
+  "dryRun": true
+}

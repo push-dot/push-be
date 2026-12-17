@@ -242,7 +242,7 @@ async def test_review_runs_match_and_claims_together_and_checks_what_they_say():
     assert [f["title"] for f in flow["report"]["flags"]] == ["역할"]
     reply = flow["reply"]
     assert reply.split("\n\n")[0].startswith("만든 것\n• 요건 2개")
-    assert "대신 정한 것\n• 비교할 참고 서류가 충분하지 않아" in reply
+    assert "대신 정한 것\n• 비교할 참고 서류가 모자라" in reply
     assert "'일부'로 낮춘 요건: Kafka" in reply and "서류와 맞지 않아 뺀 항목: 운영 기간" in reply
     assert reply.endswith("다음\n• 면접 질문 만들기")
 
@@ -465,7 +465,7 @@ async def _saved_reply(role: dict, draft: dict, requests=(), thread: str = "d4")
 ])
 async def test_the_career_line_names_only_a_real_difference(role, draft, requests, differs):
     reply = await _saved_reply(role, draft, requests)
-    assert ("답한 경력 조건(3~5년)과 초안의" in reply) is differs
+    assert ("답한 경력(3~5년)과 초안의" in reply) is differs
 
 
 class _KitStore(ReviewStore):

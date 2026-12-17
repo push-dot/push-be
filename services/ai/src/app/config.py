@@ -14,6 +14,17 @@ def env(key: str, default: str = "") -> str:
     return (os.environ.get(key) or "").strip() or default
 
 
+def env_int(key: str, default: int, *, minimum: int = 1, maximum: int = 65536) -> int:
+    raw = env(key)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return max(minimum, min(value, maximum))
+
+
 def env_json(key: str) -> list[Any]:
     raw = env(key)
     if not raw:
@@ -39,12 +50,14 @@ class Config:
     gmail_beta: bool = False
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
     experiments: list[Any] = field(default_factory=list)
-    model_free: str = "deepseek/deepseek-v4.1-flash"
+    model_free: str = "deepseek/deepseek-v4.1-flash-1017"
+    model_fallback: str = ""
     model_pro: str = "anthropic/claude-sonnet-5-5"
     model_ultra: str = "anthropic/claude-opus-5-5"
     model_employer_ultra: str = "anthropic/claude-fable-5-1"
     core_origin: str = ""
     internal_api_secret: str = ""
+    chat_max_output_tokens: int = 8192
 
 
 def load_config() -> Config:
@@ -70,12 +83,14 @@ def load_config() -> Config:
         gmail_beta=os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true",
         job_site_adapters={},
         experiments=env_json("EXPERIMENTS"),
-        model_free=env("MODEL_FREE", "deepseek/deepseek-v4.1-flash"),
+        model_free=env("MODEL_FREE", "deepseek/deepseek-v4.1-flash-1017"),
+        model_fallback=env("MODEL_FALLBACK", ""),
         model_pro=env("MODEL_PRO", "anthropic/claude-sonnet-5-5"),
         model_ultra=env("MODEL_ULTRA", "anthropic/claude-opus-5-5"),
         model_employer_ultra=env("MODEL_EMPLOYER_ULTRA", "anthropic/claude-fable-5-1"),
         core_origin=env("CORE_ORIGIN"),
         internal_api_secret=env("INTERNAL_API_SECRET"),
+        chat_max_output_tokens=env_int("CHAT_MAX_OUTPUT_TOKENS", 8192, minimum=256),
     )
 
 

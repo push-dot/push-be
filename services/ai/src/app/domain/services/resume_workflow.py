@@ -70,7 +70,7 @@ class ResumeWorkflowService:
             eids.append(e.id)
         if not eids:
             raise validation_field(
-                "evidenceIds", "이력서/근거를 먼저 등록하세요")
+                "evidenceIds", "이력서나 근거를 먼저 등록해 주세요.")
         analyze_op = await self.jobs.analyze(
             user_id, j.id, app.id, j.revision, eids, ai)
         analysis = analyze_op.result.value

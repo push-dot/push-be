@@ -13,9 +13,12 @@ from uuid import uuid4
 import pytest
 from langgraph.checkpoint.memory import MemorySaver
 
+from app.domain.errors import FAILED_REPLY
 from app.domain.services.conversation import ConversationService
+from app.framework.provider_failure import ProviderHttpError
 from app.harness.jobs import run_queue_turn
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
+from app.queue.worker import JobFailed
 from tests.harness_fakes import Gate
 
 asyncpg = pytest.importorskip("asyncpg")
@@ -80,8 +83,10 @@ async def queued_turn(db, attachments: list, *, bot: bool = True) -> SimpleNames
     return SimpleNamespace(user=user, thread=thread, job=job)
 
 
-async def run_turn(db, turn) -> None:
+async def run_turn(db, turn, graph=None) -> None:
     svc = ConversationService(db, Gate(), checkpointer=MemorySaver())
+    if graph is not None:
+        svc._harness_runtime = graph
     job = dict(
         await db.q().fetchrow(
             "SELECT id, user_id, conversation_id, payload FROM ai_jobs WHERE id = $1", turn.job
@@ -156,9 +161,7 @@ async def test_no_event_and_no_operation_of_the_turn_names_its_thread(db):
         await db.q().execute("DELETE FROM users WHERE id = $1", turn.user)
 
 
-async def test_a_run_without_consent_fails_with_consent_required_before_it_says_anything(db):
-    from app.queue.worker import JobFailed
-
+async def test_a_run_without_consent_fails_with_consent_required_after_the_fallback_reply(db):
     turn = await queued_turn(db, [])
     try:
         await db.q().execute("UPDATE user_consents SET reference_data = false WHERE user_id = $1", turn.user)
@@ -166,11 +169,47 @@ async def test_a_run_without_consent_fails_with_consent_required_before_it_says_
         with pytest.raises(JobFailed):
             await run_turn(db, turn)
 
-        assert await db.q().fetchval("SELECT count(*) FROM chat_events WHERE job_id = $1 AND type IN ('status', 'token', 'tool')", turn.job) == 0
-        assert await db.q().fetchval(
-            "SELECT payload->'error'->>'code' FROM chat_events WHERE job_id = $1 AND type = 'error'",
+        events = await db.q().fetch(
+            "SELECT type, payload::text AS payload FROM chat_events WHERE job_id = $1 ORDER BY id",
             turn.job,
-        ) == "CONSENT_REQUIRED"
+        )
+        assert [event["type"] for event in events] == ["token", "error"]
+        assert json.loads(events[0]["payload"]) == {"text": FAILED_REPLY}
+        assert json.loads(events[1]["payload"])["error"]["code"] == "CONSENT_REQUIRED"
+        assert await db.q().fetchval(
+            "SELECT text FROM messages WHERE id = $1", assistant_message_id(turn.job)
+        ) == FAILED_REPLY
+    finally:
+        await db.q().execute("DELETE FROM users WHERE id = $1", turn.user)
+
+
+class _RateLimited:
+    async def astream(self, *args, **kwargs):
+        raise ProviderHttpError(429)
+        yield
+
+
+async def test_a_rate_limited_turn_stores_the_fallback_reply_once(db):
+    turn = await queued_turn(db, [])
+    try:
+        for _ in range(2):
+            with pytest.raises(JobFailed) as err:
+                await run_turn(db, turn, _RateLimited())
+            assert err.value.error["code"] == "PROVIDER_ERROR"
+            assert err.value.error["details"]["cause"] == "rate_limit"
+
+        events = await db.q().fetch(
+            "SELECT type, payload::text AS payload FROM chat_events WHERE job_id = $1 ORDER BY id",
+            turn.job,
+        )
+        assert [event["type"] for event in events] == ["token", "error"] * 2
+        assert json.loads(events[0]["payload"]) == {"text": FAILED_REPLY}
+        assert await db.q().fetchval(
+            "SELECT count(*) FROM messages WHERE id = $1", assistant_message_id(turn.job)
+        ) == 1
+        assert await db.q().fetchval(
+            "SELECT text FROM messages WHERE id = $1", assistant_message_id(turn.job)
+        ) == FAILED_REPLY
     finally:
         await db.q().execute("DELETE FROM users WHERE id = $1", turn.user)
 

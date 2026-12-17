@@ -13,7 +13,7 @@ const USER_A = "aaaaaaaa-0000-4000-8000-00000000000a";
 const NOW = new Date("2026-10-18T00:00:00Z");
 const MODELS = "https://push-be.example/api/v1/ai/models";
 const TOKENS = new Map([[USER_A, "tok-a"]]);
-const FREE = "deepseek/deepseek-v4.1-flash";
+const FREE = "deepseek/deepseek-v4.1-flash-1017";
 
 type Seen = Array<[string, Array<unknown>]>;
 

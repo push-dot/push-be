@@ -137,18 +137,31 @@ async def test_an_unreadable_pdf_is_the_callers_file_not_an_outage(monkeypatch):
     monkeypatch.setattr(pdf, "read_pdf_text", broken)
     s = _svc()
     src = s.sources.add(A, b"x", mime="application/pdf")
-    err = await _raises("VALIDATION_ERROR", s._source_text(A, src.id))
+    err = await _raises("UNREADABLE_SOURCE", s._source_text(A, src.id))
     assert err.status == 422
-    assert err.details == {"field": "sourceId"}
+    assert err.details == {"field": "sourceId", "textQuality": "UNREADABLE"}
 
 
 async def test_a_source_without_its_file_is_unprocessable():
     s = _svc()
     for mime in ("application/pdf", "text/plain"):
         src = s.sources.add(A, b"", mime=mime)
-        err = await _raises("VALIDATION_ERROR", s._source_text(A, src.id))
+        err = await _raises("UNREADABLE_SOURCE", s._source_text(A, src.id))
         assert err.status == 422
-        assert err.details == {"field": "sourceId"}
+        assert err.details == {"field": "sourceId", "textQuality": "UNREADABLE"}
+
+
+async def test_import_valid_pdf_with_empty_text_stays_needs_input(monkeypatch):
+    import app.ingest.pdf_text as pdf
+
+    async def read(data):
+        return ""
+
+    monkeypatch.setattr(pdf, "read_pdf_text", read)
+    s = _svc()
+    src = s.sources.add(A, b"%PDF-1.4", mime="application/pdf", name="cv.pdf")
+    op = await s.import_(A, src.id, "", None, "", "PDF", "RESUME", "CV")
+    assert op.status == ent.OP_NEEDS_INPUT
 
 
 async def test_source_text_store_outages_are_internal():

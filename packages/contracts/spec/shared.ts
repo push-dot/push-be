@@ -2,7 +2,7 @@ type SchemaValue = string | number | boolean | null | Array<SchemaValue> | { [ke
 export type Schema = Record<string, SchemaValue>;
 export type Owner = "gateway" | "core" | "ai";
 export type Auth = "user" | "public" | "optional";
-export type Method = "get" | "post" | "put" | "patch" | "delete";
+export type Method = "get" | "post" | "put" | "patch" | "delete" | "head";
 
 export interface RouteSpec {
   tag: string;
@@ -93,6 +93,7 @@ export const pageParams: Array<Schema> = [
 const route = (method: Method) => (owner: Owner, path: string, spec: RouteSpec): Route => ({ method, path, owner, spec });
 
 export const get = route("get");
+export const head = route("head");
 export const post = route("post");
 export const put = route("put");
 export const patch = route("patch");
@@ -101,7 +102,7 @@ export const del = route("delete");
 export const sharedSchemas = {
   Error: obj({
     error: obj({
-      code: { type: "string", description: "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, BILLING_MISCONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_LIMIT, INVITE_USED, ..." },
+      code: { type: "string", description: "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, BILLING_MISCONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_EXHAUSTED, INVITE_USED, ..." },
       message: str,
       requestId: str,
       details: nullable({ type: "object", additionalProperties: true }),

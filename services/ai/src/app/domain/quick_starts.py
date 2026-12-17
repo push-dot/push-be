@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from app.domain.posting_match import CANDIDATE_CAP, SCORE_CAP
+from app.korean_style import REPLY_STYLE
 
 TOOL_INTENTS = (
     "find_postings",
@@ -170,7 +171,7 @@ _SPECS = {
             "공고는 get_posting으로 읽어요. 공고 id가 없으면 search_postings로 시트의 공고를 찾고, Bot의 기준 공고가 있으면 그 공고를 써요. "
             "내 프로필과 서류는 get_my_profile, list_documents, get_document로 읽어요. "
             "get_fit_score로 요건마다 맞는지 봐요. "
-            "부족한 점을 중요한 순서로 3~5개 목록으로 말하고, 하나마다 근거가 된 공고 요건과 채울 방법을 한 줄씩 붙여요. "
+            "부족한 점을 급한 순서로 3~5개 목록으로 말하고, 하나마다 근거가 된 공고 요건과 채울 방법을 한 줄씩 붙여요. "
             "맞는 점은 길게 말하지 않아요. 서류를 고치거나 저장하지 않아요."
         ),
         "inputs": _gaps_inputs,
@@ -279,6 +280,6 @@ def quick_start_seed(intent, text, context) -> dict | None:
         "intent": intent,
         "read_tools": spec["read_tools"],
         "write_tools": spec["write_tools"],
-        "instruction": spec["instruction"],
+        "instruction": spec["instruction"] + " " + REPLY_STYLE,
         "inputs": spec["inputs"](body, bag),
     }

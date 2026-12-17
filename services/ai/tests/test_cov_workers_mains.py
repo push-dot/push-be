@@ -93,7 +93,7 @@ def env(monkeypatch):
     monkeypatch.setenv("REDIS_URL", "redis://fake:6379/0")
     monkeypatch.setenv("DATABASE_URL", "postgresql://fake/db")
     for name in ("QUEUE_GROUP", "QUEUE_CONSUMER", "QUEUE_CONCURRENCY", "SERVE_API", "EXPO_ACCESS_TOKEN",
-                 "DISPATCH_SECRET", "ADMIN_TOKEN", "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO"):
+                 "DISPATCH_SECRET", "ADMIN_TOKEN", "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM"):
         monkeypatch.delenv(name, raising=False)
     Env.made["pool"] = pool
     return Env.made
@@ -178,9 +178,9 @@ async def test_notify_worker_cleans_up_on_crash_and_honours_env(env, monkeypatch
 class FakeDispatcher:
     fail = None
 
-    def __init__(self, queue, open_db, secret, *, admin_token="", alerts=None):
+    def __init__(self, queue, open_db, secret, *, admin_token="", alerts=None, push=None, mail=None):
         Env.made["dispatcher"] = SimpleNamespace(
-            queue=queue, open_db=open_db, secret=secret, admin_token=admin_token, alerts=alerts)
+            queue=queue, open_db=open_db, secret=secret, admin_token=admin_token, alerts=alerts, push=push, mail=mail)
 
     async def run_forever(self):
         if FakeDispatcher.fail:
@@ -198,7 +198,7 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     await dispatcher_main.main()
     d = dispatcher_env["dispatcher"]
     assert isinstance(d.queue, StreamQueue) and d.queue.redis is dispatcher_env["redis"]
-    assert (d.secret, d.admin_token, d.alerts) == ("", "", None)
+    assert (d.secret, d.admin_token, d.alerts, d.push, d.mail) == ("", "", None, None, None)
     assert d.open_db is dispatcher_main.open_db
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
@@ -208,12 +208,16 @@ async def test_dispatcher_passes_secrets_and_alerts_and_cleans_up_on_crash(dispa
     monkeypatch.setenv("DISPATCH_SECRET", "s3cret")
     monkeypatch.setenv("ADMIN_TOKEN", "adm")
     monkeypatch.setenv("DISCORD_ALERT_WEBHOOK_URL", "https://discord.invalid/hook")
+    monkeypatch.setenv("EXPO_ACCESS_TOKEN", "expo")
+    monkeypatch.setenv("RESEND_API_KEY", "re_key")
+    monkeypatch.setenv("MAIL_FROM", "Push <noreply@push.invalid>")
     FakeDispatcher.fail = RuntimeError("down")
     with pytest.raises(RuntimeError):
         await dispatcher_main.main()
     d = dispatcher_env["dispatcher"]
     assert (d.secret, d.admin_token) == ("s3cret", "adm")
     assert d.alerts is not None and d.alerts.client is dispatcher_env["clients"][0]
+    assert callable(d.push) and callable(d.mail)
     assert_closed(dispatcher_env)
 
 
@@ -321,9 +325,22 @@ def ai_env(env, monkeypatch):
 
     svc = Svc()
     conn = object()
-    pool = SimpleNamespace(acquire=lambda: contextlib.nullcontext(conn))
+    pool = FakePool()
+
+    def acquire():
+        return contextlib.nullcontext(conn)
+
+    pool.acquire = acquire
     state = SimpleNamespace(deps=SimpleNamespace(conversations=svc, documents=object()),
                             db=SimpleNamespace(pool=pool, q=lambda: None))
+    class ExitStack:
+        def __init__(self, pool_):
+            self._pool = pool_
+
+        async def aclose(self):
+            await self._pool.close()
+
+    state.exit_stack = ExitStack(pool)
     fake_app = SimpleNamespace(state=state)
     calls = []
 
@@ -353,7 +370,7 @@ def ai_env(env, monkeypatch):
     monkeypatch.setattr(app.queue.credits, "settle_job", settle_job)
     monkeypatch.setattr(app.queue.credits, "release_job", release_job)
     monkeypatch.setattr(app.clock, "utcnow", lambda: NOW)
-    env.update(app=fake_app, svc=svc, db_pool=pool, db_conn=conn, calls=calls)
+    env.update(app=fake_app, svc=svc, pool=pool, db_pool=pool, db_conn=conn, calls=calls)
     return env
 
 
@@ -374,6 +391,7 @@ async def test_bot_worker_boots_app_then_runs_chat_and_document_queues(ai_env):
     await w.kwargs["release"](w.db, JOB)
     assert calls[-2:] == [("settle", ai_env["db_conn"], JOB, NOW), ("release", ai_env["db_conn"], JOB, NOW)]
     assert ai_env["redis"].closed
+    assert ai_env["pool"].closed
 
 
 async def test_agent_worker_runs_only_employer_turns_on_its_own_queues(ai_env):
@@ -389,6 +407,7 @@ async def test_agent_worker_runs_only_employer_turns_on_its_own_queues(ai_env):
     assert not set(w.queues) & set(__import__("push_bot.worker").worker.QUEUES)
     assert isinstance(w.db, QueueJobs) and w.db.store is ai_env["svc"].jobs
     assert ai_env["redis"].closed
+    assert ai_env["pool"].closed
 
 
 async def test_worker_group_and_consumer_come_from_the_environment(ai_env, monkeypatch):

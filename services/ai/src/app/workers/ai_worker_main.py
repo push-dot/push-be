@@ -17,8 +17,16 @@ async def build_chat(svc) -> None:
 async def serve_api(app, worker) -> None:
     import uvicorn
 
+    # Resources are opened in run() via ensure_ready and closed after the worker drains.
     server = uvicorn.Server(uvicorn.Config(
-        app, host="0.0.0.0", port=int(os.environ.get("PORT", "8080")), log_level="info"))
+        app,
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", "8080")),
+        log_level="info",
+        lifespan="off",
+        # Leave room for the worker's drain_s (8s) inside the compose 30s stop grace.
+        timeout_graceful_shutdown=20,
+    ))
     try:
         await server.serve()
     finally:
@@ -35,7 +43,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
 
     from app.clock import utcnow
     from app.infrastructure.store_chat_jobs import QueueJobs
-    from app.main import ensure_ready
+    from app.main import _shutdown, ensure_ready
     from app.queue.credits import release_job, settle_job
     from app.queue.streams import StreamQueue
     from app.queue.worker import Worker
@@ -74,4 +82,6 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
     try:
         await asyncio.gather(*runs)
     finally:
+        worker.stop()
+        await _shutdown(app)
         await redis.aclose()

@@ -3,7 +3,8 @@
   "name": "push-be",
   "main": "src/index.ts",
   "compatibility_date": "2026-10-17",
-  "compatibility_flags": ["nodejs_compat"],
+  // enable_request_signal: request.signal aborts when a client disconnects; the Code stream proxy passes it on to code-api.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "workers_dev": true,
   "observability": { "enabled": true },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
@@ -19,7 +20,8 @@
   // routes go to push-be-core. AI routes go to AI_ORIGIN (push-bot), or to AGENT_ORIGIN
   // (push-agent) for a company's conversation when that var is set.
   "services": [
-    { "binding": "CORE", "service": "push-be-core" }
+    { "binding": "CORE", "service": "push-be-core" },
+    { "binding": "CODE", "service": "code-api" }
   ],
   "vars": {
     "APP_ENV": "production",
@@ -31,7 +33,11 @@
     "MODEL_CACHE_TTL": "600",
     "JOB_SITES_CACHE_TTL": "3600",
     "AUTH_CACHE_TTL": "5",
-    "INTERNAL_ALLOWED_IPS": ""
+    "INTERNAL_ALLOWED_IPS": "",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "datadoghq.com",
+    "SENTRY_ENVIRONMENT": "production",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
   },
   // Test server: push-be-staging.<account>.workers.dev, deployed from develop with
   // `wrangler deploy --env staging`. vars and services do not inherit, so they repeat.
@@ -41,7 +47,8 @@
       "name": "push-be-staging",
       "triggers": { "crons": [] },
       "services": [
-        { "binding": "CORE", "service": "push-be-core-staging" }
+        { "binding": "CORE", "service": "push-be-core-staging" },
+        { "binding": "CODE", "service": "code-api-staging" }
       ],
       "vars": {
         "APP_ENV": "development",
@@ -52,7 +59,11 @@
         "MODEL_CACHE_TTL": "600",
         "JOB_SITES_CACHE_TTL": "3600",
         "AUTH_CACHE_TTL": "5",
-        "INTERNAL_ALLOWED_IPS": ""
+        "INTERNAL_ALLOWED_IPS": "",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "datadoghq.com",
+    "SENTRY_ENVIRONMENT": "staging",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
       }
     }
   }

@@ -88,6 +88,11 @@ function isCore(method: string, path: string): boolean {
   ) {
     return method === "POST";
   }
+  if (path === "/api/v1/vault/secrets") {return method === "GET" || method === "POST";}
+  if (path === "/api/v1/vault/secrets/cancel" || path === "/api/v1/vault/secret-use") {return method === "POST";}
+  if (/^\/api\/v1\/vault\/secrets\/[^/]+$/.test(path)) {return method === "DELETE";}
+  if (path === "/api/v1/vault/sites" || path === "/api/v1/vault/requests") {return method === "GET";}
+  if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/ai/usage") {return method === "GET";}
   if (/^\/api\/v1\/ai\/jobs\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/documents\/[^/]+\/generate$/.test(path)) {return method === "POST";}
@@ -118,6 +123,12 @@ function isCore(method: string, path: string): boolean {
   if (path === "/api/v1/interviews") {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/interviews\/[^/]+$/.test(path)) {return method === "GET" || method === "PATCH";}
   if (path === "/api/v1/projects") {return method === "GET";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+\/access$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+\/repo$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/projects\/blueprints\/[^/]+\/runs$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/projects\/runs\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/projects\/runs\/[^/]+\/start$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+$/.test(path)) {return method === "GET" && path !== "/api/v1/projects/blueprints";}
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}
@@ -126,6 +137,12 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+\/link$/.test(path)) {return method === "POST";}
+  if (path === "/api/v1/integrations/github") {return method === "GET" || method === "DELETE";}
+  if (path === "/api/v1/integrations/github/install" || path === "/api/v1/integrations/github/authorize") {return method === "POST";}
+  if (path === "/api/v1/integrations/github/repo-files" || path === "/api/v1/integrations/github/repos") {return method === "GET";}
+  if (path === "/api/v1/integrations/github/app/callback") {return method === "GET";}
+  // GitHub signs the body; core verifies X-Hub-Signature-256.
+  if (path === "/api/v1/webhooks/github") {return method === "POST";}
   if (path === "/api/v1/applications") {return method === "GET" || method === "POST";}
   if (path === "/api/v1/applications/import") {return method === "POST";}
   if (/^\/api\/v1\/applications\/[^/]+$/.test(path)) {return method === "GET" || method === "PATCH";}
@@ -140,6 +157,12 @@ function isCore(method: string, path: string): boolean {
   // notifications/run is the in-process cron's (core-api/src/index.ts), never the public's.
   if (method === "POST" && path === "/api/v1/internal/notifications/ai-done") {return true;}
   if (method === "POST" && path === "/api/v1/internal/ingest") {return true;}
+  if (method === "POST" && path === "/api/v1/internal/vault/requests") {return true;}
+  if (method === "GET" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/.test(path)) {return true;}
+  if (method === "POST" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path)) {return true;}
+  if (/^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/.test(path)) {
+    return method === "PUT" || method === "GET" || method === "DELETE";
+  }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
   if (isRecruiting(path)) {return true;}
   return false;

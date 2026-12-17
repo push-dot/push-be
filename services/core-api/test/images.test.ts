@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Row } from "../src/db.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
@@ -36,3 +38,75 @@ const limit = 10 << 20;
   });
 }
 
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+
+const imageUpload = (): Request => {
+  const form = new FormData();
+  form.set("file", new File([PNG], "a.png", { type: "image/png" }));
+  return new Request("https://core.example/api/v1/uploads/images", {
+    method: "POST", headers: { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-000000000002" }, body: form,
+  });
+};
+
+test("with the IMAGES bucket an image upload puts the bytes in R2 and the row keeps the key and size", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { resetLimits } = await import("../src/ratelimit.ts");
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const { calls, query } = recorder();
+  const res = await handle(imageUpload(), { ...ENV, IMAGES: bucket }, { query, now: () => NOW });
+  assert.equal(res.status, 201);
+  const body: { data: { key: string } } = await res.json();
+  const { data } = body;
+  assert.deepEqual([...bucket.objects.keys()], [`images/${data.key}`]);
+  assert.equal(bucket.objects.get(`images/${data.key}`)?.contentType, "image/png");
+  const insert = calls.find((c) => c.sql.startsWith("INSERT INTO upload_images"));
+  assert.deepEqual(insert?.params.slice(3), [null, NOW.toISOString(), `images/${data.key}`, PNG.length]);
+});
+
+test("an image read serves the R2 object, and falls back to postgres for an old row", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const bucket = new MemoryBucket();
+  const key = "0123456789abcdef0123456789abcdef.png";
+  await bucket.put(`images/${key}`, PNG);
+  const read = (row: Row) => handle(new Request(`https://core.example/api/v1/uploads/images/${key}`),
+    { ...ENV, IMAGES: bucket }, { query: recorder((sql) => (sql.startsWith("SELECT object_key") ? [row] : null)).query, now: () => NOW });
+  const fromR2 = await read({ object_key: `images/${key}`, content: null });
+  assert.equal(fromR2.status, 200);
+  assert.deepEqual(new Uint8Array(await fromR2.arrayBuffer()), PNG);
+  const legacy = await read({ object_key: null, content: btoa("old") });
+  assert.equal(await legacy.text(), "old");
+  assert.equal((await read({ object_key: "images/gone.png", content: null })).status, 404);
+});
+
+test("an OAuth profile photo over the storage quota is skipped", async () => {
+  const { storeImage } = await import("../src/routes/images.ts");
+  const bucket = new MemoryBucket();
+  const full = recorder((sql) => (sql.includes("AS used_bytes") ? [{ plan: "FREE", used_bytes: (200 << 20) - PNG.length + 1 }] : null));
+  assert.equal(await storeImage(full.query, bucket, "u", PNG, NOW.toISOString()), null);
+  assert.equal(bucket.objects.size, 0);
+  const room = recorder((sql) => (sql.includes("AS used_bytes") ? [{ plan: "FREE", used_bytes: (200 << 20) - PNG.length }] : null));
+  const key = await storeImage(room.query, bucket, "u", PNG, NOW.toISOString());
+  assert.ok(key && bucket.objects.has(`images/${key}`));
+});
+
+test("an image's type comes from its bytes, not the declared type", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { resetLimits } = await import("../src/ratelimit.ts");
+  const send = (bytes: Uint8Array<ArrayBuffer>, type: string, key: string) => {
+    const form = new FormData();
+    form.set("file", new File([bytes], "a", { type }));
+    return handle(new Request("https://core.example/api/v1/uploads/images", {
+      method: "POST", headers: { authorization: "Bearer t", "idempotency-key": key }, body: form,
+    }), ENV, { query: recorder().query, now: () => NOW });
+  };
+  resetLimits();
+  const jpeg = await send(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]), "image/png", "00000000-0000-4000-8000-000000000003");
+  assert.equal(jpeg.status, 201);
+  const body: { data: { key: string } } = await jpeg.json();
+  assert.match(body.data.key, /\.jpg$/);
+  resetLimits();
+  const text = await send(new TextEncoder().encode("not an image"), "image/png", "00000000-0000-4000-8000-000000000004");
+  assert.equal(text.status, 400);
+});

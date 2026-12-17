@@ -37,15 +37,15 @@ const THREAD = `SELECT c.bot_id, c.company_id, b.notifications_muted, COALESCE(b
   WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (c.company_id IS NOT NULL
     AND EXISTS (SELECT 1 FROM company_members m WHERE m.company_id = c.company_id AND m.user_id = $2)))`;
 
-const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz)
+export const CLAIM = `INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz)
   ON CONFLICT (dedupe_key) DO NOTHING RETURNING dedupe_key`;
 
 type Outcome = "done" | "waiting" | "failed";
 
-const OUTCOMES: Record<Outcome, { title: string; tail: string }> = {
-  done: { title: "Bot 작업 완료", tail: "작업을 마쳤어요" },
-  waiting: { title: "확인이 필요해요", tail: "확인을 기다려요" },
-  failed: { title: "작업을 마치지 못했어요", tail: "작업을 마치지 못했어요" },
+// A Bot's done title names the Bot (see botDoneTitle).
+const BOT_TITLES: Record<Exclude<Outcome, "done">, string> = {
+  waiting: "승인할 작업이 있어요",
+  failed: "답을 만들지 못했어요",
 };
 
 const AGENT_TITLES: Record<Exclude<Outcome, "done">, string> = {
@@ -59,11 +59,22 @@ const outcomeOf = (value: unknown): Outcome => {
   throw fieldError("outcome", "must be done, waiting or failed");
 };
 
-const pushSentence = (name: unknown, tail: string): string => {
+const HANGUL_FIRST = 0xAC_00;
+const HANGUL_COUNT = 11_172;
+const BATCHIM_STEP = 28;
+
+/** The name with its subject particle: 이 after a final consonant or a name ending in Bot (read 봇), else 가. */
+export const withSubject = (name: string): string => {
+  const syllable = (name.codePointAt(name.length - 1) ?? 0) - HANGUL_FIRST;
+  if (syllable >= 0 && syllable < HANGUL_COUNT) {return `${name}${syllable % BATCHIM_STEP === 0 ? "가" : "이"}`;}
+  return `${name}${/bot$/i.test(name) ? "이" : "가"}`;
+};
+
+/** "<name> Bot이 답했어요": a name already ending in 봇 or Bot is not given a second one. */
+const botDoneTitle = (name: unknown): string => {
   const text = String(name ?? "").trim();
-  if (!text) {return `Bot이 ${tail}`;}
-  if (text.endsWith("봇") || text.endsWith("Bot")) {return `${text}이 ${tail}`;}
-  return `${text} Bot이 ${tail}`;
+  const label = !text ? "Bot" : text.endsWith("봇") || text.endsWith("Bot") ? text : `${text} Bot`;
+  return `${withSubject(label)} 답했어요`;
 };
 
 const alreadyRead = (value: unknown): boolean => value === false || value === "f" || value === "false";
@@ -80,6 +91,121 @@ const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
     WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND COALESCE(s.notify_deadline, true)`);
+
+// One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
+// the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
+const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, pb.id AS bot_id, c.id AS conversation_id
+    FROM (
+      SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
+      UNION
+      SELECT a.user_id, j.source_posting_id AS posting_id
+      FROM applications a JOIN jobs j ON j.id = a.job_id
+      WHERE a.stage IN ('DISCOVERED', 'PREPARING', 'READY') AND j.source_posting_id IS NOT NULL
+    ) x
+    JOIN job_postings p ON p.id = x.posting_id AND p.deadline = $1::date AND p.closed_at IS NULL
+    JOIN bots pb ON pb.user_id = x.user_id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
+    JOIN users u ON u.id = x.user_id AND u.deletion_requested_at IS NULL
+    LEFT JOIN user_settings s ON s.user_id = x.user_id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
+    WHERE COALESCE(s.notify_deadline, true)`;
+
+const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id AS bot_id, c.id AS conversation_id
+    FROM users u
+    JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
+      AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
+    JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
+    LEFT JOIN user_settings s ON s.user_id = u.id
+    LEFT JOIN LATERAL (
+      SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
+    ) c ON true
+    WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)`;
+
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+const kstClock = (value: unknown): string => {
+  const at = value instanceof Date ? value : new Date(String(value));
+  return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(11, 16);
+};
+
+type Briefing = {
+  botId: string;
+  conversationId: string | null;
+  deadlines: Array<{ id: string; title: string }>;
+  interviews: Array<string>;
+};
+
+export const runBriefings = async (ctx: Ctx): Promise<number> => {
+  const kstNow = new Date(ctx.now.getTime() + KST_OFFSET_MS);
+  if (kstNow.getUTCHours() < 8) {return 0;}
+  const kstDay = utcDay(kstNow, 0);
+  const deadlineDay = utcDay(kstNow, 3);
+  const tomorrow = new Date(`${kstDay}T00:00:00+09:00`).getTime() + DAY_MS;
+  const nowIso = ctx.now.toISOString();
+  const [deadlines, interviews] = await Promise.all([
+    query(ctx.deps.query, BRIEFING_DEADLINES, [deadlineDay]),
+    query(ctx.deps.query, BRIEFING_INTERVIEWS, [new Date(tomorrow).toISOString(), new Date(tomorrow + DAY_MS).toISOString()]),
+  ]);
+  const byUser = new Map<string, Briefing>();
+  const bucketFor = (row: Row): Briefing => {
+    const userId = String(row.user_id);
+    const existing = byUser.get(userId);
+    if (existing) {return existing;}
+    const created: Briefing = {
+      botId: String(row.bot_id),
+      conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
+      deadlines: [],
+      interviews: [],
+    };
+    byUser.set(userId, created);
+    return created;
+  };
+  for (const row of deadlines.rows) {
+    bucketFor(row).deadlines.push({ id: String(row.id), title: plainLine(String(row.title ?? "")) });
+  }
+  for (const row of interviews.rows) {
+    bucketFor(row).interviews.push(`${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`);
+  }
+  if (!byUser.size) {return 0;}
+  return claimedSend(ctx, async (scoped) => {
+    const q = scoped.deps.query;
+    let sent = 0;
+    for (const [userId, briefing] of byUser) {
+      const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
+      if (!claim) {continue;}
+      for (const posting of briefing.deadlines) {
+        await one(q, CLAIM, [`deadline:${userId}:${posting.id}:${deadlineDay}`, nowIso]);
+      }
+      const parts: Array<string> = [];
+      if (briefing.deadlines.length) {
+        parts.push(["마감 3일 전", ...briefing.deadlines.map((posting) => `- ${posting.title}`)].join("\n"));
+      }
+      if (briefing.interviews.length) {
+        parts.push(["내일 면접", ...briefing.interviews.map((interview) => `- ${interview}`)].join("\n"));
+      }
+      if (briefing.conversationId) {
+        await query(q,
+          "INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) VALUES ($1, $2, $3, 'ASSISTANT', $4, '[]'::jsonb, NULL, $5::timestamptz)",
+          [crypto.randomUUID(), userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
+      }
+      const items = [...briefing.deadlines.map((posting) => posting.title), ...briefing.interviews];
+      const first = items[0] ?? "";
+      await sendNotification(scoped, {
+        userId,
+        type: "AI_DONE",
+        title: "오늘 챙길 일이 있어요",
+        body: first,
+        pushBody: `${items.length}건: ${first} 외`,
+        target: { kind: "bot", id: briefing.botId },
+        app: "push-bot",
+        source: "bot",
+      });
+      sent += 1;
+    }
+    return sent;
+  });
+};
 
 // A company bot watches its posting and its company: a close after the bot was made, and open postings of the
 // same company made after the bot (a draft counts once it is published) that the user has no bot for yet. A bot
@@ -175,7 +301,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const company = row.company_id !== null && row.company_id !== undefined;
   if (!botId && !company && outcome !== "done") {return data(201, { id: null }, ctx.rid);}
   const key = outcome === "done" ? `ai-done:${jobId}` : `ai-${outcome}:${jobId}`;
-  const title = botId ? OUTCOMES[outcome].title
+  const title = botId ? (outcome === "done" ? botDoneTitle(row.display_name) : BOT_TITLES[outcome])
     : outcome !== "done" ? AGENT_TITLES[outcome]
     : ((body.title === null || body.title === undefined) || body.title === "" ? "AI 작업이 끝났어요" : String(body.title));
   if (title.length > 200) {throw fieldError("title", "must be at most 200 characters");}
@@ -187,7 +313,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
     target: botId ? { kind: "bot", id: botId } : { kind: "conversation", id: conversationId },
     conversationId,
   };
-  if (botId) {notice.pushBody = pushSentence(row.display_name, OUTCOMES[outcome].tail);}
+  if (botId) {notice.pushBody = outcome === "failed" ? plainLine(String(row.display_name ?? "")) || "Bot" : notice.body;}
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
     return claim ? sendNotification(scoped, notice) : null;
@@ -198,7 +324,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
 
 // With the redis queue a send only writes a notify job, so claim and send share one transaction and a crash rolls
 // both back for the next run. Otherwise a send is an Expo push a rollback cannot take back, so each claim commits first.
-const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
+export const claimedSend = async <T>(ctx: Ctx, work: (scoped: Ctx) => Promise<T>): Promise<T> => {
   const transaction = ctx.deps.transaction;
   if (!queued(ctx) || !transaction) {return work(ctx);}
   return kickAfterCommit(() => transaction((q) => work({ ...ctx, deps: { ...ctx.deps, query: q } })));
@@ -213,6 +339,13 @@ const claimAndSend = async (ctx: Ctx, claim: (q: Query) => Promise<Array<Notice>
 export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const nowIso = ctx.now.toISOString();
+  // The briefing claims its postings' deadline keys first, so the deadline step below cannot push them again.
+  let briefings = 0;
+  try {
+    briefings = await runBriefings(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ briefingError: String(error instanceof Error ? error.message : error) }));
+  }
   const deadlineDay = utcDay(ctx.now, 3);
   const lookback = new Date(ctx.now.getTime() - 2 * DAY_MS).toISOString();
   const deadlines = await claimAndSend(ctx, async (q) => (await query(q, DUE_DEADLINES, [deadlineDay, nowIso])).rows.map((row) => {
@@ -230,7 +363,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
-  return data(200, { deadlines, reminders, watched }, ctx.rid);
+  return data(200, { briefings, deadlines, reminders, watched }, ctx.rid);
 };
 
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {

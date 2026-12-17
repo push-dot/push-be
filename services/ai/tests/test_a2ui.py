@@ -457,6 +457,12 @@ def test_open_cards_take_an_answer_and_answered_ones_bake_it():
     assert _data(pending)["open"] is True
 
 
+def test_a_path_card_carries_the_blueprint_id():
+    card = {**_PLAIN, "blueprintId": "bp-1"}
+    assert _data(to_a2ui("choice", card, None))["blueprintId"] == "bp-1"
+    assert "blueprintId" not in _data(to_a2ui("choice", _PLAIN, None))
+
+
 def test_the_two_button_panels_put_the_way_out_left():
     edit = _by_type(_project("approval-edit"), "PushChoice")
     assert edit["form"] == "buttons"
@@ -469,6 +475,15 @@ def test_the_two_button_panels_put_the_way_out_left():
     assert [c["id"] for c in tool["questions"][0]["choices"]] == ["reject", "approve"]
     texts = [c["text"] for c in _components(_project("approval-tool")) if c["component"] == "Text"]
     assert texts == ["지원 단계를 바꿔요", "김푸시 · 서류 → 면접"]
+
+
+def test_value_rows_render_label_and_value():
+    payload = {**_TOOL, "rows": [{"label": "첨부 서류", "value": "백엔드 이력서.pdf"}]}
+    stored = {key: value for key, value in payload.items() if key != "type"}
+    projection = to_a2ui("approval", stored, None)
+    assert projection is not None
+    texts = [c["text"] for c in _components(projection) if c["component"] == "Text"]
+    assert "첨부 서류 · 백엔드 이력서.pdf" in texts
 
 
 def test_the_site_card_asks_by_its_title_and_lists_three_answers():

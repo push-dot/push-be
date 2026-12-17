@@ -6,15 +6,17 @@ import logging
 from uuid import UUID, uuid4
 
 from app.harness.personal.resume.drafts import draft_text
+from app.harness.source_text import read_source_text
 from app.harness.sources import note, stamp_created_by
+from app.infrastructure import files
 from app.infrastructure.doc_render import tiptap_to_lines
 
 _TITLE = "Push 프로필"
 _SOURCE_SQL = (
     "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, "
-    "created_at, content, page_count, origin, created_by_bot_id) "
+    "created_at, content, page_count, origin, created_by_bot_id, object_key) "
     "VALUES ($1,$2,$3,$4,$5,$6,$7,'STORED',now(),$8,$9,'AI',"
-    "(SELECT bot_id FROM conversations WHERE id = $10))"
+    "(SELECT bot_id FROM conversations WHERE id = $10),$11)"
 )
 
 
@@ -50,6 +52,34 @@ async def load_document_markdown(db, state: dict) -> str:
         return "\n".join(line for line in tiptap_to_lines(content) if line).strip()
     except (AttributeError, TypeError):
         return ""
+
+
+async def load_profile_resume(db, user_id) -> tuple[str, str]:
+    """(file name, text) of the resume pinned on the user's default profile, or ("", "")."""
+    if db is None:
+        return "", ""
+    owner = _uuid(user_id)
+    if owner is None:
+        return "", ""
+    try:
+        row = await db.q().fetchrow(
+            "SELECT resume_source_id FROM profiles WHERE user_id = $1", owner
+        )
+    except Exception:
+        return "", ""
+    try:
+        source_id = row["resume_source_id"] if row else None
+    except (KeyError, IndexError, TypeError):
+        return "", ""
+    if not source_id:
+        return "", ""
+    try:
+        found = await read_source_text(db, owner, source_id)
+    except Exception:
+        return "", ""
+    if not found or found.get("error"):
+        return "", ""
+    return str(found.get("title") or ""), str(found.get("text") or "")
 
 
 def _clean(value) -> str:
@@ -195,7 +225,11 @@ async def _insert_source(db, state: dict, file_name: str, pdf: bytes, pages: int
     except (TypeError, ValueError):
         return False
     source_id = uuid4()
+    # With R2 configured the PDF goes to the bucket and the row keeps only its key.
+    key = files.source_key(user_id, source_id) if files.configured() else None
     try:
+        if key:
+            await files.put_object(key, pdf, "application/pdf")
         await db.q().execute(
             _SOURCE_SQL,
             source_id,
@@ -205,12 +239,18 @@ async def _insert_source(db, state: dict, file_name: str, pdf: bytes, pages: int
             len(pdf),
             hashlib.sha256(pdf).hexdigest(),
             f"db://sources/{source_id}",
-            pdf,
+            None if key else pdf,
             pages,
             _uuid(state.get("conversation_id")),
+            key,
         )
     except Exception:
         logging.getLogger(__name__).warning("source insert failed", exc_info=True)
+        if key:
+            try:
+                await files.delete_object(key)
+            except Exception:
+                logging.getLogger(__name__).warning("source object cleanup failed", exc_info=True)
         return False
     note("file", str(source_id), file_name)
     return True

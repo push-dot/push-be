@@ -6,7 +6,7 @@ from contextlib import aclosing
 from time import monotonic
 from typing import Final
 
-from app.domain.errors import DomainError
+from app.domain.errors import FAILED_REPLY, DomainError
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
@@ -16,7 +16,7 @@ _TOKEN_FLUSH_CHARS: Final = 200
 
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
     from app.domain.employer_chat import turn_from_payload
-    from app.domain.services.conversation import _live_event, done_payload
+    from app.domain.services.conversation import _live_event, done_payload, store_failed_reply
     from app.queue.worker import JobCancelled, JobFailed
 
     job = ctx.job
@@ -37,16 +37,27 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     pending: list[str] = []
     pending_chars = 0
     pending_at = 0.0
+    streamed = False
 
     writing = asyncio.Lock()
 
     async def flush() -> None:
-        nonlocal pending, pending_chars
+        nonlocal pending, pending_chars, streamed
         if pending:
             text = "".join(pending)
             pending, pending_chars = [], 0
+            streamed = True
             async with writing:
                 await ctx.emit("token", {"text": text})
+
+    async def fallback() -> bool:
+        """Flush the turn's own tokens; if it said nothing, stream the fallback reply instead."""
+        await flush()
+        if streamed:
+            return False
+        async with writing:
+            await ctx.emit("token", {"text": FAILED_REPLY})
+        return True
 
     async def emit(kind: str, body: dict) -> None:
         await flush()
@@ -97,12 +108,27 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         await flush()
     except DomainError as err:
         error = {"code": err.code, "message": err.message, "details": err.details}
+        fresh = await fallback()
         await emit("error", {"error": error})
+        if fresh:
+            await store_failed_reply(svc, job)
         raise JobFailed(error) from None
     except JobCancelled:
         raise
-    except Exception:
+    except Exception as err:
         await flush()
+        from app.framework.provider_failure import ProviderHttpError, provider_failure
+
+        if isinstance(err, ProviderHttpError):
+            ai = state.get("ai") or {}
+            dom = provider_failure(
+                err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
+            error = {"code": dom.code, "message": dom.message, "details": dom.details}
+            fresh = await fallback()
+            await emit("error", {"error": error})
+            if fresh:
+                await store_failed_reply(svc, job)
+            raise JobFailed(error) from None
         raise
     finally:
         # Waits out a batch the ticker is writing, so cancelling it never drops that batch.

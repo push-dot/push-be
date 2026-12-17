@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { Client } from "@neondatabase/serverless";
 
 import worker, { neonTransaction } from "../src/index.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 
-const runScheduled = async (env: Parameters<typeof worker.scheduled>[1]): Promise<Array<string>> => {
+const runScheduled = async (env: Parameters<typeof worker.scheduled>[1], cron = "15 * * * *"): Promise<Array<string>> => {
   const errors: Array<string> = [];
   const original = console.error;
   console.error = (...args: Array<unknown>) => {
@@ -13,7 +14,11 @@ const runScheduled = async (env: Parameters<typeof worker.scheduled>[1]): Promis
   };
   try {
     const pending: Array<Promise<unknown>> = [];
-    await worker.scheduled({}, env, { waitUntil: (promise) => pending.push(promise) });
+    await worker.scheduled(
+      { cron, scheduledTime: Date.now() },
+      env,
+      { waitUntil: (promise) => pending.push(promise) },
+    );
     await Promise.all(pending);
   } finally {
     console.error = original;
@@ -24,9 +29,14 @@ const runScheduled = async (env: Parameters<typeof worker.scheduled>[1]): Promis
 test("scheduled jobs log a missing INTERNAL_JOB_TOKEN and each failed job", async () => {
   const errors = await runScheduled({ APP_ENV: "production" });
   assert.ok(errors.some((line) => line.includes("INTERNAL_JOB_TOKEN is not configured")));
-  for (const path of ["notifications/run", "billing/toss-renew", "bots/schedules/run"]) {
+  for (const path of ["notifications/run", "billing/toss-renew"]) {
     assert.ok(errors.some((line) => line.includes(`scheduled job ${path} failed with status 503`)), path);
   }
+});
+
+test("the daily cron runs only the orphan sweep", async () => {
+  const errors = await runScheduled({ APP_ENV: "production", FILES: new MemoryBucket() }, "45 3 * * *");
+  assert.deepEqual(errors, ["scheduled orphan sweep threw: DATABASE_URL is not configured"]);
 });
 
 test("a failed close after COMMIT still returns the committed result", async (t) => {

@@ -1,6 +1,7 @@
 import type { AuthCache } from "./auth-cache.ts";
 import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
+import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { SmsSender } from "./sms/sender.ts";
@@ -18,36 +19,56 @@ export interface CoreEnv {
   /** Same value as the VPS AI_SHARED_SECRET. Sent on the wake request. */
   AI_SHARED_SECRET?: string;
   APP_ENV?: string;
+  // Optional observability. Empty leaves Sentry and Datadog off.
+  SENTRY_DSN?: string;
+  SENTRY_TRACES_SAMPLE_RATE?: string;
+  SENTRY_ENVIRONMENT?: string;
+  SENTRY_RELEASE?: string;
+  DD_API_KEY?: string;
+  DD_SITE?: string;
   PAYMENTS_ENABLED?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;
   TOKEN_ENCRYPTION_KEY?: string;
+  /** Wraps each user's vault data key. Separate from TOKEN_ENCRYPTION_KEY. Empty: the vault routes answer 503. */
+  VAULT_MASTER_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_GMAIL_BETA_ENABLED?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_SLUG?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
+  GITHUB_APP_CLIENT_ID?: string;
+  GITHUB_APP_CLIENT_SECRET?: string;
+  GITHUB_APP_WEBHOOK_SECRET?: string;
+  /** OpenRouter provisioning key. Empty leaves the credit path unconfigured (503). */
+  OPENROUTER_PROVISIONING_KEY?: string;
+  OPENROUTER_API_ORIGIN?: string;
   APPLE_TEAM_ID?: string;
   APPLE_KEY_ID?: string;
   APPLE_CLIENT_ID?: string;
   APPLE_PRIVATE_KEY?: string;
-  STRIPE_SECRET_KEY?: string;
-  STRIPE_WEBHOOK_SECRET?: string;
-  STRIPE_PRICE_PRO?: string;
-  STRIPE_PRICE_ULTRA?: string;
-  STRIPE_PRICE_EMPLOYER_BASIC?: string;
-  STRIPE_PRICE_EMPLOYER_PRO?: string;
-  STRIPE_PRICE_EMPLOYER_ULTRA?: string;
-  STRIPE_PRICE_TOPUP?: string;
-  STRIPE_RETURN_ORIGINS?: string;
-  STRIPE_PORTAL_RETURN_URL?: string;
   TOSS_SECRET_KEY?: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
   EXPO_ACCESS_TOKEN?: string;
   INTERNAL_JOB_TOKEN?: string;
   INTERNAL_API_SECRET?: string;
+  /** R2 bucket push-files: user file bytes (sources, application files). Unbound: new uploads keep bytes in Postgres. */
+  FILES?: FilesBucket;
+  /** R2 bucket push-images: uploaded images (avatars, logos, posting and post images). Unbound: new images keep bytes in Postgres. */
+  IMAGES?: FilesBucket;
+  /** "1": the daily sweep queues unreferenced R2 objects for purge. Unset: it only logs them. */
+  STORAGE_SWEEP_QUEUE?: string;
+  /** code-api service binding. Preferred over CODE_ORIGIN. */
+  CODE?: { fetch(input: Request): Promise<Response> };
+  /** HTTPS origin of code-api when the service binding is unset. */
+  CODE_ORIGIN?: string;
+  /** Shared HMAC secret for POST /internal/code/sessions. */
+  CODE_HMAC_SECRET?: string;
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   PHONE_SMS_MODE?: string;
@@ -61,6 +82,8 @@ export interface CoreEnv {
   PHONE_CODE_MAX_ATTEMPTS?: string;
   /** Comma list of E.164 phones (team accounts) that enter push-bot without an open seat or an invite. */
   BOT_STAFF_PHONES?: string;
+  /** "true" admits every verified personal account to push-bot without a seat or invite. Off by default. */
+  BOT_ACCESS_OPEN?: string;
   /** App Review login for push-bot: this one E.164 phone logs in with BOT_REVIEW_CODE, without SMS. Production only. */
   BOT_REVIEW_PHONE?: string;
   BOT_REVIEW_CODE?: string;
@@ -102,6 +125,8 @@ export interface Deps {
   cache?: ReadCache<QueryResult>;
   /** Isolate-local access token cache for GET requests. Absent in tests. */
   authCache?: AuthCache;
+  /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
+  capture?: (error: unknown, tags: Record<string, string>) => void;
 }
 
 export interface UserRow {

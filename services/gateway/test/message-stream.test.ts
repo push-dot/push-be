@@ -83,6 +83,42 @@ test("chat stream messages are owned by core", () => {
 const acceptedCore = async () => new Response(JSON.stringify({ data: { id: JOB, status: "QUEUED", result: { kind: "CHAT_MESSAGE", value: { jobId: JOB } } } }),
   { status: 202, headers: { "content-type": "application/json" } });
 
+const USER_MESSAGE = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+test("the first data frame carries the user message core stored", async () => {
+  resetLimits();
+  const res = await handle(send(), env(async () => new Response(JSON.stringify({
+    data: {
+      id: JOB,
+      status: "QUEUED",
+      result: { kind: "CHAT_MESSAGE", value: { jobId: JOB } },
+      userMessage: { id: USER_MESSAGE, text: "stored text", masked: true },
+    },
+  }), { status: 202, headers: { "content-type": "application/json" } })), deps(async (sql): Promise<Array<Row>> => {
+    if (!sql.includes("chat_events")) {return [];}
+    return [{ id: 7, type: "done", payload: { operation: { id: "op-1" } } }];
+  }));
+  assert.equal(res.status, 200);
+  const frames = (await res.text()).split("\n\n");
+  assert.equal(frames[0], "retry: 400");
+  assert.equal(frames[1], `data: {"type": "user_message", "id": "${USER_MESSAGE}", "text": "stored text", "masked": true}`);
+  assert.match(frames[2], /^id: 7\ndata: /);
+});
+
+test("core without userMessage starts the stream as before", async () => {
+  resetLimits();
+  const res = await handle(send(), env(acceptedCore), deps(async (sql): Promise<Array<Row>> => {
+    if (!sql.includes("chat_events")) {return [];}
+    return [{ id: 7, type: "done", payload: { operation: null } }];
+  }));
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  const frames = text.split("\n\n");
+  assert.equal(frames[0], "retry: 400");
+  assert.match(frames[1], /^id: 7\ndata: /);
+  assert.ok(!text.includes("user_message"));
+});
+
 test("a token holds at most three open streams; closing one frees a slot", async () => {
   resetLimits();
   const quiet = { ...deps(async () => []), sleep: () => new Promise<void>(() => {}) };

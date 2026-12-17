@@ -125,29 +125,28 @@ test("a web conversation keeps the old target and stores the conversation", asyn
   assert.equal(job?.params[9], CONV);
 });
 
-test("a bot thread stores the preview and pushes a fixed sentence", async () => {
+test("a bot thread names the bot in the title and pushes the first line of the reply", async () => {
   resetLimits();
   const rec = recording(bot());
   const res = await handle(done({ title: "클라이언트가 적은 제목" }), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
   assert.equal(res.status, 201);
   const payload = payloadOf(rec.seen);
-  assert.equal(payload.title, "Bot 작업 완료");
+  assert.equal(payload.title, "Push Bot이 답했어요");
   assert.equal(JSON.stringify(payload).includes("봇"), false, "the app writes Bot, never 봇");
   assert.equal(payload.body, PREVIEW);
-  assert.equal(payload.pushBody, "Push Bot이 작업을 마쳤어요");
-  assert.equal(String(payload.pushBody).includes(PREVIEW), false);
+  assert.equal(payload.pushBody, PREVIEW);
   assert.deepEqual(payload.target, { kind: "bot", id: BOT });
   assert.equal(payload.conversationId, CONV);
   const job = rec.seen.find((call) => call.sql.includes("INSERT INTO ai_jobs"));
   assert.equal(job?.params[9], CONV);
 });
 
-test("a company bot names itself in the push sentence", async () => {
+test("a company bot names itself in the push title", async () => {
   resetLimits();
   const rec = recording(bot({ display_name: "모아페이" }));
   const res = await handle(done({}), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
   assert.equal(res.status, 201);
-  assert.equal(payloadOf(rec.seen).pushBody, "모아페이 Bot이 작업을 마쳤어요");
+  assert.equal(payloadOf(rec.seen).title, "모아페이 Bot이 답했어요");
 });
 
 test("a bot with no name still says Bot", async () => {
@@ -155,7 +154,7 @@ test("a bot with no name still says Bot", async () => {
   const rec = recording(bot({ display_name: "  " }));
   const res = await handle(done({}), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
   assert.equal(res.status, 201);
-  assert.equal(payloadOf(rec.seen).pushBody, "Bot이 작업을 마쳤어요");
+  assert.equal(payloadOf(rec.seen).title, "Bot이 답했어요");
 });
 
 test("an already read bot thread sends nothing and does not claim the job", async () => {
@@ -206,11 +205,11 @@ test("postgres stores the conversation and pushes the fixed sentence, not the pr
   assert.ok(insert);
   assert.equal(insert.params.includes(CONV), true);
   assert.equal(insert.params.includes(PREVIEW), true);
-  assert.equal(insert.params.includes("Bot 작업 완료"), true);
+  assert.equal(insert.params.includes("Push Bot이 답했어요"), true);
   assert.equal(rec.seen.some((call) => call.sql.includes("INSERT INTO ai_jobs")), false);
   assert.equal(rec.pushed.length, 1);
-  assert.equal(rec.pushed[0].includes(PREVIEW), false);
-  assert.equal(rec.pushed[0].includes("Push Bot이 작업을 마쳤어요"), true);
+  assert.equal(rec.pushed[0].includes("Push Bot이 답했어요"), true);
+  assert.equal(rec.pushed[0].includes(PREVIEW), true);
 });
 
 test("resume enqueue reads the last chat job, not a newer notify job", async () => {
@@ -257,9 +256,9 @@ test("waiting pushes the card title once per job, apart from the done push", asy
   assert.equal(await idOf(again), null);
   assert.equal(typeof await idOf(finished), "string");
   const payload = payloadOf(rec.seen);
-  assert.equal(payload.title, "확인이 필요해요");
+  assert.equal(payload.title, "승인할 작업이 있어요");
   assert.equal(payload.body, "지원서를 보낼까요?");
-  assert.equal(payload.pushBody, "Push Bot이 확인을 기다려요");
+  assert.equal(payload.pushBody, "지원서를 보낼까요?");
 });
 
 test("failed pushes even when the thread reads as seen, and never for a web conversation", async () => {
@@ -268,9 +267,9 @@ test("failed pushes even when the thread reads as seen, and never for a web conv
   const res = await handle(done({ outcome: "failed" }), env(), { query: rec.query, now: () => NOW, fetch: rec.fetchImpl });
   assert.equal(typeof await idOf(res), "string");
   const payload = payloadOf(rec.seen);
-  assert.equal(payload.title, "작업을 마치지 못했어요");
+  assert.equal(payload.title, "답을 만들지 못했어요");
   assert.equal(payload.body, "");
-  assert.equal(payload.pushBody, "Push Bot이 작업을 마치지 못했어요");
+  assert.equal(payload.pushBody, "Push Bot");
   const webRec = recording(web);
   const webRes = await handle(done({ outcome: "failed" }), env(), { query: webRec.query, now: () => NOW, fetch: webRec.fetchImpl });
   assert.equal(await idOf(webRes), null);

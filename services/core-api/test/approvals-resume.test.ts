@@ -39,7 +39,7 @@ const fakeDb = (approval: Row | null) => {
     if (sql.includes("FROM users") && sql.includes("display_name")) {
       return rows([{ id: USER, display_name: "Ada", locale: "ko", plan: "PRO", created_at: NOW.toISOString() }]);
     }
-    if (sql.startsWith("SELECT id, status, kind, options, job_id, expires_at FROM approvals")) {
+    if (sql.startsWith("SELECT id, status, kind, options, job_id, expires_at")) {
       return rows(state.approval && params[0] === APPROVAL && params[1] === CONV && params[2] === USER ? [state.approval] : []);
     }
     if (sql.startsWith("UPDATE approvals SET status = $1")) {

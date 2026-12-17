@@ -7,8 +7,9 @@
 
 import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, parseUuid, preflight, requestIdOf, withCors } from "./http.ts";
+import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
-import { health } from "./routes/health.ts";
+import { health, liveness } from "./routes/health.ts";
 import {
   aiOriginFor, getConversation, isBotThread, listConversations, listMessages, streamActive, streamBotActive, streamBotCancel,
   streamCancel, streamMessage,
@@ -16,10 +17,13 @@ import {
 import { aiModels, jobSites } from "./routes/catalog.ts";
 import { botAccessGate } from "./routes/bot-access.ts";
 import { ownerOf } from "./routes/owner.ts";
+import { isCodeRoute, proxyCode, proxyInternalCodeSession } from "./routes/code.ts";
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
 
 export type { Deps, FrontEnv, Query } from "./types.ts";
 export { releaseExpired, resetLimits } from "./middleware/ratelimit.ts";
+
+const SERVICE = "gateway";
 
 export async function handle(request: Request, env: FrontEnv, deps: Deps): Promise<Response> {
   const rid = requestIdOf(request);
@@ -33,14 +37,16 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
   if (request.method === "OPTIONS") {
     try {
       return withCors(request, env, preflight(request, env));
-    } catch {
+    } catch (error) {
+      reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
       return errorResponse(500, "INTERNAL", "internal error", rid);
     }
   }
   try {
     const response = await route(request, env, deps, url, path, rid);
     return withCors(request, env, response);
-  } catch {
+  } catch (error) {
+    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
     try {
       return withCors(request, env, errorResponse(500, "INTERNAL", "internal error", rid));
     } catch {
@@ -52,6 +58,10 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
 async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
   const now = deps.now ?? (() => new Date());
   const limits = deps.limits ?? { user: 600, public: 60, windowMs: 60_000 };
+  if ((request.method === "GET" || request.method === "HEAD")
+    && (path === "/health" || path === "/api/v1/health")) {
+    return liveness(request, env, rid);
+  }
   if (request.method === "GET" && (path === "/healthz" || path === "/api/v1/healthz")) {
     return health(request, deps, path, rid, limits, now);
   }
@@ -86,8 +96,9 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   if (request.method === "GET" && active) {
     return streamActive(request, env, deps, url, active[1], rid, limits, now);
   }
-  if (request.method === "POST" && /^\/api\/v1\/conversations\/[^/]+\/messages\/stream$/.test(path)) {
-    return streamMessage(request, env, deps, rid);
+  const conversationStream = path.match(/^\/api\/v1\/conversations\/([^/]+)\/messages\/stream$/);
+  if (request.method === "POST" && conversationStream) {
+    return streamMessage(request, env, deps, rid, false, conversationStream[1]);
   }
   const cancel = path.match(/^\/api\/v1\/conversations\/([^/]+)\/stream\/cancel$/);
   if (request.method === "POST" && cancel) {
@@ -109,6 +120,12 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
   }
   if (request.method === "GET" && path === "/api/v1/integrations/job-sites") {
     return jobSites(request, env, deps, rid, limits, now);
+  }
+  if (request.method === "POST" && path === "/api/v1/internal/code/sessions") {
+    return proxyInternalCodeSession(request, env, rid, now);
+  }
+  if (isCodeRoute(request.method, path)) {
+    return proxyCode(request, env, deps, rid, limits, now);
   }
   const owner = ownerOf(request.method, path);
   if (owner === "deny") {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}

@@ -65,7 +65,7 @@ test("push-bot is refused on every /api/v1/bots path until admitted, whoever ans
     assert.equal(await codeOf(await send(user.id, method, path, true)), "BOT_ACCESS_REQUIRED", `${method} ${path} with the push-bot header`);
     assert.equal(await codeOf(await send(user.id, method, path, false)), null, `${method} ${path} from the Push app`);
   }
-  await db!.pg.query("INSERT INTO bot_access (user_id, status, source, invites_left, admitted_at) VALUES ($1, 'ADMITTED', 'STAFF', 2, now())", [user.id]);
+  await db!.pg.query("INSERT INTO bot_access (user_id, status, source, admitted_at) VALUES ($1, 'ADMITTED', 'STAFF', now())", [user.id]);
   for (const [method, path] of PATHS) {
     assert.equal(await codeOf(await send(user.id, method, path, true)), null, `${method} ${path} once admitted`);
   }

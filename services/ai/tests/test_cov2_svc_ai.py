@@ -175,12 +175,12 @@ async def test_company_research_queries_online_model_and_meters():
     out = await g.company_research("Acme", context="c" * 5000,
                                    user_id=user_id, job_id="job-1")
     assert out == "research"
-    assert chat.got["model"] == "deepseek/deepseek-v4.1-flash:online"
+    assert chat.got["model"] == "deepseek/deepseek-v4.1-flash-1017:online"
     assert "Acme" in chat.got["system"]
     assert chat.got["user"] == "Acme\n\n[공고 컨텍스트]\n" + "c" * 3000
     (row,) = g.usage.items
     assert (row.model, row.input_tokens, row.output_tokens) == (
-        "deepseek/deepseek-v4.1-flash", 7, 9)
+        "deepseek/deepseek-v4.1-flash-1017", 7, 9)
 
 
 async def test_company_research_custom_model_and_no_context():

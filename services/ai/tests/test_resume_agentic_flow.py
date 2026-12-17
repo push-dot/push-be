@@ -224,7 +224,7 @@ async def test_a_draft_that_still_fails_says_what_to_check():
                                                     inputs={"pages": {"https://jobs.example/1": "React"}}), _config())
     # Craft v1 and the boost redraft are each checked and redone once.
     assert len([item for item in model.feedback if item]) == 2
-    assert any("확인이 필요한 점" in str(event.get("token") or "") for event in events)
+    assert any("확인할 게 있어요" in str(event.get("token") or "") for event in events)
 
 
 def _plan(monkeypatch, plan):
@@ -385,6 +385,83 @@ async def test_a_fact_from_an_attachment_beside_the_chosen_document_is_not_made_
               "attachments": [attachment]}
     *_rest, snap, _events = await _to_review(model, db, inputs=inputs)
     assert not [item for item in model.feedback if item]
+    assert _left(snap) == []
+
+
+_JOB_PAGE_NUMBERS = "LCP 4.1→1.8초, 전환율 12%, Docker 배포"
+_PASTED_RESUME = "# 이력서\n주문 API를 만들어 결제 실패율을 낮췄습니다."
+
+
+async def test_craft_uses_the_pasted_resume_and_never_the_job_page():
+    model = _FlowModel({"craft": _draft("주문 API를 만들어 결제 실패율을 낮췄습니다.")})
+    inputs = {"pages": {"https://jobs.example/1": _JOB_PAGE_NUMBERS}, "text": _PASTED_RESUME}
+    _graph, _config, snap, _events = await _to_review(
+        model, _Files({"00_notes.json": _ledger(1)}), inputs=inputs
+    )
+    craft = next(payload for payload in model.payloads if payload.get("phase") == "craft")
+    assert craft["resume_source"] == "conversation"
+    assert craft["resume_text"] == _PASTED_RESUME
+    assert "pages" not in craft["inputs"]
+    assert _JOB_PAGE_NUMBERS not in json.dumps(craft, ensure_ascii=False)
+    assert _left(snap) == []
+
+
+async def test_a_number_that_only_the_job_page_has_is_not_resume_evidence():
+    model = _FlowModel({"craft": _draft("전환율 12% 개선")})
+    inputs = {"pages": {"https://jobs.example/1": _JOB_PAGE_NUMBERS}, "text": _PASTED_RESUME}
+    _graph, _config, snap, _events = await _to_review(
+        model, _Files({"00_notes.json": _ledger(1)}), inputs=inputs
+    )
+    assert ("unsupported_number", "12%") in [(item["rule"], item["detail"]) for item in _left(snap)]
+
+
+class _Profile(_Files):
+    def __init__(self, files=None, *, source_id, text):
+        super().__init__(files)
+        self.source_id = source_id
+        self.text = text
+
+    async def fetchrow(self, sql, *args):
+        if "FROM profiles" in sql:
+            return {"resume_source_id": self.source_id}
+        if "FROM sources" in sql:
+            return {"file_name": "profile.txt", "mime_type": "text/plain",
+                    "content": self.text.encode()}
+        return await super().fetchrow(sql, *args)
+
+
+async def test_the_default_profile_resume_is_the_resume_source():
+    from app.harness.personal.resume.graph import resume_source_for, resume_text_for
+
+    source_id = "c0ffee00-0000-4000-8000-000000000009"
+    text = "프로필에 등록된 이력서: 결제 플랫폼 백엔드 개발"
+    db = _Profile(source_id=source_id, text=text)
+    state = {"user_id": _USER, "inputs": {"pages": {"https://jobs.example/1": _JOB_PAGE_NUMBERS}}}
+    assert await resume_source_for(db, state) == ("profile", text)
+    assert await resume_text_for(db, state) == text
+
+
+async def test_an_attached_source_is_the_resume_source():
+    from app.harness.personal.resume.graph import resume_source_for
+
+    source_id = "c0ffee00-0000-4000-8000-000000000009"
+    text = "첨부한 이력서: 주문 API를 만들어 결제 실패율을 낮췄습니다."
+    db = _Profile(source_id=source_id, text=text)
+    state = {"user_id": _USER, "inputs": {"attachments": [source_id]}}
+    assert await resume_source_for(db, state) == ("conversation", text)
+
+
+async def test_craft_uses_the_default_profile_resume():
+    text = "프로필에 등록된 이력서: 결제 플랫폼 백엔드 개발"
+    db = _Profile({"00_notes.json": _ledger(1)},
+                  source_id="c0ffee00-0000-4000-8000-000000000009", text=text)
+    model = _FlowModel({"craft": _draft("결제 플랫폼 백엔드 개발")})
+    _graph, _config, snap, _events = await _to_review(
+        model, db, inputs={"pages": {"https://jobs.example/1": _JOB_PAGE_NUMBERS}}
+    )
+    craft = next(payload for payload in model.payloads if payload.get("phase") == "craft")
+    assert craft["resume_source"] == "profile"
+    assert craft["resume_text"] == text
     assert _left(snap) == []
 
 

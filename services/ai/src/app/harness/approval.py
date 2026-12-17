@@ -262,7 +262,11 @@ async def create_tool_approval(
     db, *, user_id, conversation_id, job_id, tool, args, tool_call_id,
 ) -> tuple[dict, bool]:
     approval_id = approval_id_for(str(job_id), str(tool_call_id))
-    payload = args if isinstance(args, dict) else args.model_dump(mode="json")
+    if isinstance(args, dict):
+        payload = args
+    else:
+        card_args = getattr(tool, "card_args", None)
+        payload = card_args(args) if card_args is not None else args.model_dump(mode="json")
     if isinstance(args, dict):
         summary = tool.summarize(tool.args_model.model_validate(args))
     else:

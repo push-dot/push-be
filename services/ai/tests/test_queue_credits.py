@@ -235,7 +235,7 @@ async def test_redis_reserve_records_usage_without_a_second_hold(monkeypatch):
 
     gate = AIGate.__new__(AIGate)
     gate.usage = Usage()
-    ai = ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash", effort="low")
+    ai = ent.AiOptions(provider="OPENAI", model="deepseek/deepseek-v4.1-flash-1017", effort="low")
     usage_id = await gate._reserve(USER, ai, "system", "user", JOB)
     assert usage_id is not None
     assert seen[0][1] == JOB
@@ -268,7 +268,8 @@ async def test_pg_settle_and_release_round_trip():
             "provider text NULL, model text NULL, managed boolean NULL, "
             "input_tokens int NULL, output_tokens int NULL, "
             "cost_micro_credits bigint NOT NULL, status text NOT NULL, "
-            "created_at timestamptz NULL, job_id uuid NULL)")
+            "created_at timestamptz NULL, job_id uuid NULL, "
+            "reservation_gen bigint NOT NULL DEFAULT 1)")
         await conn.execute("CREATE TABLE ai_jobs (id uuid PRIMARY KEY, status text NOT NULL)")
         await conn.execute("INSERT INTO ai_jobs (id, status) VALUES ($1, 'RUNNING'), ($2, 'RUNNING')", JOB, AGAIN)
         await conn.execute(

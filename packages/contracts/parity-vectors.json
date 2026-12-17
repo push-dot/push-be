@@ -18,11 +18,5 @@
     "plaintext": "secret-token",
     "nonce": "AAECAwQFBgcICQoL",
     "ciphertext": "IBtq8d9uPWG2OWduPVTsADLpiMPTewALdVD7WA=="
-  },
-  "stripe": {
-    "payload": "{\"id\":\"evt_1\"}",
-    "secret": "whsec_test",
-    "timestamp": 1760000000,
-    "header": "t=1760000000,v1=66e880d7175fffb43ce10c4e14db1cfb230c8804b5aafb116affbc9a836c7690"
   }
 }

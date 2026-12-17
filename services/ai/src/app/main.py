@@ -13,13 +13,35 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from app.api.errors import (
+    BodyLimitMiddleware,
+    RequestIDMiddleware,
+    domain_error_handler,
+    http_error_handler,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.api.gateway_secret import SharedSecretMiddleware
+from app.api.middleware import ApiMiddleware
+from app.api.routers import (
+    ai,
+    applications,
+    approvals,
+    bots,
+    conversations,
+    documents,
+    evidence,
+    internal,
+    interviews,
+    jobs,
+    me,
+    operations,
+    projects,
+)
+from app.api.routers.evidence import MAX_SOURCE_BYTES
 from app.config import Config, load_config, require_core_notify
 from app.db import DB, NotFoundError, create_pool, migrations_dir, run_migrations
-from app.jobs import runs_local_chat_worker
 from app.domain.errors import DomainError
-from app.infrastructure.openai_client import OpenAIClient
-from app.infrastructure.store_auth import IdempotencyStore, UserStore
-from app.infrastructure.store_evidence import SourceStore
 from app.domain.services.ai import AIGate, AIService
 from app.domain.services.application import ApplicationService
 from app.domain.services.approval import ApprovalService
@@ -28,22 +50,21 @@ from app.domain.services.conversation import ConversationService
 from app.domain.services.document import DocumentService
 from app.domain.services.evidence import EvidenceService
 from app.domain.services.experiment import ExperimentService
-from app.domain.services.resume_workflow import ResumeWorkflowService
 from app.domain.services.interview import InterviewService
 from app.domain.services.job import JobService
 from app.domain.services.operation import OperationService
 from app.domain.services.project import ProjectService
-from app.api.errors import (
-    BodyLimitMiddleware, RequestIDMiddleware, domain_error_handler,
-    http_error_handler, unhandled_error_handler, validation_error_handler,
+from app.domain.services.resume_workflow import ResumeWorkflowService
+from app.harness.personal.site_tools import BROWSER as SITE_BROWSER
+from app.infrastructure.openai_client import OpenAIClient
+from app.infrastructure.store_auth import IdempotencyStore, UserStore
+from app.infrastructure.store_evidence import SourceStore
+from app.jobs import runs_local_chat_worker
+from app.observability import (
+    init_observability,
+    instrument_fastapi_app,
+    shutdown_observability,
 )
-from app.api.gateway_secret import SharedSecretMiddleware
-from app.api.middleware import ApiMiddleware
-from app.api.routers import (
-    ai, applications, approvals, bots, conversations, documents, evidence,
-    internal, interviews, jobs, me, operations, projects,
-)
-from app.api.routers.evidence import MAX_SOURCE_BYTES
 
 
 @dataclass(slots=True, frozen=True)
@@ -71,6 +92,7 @@ class Deps:
     sources: SourceStore
     idem: IdempotencyStore
     cfg: ConfigView
+    config: Config
     storage_dir: str
 
 
@@ -146,7 +168,7 @@ async def _bootstrap(app: FastAPI, cfg: Config) -> None:
             approvals=approvals,
             operations=operations, ai=ai_svc, experiments=experiments_svc,
             sources=SourceStore(db),
-            idem=IdempotencyStore(db), cfg=view,
+            idem=IdempotencyStore(db), cfg=view, config=cfg,
             storage_dir=cfg.storage_dir)
         app.state.db = db
         app.state.exit_stack = stack.pop_all()
@@ -163,10 +185,13 @@ async def _chat_checkpointer(cfg: Config, stack: AsyncExitStack) -> Any:
 
 
 async def _shutdown(app: FastAPI) -> None:
-    stack: AsyncExitStack | None = getattr(app.state, "exit_stack", None)
-    app.state.exit_stack = None
-    if stack is not None:
-        await stack.aclose()
+    try:
+        await SITE_BROWSER.close()
+    finally:
+        stack: AsyncExitStack | None = getattr(app.state, "exit_stack", None)
+        app.state.exit_stack = None
+        if stack is not None:
+            await stack.aclose()
 
 
 API_ROUTERS = (
@@ -176,9 +201,15 @@ API_ROUTERS = (
 )
 
 
-def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None) -> FastAPI:
+def create_app(
+    cfg: Config | None = None, *, routers=API_ROUTERS, audience: str | None = None,
+) -> FastAPI:
     """`routers` are the /api/v1 routes this service answers. `audience` is whose chat jobs its
     in-process worker claims ("personal", "company"); None claims every one."""
+    init_observability(
+        os.environ.get("OTEL_SERVICE_NAME", "").strip() or "push-be-ai", fastapi=True
+    )
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await ensure_ready(app, cfg)
@@ -186,6 +217,7 @@ def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str 
             yield
         finally:
             await _shutdown(app)
+            shutdown_observability()
 
     app = FastAPI(lifespan=lifespan)
     app.state.audience = audience
@@ -215,6 +247,7 @@ def create_app(cfg: Config | None = None, *, routers=API_ROUTERS, audience: str 
 
     app.get("/healthz")(_healthz)
     app.get("/api/v1/healthz")(_healthz)
+    instrument_fastapi_app(app)
     return app
 
 

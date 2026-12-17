@@ -7,8 +7,8 @@ pytest.importorskip("reportlab")  # local extra; CI installs the Workers set
 import io
 
 import pytest
+from pdfplumber.utils.exceptions import PdfminerException
 from pypdf import PdfWriter
-from pypdf.errors import PdfReadError
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 
@@ -41,7 +41,7 @@ def test_extract_pdf_bytes_keeps_blank_pages_as_empty_lines():
 
 
 def test_extract_pdf_bytes_raises_on_non_pdf():
-    with pytest.raises(PdfReadError):
+    with pytest.raises(PdfminerException):
         extract_pdf_bytes(b"not a pdf at all")
 
 

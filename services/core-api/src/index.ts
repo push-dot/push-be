@@ -1,11 +1,18 @@
 import { Client, neon, types } from "@neondatabase/serverless";
+import { setTag, withSentry } from "@sentry/cloudflare";
 
 import { inTransaction } from './db.ts';
 import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
+import { requestIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import { purgeFiles, sweepOrphans } from "./files.ts";
+import { purgeEphemeral } from "./routes/vault.ts";
+import {
+  logRequest, observabilityConfig, reportError, sentryOptions,
+} from "./observability.ts";
 
 types.setTypeParser(1082, (value: string) => value);
 types.setTypeParser(1114, (value: string) => value);
@@ -14,34 +21,59 @@ types.setTypeParser(1184, (value: string) => value);
 const readCache = new ReadCache<QueryResult>();
 const authCache = new AuthCache();
 
+const SERVICE = "core-api";
+/** Must match the daily cron in wrangler.jsonc; every other trigger runs the hourly jobs. */
+const DAILY_CRON = "45 3 * * *";
+
+interface WorkerContext {
+  waitUntil?: (promise: Promise<unknown>) => void;
+  passThroughOnException?: () => void;
+}
+
 const queryOf = (env: CoreEnv) => (env.DATABASE_URL
   ? neonQuery(env.DATABASE_URL)
   : async () => {
     throw new Error("DATABASE_URL is not configured");
   });
 
-export default {
-  async fetch(request: Request, env: CoreEnv, ctx?: { waitUntil?: (promise: Promise<unknown>) => void }): Promise<Response> {
+const worker = {
+  async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
+    const rid = requestIdOf(request);
+    const config = observabilityConfig(env, SERVICE);
+    const startedAt = Date.now();
+    if (config.sentryDsn) {setTag("request_id", rid);}
+    let response: Response;
     try {
       const waitUntil = ctx?.waitUntil;
-      return await handle(request, env, {
+      response = await handle(request, env, {
         query: queryOf(env),
         cache: readCache,
         authCache,
         ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined),
         ...(waitUntil ? { waitUntil: (promise: Promise<unknown>) => waitUntil.call(ctx, promise) } : undefined),
       });
-    } catch {
-      return new Response(
+    } catch (error) {
+      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil });
+      response = new Response(
         '{"error": {"code": "INTERNAL", "message": "internal error", "requestId": "", "details": null}}',
         { status: 500, headers: { "content-type": "application/json; charset=utf-8" } },
       );
     }
+    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
+    return response;
   },
-  async scheduled(_event: unknown, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
+  async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
     const deps = { query: queryOf(env), ...(env.DATABASE_URL ? { transaction: neonTransaction(env.DATABASE_URL) } : undefined) };
+    if (event.cron === DAILY_CRON) {
+      // Only STORAGE_SWEEP_QUEUE=1 queues orphans for deletion; anything else logs what it would queue.
+      const mode = env.STORAGE_SWEEP_QUEUE === "1" ? "queue" : "log";
+      ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
+        console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
+      }));
+      return;
+    }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}
-    for (const path of ["notifications/run", "billing/toss-renew", "bots/schedules/run"]) {
+    for (const path of ["notifications/run", "billing/toss-renew"]) {
       const request = new Request(`https://core.internal/api/v1/internal/${path}`, {
         method: "POST",
         headers: { authorization: `Bearer ${env.INTERNAL_JOB_TOKEN ?? ""}` },
@@ -55,8 +87,16 @@ export default {
         },
       ));
     }
+    ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
+      console.error(`scheduled vault purge threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
+    ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
+      console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
   },
 };
+
+export default withSentry((env: CoreEnv) => sentryOptions(observabilityConfig(env, SERVICE)), worker);
 
 function neonQuery(databaseUrl: string) {
   const sql = neon(databaseUrl);

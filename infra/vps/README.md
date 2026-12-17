@@ -61,22 +61,21 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `INTERNAL_JOB_TOKEN` | VPS, `push-be-core`. AI 서비스가 core `/api/v1/internal/notifications/*`를 부를 때 쓰는 Bearer 토큰 |
 | `DISPATCH_SECRET` | VPS, `push-be-core`. `sms-api`도 이 값(`SMS_API_SECRET`)으로 core 요청을 확인한다 |
 | `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` |
-| `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰과 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
+| `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
 | `OPENROUTER_API_KEY` | VPS |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | `push-be-core` |
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
 | `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 
-선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다).
+선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
 
-필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `STRIPE_PRICE_PRO`, `STRIPE_PRICE_ULTRA`, `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
+필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
 
 CI가 하는 일:
 
 1. VPS: 저장소 tar를 `/opt/push-be/releases/<sha>`에 풀고, 위 값으로 `/opt/push-be/.env`(0600, `deploy` 소유)를 새로 쓴 뒤 `check-compose`를 통과하면 `docker compose up -d --build`를 실행한다. 값은 로그에 찍지 않는다. 작은따옴표나 줄바꿈이 든 값은 거부한다. 최근 릴리스 3개만 남긴다.
-2. Worker: `wrangler secret bulk`로 `push-be`와 `push-be-core`에만 시크릿을 쓴다. 다른 기존 시크릿은 그대로 둔다. OAuth 클라이언트 ID와 Stripe 가격 ID는 비밀이 아니지만 `wrangler deploy`가 지우지 않도록 시크릿으로 넣는다. `push-be-python`은 배포하지 않고 시크릿도 넣지 않는다. `AI_SHARED_SECRET`은 VPS·코어·게이트웨이가 같이 쓴다. 게이트웨이가 Python으로 넘길 때 `x-push-ai-secret`에 넣는다.
+2. Worker: `wrangler secret bulk`로 `push-be`와 `push-be-core`에만 시크릿을 쓴다. 다른 기존 시크릿은 그대로 둔다. OAuth 클라이언트 ID는 비밀이 아니지만 `wrangler deploy`가 지우지 않도록 시크릿으로 넣는다. `push-be-python`은 배포하지 않고 시크릿도 넣지 않는다. `AI_SHARED_SECRET`은 VPS·코어·게이트웨이가 같이 쓴다. 게이트웨이가 Python으로 넘길 때 `x-push-ai-secret`에 넣는다.
 3. `https://<AI_HOST>/healthz`(push-bot)와 `https://<DISPATCH_HOST>/healthz`가 200을 줄 때까지 6분 동안 기다린다. `AGENT_HOST`가 있으면 `https://<AGENT_HOST>/healthz`(push-agent)도 기다린다. `https://<DISPATCH_HOST>/sms-api/healthz`(sms-api)도 기다린다. 그다음 `push-deploy ps`가 `push-agent`와 `sms-api` 컨테이너를 `(healthy)`로 보여 줄 때까지 각각 6분 동안 기다린다(`bin/service-healthy`). push-agent는 `AGENT_HOST`가 없으면 공개 주소가 없는데 core는 기업 턴을 항상 `q:agent*`에 넣으므로, 컨테이너가 뜨지 않으면 배포가 실패한다.
 4. Worker 배포에 `--var AI_ORIGIN:https://<AI_HOST>`를 넘긴다. `AGENT_HOST`가 있으면 `--var AGENT_ORIGIN:https://<AGENT_HOST>`도 넘긴다.
 
@@ -109,7 +108,7 @@ develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운
 | core | `push-be-core` | `push-be-core-staging` |
 | AI (VPS) | compose 프로젝트 `push-ai`, `/opt/push-be` | `push-ai-staging`, `/opt/push-be-staging`, `compose.staging.yaml` |
 | DB | Neon 기본 브랜치 | Neon `staging` 브랜치 |
-| 모델 | 요금제별 | 모든 요금제 `anthropic/claude-sonnet-5-5` |
+| 모델 | 요금제별 | 스테이징: 모든 요금제 `deepseek/deepseek-v4.1-flash-1017`, `CHAT_MAX_OUTPUT_TOKENS=4096`. 프로덕션: GitHub 변수 `MODEL_*` (비우면 `app/config.py` 기본값) |
 | 로그인 | OAuth, 전화 | 위에 더해 `DEV_AUTH_TOKEN`. 전화 인증번호는 테스트 `sms-api`가 실제 문자로 보낸다 |
 
 - 테스트 AI는 운영 Traefik과 운영 `embed`를 함께 쓴다. 그래서 운영을 먼저 배포해야 한다. 운영 프로젝트가 만드는 전용 네트워크 `push-ai_staging-edge`(프록시만 연결)와 `push-ai_embed-shared`(`embed`만 연결)로만 이어지고, 운영 `edge`·`push-internal`에는 붙지 않는다. Redis와 워커는 테스트 프로젝트 자체 `internal` 네트워크에 있다.
@@ -158,9 +157,10 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 | 대상 | 방법 |
 | --- | --- |
-| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth·Stripe 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
+| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
 | `DATABASE_URL` | Neon에서 역할 비밀번호를 재설정한다. 이전 값은 그 즉시 막힌다. 바로 위 방법으로 배포한다 |
-| `TOKEN_ENCRYPTION_KEY` | core만 쓴다. 값을 바꾸면 저장된 Google 연동 토큰과 토스 빌링키를 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
+| `TOKEN_ENCRYPTION_KEY` | core만 쓴다. 값을 바꾸면 저장된 Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키를 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
+| `VAULT_MASTER_KEY` | core만 쓴다. 사용자별 보안 입력 데이터 키를 감싸는 키다. 지금은 staging에만 넣는다. VPS에는 넣지 않는다. 값을 바꾸면 저장된 보안 입력을 복호화할 수 없으니 재암호화 없이 바꾸지 않는다 |
 | CI 배포 키 | `ssh-keygen -t ed25519 -C push-deploy-<날짜>`로 새 키를 만든다 → `keys/push-deploy.pub`를 바꾼다 → 콘솔에서 `harden.sh --deploy-key <새 .pub> --admin-key …`를 다시 실행한다(이전 키는 지워진다) → `VPS_SSH_KEY` 시크릿을 새 개인 키로 바꾼다 |
 | 관리자 키 | `harden.sh`를 새 `--admin-key`로 다시 실행한다. 빼면 그 키는 지워진다 |
 | VPS 재설치 | 새 VPS 준비를 처음부터 한다. 호스트 키가 바뀌므로 `VPS_SSH_HOST_KEY`도 바꾼다 |
@@ -200,7 +200,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 ## 컨테이너와 메모리
 
-KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,632 MB를 빼도 OS와 Docker에 약 2.5 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 1,888 MB도 같은 VPS에서 나간다. 둘을 더하면 7,520 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
+KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,888 MB를 빼도 OS와 Docker에 약 2.3 GB가 남는다. tmpfs도 각 컨테이너 한도에 포함된다. 테스트 서버(`compose.staging.yaml`)의 한도 합계 2,144 MB도 같은 VPS에서 나간다. 둘을 더하면 8,032 MB라서, 배포한 뒤 `docker stats`로 실제 사용량을 꼭 확인한다.
 
 | 서비스 | 하는 일 | 한도 |
 | --- | --- | --- |
@@ -208,16 +208,16 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | `push-bot` | 앱의 봇과 개인 채팅. `q:chat:priority` → `q:chat` → `q:document` 순서로 읽는다. 채팅, 서류 생성, 공고 적합도를 처리한다. `SERVE_API=1`이라 core로 아직 옮기지 않은 Python 경로(임시 `ai-api`)도 같은 프로세스에서 받는다. 하네스 산출물은 `ai-data` 볼륨의 `/data/resume`에 남는다. 이미지 타깃은 `push-bot`이고 Chromium이 들어 있다 | 1,280 MB |
 | `push-agent` | 웹의 기업 에이전트. `q:agent:priority` → `q:agent` 순서로 읽고 기업 턴(`employer_ai`)만 처리한다. `SERVE_API=1`로 회사 대화의 읽기 경로(`turns`, `artifacts`, `share`)와 `/healthz`를 받는다. 이미지 타깃은 `push-agent`이고 Chromium과 개인 봇 코드가 없다. `ai-data` 볼륨은 읽기 전용이다 | 384 MB |
 | `ingest-worker` | `q:ingest`. 업로드, 링크, GitHub, 공고를 잘라 `rag_nodes`에 색인한다 | 512 MB |
-| `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 128 MB |
-| `notify-worker` | `q:notify`. 알림 행을 쓰고 Expo 푸시를 보낸다 | 128 MB |
+| `dispatcher` | outbox를 Redis Streams로 넘기고, 지연 큐를 승격하고, 멈춘 작업을 되돌린다. `/internal/kick`, `/admin/*`, 경보를 맡는다. 유지보수 루프가 만료된 `rate_limits`와 삭제 요청 후 30일이 지난 계정을 지운다 | 256 MB |
+| `notify-worker` | `q:notify`. 알림 행을 쓰고 Expo 푸시를 보낸다 | 256 MB |
 | `sms-api` | core가 보낸 인증 문자를 네이버 클라우드 SENS로 보낸다(`services/sms-api`, 표준 라이브러리만 쓴다). SENS 키는 이 컨테이너에만 있다. NCP 서브 계정 키를 이 VPS IP에서만 쓰도록 묶었기 때문이다. `x-push-sms-api-secret`이 `DISPATCH_SECRET`과 다르면 401이다. SENS가 202 외를 주면 502, 5초 안에 답이 없으면 504를 돌려주고, 로그에는 번호를 가려 남긴다. NCP는 VPS의 IPv4 하나만 허용하므로 SENS에는 IPv4로만 연결한다(`sens.py`의 `ipv4_connection`) | 64 MB |
 | `redis` | 큐, 속도 제한, 락, 임베딩 캐시. 외부 포트가 없고 `push-internal` 네트워크에서만 열린다. AOF `everysec`과 RDB 스냅샷을 쓴다. `maxmemory 128mb`, `volatile-lru`라서 TTL이 있는 임베딩 캐시만 밀려나고 큐 데이터는 남는다 | 192 MB |
 | `embed` | TEI `BAAI/bge-m3` (1024차원). 가중치만 약 2.3 GB라서 `--max-batch-tokens 2048`, `--max-concurrent-requests 8`로 활성 메모리를 줄였다 | 2,816 MB |
 | `volume-init` | 배포할 때 한 번 돌고 끝난다. `traefik-acme`, `tei-models` 볼륨의 최상위 디렉터리 소유자를 non-root 사용자로 바꾼다. `CHOWN` 권한 하나만 있고 네트워크가 없다 | — |
-| 합계 | | 5,632 MB |
+| 합계 | | 5,888 MB |
 
 - `rerank`(TEI `bge-reranker-v2-m3`)는 기본으로 띄우지 않는다. 이 모델도 가중치가 약 2.3 GB다. 재정렬은 `RERANK_PROVIDER=similarity`(기본값)로 임베딩 코사인 유사도를 쓴다. 쓰려면 `EMBEDDING_PROVIDER=api`로 바꿔(아래 경고 참고) `embed`를 멈추거나 VPS를 올린 뒤 `--profile rerank`로 `rerank`를 띄우고 `RERANK_PROVIDER=tei`를 넣는다.
-- `embed`가 메모리 부족으로 재시작되면 `EMBEDDING_PROVIDER=api`로 바꾸고 `embed`를 멈춘다. 그러면 합계가 2,752 MB로 줄어든다.
+- `embed`가 메모리 부족으로 재시작되면 `EMBEDDING_PROVIDER=api`로 바꾸고 `embed`를 멈춘다. 그러면 합계가 3,072 MB로 줄어든다.
   > **경고:** `EMBEDDING_PROVIDER=api`는 서류 조각 텍스트를 OpenRouter를 거쳐 OpenAI로 보낸다. 개인정보 처리방침의 국외 이전 표(7·8항)에 OpenAI를 먼저 추가하고 문서를 새로 시행한 뒤에만 켠다. 그 전에 켜면 처리방침이 사실과 달라진다.
 
 배포한 뒤 `docker stats`로 실제 사용량을 확인한다.
@@ -256,6 +256,33 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 | `503 BILLING_BUSY` | 결제 처리가 소유자 행을 3초 넘게 잡고 있다. 잠시 뒤 다시 부른다 |
 | `POST /admin/jobs/{id}/cancel` | `QUEUED`·`RETRY`·`RUNNING` 작업을 취소하고 예약을 해제한다. 실행 중이던 워커가 취소 뒤에 남기는 사용량은 기록되지 않는다 |
 | `POST /admin/queues/{name}/pause`, `/resume` | 워커가 그 스트림을 읽지 않게 하거나 다시 읽게 한다 |
+| `POST /admin/notices` | 운영 공지(약관·처리방침 변경)를 한 번 보낸다. 아래 「운영 공지」 |
+
+### 운영 공지
+
+약관·처리방침을 바꿀 때 30일 전에 알린다. 한 요청이 살아 있는 모든 계정(탈퇴 신청 중 제외)에 `NOTICE` 알림을 쓰고, 모든 기기에 푸시를 보내고(Push, Push Bot 둘 다), 기업 계정 이메일로 같은 내용을 Resend로 보낸다. 서비스 운영에 필요한 법정 고지라 광고가 아니므로 광고 수신 동의와 알림 설정을 보지 않고 "(광고)"를 붙이지 않는다.
+
+- 시행일은 보낸 날(Asia/Seoul) + 30일이다. 서버가 정하고, 제목·본문·메일의 `{effectiveOn}`을 `2027년 1월 5일`처럼 바꾼다.
+- `key`가 같은 공지는 다시 보내지 않는다(`409 ALREADY_SENT`). 보낸 기록과 수는 `notice_broadcasts`에 남는다.
+- `userIds`(최대 100개)를 주면 그 계정에만 보낸다. 앱 배너(`GET /api/v1/me/notice`)도 그 계정에만 보인다.
+- `dryRun: true`는 아무것도 쓰지 않고, 날짜를 넣은 문구와 받는 사람 수(`personal`, `employer`, `emails`, `devices`)를 돌려준다.
+- `mail`을 주었는데 `RESEND_API_KEY`나 `MAIL_FROM`이 없으면 `503`이다. `EXPO_ACCESS_TOKEN`이 없으면 알림 목록에만 쓰고 푸시는 0건이다.
+
+```bash
+curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
+  --data @infra/vps/notices/terms-1.1.json
+```
+
+`infra/vps/notices/terms-1.1.json`이 약관 1.1 공지 문구다(`key`, `title`, `body`, `url`, `mail.subject`·`text`·`html`, `dryRun`). `dryRun: true`로 들어 있으니 실제로 보낼 때는 `false`로 바꾸거나 지운다. 응답의 `effectiveOn`이 시행일이다.
+
+보내는 순서:
+
+1. staging(`STAGING_DISPATCH_HOST`)에 테스트 계정 `userIds`와 `key: "terms-1.1-test-<n>"`로 보내 앱 알림, 배너, 메일을 확인한다.
+2. 운영에 `dryRun: true`로 문구와 수를 확인한다.
+3. 운영에 `dryRun` 없이 보낸다. 응답의 `effectiveOn`을 적어 둔다.
+4. 같은 날 push-fe `operator.ts`의 시행일을 그 날짜로 바꾸는 PR을 낸다(15항·부칙 표의 날짜 포함).
+5. 그 PR을 배포한다.
 
 ## 경보
 
@@ -289,14 +316,15 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 `step`은 `done`, `failed`, `delayed`, `cancelled` 중 하나다. 핸들러가 `ctx.log`에 `docIds`, `promptHash`, `tokensIn`, `tokensOut`을 채우면 그 값이 들어간다.
 
-추적 수집기는 아직 붙이지 않는다. 나중에 OpenTelemetry를 붙일 때 쓸 span 이름은 다음과 같다.
+관측성은 전부 선택이다. `SENTRY_DSN`이 없으면 Sentry를, `DD_API_KEY`와 `OTEL_EXPORTER_OTLP_ENDPOINT`가 모두 없으면 Datadog 전송을 끈다. 값이 없어도 서비스는 뜨고 요청은 정상으로 처리된다.
 
-| span | 범위 |
-| --- | --- |
-| `queue.job/<type>` | 워커가 작업 하나를 처리하는 전체 구간 |
-| `rag.ingest` | 읽기 → 자르기 → 임베딩 → 저장 |
-| `rag.search` | 밀집 검색 + 키워드 검색 + 재정렬 |
-| `llm.call` | 모델 호출 한 번 |
+- **Sentry**: `services/gateway`와 `services/core-api`는 `@sentry/cloudflare`의 `withSentry`로 `fetch`(core는 `scheduled`도)를 감싼다. `services/ai`는 `sentry_sdk`를 쓴다. 세 서비스 모두 `SENTRY_DSN` 하나로 켜고, 프로젝트를 나누려면 배포에서 서비스별 DSN을 넣는다. 요청 본문·헤더·쿠키·쿼리스트링은 수집하지 않고(`data_collection` off, `max_request_body_size="never"`), `before_send`가 URL 자격증명과 `password|secret|token|api_key|database_url=` 값을 마스킹한다. `x-request-id`는 `request_id` 태그로 붙는다.
+- **Datadog**: VPS는 Datadog Agent 없이 OpenTelemetry Python SDK로 `https://otlp.<DD_SITE>/v1/traces`·`/v1/logs`에 직접 보낸다(`dd-api-key` 헤더, traces에는 `compute_stats=true`). FastAPI 요청, httpx 호출, 워커의 `queue.job/<type>` 구간이 span이 된다. Workers는 `DD_API_KEY`가 있을 때만 `ctx.waitUntil`로 `https://http-intake.logs.<DD_SITE>/api/v2/logs`에 구조화 JSON을 비동기 전송한다. 전송이 실패해도 예외를 삼켜 응답에 영향을 주지 않는다.
+- **로그 상관**: 요청 로그와 작업 로그에 `request_id`가 들어가고, 활성 span이 있으면 `dd.trace_id`·`dd.span_id`·`dd.service`·`dd.env`도 함께 들어간다. trace id는 Datadog가 쓰는 64-bit 10진 값으로 자른다.
+- **로컬 Agent로 전환**: `OTEL_EXPORTER_OTLP_ENDPOINT=http://<agent>:4318`을 넣으면 코드를 바꾸지 않고 그 주소의 `/v1/traces`·`/v1/logs`로 보낸다.
+- **소스맵**: `SENTRY_AUTH_TOKEN` 시크릿과 `SENTRY_ORG` 변수가 있으면 배포가 `wrangler deploy --dry-run` 산출물에 `sentry-cli sourcemaps inject`와 `upload`를 실행한다. `SENTRY_PROJECT`가 비면 `push-be`를 쓴다.
+
+지금 span을 여는 곳은 `queue.job/<type>`(워커 작업 한 건), FastAPI 요청, httpx 호출이다. `rag.ingest`, `rag.search`, `llm.call`은 아직 span을 열지 않는다.
 
 ## 게이트웨이와 core
 

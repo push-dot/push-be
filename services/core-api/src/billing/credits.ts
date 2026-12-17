@@ -184,14 +184,35 @@ const levelOf = (rows: Array<NonNullable<Awaited<ReturnType<typeof one>>>>, key:
 export const keyLevel = async (q: Query, companyId: string, key: string): Promise<number> =>
   levelOf((await q(COMPANY_GRANTS, [companyId, key, key + ":%"])).rows, key);
 
+/** push-bot's App Store credit top-up (IAP_BOT_PRODUCT_TOPUP, $9.99): 1,500 credits. */
+export const BOT_TOPUP_MICRO = 1500 * DISPLAY_MICRO;
+
+// Bot top-ups this user bought (PURCHASE rows whose reference is the store transaction), newest first, and whether a REFUND row
+// has already closed them. Purchased credits never expire.
+const BOT_TOPUPS = "SELECT l.reference_id, l.amount_micro_credits, EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type = 'REFUND' AND r.reference_id = l.reference_id) AS closed FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND s.product_id = $2 ORDER BY l.seq DESC";
+
+export interface TopupLeft { reference: string; left: bigint; closed: boolean }
+interface TopupRow { reference: string; amount: bigint; closed: boolean }
+
 /**
- * The plan amount a subscription's latest period granted. With no period rows, the company's subscription from before 0042
- * (`calendar`) had this month's credits; any other one was never adopted and granted nothing.
+ * What is unspent of each open top-up. Plan credits are spent first, then top-ups oldest first, so the available balance covers
+ * the newest top-ups first and the plan credits only with what is beyond them. A closed top-up has nothing left.
  */
-export const subscriptionLevel = async (q: Query, companyId: string, subscriptionId: string, now: Date, calendar: boolean): Promise<number> => {
-  const rows = (await q(COMPANY_GRANTS, [companyId, "", `period:${subscriptionId}:%`])).rows;
-  if (rows.length === 0) {return calendar ? keyLevel(q, companyId, monthKey(now)) : 0;}
-  const latest = Math.max(...rows.map((row) => Number(String(row.reference_id).split(":")[2])));
-  const key = `period:${subscriptionId}:${latest}`;
-  return levelOf(rows.filter((row) => String(row.reference_id).startsWith(key + ":")), key);
+export const topupsLeft = (rows: Array<TopupRow>, available: bigint): Array<TopupLeft> => {
+  let pool = available > 0n ? available : 0n;
+  return rows.map((row) => {
+    const left = row.closed ? 0n : (pool < row.amount ? pool : row.amount);
+    pool -= left;
+    return { reference: row.reference, left, closed: row.closed };
+  });
+};
+
+export const botTopups = async (q: Query, userId: string, productId: string | undefined, available: bigint): Promise<Array<TopupLeft>> => {
+  if (!productId) {return [];}
+  const rows = (await q(BOT_TOPUPS, [userId, productId])).rows.map((row) => ({
+    reference: String(row.reference_id),
+    amount: BigInt(String(row.amount_micro_credits)),
+    closed: row.closed === true,
+  }));
+  return topupsLeft(rows, available);
 };

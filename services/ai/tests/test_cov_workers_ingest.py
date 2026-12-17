@@ -19,6 +19,7 @@ class Query:
     def __init__(self, sources=None, postings=None):
         self.sources = sources or {}
         self.postings = postings or {}
+        self.quality_updates = []
 
     async def fetchrow(self, sql, *args):
         if "FROM sources" in sql:
@@ -31,6 +32,12 @@ class Query:
                 return None
             return {
                 "id": args[0], "company_id": self.postings[args[0]], "title": "Backend", "description": "APIs", "requirements": ["Go"]}
+        raise AssertionError(sql)
+
+    async def execute(self, sql, *args):
+        if "UPDATE sources SET text_quality" in sql:
+            self.quality_updates.append(args)
+            return "UPDATE 1"
         raise AssertionError(sql)
 
 
@@ -81,32 +88,108 @@ def ctx(payload, user_id=USER, company_id=None):
     return SimpleNamespace(job=job, heartbeat=heartbeat, beats=beats)
 
 
-def handler(query=None, ingestor=None, store=None):
+def handler(query=None, ingestor=None, store=None, *, parse_draft=None, config=None):
     ingestor = ingestor or Ingestor()
-    return make_ingest(lambda: query or Query(), store, ingestor), ingestor
+    return make_ingest(lambda: query or Query(), store, ingestor,
+                       parse_draft=parse_draft, config=config), ingestor
 
 
 class _ProfileQuery(Query):
-    def __init__(self, sources):
+    def __init__(self, sources, plan="PRO"):
         super().__init__(sources=sources)
+        self.plan = plan
         self.writes = []
+
+    async def fetchrow(self, sql, *args):
+        if "FROM users" in sql:
+            return {"plan": self.plan}
+        return await super().fetchrow(sql, *args)
 
     async def execute(self, sql, *args):
         self.writes.append((sql, args))
+        if "UPDATE sources SET text_quality" in sql:
+            self.quality_updates.append(args)
+            return "UPDATE 1"
+        return "INSERT 0 1"
 
 
 async def test_profile_document_payload_writes_a_hub_version_from_the_source_text():
-    query = _ProfileQuery({SOURCE: (USER, "# 경력\n백엔드")})
+    text = "# 경력\n결제 서버 장애를 줄인 백엔드 엔지니어입니다."
+    query = _ProfileQuery({SOURCE: (USER, text)})
     ingest, ingestor = handler(query)
     document_id = UUID("88888888-8888-4888-8888-888888888888")
     out = await ingest(ctx({"sourceId": str(SOURCE), "profileDocumentId": str(document_id)}))
     assert out["documentId"] == str(document_id)
     assert ingestor.calls == []
-    assert query.writes
-    sql, args = query.writes[0]
-    assert "document_versions" in sql
-    assert document_id in args
-    assert "백엔드" in json.dumps(args, ensure_ascii=False, default=str)
+    version = next((sql, args) for sql, args in query.writes if "document_versions" in sql)
+    assert document_id in version[1]
+    assert "백엔드" in json.dumps(version[1], ensure_ascii=False, default=str)
+    assert query.quality_updates == [(SOURCE, USER, "READABLE")]
+
+
+async def test_profile_document_payload_writes_headed_sections_from_the_draft():
+    text = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    query = _ProfileQuery({SOURCE: (USER, text)})
+    config = object()
+    seen = {}
+
+    async def parse_draft(text_arg, *, plan, config):
+        seen["text"] = text_arg
+        seen["plan"] = plan
+        seen["config"] = config
+        return {
+            "displayName": "한서윤",
+            "headline": "백엔드",
+            "tenureYears": 5,
+            "intro": "결제 서버를 만들어요.",
+            "careers": [{
+                "company": "모노랩",
+                "title": "백엔드",
+                "start": "2023.03",
+                "end": "현재",
+                "description": "결제 시스템",
+            }],
+            "projects": [{
+                "name": "카트메이트",
+                "description": "장보기 추천",
+                "start": "2025",
+                "end": "2025",
+            }],
+            "skills": ["Kotlin"],
+        }
+
+    ingest, _ingestor = handler(query, parse_draft=parse_draft, config=config)
+    document_id = UUID("88888888-8888-4888-8888-888888888888")
+    await ingest(ctx({"sourceId": str(SOURCE), "profileDocumentId": str(document_id)}))
+
+    assert seen == {"text": text, "plan": "PRO", "config": config}
+    version = next((sql, args) for sql, args in query.writes
+                   if "document_versions" in sql)
+    content = version[1][3]
+    blocks = version[1][4]
+    headings = [node["content"][0]["text"] for node in content["content"]
+                if node["type"] == "heading"]
+    assert headings == ["한 줄", "소개", "경력", "프로젝트", "기술"]
+    assert blocks[0] == {
+        "id": "block-1", "text": "한 줄", "evidenceRefs": [],
+        "claimStatus": "UNSUPPORTED",
+    }
+    assert "모노랩 | 백엔드 | 2023-03-01 |  | 결제 시스템" in json.dumps(
+        content, ensure_ascii=False)
+
+
+async def test_profile_document_payload_fails_unreadable_without_writing_a_version():
+    query = _ProfileQuery({SOURCE: (USER, "짧음")})
+    ingest, _ingestor = handler(query)
+    with pytest.raises(JobFailed) as err:
+        await ingest(ctx({
+            "sourceId": str(SOURCE),
+            "profileDocumentId": "88888888-8888-4888-8888-888888888888",
+        }))
+    assert err.value.error == {
+        "code": "UNREADABLE_SOURCE", "message": "the source has no readable text"}
+    assert query.quality_updates == [(SOURCE, USER, "UNREADABLE")]
+    assert not any("document_versions" in sql for sql, _args in query.writes)
 
 
 async def test_profile_document_payload_hides_another_users_source():
@@ -120,10 +203,18 @@ async def test_profile_document_payload_hides_another_users_source():
 
 
 async def test_source_payload_indexes_owned_source_under_user_and_company():
-    ingest, ingestor = handler(Query(sources={SOURCE: (USER, "이력서 본문")}))
+    text = "이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+    ingest, ingestor = handler(Query(sources={SOURCE: (USER, text)}))
     out = await ingest(ctx({"sourceId": str(SOURCE)}, company_id=COMPANY))
     assert out == {"nodes": 3}
-    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, "이력서 본문")]
+    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, text)]
+
+
+async def test_source_payload_unreadable_clears_nodes_and_reports_quality():
+    ingest, ingestor = handler(Query(sources={SOURCE: (USER, "짧음")}))
+    out = await ingest(ctx({"sourceId": str(SOURCE)}, company_id=COMPANY))
+    assert out == {"nodes": 0, "textQuality": "UNREADABLE"}
+    assert ingestor.calls == [(Tenant(user_id=USER, company_id=COMPANY), "source", SOURCE, "")]
 
 
 @pytest.mark.parametrize("sources", [{}, {SOURCE: (OTHER, "secret")}])
@@ -192,3 +283,144 @@ async def test_reindex_all_with_nothing_missing_returns_zero():
     store = Store([])
     assert await reindex_all(lambda: Query(), store, Ingestor(), never) == 0
     assert store.calls == [("BAAI/bge-m3", None)]
+
+
+OCR_TEXT = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+
+
+async def test_source_payload_uses_ocr_for_an_image_only_pdf(monkeypatch):
+    seen = {}
+
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def fake_ocr(_db, user_id, source_id, *, config, plan):
+        seen["args"] = (user_id, source_id, config, plan)
+        return OCR_TEXT
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", fake_ocr)
+    query = Query(sources={SOURCE: (USER, "")})
+    config = object()
+    ingest, ingestor = handler(query, config=config)
+    out = await ingest(ctx({"sourceId": str(SOURCE)}))
+    assert out == {"nodes": 3}
+    assert ingestor.calls[-1][3] == OCR_TEXT
+    assert seen["args"] == (USER, SOURCE, config, "FREE")
+    assert query.quality_updates == [(SOURCE, USER, "READABLE")]
+
+
+async def test_source_payload_ocr_quality_failure_keeps_unreadable(monkeypatch):
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def no_ocr(*_args, **_kwargs):
+        return ""
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", no_ocr)
+    query = Query(sources={SOURCE: (USER, "")})
+    ingest, ingestor = handler(query)
+    out = await ingest(ctx({"sourceId": str(SOURCE)}))
+    assert out == {"nodes": 0, "textQuality": "UNREADABLE"}
+    assert ingestor.calls == [
+        (Tenant(user_id=USER, company_id=None), "source", SOURCE, "")]
+    assert query.quality_updates == [(SOURCE, USER, "UNREADABLE")]
+
+
+async def test_source_payload_transient_ocr_error_does_not_write_quality(monkeypatch):
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def transient(*_args, **_kwargs):
+        raise TimeoutError("vision provider timeout")
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", transient)
+    query = Query(sources={SOURCE: (USER, "")})
+    ingest, ingestor = handler(query)
+    with pytest.raises(TimeoutError):
+        await ingest(ctx({"sourceId": str(SOURCE)}))
+    assert query.quality_updates == []
+    assert ingestor.calls == []
+
+
+async def test_reindex_backfills_ocr_text(monkeypatch):
+    source_id = UUID(int=1)
+    store = Store([{"id": source_id, "user_id": USER}])
+    query = Query()
+    seen = {}
+
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def fake_ocr(_db, _user_id, _source_id, *, config, plan):
+        seen["config"] = config
+        return OCR_TEXT
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", fake_ocr)
+    config = object()
+    ingest, ingestor = handler(query, Ingestor(), store, config=config)
+    assert await ingest(ctx({"reindex": True})) == {"sources": 1}
+    assert ingestor.calls[0][3] == OCR_TEXT
+    assert query.quality_updates == [(source_id, USER, "READABLE")]
+    assert seen["config"] is config
+
+
+async def test_profile_document_uses_ocr_text_for_a_legacy_image_only_source(monkeypatch):
+    query = _ProfileQuery({})
+    seen = {}
+
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def fake_ocr(_db, _user_id, _source_id, *, config, plan):
+        seen["plan"] = plan
+        return OCR_TEXT
+
+    async def fake_parse(text, *, plan, config):
+        seen["text"] = text
+        return {
+            "displayName": "한서윤",
+            "headline": "백엔드",
+            "tenureYears": 5,
+            "intro": "결제 서버를 만들어요.",
+            "careers": [],
+            "projects": [],
+            "skills": [],
+        }
+
+    def fake_draft_to_document(_draft, raw):
+        seen["raw"] = raw
+        return {"type": "doc", "content": []}, []
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", fake_ocr)
+    monkeypatch.setattr("app.workers.handlers.ingest.draft_to_document", fake_draft_to_document)
+    ingest, _ingestor = handler(query, parse_draft=fake_parse, config=object())
+    document_id = UUID("88888888-8888-4888-8888-888888888888")
+    await ingest(ctx({"sourceId": str(SOURCE), "profileDocumentId": str(document_id)}))
+    assert seen == {"plan": "PRO", "text": OCR_TEXT, "raw": OCR_TEXT}
+    assert query.quality_updates == [(SOURCE, USER, "READABLE")]
+
+
+async def test_profile_document_transient_ocr_error_writes_nothing(monkeypatch):
+    query = _ProfileQuery({})
+
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    async def transient(*_args, **_kwargs):
+        raise TimeoutError("vision provider timeout")
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", transient)
+    ingest, _ingestor = handler(query)
+    with pytest.raises(TimeoutError):
+        await ingest(ctx({
+            "sourceId": str(SOURCE),
+            "profileDocumentId": "88888888-8888-4888-8888-888888888888",
+        }))
+    assert query.quality_updates == []
+    assert not any("document_versions" in sql for sql, _args in query.writes)

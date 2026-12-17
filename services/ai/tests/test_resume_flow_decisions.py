@@ -117,7 +117,11 @@ async def test_fit_report_continues_into_boost(monkeypatch):
     graph = _graph(_Approvals(), model=_PhaseModel({"analyze": {"scenario": "E"}}))
     config = _config()
     events = await _events(graph, _base(
-        phase="analyze", scenario="E", inputs={"document": "선택한 서류 본문"},
+        phase="analyze", scenario="E",
+        inputs={
+            "document": "선택한 서류 본문",
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        },
     ), config)
     assert not any(event.get("gate") == "analyze" for event in events)
     snap = await graph.aget_state(config)
@@ -145,7 +149,10 @@ async def test_boost_uses_the_chosen_document_body(monkeypatch):
     config = _config()
     await _run(graph, _base(
         phase="analyze", scenario="E", user_id=user_id,
-        inputs={"documentId": _DOC},
+        inputs={
+            "documentId": _DOC,
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        },
     ), config)
     await _events(graph, {}, config)
     assert seen[0] == "문서 본문"
@@ -236,7 +243,7 @@ async def test_present_card_points_at_the_profile(monkeypatch):
 
 
 _ANALYZE_TITLE = "이 공고에 맞춰 이력서를 고칠까요?"
-_FEEDBACK_TITLE = "피드백을 반영해서 수정할까요?"
+_FEEDBACK_TITLE = "피드백대로 고칠까요?"
 _FIX_LABEL = "고치기"
 _FEEDBACK_ONLY = "피드백만 받기"
 _SCORE_ONLY = "점수만 보기"
@@ -389,7 +396,7 @@ async def test_fit_quick_start_copies_context_document_id(monkeypatch):
         saved = json.loads(saved)
     assert saved["inputs"]["documentId"] == _DOC
     assert saved["scenario"] == "E"
-    assert saved["phase"] == "craft"
+    assert saved["phase"] == "present"
     assert UUID(saved["inputs"]["documentId"])
 
 
@@ -407,7 +414,9 @@ async def test_readable_page_skips_read_failed_gate_despite_read_error(monkeypat
     events = await _events(graph, _base(
         phase="analyze", inputs={"pages": {"https://www.jobboard.com/positions/1": _BOARD_PAGE}},
     ), config)
+    from app.harness.personal.resume.graph import _READ_FAILED_ASK
     assert not any(event.get("gate") == "read_failed" for event in events)
+    assert not any(event.get("token") == _READ_FAILED_ASK for event in events)
     jobs = (await graph.aget_state(config)).values["analysis"]["jobs"]
     assert "read_error" not in jobs
     assert jobs["required"][1] == "Spring 기반 주문 API 설계 경험이 있으신 분"
@@ -452,6 +461,9 @@ def test_normalize_analysis_fills_terms_from_what_we_hold():
     failed = normalize_analysis(blank, {"jobs": {"read_error": "차단"}})
     assert failed["jobs"]["read_error"] == "차단"
     assert posting_unreadable(blank, failed)
+    elsewhere = {"jobs": {"required": ["다른 공고 요건"]}, "posting_read": False}
+    assert posting_unreadable(blank, elsewhere)
+    assert not posting_unreadable({"pages": {"https://github.com/me": "코드"}}, {"posting_read": False})
     assert normalize_analysis({}, {"summary": "x"}) == {"summary": "x"}
 
 

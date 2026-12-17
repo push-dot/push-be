@@ -43,8 +43,8 @@ def test_models_lists_every_managed_model_with_availability():
     assert all(m["provider"] == "OPENAI" and
                m["supportedEfforts"] == ["LOW", "MEDIUM", "HIGH"] for m in data)
     avail = _avail(r)
-    assert "opencode-go/deepseek-v4.1-flash" not in avail
-    assert avail["deepseek/deepseek-v4.1-flash"] is True
+    assert "opencode-go/deepseek-v4.1-flash-1017" not in avail
+    assert avail["deepseek/deepseek-v4.1-flash-1017"] is True
 
 
 def test_every_listed_model_has_a_pinned_provider():

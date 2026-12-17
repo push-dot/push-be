@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Final
+from typing import Any, Final
 
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
@@ -20,9 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def stub_reply(text: str) -> str:
-    if len(text) > 80:
-        text = text[:80]
-    return f"(로컬 스텁) 메시지를 받았습니다: {text}"
+    return "(로컬 스텁) 메시지를 받았어요."
 
 # Whole-call ceiling; long reasoning drafts can stream for minutes but never forever.
 _CALL_TIMEOUT_SECONDS: Final = 180
@@ -30,6 +28,18 @@ _CALL_TIMEOUT_SECONDS: Final = 180
 
 def _for_model(tool):
     return tool if isinstance(tool, StructuredTool) else to_structured_tool(tool)
+
+
+def _is_first_chunk_timeout(err: BaseException) -> bool:
+    """langchain-openai's 120 s first-chunk timeout (chunks_received=0), not a mid-stream stall."""
+    if getattr(err, "chunks_received", None) != 0:
+        return False
+    try:
+        from langchain_openai import StreamChunkTimeoutError
+    except ImportError:
+        # Minimal installs without the langchain extra still name the provider error.
+        return type(err).__name__ == "StreamChunkTimeoutError"
+    return isinstance(err, StreamChunkTimeoutError)
 
 
 class StubModel:
@@ -76,26 +86,34 @@ class GateModel:
                 self.turn["usage_id"] = getattr(hold, "id", hold)
                 self.turn["usage_generation"] = getattr(hold, "generation", None)
 
-    async def _open(self, messages, *, tools: bool = True, hold: bool = True):
+    def _config(self) -> Any:
+        if hasattr(self.gate, "_factory_config"):
+            return self.gate._factory_config(getattr(self.gate, "chat", None))
+        if hasattr(self.gate, "_levers_config"):
+            return self.gate._levers_config()
+        from app.config import Config
+        return Config()
+
+    def _fallback_model(self) -> str:
+        return str(getattr(self._config(), "model_fallback", "") or "") or self.ai.model
+
+    async def _open(self, messages, *, tools: bool = True, hold: bool = True,
+                    model: str | None = None):
         if hold:
             await self._hold(messages, self.ai)
-        if hasattr(self.gate, "_factory_config"):
-            config = self.gate._factory_config(getattr(self.gate, "chat", None))
-        elif hasattr(self.gate, "_levers_config"):
-            config = self.gate._levers_config()
-        else:
-            from app.config import Config
-            config = Config()
+        config = self._config()
+        model = model or self.ai.model
         web = bool(self.ai.web_search)
         lc = chat_model_for(
-            PlanLevers(self.ai.model, self.ai.effort, "", "", "", 0),
+            PlanLevers(model, self.ai.effort, "", "", "", 0),
             web_search=web, streaming=True, config=config, cls=self.cls)
         store = getattr(self.gate, "usage", None)
         callback = None
         if store is not None and self.turn.get("usage_id") is not None:
             callback = AiUsageCallback(
                 store, self.user_id, self.job_id,
-                self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False)
+                self.turn["usage_id"], self.turn.get("usage_generation"), release_on_error=False,
+                model=model)
         bind = tools and self.tools
         runnable = lc.bind_tools([_for_model(tool) for tool in self.tools]) if bind else lc
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
@@ -140,26 +158,36 @@ class GateModel:
         return parsed
 
     async def astream(self, messages, **kwargs):
-        runnable, invoke = await self._open(messages)
-        stream = getattr(runnable, "astream", None)
-        if stream is None:
-            reply = await self._call(runnable, messages, invoke)
-            self._add_usage(reply)
-            yield reply
+        model_name = None
+        for attempt in (0, 1):
+            runnable, invoke = await self._open(messages, model=model_name)
+            stream = getattr(runnable, "astream", None)
+            if stream is None:
+                reply = await self._call(runnable, messages, invoke)
+                self._add_usage(reply)
+                yield reply
+                return
+            last = None
+            sent = False
+            try:
+                async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
+                    async for chunk in stream(messages, **invoke):
+                        if getattr(chunk, "usage_metadata", None):
+                            last = chunk
+                        sent = True
+                        yield chunk
+            except DomainError:
+                raise
+            except Exception as err:
+                if attempt == 0 and not sent and _is_first_chunk_timeout(err):
+                    model_name = self._fallback_model()
+                    # The retry is billed on the model that actually answers it.
+                    self.turn["model"] = model_name
+                    continue
+                raise provider_failure(err, self.ai.provider, self.ai.model) from None
+            if last is not None:
+                self._add_usage(last)
             return
-        last = None
-        try:
-            async with asyncio.timeout(_CALL_TIMEOUT_SECONDS):
-                async for chunk in stream(messages, **invoke):
-                    if getattr(chunk, "usage_metadata", None):
-                        last = chunk
-                    yield chunk
-        except DomainError:
-            raise
-        except Exception as err:
-            raise provider_failure(err, self.ai.provider, self.ai.model) from None
-        if last is not None:
-            self._add_usage(last)
 
 
 async def settle_turn(gate, turn: dict, ok: bool) -> None:

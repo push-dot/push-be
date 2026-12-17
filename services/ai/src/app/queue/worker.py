@@ -7,15 +7,20 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from typing import Any
+
+import httpx
 
 from app.clock import utcnow
-from app.domain.errors import missing_provider_key
+from app.db import is_pool_closed_error
+from app.domain.errors import DomainError, missing_provider_key
+from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
+from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds
 from app.queue.config import TURN_QUEUES, job_deadlines
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.locks import LockBusy, job_lock
 from app.queue.streams import Message, StreamQueue
-
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +55,18 @@ def _outcome(result) -> str | None:
     return "done" if "operationId" in result else None
 
 
+_notify_retries: set[asyncio.Task[object]] = set()
+
+
+async def _retry_ai_done(core: Any, job: dict[str, Any], user_id: str,
+                         body: dict[str, Any]) -> None:
+    try:
+        await core.call(
+            "POST", "/api/v1/internal/notifications/ai-done", user_id=user_id, json=body)
+    except Exception:
+        logger.warning("ai-done notify retry failed", extra={"job_id": str(job.get("id"))})
+
+
 async def notify_turn_done(core, job, result, outcome: str | None = None) -> None:
     outcome = outcome or _outcome(result)
     if core is None or outcome is None or job.get("type") not in _TURN:
@@ -57,20 +74,24 @@ async def notify_turn_done(core, job, result, outcome: str | None = None) -> Non
     conversation_id = job.get("conversation_id")
     if not conversation_id:
         return
+    user_id = str(job["user_id"])
+    body = {
+        "userId": user_id,
+        "conversationId": str(conversation_id),
+        "jobId": str(job["id"]),
+        **({} if outcome == "done" else {"outcome": outcome}),
+    }
     try:
         await core.call(
-            "POST",
-            "/api/v1/internal/notifications/ai-done",
-            user_id=str(job["user_id"]),
-            json={
-                "userId": str(job["user_id"]),
-                "conversationId": str(conversation_id),
-                "jobId": str(job["id"]),
-                **({} if outcome == "done" else {"outcome": outcome}),
-            },
-        )
+            "POST", "/api/v1/internal/notifications/ai-done", user_id=user_id, json=body)
+    except httpx.TransportError:
+        logger.warning("ai-done notify failed, retrying once",
+                       extra={"job_id": str(job.get("id"))})
+        task = asyncio.create_task(_retry_ai_done(core, job, user_id, body))
+        _notify_retries.add(task)
+        task.add_done_callback(_notify_retries.discard)
     except Exception:
-        logger.exception("ai-done notify failed")
+        logger.warning("ai-done notify failed", exc_info=False)
 
 type Renew = Callable[[], Awaitable[object]]
 
@@ -167,7 +188,11 @@ class Worker:
                 await self.reclaim()
                 for msg in await self.next_messages():
                     await self.process(msg)
+            except asyncio.CancelledError:
+                raise
             except Exception:
+                if self._stop.is_set():
+                    return
                 # A Redis or DB blip must not end the loop for the life of the process.
                 logger.exception("worker loop iteration failed")
                 await asyncio.sleep(1)
@@ -229,19 +254,23 @@ class Worker:
             return "forwarded"
         started = time.perf_counter()
         log: dict = {}
-        try:
-            async with self._lock(job) as renew_lock:
-                outcome = await self._run(job, msg, log, renew_lock)
-        except LockBusy:
-            await self._delay(job, msg, self.now())
-            outcome = "delayed"
-        logger.info(json.dumps({
-            "jobId": str(job["id"]),
-            "type": job["type"],
-            "step": outcome,
-            **{key: log.get(key) for key in LOG_FIELDS},
-            "latencyMs": int((time.perf_counter() - started) * 1000),
-        }, ensure_ascii=False))
+        with trace_span(f"queue.job/{job['type']}", {
+            "queue.job.id": str(job["id"]), "queue.job.type": job["type"],
+        }):
+            try:
+                async with self._lock(job) as renew_lock:
+                    outcome = await self._run(job, msg, log, renew_lock)
+            except LockBusy:
+                await self._delay(job, msg, self.now())
+                outcome = "delayed"
+            logger.info(json.dumps({
+                "jobId": str(job["id"]),
+                "type": job["type"],
+                "step": outcome,
+                **{key: log.get(key) for key in LOG_FIELDS},
+                "latencyMs": int((time.perf_counter() - started) * 1000),
+                **get_datadog_trace_context(),
+            }, ensure_ascii=False))
         return outcome
 
     def _home(self, job, msg: Message) -> str | None:
@@ -290,19 +319,48 @@ class Worker:
                 await notify_turn_done(self._core(), job, None, "failed")
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
+            except DomainError as err:
+                error = {"code": err.code, "message": err.message, "details": err.details}
+                with contextlib.suppress(Exception):
+                    await self.db.emit(job["id"], "error", {"error": error})
+                await self.db.fail_final(job["id"], error, self.now())
+                await self.release(self.db, job["id"])
+                await notify_turn_done(self._core(), job, None, "failed")
+                await self.queue.ack(msg.queue, self.group, msg.id)
+                return "failed"
             finally:
                 beat.cancel()
             await self.db.finish(job["id"], result, self.now())
-            await self.settle(self.db, job["id"])
+            try:
+                await self.settle(self.db, job["id"])
+            except Exception as settle_err:
+                if not is_pool_closed_error(settle_err):
+                    raise
+                # Shutdown closed the pool first; the open reservation is reconciled later.
+                logger.warning(
+                    "job %s finished but the database pool closed before settlement",
+                    job["id"],
+                )
             await notify_turn_done(self._core(), job, result)
             await self.queue.ack(msg.queue, self.group, msg.id)
             return "done"
         except asyncio.CancelledError:
             # Shutdown: hand the job back; the un-acked message is reclaimed later.
-            with contextlib.suppress(Exception):
-                await self.db.release_claim(job["id"], self.now())
+            await _shield_bookkeeping(self.db.release_claim(job["id"], self.now()))
             raise
         except Exception as err:
+            if provider_error_should_not_retry(err):
+                ai = (job.get("payload") or {}).get("ai") or {}
+                dom = provider_failure(
+                    err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
+                error = {"code": dom.code, "message": dom.message, "details": dom.details}
+                with contextlib.suppress(Exception):
+                    await self.db.emit(job["id"], "error", {"error": error})
+                await self.db.fail_final(job["id"], error, self.now())
+                await self.release(self.db, job["id"])
+                await notify_turn_done(self._core(), job, None, "failed")
+                await self.queue.ack(msg.queue, self.group, msg.id)
+                return "failed"
             if missing_provider_key(err):
                 error = {
                     "code": "NOT_CONFIGURED",
@@ -316,7 +374,17 @@ class Worker:
                 await notify_turn_done(self._core(), job, None, "failed")
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "failed"
-            info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            try:
+                info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+            except Exception as fail_err:
+                if not is_pool_closed_error(fail_err):
+                    raise
+                # Shutdown closed the pool first; keep the job's original failure.
+                logger.error(
+                    "job %s failed but the database pool is closed; original error: %r",
+                    job["id"], err,
+                )
+                return "failed"
             if info is None:
                 # Not RUNNING any more (cancelled, finished or requeued elsewhere).
                 await self.queue.ack(msg.queue, self.group, msg.id)
@@ -371,3 +439,13 @@ class Worker:
 
 async def _noop(*_args, **_kwargs):
     return None
+
+
+async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
+    """Let claim release / settle finish even when the job task is cancelled."""
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise

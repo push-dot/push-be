@@ -1,0 +1,91 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "code-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-17",
+  // enable_request_signal: request.signal aborts when a client disconnects (default only from 2026-11-17); the SSE stream drops its listener then.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  // Not a public workers.dev host. The gateway reaches this worker
+  // through the CODE service binding (or CODE_ORIGIN).
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
+  "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  // CodeSession: one object per session. The live run is the in-memory map
+  // plus waitUntil. That class does not read or write Durable Object storage.
+  // It owns the session's container (below), where OpenCode edits the repository.
+  // CodeNonce: one object named "replay" that records x-code-nonce for the
+  // signature window so a replay is visible on every isolate.
+  // new_sqlite_classes is the migration tag the platform requires for the class.
+  "durable_objects": {
+    "bindings": [
+      { "name": "CODE_SESSIONS", "class_name": "CodeSession" },
+      { "name": "CODE_NONCES", "class_name": "CodeNonce" }
+    ]
+  },
+  // One sandbox per Code session, started by CodeSession through ctx.container (src/sandbox.ts).
+  // Wrangler builds container/Dockerfile at deploy, so the deploy runner needs Docker. Not inherited by env.
+  "containers": [
+    {
+      "class_name": "CodeSession",
+      "scheduling_policy": "durable_object",
+      "images": { "agent": { "dockerfile": "./container/Dockerfile" } }
+    }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
+    { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
+  ],
+  // Push App tools and the files route call core-api through this binding. A fetch from
+  // this worker to the gateway's workers.dev host does not reach it, so CORE_ORIGIN is a fallback only.
+  "services": [
+    { "binding": "CORE", "service": "push-be-core" }
+  ],
+  // Attachment bytes (src/blobs.ts). The production bucket must exist before the first production deploy.
+  "r2_buckets": [
+    { "binding": "ATTACHMENTS", "bucket_name": "push-code-attachments" }
+  ],
+  // Unused uploads and R2 objects of deleted attachments (src/attachments.ts sweepAttachments).
+  "triggers": { "crons": ["*/15 * * * *"] },
+  // Secrets, set with `wrangler secret put` (never here):
+  // CODE_HMAC_SECRET — shared with the gateway and core-api. Requests without a valid HMAC are rejected.
+  // DATABASE_URL — Neon connection string for the `code` schema (same database as core).
+  // INTERNAL_API_SECRET — same value the AI worker uses to sign act-as calls.
+  // CORE_ORIGIN — gateway origin the AI worker already calls (CORE_ORIGIN). Push App tools are signed to it.
+  "vars": {
+    "APP_ENV": "production"
+  },
+  "env": {
+    "staging": {
+      "name": "code-api-staging",
+      "workers_dev": false,
+      "durable_objects": {
+        "bindings": [
+          { "name": "CODE_SESSIONS", "class_name": "CodeSession" },
+          { "name": "CODE_NONCES", "class_name": "CodeNonce" }
+        ]
+      },
+      "containers": [
+        {
+          "class_name": "CodeSession",
+          "scheduling_policy": "durable_object",
+          "images": { "agent": { "dockerfile": "./container/Dockerfile" } }
+        }
+      ],
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["CodeSession"] },
+        { "tag": "v2", "new_sqlite_classes": ["CodeNonce"] }
+      ],
+      "services": [
+        { "binding": "CORE", "service": "push-be-core-staging" }
+      ],
+      "r2_buckets": [
+        { "binding": "ATTACHMENTS", "bucket_name": "push-code-attachments-staging" }
+      ],
+      "triggers": { "crons": ["*/15 * * * *"] },
+      "vars": {
+        "APP_ENV": "development"
+      }
+    }
+  }
+}

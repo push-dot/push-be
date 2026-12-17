@@ -9,13 +9,14 @@ import httpx
 import pytest
 
 from app.domain import entities as ent
+from app.framework.provider_failure import ProviderHttpError
 from app.infrastructure.openai_client import (
     OpenAIClient, completion_body, stream_body,
 )
 
 KEY = "sk-test-not-a-real-key"
 BASE = "https://llm.example.test/v1"
-FREE = "deepseek/deepseek-v4.1-flash"
+FREE = "deepseek/deepseek-v4.1-flash-1017"
 EMBED = "openai/text-embedding-3-small"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 
@@ -50,11 +51,11 @@ def test_completion_body_pins_providers_and_adds_reasoning_only_when_set():
         "model": FREE, "messages": msgs, "reasoning": {"effort": "high"}, "provider": provider}
 
 
-def test_stream_body_requests_usage_and_large_budget():
-    b = stream_body(FREE, [], "")
+def test_stream_body_requests_usage_and_respects_output_budget():
+    b = stream_body(FREE, [], "", max_tokens=4096)
     assert b["stream"] is True
     assert b["stream_options"] == {"include_usage": True}
-    assert b["max_tokens"] == 65536
+    assert b["max_tokens"] == 4096
     assert "reasoning" not in b
 
 
@@ -115,9 +116,9 @@ async def test_chat_refuses_a_model_without_pinned_providers_before_sending():
     (429, {"error": {}}, "openai status 429"),
     (500, {}, "openai status 500"),
 ])
-async def test_chat_maps_error_status_to_value_error(status, body, msg):
+async def test_chat_maps_error_status_to_provider_http_error(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await _client(handler).chat(KEY, FREE, "", "hi")
 
 
@@ -192,7 +193,7 @@ async def test_chat_stream_records_length_cutoff():
 async def test_chat_stream_error_status_raises_before_yielding(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
     gen = _client(handler).chat_stream(KEY, FREE, "", "u", {})
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await gen.__anext__()
 
 
@@ -223,5 +224,5 @@ async def test_embed_empty_data_returns_empty_list():
 ])
 async def test_embed_error_status(status, body, msg):
     handler, _ = _capture(httpx.Response(status, json=body))
-    with pytest.raises(ValueError, match=msg):
+    with pytest.raises(ProviderHttpError, match=msg):
         await _client(handler).embed(KEY, EMBED, ["a"])

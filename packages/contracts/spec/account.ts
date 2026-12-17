@@ -1,7 +1,7 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, post, put, patch, del, ref, nullable, obj, arr, str, int, bool, uuid, dateTime, any, enumOf,
-  body, ok, okPage, okList, noContent, redirect, pathParam, query, pageParams,
+  get, head, post, put, patch, del, ref, nullable, obj, arr, str, int, bool, uuid, dateTime, any, enumOf,
+  body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
 } from "./shared.ts";
 
 const notModified: Schema = { description: "Not Modified (If-None-Match matched the ETag)" };
@@ -9,7 +9,6 @@ const accountType = enumOf("PERSONAL", "EMPLOYER");
 const companyRole = enumOf("ADMIN", "MEMBER");
 const employerPlan = enumOf("BASIC", "PRO", "ULTRA");
 const accepted = ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
-const urlOnly = ok(obj({ url: str }));
 const email: Schema = { type: "string", format: "email" };
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
@@ -17,8 +16,37 @@ const tokenParam = pathParam("token", str);
 const userIdParam = pathParam("userId");
 const inviteIdParam = pathParam("id");
 const imageTypes = ["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp", "image/heic", "image/heif"];
+const healthLive = raw(obj({
+  status: enumOf("ok"),
+  service: str,
+  version: { type: "string", description: "Present when SENTRY_RELEASE is configured at deploy time." },
+}, ["status", "service"]));
 
 export const routes: Array<Route> = [
+  get("gateway", "/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no rate limit or database)",
+    auth: "public",
+    responses: { 200: healthLive },
+  }),
+  head("gateway", "/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no body)",
+    auth: "public",
+    responses: { 200: { description: "OK" } },
+  }),
+  get("gateway", "/api/v1/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no rate limit or database)",
+    auth: "public",
+    responses: { 200: healthLive },
+  }),
+  head("gateway", "/api/v1/health", {
+    tag: "health",
+    summary: "Unauthenticated liveness check (no body)",
+    auth: "public",
+    responses: { 200: { description: "OK" } },
+  }),
   get("gateway", "/healthz", {
     tag: "health",
     summary: "Liveness check",
@@ -279,7 +307,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",
-    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE or STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone). invitesLeft is how many invite links it can still make. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Personal accounts only (403 FORBIDDEN).",
+    description: "Entry to the push-bot app is separate from the account, and the Push app ignores it. status NONE (never joined), WAITLISTED or ADMITTED. source says how an admitted account got in: OPEN (one of the first 200 open seats), INVITE, STAFF (a phone listed in BOT_STAFF_PHONES, or the review phone), PAID (a PRO or ULTRA plan, no seat taken) or PUBLIC (BOT_ACCESS_OPEN=true). invitesLeft is how many people the account's invite link can still admit, 0 when it is not admitted. phoneVerified false means POST /me/bot-access and redeem answer 403 PHONE_REQUIRED. push-bot sends the header X-Client-App: push-bot; with it, every /api/v1/bots route (core, the AI service and the gateway alike; the gateway checks it first) answers 403 BOT_ACCESS_REQUIRED unless the account is ADMITTED. Requests without the header (the Push app) are not checked. Reading the state again admits a WAITLISTED account that now qualifies (PAID or PUBLIC). Redeem admits a PAID or PUBLIC account without spending the invite. Personal accounts only (403 FORBIDDEN).",
     responses: { 200: ok(ref("BotAccess")) },
   }),
   post("core", "/api/v1/me/bot-access", {
@@ -290,20 +318,20 @@ export const routes: Array<Route> = [
   }),
   get("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
-    summary: "List my push-bot invites",
-    description: "Oldest first. usedAt is set once someone entered with the link.",
+    summary: "List my push-bot invite",
+    description: "One reusable link per admitted account, made on the first read. remaining counts the people it can still admit and total is its capacity. usedAt is the latest entry with the link, or null when nobody used it. An account that is not admitted gets an empty list.",
     responses: { 200: okList(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
-    summary: "Make a push-bot invite link",
-    description: "Every admitted account can make two, an invited one included. The link is pushbot://invite/<code> and works once. 403 BOT_ACCESS_REQUIRED when the account is not admitted. 409 INVITE_LIMIT (details.limit) when none are left.",
-    responses: { 201: ok(ref("BotInvite"), "Created") },
+    summary: "Make or return my push-bot invite link",
+    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
+    responses: { 201: ok(ref("BotInvite"), "Created"), 200: ok(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/redeem", {
     tag: "auth",
     summary: "Enter push-bot with an invite",
-    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and two invites of its own, and spends the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_USED for a spent one; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
+    description: "Needs a verified phone (403 PHONE_REQUIRED). The code is case-insensitive. Admits the caller with source INVITE and its own link with two uses, and spends one use of the link. An admitted caller spends nothing and gets its entry back. 404 NOT_FOUND for an unknown code, 409 INVITE_EXHAUSTED when both uses are gone; either way the caller stays on, or is put on, the waitlist. Five tries an hour per account, then 429 RATE_LIMITED (details.reason TOO_MANY_ATTEMPTS).",
     body: body(obj({ code: { type: "string", pattern: "^[0-9A-Za-z]{8}$" } }, ["code"])),
     responses: { 200: ok(ref("BotAccess")) },
   }),
@@ -343,29 +371,15 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
-    description: "Marks the account for deletion (logging in within 30 days restores it), cancels Stripe subscriptions and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
+    description: "Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
     responses: { 204: noContent },
   }),
 
   get("core", "/api/v1/billing", {
     tag: "billing",
     summary: "Billing status and credit balance",
-    description: "EMPLOYER accounts get the company plan and balance (404 without a company). When a Stripe webhook holds the billing row for more than 3 s, the read skips writing this month's plan credits and answers without them; the next read or job writes them. creditsRefillAt is the date to show for the next plan credits; a client must not derive it from the calendar.",
+    description: "EMPLOYER accounts get the company plan and balance (404 without a company). When a billing write holds the billing row for more than 3 s, the read skips writing this month's plan credits and answers without them; the next read or job writes them. creditsRefillAt is the date to show for the next plan credits; a client must not derive it from the calendar.",
     responses: { 200: ok(ref("BillingStatus")) },
-  }),
-  post("core", "/api/v1/billing/checkout", {
-    tag: "billing",
-    summary: "Create Stripe subscription checkout session",
-    description: "Employer company ADMIN only. planId is BASIC, PRO, or ULTRA. Anyone else gets 403. Personal plans are in-app only. Stripe returns the buyer to <origin>/employer/plans?checkout=success&session_id=<id>, or ?checkout=canceled. <origin> is the request Origin when it is in STRIPE_RETURN_ORIGINS, else the first entry. The webhook acts only on a live subscription of that plan's price and never moves the company to an older subscription than it has. A paid plan change ends every older subscription: with a prorated credit to the Stripe balance on an upgrade, without one when this month's plan credits already exceed the new plan (a downgrade). Plan credits are granted once per calendar month at the highest plan of the month: an upgrade adds only the difference, a downgrade adds nothing. 503 NOT_CONFIGURED when the Stripe key, the plan price, or the return origin is missing. 404 when the admin has no company. 502 PROVIDER_ERROR when Stripe fails.",
-    body: body(obj({ planId: enumOf("PRO", "ULTRA", "BASIC") })),
-    responses: { 200: ok(obj({ url: str, expiresAt: nullable(dateTime) })) },
-  }),
-  post("core", "/api/v1/billing/topup", {
-    tag: "billing",
-    summary: "Create Stripe credit top-up checkout session",
-    description: "EMPLOYER: company ADMIN only, credits go to the company. Anyone else gets 403. One pack is 1,500 credits for $10 USD; buy 1 to 20 packs (400 VALIDATION_ERROR, field packs, otherwise). Returns to <origin>/employer/plans?checkout=credits&session_id=<id>, or ?checkout=canceled, with <origin> chosen as for checkout. 503 NOT_CONFIGURED when the Stripe key, the top-up price, or the return origin is missing. 502 PROVIDER_ERROR when Stripe fails.",
-    body: body(obj({ packs: { type: "integer", minimum: 1, maximum: 20, description: "Number of 1,500-credit packs ($10 each)" } })),
-    responses: { 200: urlOnly },
   }),
   post("core", "/api/v1/billing/toss/billing-auth", {
     tag: "billing",
@@ -401,16 +415,10 @@ export const routes: Array<Route> = [
     description: "EMPLOYER company ADMIN only. The plan stays until the period end, then the hourly renewal job removes it. 409 INVALID_TRANSITION without an active Toss subscription.",
     responses: { 204: noContent },
   }),
-  post("core", "/api/v1/billing/portal", {
-    tag: "billing",
-    summary: "Create Stripe customer portal session",
-    description: "409 INVALID_TRANSITION when the user has no Stripe customer. 503 NOT_CONFIGURED when Stripe is unset. 502 PROVIDER_ERROR when Stripe fails.",
-    responses: { 200: urlOnly },
-  }),
   post("core", "/api/v1/billing/iap/verify", {
     tag: "billing",
     summary: "Verify an App Store / Google Play purchase",
-    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. 409 ALREADY_SUBSCRIBED when a new store subscription meets a Stripe one that will charge again (active, trialing or past_due and not canceled at period end). A renewal, upgrade or restore of a subscription this account already holds skips that check and is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store or Stripe request fails.",
+    description: "signedTransaction is required for APP_STORE, purchaseToken for GOOGLE_PLAY. A verified subscription sets the plan. A renewal, upgrade or restore of a subscription this account already holds is idempotent. A purchase owned by another account is 409 CONFLICT. Top-up products only add credits, once per store transaction (a replay adds nothing); the push-bot top-up (IAP_BOT_PRODUCT_TOPUP) adds 9,000,000 micro-credits, spent after the plan credits; it never expires. 503 BILLING_MISCONFIGURED when the server cannot verify the purchase: no IAP product, an app bundle without its products (or the reverse), or a missing store key or root certificate. The purchase is not rejected; keep the transaction open and retry later. 400 VALIDATION_ERROR means the purchase itself is not valid (bad signature, other bundle, unknown product, expired, revoked). 502 PROVIDER_ERROR when the store request fails.",
     body: body(obj({
       platform: enumOf("APP_STORE", "GOOGLE_PLAY"),
       productId: str,
@@ -422,7 +430,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/billing/ledger", {
     tag: "billing",
     summary: "Credit ledger",
-    description: "EMPLOYER accounts see the company ledger. Rows with amountUsd are Stripe payments: plan checkouts and renewals (0 credits), credit purchases (the pack credits), and 요금제 변경 환급 refunds (negative amountUsd, credited to the Stripe balance). Plan credits are separate rows, one per tier, written when a Stripe billing period is paid: referenceId period:<subscription>:<period start unix>:BASIC|PRO|ULTRA (a 0-credit tier row was already granted by the period a plan upgrade replaced). Companies with no paid Stripe period yet use calendar months, monthly:YYYY-MM:BASIC|PRO|ULTRA.",
+    description: "EMPLOYER accounts see the company ledger. Rows with amountUsd are past Stripe payments, kept as history (Stripe is no longer offered); new rows come from Toss Payments (amountKrw) or carry only credits. Plan credits are separate rows, one per tier: monthly:YYYY-MM:BASIC|PRO|ULTRA, or period:<subscription>:<period start unix>:BASIC|PRO|ULTRA for a past Stripe period.",
     params: [...pageParams],
     responses: { 200: okPage(ref("LedgerEntry")) },
   }),
@@ -573,14 +581,14 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Update data consents",
-    description: "Setting referenceData false deletes the user's reference samples.",
-    body: body(obj({ referenceData: bool })),
+    description: "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+    body: body(obj({ referenceData: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 }, conversationMemory: bool }, [])),
     responses: { 200: ok(ref("Consents")) },
   }),
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Omitted version is 1.0.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.",
     body: body({
       ...obj({
         age14: bool,
@@ -643,7 +651,7 @@ export const schemas = {
   }),
   BotAccess: obj({
     status: enumOf("NONE", "WAITLISTED", "ADMITTED"),
-    source: { ...nullable(enumOf("OPEN", "INVITE", "STAFF")), description: "How an admitted account got in; null otherwise" },
+    source: { ...nullable(enumOf("OPEN", "INVITE", "STAFF", "PAID", "PUBLIC")), description: "How an admitted account got in; null otherwise" },
     invitesLeft: int,
     phoneVerified: bool,
     joinedAt: { ...nullable(dateTime), description: "When the account first joined or redeemed; the waitlist order" },
@@ -653,8 +661,10 @@ export const schemas = {
     code: { type: "string", pattern: "^[0-9A-Z]{8}$" },
     url: { type: "string", description: "pushbot://invite/<code>" },
     createdAt: dateTime,
-    usedAt: nullable(dateTime),
-  }, ["code", "url", "createdAt", "usedAt"]),
+    usedAt: { ...nullable(dateTime), description: "The latest entry with the link; null when nobody used it" },
+    remaining: { type: "integer", description: "People the link can still admit" },
+    total: { type: "integer", description: "People the link can admit in all" },
+  }, ["code", "url", "createdAt", "usedAt", "remaining", "total"]),
   CompanyVerification: obj({
     email: { type: "string", description: "The verified company email, shown only to its owner" },
     emailDomain: str,
@@ -686,10 +696,11 @@ export const schemas = {
     monthlyMicroCredits: int,
     spentMicroCredits: { type: "integer", description: "Settled usage this UTC month, less what was written off (WRITE_OFF rows), so what was charged" },
     usageByBot: { type: "array", description: "PERSONAL only: this UTC month's settled usage of each Bot, from the jobs that ran in its thread, biggest first. Usage outside a Bot thread and deleted Bots are not listed, so the sum can be below spentMicroCredits. Empty when no Bot used credits.", items: obj({ id: uuid, name: str, usedMicroCredits: int }, ["id", "name", "usedMicroCredits"]) },
+    topupMicroCredits: { type: "integer", description: "PERSONAL only: the part of balanceMicroCredits that is push-bot App Store top-up credits (IAP_BOT_PRODUCT_TOPUP, 9,000,000 per purchase). Plan credits are spent first, then top-ups oldest first, so this is the balance up to the unspent top-ups. Purchased credits never expire. 0 without any." },
     audience: accountType,
     source: nullable(enumOf("STRIPE", "TOSS", "APP_STORE", "GOOGLE_PLAY")),
     sourceBundleId: { ...nullable(str), description: "PERSONAL only: the app the store subscription in source was bought in (app.push.mobile for the Push app, app.push.bot for push-bot). Null when source is STRIPE or null. A client whose own bundle differs can say the plan comes from another app instead of offering a second store subscription." },
-    paymentsEnabled: { type: "boolean", description: "False while payments are closed (PAYMENTS_ENABLED off): checkout, top-up and iap/verify answer 503 PAYMENTS_DISABLED. Hide every buy button then; a store purchase would charge before verify refuses it." },
+    paymentsEnabled: { type: "boolean", description: "False while payments are closed (PAYMENTS_ENABLED off): Toss checkout, top-up and iap/verify answer 503 PAYMENTS_DISABLED. Hide every buy button then; a store purchase would charge before verify refuses it." },
     creditsRefillAt: { ...dateTime, description: "When the plan credits are granted next: the first instant of the next UTC calendar month. The first read or AI job from then on writes them. A PERSONAL subscriber whose App Store or Google Play subscription drives the plan gets them per paid store period instead, so this is the end of that period, when its renewal grants the next ones. Absent when there is no such date: a store period end that has passed, a company whose credits follow its Stripe billing period gets them when a renewal invoice is paid, and a company without a plan gets none." },
     provider: { type: "string", enum: ["toss"], description: "EMPLOYER only: the web payment provider." },
     currency: { type: "string", enum: ["KRW"], description: "EMPLOYER only: currency of prices." },
@@ -771,6 +782,12 @@ export const schemas = {
       privacyAt: nullable(dateTime),
       marketing: bool,
       marketingAt: nullable(dateTime),
+    }),
+    aiTransfer: obj({ version: nullable(str), at: nullable(dateTime) }),
+    conversationMemory: obj({
+      enabled: bool,
+      version: nullable(str),
+      at: { ...nullable(dateTime), description: "Last time the user turned it on or off" },
     }),
   }),
   UploadedImage: obj({

@@ -5,14 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from scripts.kstyle_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "resume"
 # packages/contracts/spec/conversations.ts: in AUTO the flow stops at these decision gates and at the gates
-# blocked on the person.
-CONTRACT = {"output_targets", "strategy", "review", "mode_select", "validate_cap", "read_failed", "ask"}
+# blocked on the person. An unreadable posting is not a gate: the flow asks for the text in chat.
+CONTRACT = {
+    "output_targets", "strategy", "review", "mode_select", "validate_cap", "ask",
+}
 
 
 def _run(name: str):
@@ -54,9 +54,8 @@ def test_strategy_reviewers_run_on_the_mid_tier_on_pro():
     assert strategy["summary"]["tiers"].get("mid", {}).get("calls", 0) >= 2
 
 
-@pytest.mark.parametrize("name", ["hotel-newgrad", "manufacturing-lead"])
-def test_the_present_reply_has_the_final_shape(name):
-    rows, _status, _log = _run(name)
+def test_the_present_reply_has_the_final_shape():
+    rows, _status, _log = _run("manufacturing-lead")
     reply = rows[-1]["reply"]
     made = reply.rfind("만든 것\n• ")
     assert made >= 0
@@ -64,3 +63,11 @@ def test_the_present_reply_has_the_final_shape(name):
     order = [head for head in ("만든 것", "대신 정한 것", "확인이 필요한 점", "다음") if f"{head}\n• " in tail]
     assert order[0] == "만든 것" and [tail.index(f"{head}\n• ") for head in order] == sorted(
         tail.index(f"{head}\n• ") for head in order)
+
+
+def test_without_a_posting_the_flow_ends_by_asking_for_it_once():
+    rows, status, _log = _run("hotel-newgrad")
+    assert status == "done"
+    assert rows[-1]["reply"] == (
+        "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
+    )

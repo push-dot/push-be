@@ -2,6 +2,7 @@ import { HttpError, sha256Hex } from "../http.ts";
 import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { appleBundles } from "../billing/stores.ts";
 import { completePersonalSocial } from "./auth.ts";
 import { PLACEHOLDER_NAME, personName } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -109,7 +110,7 @@ const loadJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
 const verifyIdentity = async (
   ctx: Ctx,
   token: string,
-  audience: string,
+  audiences: Array<string>,
   nonce: string | null,
 ): Promise<{ sub: string; email: string | null; emailVerified: boolean }> => {
   const parts = token.split(".");
@@ -147,7 +148,7 @@ const verifyIdentity = async (
   }
   if (claims.iss !== APPLE_ISS) {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
   const aud = claims.aud;
-  const audOk = aud === audience || (Array.isArray(aud) && aud.includes(audience));
+  const audOk = audiences.some((audience) => aud === audience || (Array.isArray(aud) && aud.includes(audience)));
   if (!audOk) {throw new HttpError(401, "UNAUTHENTICATED", "invalid identity token");}
   const exp = Number(claims.exp);
   if (!Number.isFinite(exp) || exp * 1000 + SKEW_MS < ctx.now.getTime()) {
@@ -225,7 +226,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
     if (error instanceof HttpError) {throw error;}
     throw new HttpError(502, "PROVIDER_ERROR", "provider token exchange failed");
   }
-  const identity = await verifyIdentity(ctx, idToken, cfg.clientId, null);
+  const identity = await verifyIdentity(ctx, idToken, [cfg.clientId], null);
   const display = nameFrom(form.get("user")) || identity.email || "user";
   const codeValue = crypto.randomUUID().replaceAll('-', "") + crypto.randomUUID().replaceAll('-', "");
   const expires = new Date(ctx.now.getTime() + 60_000).toISOString();
@@ -240,13 +241,13 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
 };
 
 export const appleNative = async (ctx: Ctx): Promise<Response> => {
-  const bundleId = ctx.env.APPLE_BUNDLE_ID || "";
-  if (!bundleId) {throw new HttpError(503, "NOT_CONFIGURED", "oauth provider apple is not configured");}
+  const bundleIds = appleBundles(ctx.env);
+  if (bundleIds.length === 0) {throw new HttpError(503, "NOT_CONFIGURED", "oauth provider apple is not configured");}
   const body = await readObject(ctx.request);
   const identityToken = requireText(body, "identityToken");
   const nonce = requireText(body, "nonce");
   const fullName = typeof body.fullName === "object" && body.fullName !== null && !Array.isArray(body.fullName) ? body.fullName : {};
-  const identity = await verifyIdentity(ctx, identityToken, bundleId, nonce);
+  const identity = await verifyIdentity(ctx, identityToken, bundleIds, nonce);
   // The client picks the nonce, so a captured request replays until the token expires; one token signs in once.
   const fresh = await one(ctx.deps.query,
     "INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, $2::timestamptz) ON CONFLICT (dedupe_key) DO NOTHING RETURNING dedupe_key",

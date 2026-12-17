@@ -23,18 +23,15 @@ def test_review_choice_has_only_the_template_section():
     assert choice["options"][-1]["id"] == "cancel"
 
 
-def test_read_failed_copy():
+def test_read_failed_has_no_card_or_proceed_option():
     from app.harness.personal.resume.graph import _GATES
 
-    gate = _GATES["read_failed"]
-    assert gate["title"] == "어떻게 할까요?"
-    assert gate["recommended"] == "paste"
-    assert gate["options"] == [
-        {"id": "paste", "label": "공고 내용을 붙여넣을게요"},
-        {"id": "proceed", "label": "이대로 진행해 주세요"},
-        {"id": "pick", "label": "Push 공고에서 고를게요"},
-    ]
-    assert all(item["id"] != "cancel" for item in gate["options"])
+    assert "read_failed" not in _GATES
+    assert all(
+        option["id"] != "proceed"
+        for gate in _GATES.values()
+        for option in gate["options"]
+    )
 
 
 def test_review_gate_explains_the_pick_and_badges_the_recommended_template():

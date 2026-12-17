@@ -12,7 +12,7 @@
 # QUEUE_BACKEND=postgres rolls back to the in-process FOR UPDATE SKIP LOCKED poller in both: push-bot
 # claims the personal conversations' chat_jobs, push-agent a company's.
 # Do not set CF_WORKER or CHAT_EXECUTOR=workflow on this host.
-# Memory: limits sum to 5,632 MB (tmpfs counts against each limit). The table is in README.md.
+# Memory: limits sum to 5,888 MB (tmpfs counts against each limit). The table is in README.md.
 # bin/check-compose rejects docker.sock, privileged, host namespaces and Dokploy in the
 # rendered config; CI and the VPS deploy both run it. Every image is pinned by digest
 # (check-compose rejects a bare tag); Dependabot proposes bumps.
@@ -61,6 +61,16 @@ x-queue-env: &queue-env
   DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
   QUEUE_BACKEND: ${QUEUE_BACKEND:-redis}
   REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0
+  # Optional observability. Empty keys disable Sentry/Datadog; the deploy job
+  # only writes secrets that exist in GitHub. DD_SITE targets US1 by default.
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
+  SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+  SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
+  DD_API_KEY: ${DD_API_KEY:-}
+  DD_SITE: ${DD_SITE:-datadoghq.com}
+  DD_ENV: ${DD_ENV:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 x-ai-env: &ai-env
   <<: *queue-env
@@ -74,6 +84,12 @@ x-ai-env: &ai-env
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
+  # User file bytes in R2 (app/infrastructure/files.py). Unset: rows with object_key cannot be read and
+  # new AI files keep their bytes in Postgres. Staging only for now; production has no R2 key.
+  R2_ENDPOINT: ${R2_ENDPOINT:-}
+  R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+  R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+  R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
   # Empty means the code default (app/config.py, kstyle/subagent.py).
   MODEL_FREE: ${MODEL_FREE:-}
   MODEL_PRO: ${MODEL_PRO:-}
@@ -114,7 +130,7 @@ services:
 
   proxy:
     <<: *hardened
-    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    image: traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/traefik.yml"]
     mem_limit: 128m
@@ -148,7 +164,8 @@ services:
   dispatcher:
     <<: *bot-image
     command: ["python", "-m", "app.workers.dispatcher_main"]
-    mem_limit: 128m
+    stop_grace_period: 30s
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -163,6 +180,9 @@ services:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # POST /admin/notices pushes every device and mails every employer. Empty skips that channel.
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       NEON_STORAGE_LIMIT_BYTES: ${NEON_STORAGE_LIMIT_BYTES:-1073741824}
     volumes:
       - ai-data:/data:ro
@@ -221,6 +241,7 @@ services:
   push-bot:
     <<: *bot-image
     command: ["python", "-m", "push_bot.worker"]
+    stop_grace_period: 30s
     mem_limit: 1280m
     shm_size: 128m
     environment:
@@ -246,6 +267,7 @@ services:
   push-agent:
     <<: *agent-image
     command: ["python", "-m", "push_agent.worker"]
+    stop_grace_period: 30s
     mem_limit: 384m
     environment:
       <<: *ai-env
@@ -270,6 +292,7 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.ingest_worker_main"]
+    stop_grace_period: 30s
     mem_limit: 512m
     environment:
       <<: *ai-env
@@ -288,7 +311,8 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]
-    mem_limit: 128m
+    stop_grace_period: 30s
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -304,7 +328,7 @@ services:
 
   redis:
     <<: *hardened
-    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     # The image's entrypoint skips its chown/su-exec step when not started as root.
     user: redis
     command:

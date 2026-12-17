@@ -8,9 +8,9 @@ import time
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send, interrupt
 from pydantic import ValidationError
@@ -35,6 +35,7 @@ from app.harness.personal.resume.explore import budget_for, prefetch, run_explor
 from app.harness.personal.resume.github_agent import github_agent
 from app.harness.personal.resume.profile_document import (
     load_document_markdown,
+    load_profile_resume,
     profile_card_names,
     resolve_uploaded_source,
     save_edited_file,
@@ -60,6 +61,7 @@ from app.harness.personal.resume.progress import (
     github_line,
     intake_panel,
     paper_event,
+    paper_kind,
     posting_line,
     quality_diff,
     quality_line,
@@ -72,9 +74,9 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_items,
     verify_text,
-    without_materials,
 )
 from app.harness.personal.resume.prompts import phase_prompt_for_harness
+from app.harness.personal.resume.saved_posting import save_posting
 from app.harness.personal.resume.source_agents import fact_check_agent, stage_one
 from app.harness.personal.resume.state import ResumeState
 from app.harness.personal.resume.subagent import light_model
@@ -89,6 +91,7 @@ from app.harness.personal.resume.tools import (
 )
 from app.harness.personal.resume.verify import verify_draft
 from app.harness.personal.resume.workspace import ledger_text, load_notes, save_notes
+from app.harness.source_text import read_source_text
 from app.harness.policy import Tier
 from app.harness.status import (
     SAVE_DOCUMENT,
@@ -136,7 +139,7 @@ _PREVENTION_IDS = (
 )
 _GATES = {
     "mode_select": {
-        "title": "어떤 방식으로 진행할까요?",
+        "title": "어떻게 진행할까요?",
         "recommended": "resume_based",
         "options": [
             {"id": "resume_based", "label": "이력서부터 쓰기"},
@@ -144,7 +147,7 @@ _GATES = {
         ],
     },
     "output_targets": {
-        "title": "어떤 산출물을 만들까요?",
+        "title": "무엇을 만들까요?",
         "recommended": "resume",
         "multiple": True,
         "options": [
@@ -183,7 +186,7 @@ _GATES = {
         ],
     },
     "feedback": {
-        "title": "피드백을 반영해서 수정할까요?",
+        "title": "피드백대로 고칠까요?",
         "recommended": "continue",
         "options": [
             {"id": "continue", "label": "수정하기"},
@@ -220,7 +223,7 @@ _GATES = {
         "options": [{"id": "done", "label": "확인했어요"}],
     },
     "approach": {
-        "title": "어떤 방식으로 경험을 만들까요?",
+        "title": "경험을 어떻게 채울까요?",
         "recommended": "prevention",
         "options": [
             {"id": "bottleneck", "label": "병목 만들기"},
@@ -250,17 +253,24 @@ _GATES = {
         ],
     },
     "projects": {
-        "title": "어떤 프로젝트를 구현할까요?",
+        "title": "어떤 프로젝트를 만들까요?",
         "recommended": "",
         "options": [],
     },
-    "read_failed": {
-        "title": "어떻게 할까요?",
-        "recommended": "paste",
+    "path": {
+        "title": "부족한 경험, 프로젝트로 채워 볼까요?",
+        "recommended": "credit",
         "options": [
-            {"id": "paste", "label": "공고 내용을 붙여넣을게요"},
-            {"id": "proceed", "label": "이대로 진행해 주세요"},
-            {"id": "pick", "label": "Push 공고에서 고를게요"},
+            {
+                "id": "credit",
+                "label": "Push 크레딧으로 시작하기",
+                "desc": "기획부터 개발까지 Push가 맡아요 · 크레딧을 써요",
+            },
+            {
+                "id": "byok",
+                "label": "내 API 키로 시작하기",
+                "desc": "Anthropic·OpenAI 키를 연결해요 · 키는 이 기기에 저장돼요",
+            },
         ],
     },
     "ask": {
@@ -320,6 +330,8 @@ class ResumeGraphState(TypedDict, total=False):
     prevention_categories: list
     chosen_project: str | None
     blueprints: dict
+    blueprint_id: str
+    access_path: str | None
     validation_failures: int
     scores: list
     boost_acked: int
@@ -428,7 +440,7 @@ def _posting_page_text(inputs: dict) -> str:
 
 def normalize_analysis(inputs: dict, output: dict) -> dict:
     """One canonical `jobs` dict, filled from the posting we already hold when the model left
-    the terms out, so a readable page never lands on the read_failed gate."""
+    the terms out, so a readable page never asks for the posting again."""
     bag = inputs if isinstance(inputs, dict) else {}
     nodes = _job_nodes(output)
     required = _gathered(nodes, "requirements", "required")
@@ -458,23 +470,15 @@ def normalize_analysis(inputs: dict, output: dict) -> dict:
 
 def posting_unreadable(inputs: dict, analysis: dict | None) -> bool:
     found = analysis if isinstance(analysis, dict) else {}
-    if _read_error(found) and not _job_terms(found):
-        return True
     bag = inputs if isinstance(inputs, dict) else {}
     steps, _added = analyze_steps(bag, found)
     if not any(key == "posting" for key, _label in steps):
         return False
+    if found.get("posting_read") is False:
+        return True
+    if _read_error(found) and not _job_terms(found):
+        return True
     return not _job_terms(found)
-
-
-_POSTING_ID = re.compile(
-    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-)
-
-
-def _posting_id_in(text: str) -> str:
-    found = _POSTING_ID.search(text or "")
-    return found.group(0) if found else ""
 
 
 def _page_text(inputs) -> str:
@@ -509,6 +513,17 @@ def _fit_posting(state) -> dict:
         "preferred": _gathered(nodes, "preferred"),
         "keywords": _gathered(nodes, "keywords"),
     }
+
+
+def _has_posting(state) -> bool:
+    """A job posting is attached: a bookmark, a pasted/read posting, or frozen fit terms."""
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
+        return True
+    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    if any("github.com" not in str(url).lower() for url in pages):
+        return True
+    return any(_fit_posting(state).values())
 
 
 def _boost_detail(step: dict) -> str:
@@ -618,10 +633,20 @@ def _gate_options(state: dict, phase: str) -> list[dict]:
     ]
 
 
+def _chosen_project(state: dict) -> dict:
+    projects = (state.get("blueprints") or {}).get("projects")
+    chosen = str(state.get("chosen_project") or "")
+    for index, project in enumerate(projects if isinstance(projects, list) else [], 1):
+        if isinstance(project, dict) and str(project.get("id") or index) == chosen:
+            return project
+    return {}
+
+
 # AUTO stops only where the user really decides something; the rest is answered with the
 # recommended pick and said in the chat, as a Claude Code run would just go on.
-_DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "approach", "level", "prevention"})
-_BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "read_failed", "ask"})
+DECISION_GATES = frozenset({"output_targets", "strategy", "review", "projects", "path", "approach", "level", "prevention"})
+_ACCESS_PATHS = {"credit": "CREDIT", "byok": "BYOK"}
+_BLOCKED_GATES = frozenset({"mode_select", "validate_cap", "ask"})
 
 
 def _must_stop(state: dict, phase: str) -> bool:
@@ -639,11 +664,11 @@ def _must_stop(state: dict, phase: str) -> bool:
         return True
     if mode == "BYPASS":
         return False
-    return phase in _DECISION_GATES
+    return phase in DECISION_GATES
 
 
 _RESUME_EXT = (".pdf", ".docx", ".doc")
-_SAVED_LINE = "내 서류에 자동 저장됨"
+_SAVED_LINE = "내 서류에 저장했어요"
 _FILE_GATE = "결과를 확인할까요?"
 _FILE_TASK = "이력서 수정 · 올린 파일 · 경력"
 _PROFILE_TASK = "프로필 수정 · Push 프로필 · 경력"
@@ -920,12 +945,14 @@ _TEMPLATE_MAKE = {
     "COMPACT": "컴팩트로 만들기",
     "ATS": "ATS로 만들기",
 }
-_READ_FAILED_WARN = (
-    "나머지 내용으로 진행할 수 있지만, 자격 요건이 빠지면 적합도가 정확하지 않을 수 있어요."
+_READ_FAILED_ASK = (
+    "공고 내용을 읽지 못했어요. 주요 업무와 자격 요건을 복사해 "
+    "여기에 붙여 넣어 주세요."
 )
-_READ_FAILED_PASTE = "공고 내용을 붙여 넣어 주세요."
-_READ_FAILED_PICK = "공고를 골라 주세요. @로 북마크 공고를 부를 수 있어요."
+_NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
 _PASTED_POSTING = "붙여넣은 공고"
+# A reply shorter than this is not a posting; the same request goes out again.
+_POSTING_MIN_CHARS = 20
 
 
 def _choice_id(state: dict, phase: str, *, cycle: int | None = None) -> str:
@@ -990,7 +1017,7 @@ def _choice(
         options.append(
             {
                 "id": "cancel",
-                "label": "닫기",
+                "label": "나중에 할게요" if phase == "path" else "닫기",
             }
         )
     event = {
@@ -1007,10 +1034,11 @@ def _choice(
     if phase == "strategy" and _strategy_ask(state):
         detail = detail or ask_title(_strategy_ask(state))
     if phase == "output_targets":
-        event["sections"] = intake_panel(state.get("inputs") or {}, state.get("analysis"))
-        event["submit"] = {"label": "이 말투로 쓰기"}
+        # One question per card: tone is the next card (g_tone), materials keep their default.
+        event["multiple"] = True
+        event["submit"] = {"label": "다음"}
     elif phase == "projects":
-        event["submit"] = {"label": "구현하기"}
+        event["submit"] = {"label": "만들기"}
     elif phase == "review":
         event["sections"] = _review_sections()
         event["submit"] = {"label": "만들기", "optionLabels": dict(_TEMPLATE_MAKE)}
@@ -1028,6 +1056,8 @@ def _choice(
         event["detail"] = detail
     if gate.get("multiple"):
         event["multiple"] = True
+    if phase == "path" and state.get("blueprint_id"):
+        event["blueprintId"] = str(state["blueprint_id"])
     if auto:
         event["auto"] = True
         event["recommended"] = _AUTO_PICK.get(phase, event["recommended"])
@@ -1150,6 +1180,20 @@ async def _store_output(db, state: dict, phase: str, output: dict) -> dict:
     if bucket:
         prior = dict(state.get(bucket) or {})
         merged = {**prior, **output}
+        if phase == "analyze":
+            # run_explore writes posting_read only when the reader ran this run. A rerun reuses
+            # the saved reader result, so a False from the earlier posting input is stale once the
+            # fresh analysis has requirements. The ask and stage markers are per-run too:
+            # run_explore leaves them out when they do not apply.
+            if (
+                "posting_read" not in output
+                and merged.get("posting_read") is False
+                and _job_terms(merged)
+            ):
+                merged.pop("posting_read", None)
+            for key in ("ask", "stage_late", "stage_failed"):
+                if key not in output:
+                    merged.pop(key, None)
         if phase == "strategy":
             for key in ("focus", "steps"):
                 if key in prior:
@@ -1229,34 +1273,19 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
             update["template"] = option_id
         update["profile_photo"] = True
     if phase == "output_targets":
-        buckets = _section_answer(
-            intake_panel(state.get("inputs") or {}, state.get("analysis")),
-            answer,
-        )
-        picked = list(buckets.get("targets") or [])
-        if not picked:
-            picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
-            if not picked and option_id in _TARGET_IDS:
-                picked = [str(option_id)]
+        picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
+        if not picked and option_id in _TARGET_IDS:
+            picked = [str(option_id)]
         if picked:
             update["output_targets"] = picked
-        tone_ids = buckets.get("tone") or []
-        if tone_ids:
-            update["tone"] = str(tone_ids[0])
-        if "materials" in buckets:
-            offered = [
-                option["id"]
-                for section in intake_panel(state.get("inputs") or {}, state.get("analysis"))
-                if section["id"] == "materials"
-                for option in section["options"]
-            ]
-            update["inputs"] = without_materials(
-                state.get("inputs") or {}, [m for m in offered if m not in buckets["materials"]]
-            )
     if phase == "tone" and option_id and option_id != "submit":
         update["tone"] = str(option_id)
     if phase == "projects" and option_id:
         update["chosen_project"] = str(option_id)
+    if phase == "path":
+        path = _ACCESS_PATHS.get(str(option_id or ""))
+        if path:
+            update["access_path"] = path
     if phase == "approach" and option_id in _APPROACH_IDS:
         update["approach"] = str(option_id)
     if phase == "level" and option_id in _LEVEL_IDS:
@@ -1271,11 +1300,23 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
         update["strategy"] = {**(state.get("strategy") or {}), "branch": "2-B"}
     text = answer.get("text")
     if text or answer.get("pages") or answer.get("attachments"):
-        inputs = merge_inputs(state.get("inputs") or {}, answer)
+        extra = answer
+        if text and not _pasted_material(phase, str(text)):
+            # A short gate answer steers the flow; it is not the resume material.
+            extra = {key: value for key, value in answer.items() if key != "text"}
+        inputs = merge_inputs(state.get("inputs") or {}, extra)
         if text:
             inputs["gate_text"] = text
         update["inputs"] = inputs
     return update
+
+
+_PASTED_MIN_CHARS = 80
+
+
+def _pasted_material(phase: str, text: str) -> bool:
+    """The intake gate collects material; elsewhere a long or multi-line answer is a paste."""
+    return phase == "intake" or "\n" in text or len(text) >= _PASTED_MIN_CHARS
 
 
 def merge_inputs(inputs: dict, extra: dict) -> dict:
@@ -1295,6 +1336,11 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     for key in ("documentId", "postingId"):
         if extra.get(key):
             merged[key] = str(extra[key])
+    # Material the user pasted in the conversation is a resume source, not a job page.
+    for key in ("document", "markdown", "text"):
+        value = extra.get(key)
+        if isinstance(value, str) and value.strip():
+            merged[key] = value
     if isinstance(extra.get("posting"), dict):
         merged["posting"] = extra["posting"]
     # A new posting or page re-freezes the fit terms on the next analyze.
@@ -1303,17 +1349,88 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     return merged
 
 
-def _parsed(reply) -> dict:
+def _looks_json(text: str) -> bool:
+    return text.startswith("{") or text.startswith("[")
+
+
+def _parsed(reply) -> dict | None:
+    """A phase answer is one JSON object. Anything else is rejected, never shown as text."""
     if isinstance(reply, dict):
         return reply
-    text = _content(reply).strip()
+    if isinstance(reply, (list, tuple)):
+        return None
+    text = (reply if isinstance(reply, str) else _content(reply)).strip()
     if text.startswith("```"):
         text = text.strip("`").removeprefix("json").strip()
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        return {"text": text}
-    return parsed if isinstance(parsed, dict) else {"text": text}
+        return None if _looks_json(text) else {"text": text}
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _as_ai(reply) -> AIMessage:
+    if isinstance(reply, AIMessage):
+        return reply
+    if isinstance(reply, str):
+        return AIMessage(content=reply)
+    return AIMessage(content=json.dumps(reply, ensure_ascii=False))
+
+
+_OBJECT_ONLY = "JSON 객체 하나로만 다시 답해 주세요. 배열이나 목록은 받지 않아요."
+
+
+async def _attached_source_text(db, state: dict) -> str:
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    parts = []
+    for item in inputs.get("attachments") or []:
+        try:
+            found = await read_source_text(db, state.get("user_id"), item)
+        except Exception:
+            continue
+        if not found or found.get("error"):
+            continue
+        text = str(found.get("text") or "").strip()
+        if text:
+            parts.append(text)
+    return "\n\n".join(parts)
+
+
+async def resume_source_for(
+    db, state: dict, *, ctx: ToolContext | None = None
+) -> tuple[str, str]:
+    """(label, text) of the resume source, by priority. Job posting pages are never one."""
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    pasted = chosen_document_text(inputs)
+    if pasted:
+        return "conversation", pasted
+    draft = draft_text(state.get("drafts"))
+    if draft:
+        return "draft", draft
+    attached = await _attached_source_text(db, state)
+    if attached:
+        return "conversation", attached
+    document = await load_document_markdown(db, state)
+    if document:
+        return "conversation", document
+    _name, profile = await load_profile_resume(db, state.get("user_id"))
+    if profile.strip():
+        return "profile", profile
+    try:
+        evidence = await _fit_document(ctx or _context(db, state), FitArgs())
+    except Exception:
+        evidence = ""
+    if evidence.strip():
+        return "library", evidence
+    analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
+    resume = analysis.get("resume")
+    if resume:
+        return "analysis", json.dumps(resume, ensure_ascii=False)
+    return "", ""
+
+
+async def resume_text_for(db, state: dict, *, ctx: ToolContext | None = None) -> str:
+    return (await resume_source_for(db, state, ctx=ctx))[1]
 
 
 _READ_TOOLS = {tool.name: tool for tool in RESUME_TOOLS if tool.tier is Tier.READ}
@@ -1370,9 +1487,17 @@ async def _phase_context(phase: str, state: dict, ctx: ToolContext) -> dict:
             "review_objections",
         )
     }
-    resume_text = await load_document_markdown(ctx.db, state)
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    if phase == "analyze":
+        # The analyze phase reads the posting page only to extract job requirements.
+        context["inputs"] = dict(inputs)
+    else:
+        # Every other phase gets the requirements from analysis.jobs, never the raw page.
+        context["inputs"] = {key: value for key, value in inputs.items() if key != "pages"}
+    source, resume_text = await resume_source_for(ctx.db, state, ctx=ctx)
     if resume_text:
         cut = len(resume_text) > _RESUME_TEXT_LIMIT
+        context["resume_source"] = source
         context["resume_text"] = resume_text[:_RESUME_TEXT_LIMIT] + ("\n…(이하 생략)" if cut else "")
     if phase in _LEDGER_PHASES:
         context["evidence_ledger"] = ledger_text(await load_notes(ctx))
@@ -1394,15 +1519,27 @@ async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
             content=as_data(json.dumps(context, ensure_ascii=False), "resume_state", None)),
     ]
     used = 0
+    retried = False
     while True:
         if used >= _CAP or not hasattr(model, "bind_tools"):
-            return _parsed(await model.ainvoke(messages))
+            reply = await model.ainvoke(messages)
+            parsed = _parsed(reply)
+            if parsed is None and not retried:
+                retried = True
+                messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
+                continue
+            return parsed if parsed is not None else {"summary": phase}
         reply = await model.bind_tools(
             [to_structured_tool(tool) for tool in _READ_TOOLS.values()],
         ).ainvoke(messages)
         calls = getattr(reply, "tool_calls", None) or []
         if not calls:
-            return _parsed(reply)
+            parsed = _parsed(reply)
+            if parsed is None and not retried:
+                retried = True
+                messages = [*messages, _as_ai(reply), HumanMessage(content=_OBJECT_ONLY)]
+                continue
+            return parsed if parsed is not None else {"summary": phase}
         messages.append(reply)
         for call in calls:
             result = await _read_tool(call, ctx) if used < _CAP else {"error": "도구 호출 한도"}
@@ -1417,8 +1554,11 @@ async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
 def _reply(phase: str, output: dict) -> str:
     for key in ("message", "summary", "text"):
         value = output.get(key)
-        if isinstance(value, str) and value.strip() and value != phase:
-            return value.strip()
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if text and text != phase and not _looks_json(text):
+            return text
     return _PHASE_DONE[phase]
 
 
@@ -1426,6 +1566,8 @@ _IMPROVEMENTS_NOTE = (
     "공고 분석은 jobs 객체 하나에 {company, title, required: [필수 요건], preferred: [우대 사항], "
     "keywords: [핵심어]}로 넣는다. GitHub 분석은 github 객체에 넣는다. "
     "inputs.pages에 공고 본문이 있으면 그 본문으로 jobs를 채우고 read_error를 넣지 않는다. "
+    "inputs.pages는 공고 요건일 뿐 이력서·경력 근거가 아니다. 이력서 근거는 resume_text에서만 가져온다. "
+    "공고에만 있는 숫자·성과를 이력서에 쓰지 않는다. "
     "공고에 맞추려면 고칠 점을 짧은 문장 3개로 improvements 배열에 넣는다. "
     "같은 내용을 feedback 배열({tag: 키워드|도메인|성과|기술|경력, problem, fix})로도 넣는다. "
     "페이지를 읽지 못하면 jobs.read_error에 이유를 '로그인이 필요한 영역'처럼 짧은 명사구로 넣는다. "
@@ -1583,8 +1725,34 @@ _BOTTLENECK_STEPS = (
 )
 
 
+_POSTING_PROVIDED_NOTE = "공고는 이미 제공됐다. 공고 자료나 공고 URL을 다시 묻지 않는다."
+
+
+def _readable_posting_page(inputs: dict) -> bool:
+    """Whether inputs.pages holds a posting page that was actually read.
+
+    The reader signal behind posting_unreadable is that requirements came out of the page.
+    Apply the same test to the prefetched text: an empty fetch or a JS shell yields none, so
+    intake must still ask for the posting.
+    """
+    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    text = "\n".join(
+        body
+        for url, body in pages.items()
+        if "github.com" not in str(url).lower() and isinstance(body, str) and body.strip()
+    )
+    if not text:
+        return False
+    terms = posting_terms(text)
+    return bool(terms["required"] or terms["preferred"])
+
+
 def phase_instructions(phase: str, state: dict) -> str:
     text = phase_prompt_for_harness(phase)
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    steps, _added = analyze_steps(inputs)
+    if any(key == "posting" for key, _label in steps) and _readable_posting_page(inputs):
+        text = f"{text}\n{_POSTING_PROVIDED_NOTE}"
     if phase == "strategy":
         if (state.get("strategy") or {}).get("focus") == "bottleneck":
             text = f"{text}\n{_BOTTLENECK_STEPS}"
@@ -1613,6 +1781,8 @@ def phase_instructions(phase: str, state: dict) -> str:
         targets = _targets(state)
         if targets != ["resume"]:
             text = f"{text}\n{_targets_note(targets)}"
+    if phase in {"mode_select", "intake"}:
+        text = f"{text}\n{_ONE_QUESTION_NOTE}"
     return text
 
 
@@ -1621,6 +1791,12 @@ _TARGET_FORMS = {
     "portfolio": "포트폴리오. 프로젝트마다 문제, 접근, 결과, 기술 선택 이유를 풀어 쓴다",
     "cover_letter": "자기소개서. 지원 동기와 경험을 문단 글로 쓰고 이력서 항목을 나열하지 않는다",
 }
+_ONE_QUESTION_NOTE = (
+    "선택지는 카드가 보여 준다. 말풍선에는 지금 카드의 질문으로 이어지는 짧은 문장 하나만 쓴다. "
+    "산출물, 말투, 자료 같은 다른 질문이나 선택지를 말풍선에 늘어놓지 않는다. "
+    "빠진 자료가 있으면 카드에 답한 뒤 따로 묻는다. "
+    "카드가 말풍선의 위인지 아래인지 말하지 않는다. "
+)
 
 
 def _targets_note(targets: list[str]) -> str:
@@ -1637,7 +1813,7 @@ def _targets_note(targets: list[str]) -> str:
 
 
 _PHASE_DONE = {
-    "mode_select": "어떤 방식으로 서류를 만들지 골라 주세요.",
+    "mode_select": "어떻게 서류를 만들지 골라 주세요.",
     "intake": "자료를 받았어요. 이대로 분석할지 골라 주세요.",
     "analyze": "자료 분석을 마쳤어요.",
     "strategy": "작성 전략을 세웠어요.",
@@ -1668,6 +1844,8 @@ _EXITS = {
     "g4a": "g4a",
     "g1": "g1",
     "g_read_failed": "g_read_failed",
+    "g_read_failed_notice": "g_read_failed_notice",
+    "g_path": "g_path",
 }
 
 
@@ -1716,7 +1894,9 @@ def _advance(merged: dict, gate_id: str, update: dict) -> dict:
             "goto": "p2x_validate" if capped_at_approach else "end",
         }
     if gate_id == "projects":
-        return {**update, "status": "done", "phase": "blueprints", "goto": "end"}
+        return {**update, "status": "active", "phase": "path", "goto": "g_path"}
+    if gate_id == "path":
+        return {**update, "status": "done", "phase": "path", "goto": "end"}
     if gate_id == "analyze" and _scenario_letter(merged) == "E":
         return {
             **update,
@@ -1759,6 +1939,28 @@ def _quality_pending(state: dict) -> bool:
     return isinstance(recs, list) and any(
         isinstance(item, dict) and str(item.get("label") or "").strip() for item in recs
     )
+
+
+async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
+    """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
+    pasted = str(text or "").strip()
+    bag = state if isinstance(state, dict) else {}
+    inputs = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
+    if not pasted or inputs.get("postingId"):
+        return None
+    analysis = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
+    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
+    title = str(jobs.get("title") or "").strip()
+    if not title:
+        title = next((line.strip() for line in pasted.splitlines() if line.strip()), "")
+    body = {
+        "company": str(jobs.get("company") or "").strip() or title,
+        "title": title,
+        "required": jobs.get("required") or [],
+        "preferred": jobs.get("preferred") or [],
+        "keywords": jobs.get("keywords") or [],
+    }
+    return await save_posting(db, str(user_id or ""), {_PASTED_POSTING: pasted}, body)
 
 
 def build_resume_graph(checkpointer, *, model=None, db=None):
@@ -1842,6 +2044,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
                     str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)
                 if left:
@@ -1915,6 +2118,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             async def save(name: str, body: dict) -> None:
                 await save_artifact(ctx, name, json.dumps(body, ensure_ascii=False))
+                posting_id = (current.get("inputs") or {}).get("postingId")
+                if name == "01_agent_posting.json" and not posting_id:
+                    await save_posting(ctx.db, ctx.user_id, pages, body)
 
             return await stage_one(light, pages=pages, documents=documents, search=search, emit=emit, save=save,
                                    only=only)
@@ -1949,14 +2155,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return read
 
     async def user_sources(current: dict, ctx: ToolContext, notes) -> str:
-        """Everything the user gave this flow: the document, every attachment, every page, what
-        they typed. A true fact from any of them must not read as made up."""
-        inputs = current.get("inputs") if isinstance(current.get("inputs"), dict) else {}
+        """Everything the user gave this flow: the resume source, every attachment, what they
+        typed. The job posting page is not resume evidence, so a true fact from it reads as made up."""
         early = await prefetch(current, read=attachment_reader(ctx))
         parts = [
             await resume_text(current),
             *(item["text"] for item in early["attachments"]),
-            *(str(text) for text in (inputs.get("pages") or {}).values()),
             *_user_words(current, notes),
         ]
         return "\n\n".join(part for part in parts if part.strip())
@@ -2096,6 +2300,25 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             )
             update["artifacts"] = artifacts
             merged = {**merged, "artifacts": artifacts}
+        if gate_id == "projects" and db is not None:
+            from app.infrastructure.store_projects import ProjectStore
+
+            project = _chosen_project(merged)
+            blueprint_id = uuid4()
+            title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
+            await ProjectStore(db).create_graph_blueprint(
+                blueprint_id, merged.get("user_id"), merged.get("conversation_id"), title, project
+            )
+            update["blueprint_id"] = str(blueprint_id)
+            merged = {**merged, "blueprint_id": str(blueprint_id)}
+        if gate_id == "path" and db is not None and update.get("access_path"):
+            from app.harness.personal.code_session import ask_open_code, blueprint_brief
+
+            project = _chosen_project(merged)
+            if project:
+                await ask_open_code(
+                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
+                )
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):
@@ -2107,7 +2330,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 if gate_id not in _INTAKE_NEXT and (gate_id in _NEVER_ASKED or len(_gate_options(current, gate_id)) > 1):
                     event = _choice(current, gate_id, auto=True)
                     _emit_auto(event)
-                    if gate_id in _DECISION_GATES:
+                    if gate_id in DECISION_GATES:
                         await decided(current, event)
                 answer = _auto_answer(gate_id, current)
                 if gate_id == "feedback" and answer.get("option_id") == "keep":
@@ -2204,20 +2427,17 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return await score_text(state, draft_text(state.get("drafts")))
 
     async def resume_text(state: dict) -> str:
-        analysis = state.get("analysis") if isinstance(state.get("analysis"), dict) else {}
-        inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
-        text = chosen_document_text(inputs) or await load_document_markdown(db, state)
-        if not text and not inputs.get("documentId") and _fit_user(state) is not None:
-            text = await _fit_document(_context(db, state), FitArgs())
-        return text or json.dumps(analysis.get("resume") or {}, ensure_ascii=False)
+        return await resume_text_for(db, state, ctx=_context(db, state))
 
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
 
-        if current_ai_gate() is None:
+        if current_ai_gate() is None or not _has_posting(state):
             return None
         working(SCORE_FIT)
         text = await resume_text(state)
+        if not text.strip():
+            return None
         try:
             view = await score_text(state, text)
         except Exception:
@@ -2246,7 +2466,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         fit_from = None
         for index, (key, _text) in enumerate(steps):
             if key == "fit":
-                if not failed:
+                if not failed and _has_posting(state):
                     fit_from = await analyze_fit(state)
             elif key == "posting" and failed:
                 line = posting_line(analysis, failed=True)
@@ -2258,11 +2478,18 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return fit_from
 
     async def boost(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            emit({"token": _NO_POSTING_ASK})
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         drafts = dict(state.get("drafts") or {})
         if not draft_text(drafts):
-            body = chosen_document_text(state.get("inputs")) or await load_document_markdown(
-                db, state
-            )
+            body = await resume_text_for(db, state)
             if body:
                 drafts = {"markdown": body}
         view_state = {**state, "drafts": drafts}
@@ -2331,6 +2558,14 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         }
 
     async def boost_gate(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         outcome = boost_cycle(
             {
                 "scores": state.get("scores") or [],
@@ -2353,13 +2588,13 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 if stopped == "stall"
                 else "최대 5번까지 올렸어요."
             )
-            emit({"token": f"{detail} — {note}"})
+            emit({"token": f"{detail}. {note}"})
             return await _finish_boost(state, outcome, stopped)
         auto = not _must_stop(state, "boost")
         capped = auto and (state.get("access_mode") or "AUTO") == "AUTO"
         budget = budget_for(await user_plan(state))
         if capped and pending["cycle"] >= max(1, budget.boost_cycles):
-            emit({"token": f"{detail} — 이번에는 여기까지 올렸어요."})
+            emit({"token": f"{detail}. 이번에는 여기까지 올렸어요."})
             return await _finish_boost(state, outcome, "budget")
         if auto:
             _emit_auto(_choice(state, "boost", auto=True, cycle=pending["cycle"], detail=detail))
@@ -2442,7 +2677,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         if plan is not None:
             emit(feedback_line(len(plan["rows"])))
             emit(plan)
-            reply = "이 공고 기준으로 고칠 점이에요."
+            reply = "이 공고에 맞춰 고칠 점이에요."
         else:
             reply = _feedback_text(current)
         emit({"token": reply})
@@ -2474,29 +2709,15 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             "goto": "g4a",
         }
 
-    def _read_failed_event(current: dict) -> dict:
-        gate = _GATES["read_failed"]
-        return {
-            "type": "choice",
-            "id": _choice_id(current, "read_failed"),
-            "kind": "RESUME_GATE",
-            "title": gate["title"],
-            "gate": "read_failed",
-            "recommended": gate["recommended"],
-            "options": [dict(item) for item in gate["options"]],
-        }
+    async def read_failed_notice(state: ResumeGraphState) -> dict:
+        emit({"token": _READ_FAILED_ASK})
+        return {"reply": _READ_FAILED_ASK, "reply_job": running_job(), "phase": "analyze"}
 
     async def read_failed_gate(state: ResumeGraphState) -> dict:
         current = current_of(state)
-        intent = (current.get("inputs") or {}).get("read_intent")
-        if intent not in {"paste", "pick"}:
-            emit({"token": _READ_FAILED_WARN})
-        event = _read_failed_event(current)
-        await _ask(db, current, event)
         answer = (
             interrupt(
                 {
-                    "approval_id": event["id"],
                     "awaiting": "choice",
                     "kind": "RESUME_GATE",
                     "gate": "read_failed",
@@ -2506,50 +2727,34 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         )
         if _cancelled(answer):
             return {"status": "cancelled", "phase": "analyze", "goto": "end"}
-        option = str(answer.get("option_id") or "")
         text = str(answer.get("text") or "").strip()
-        if option == "proceed":
-            return {"status": "active", "phase": "analyze", "goto": "g1"}
-        if option in {"paste", "pick"}:
-            inputs = dict(current.get("inputs") or {})
-            inputs["read_intent"] = option
-            emit({"token": _READ_FAILED_PASTE if option == "paste" else _READ_FAILED_PICK})
-            return {
-                "inputs": inputs,
-                "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
-                "status": "active",
-                "phase": "analyze",
-                "goto": "g_read_failed",
-            }
-        if text and not option and not _option_ids(answer):
-            inputs = merge_inputs(current.get("inputs") or {}, answer)
-            pages = dict(inputs.get("pages") or {})
-            if inputs.get("read_intent") == "pick":
-                posting_id = _posting_id_in(text)
-                if posting_id:
-                    inputs["postingId"] = posting_id
-                else:
-                    pages[_PASTED_POSTING] = text
-            else:
-                pages[_PASTED_POSTING] = text
-            inputs["pages"] = pages
-            inputs.pop("read_intent", None)
-            return {
-                "inputs": inputs,
-                "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
-                "status": "active",
-                "phase": "analyze",
-                "goto": "end",
-            }
-        return {"status": "active", "phase": "analyze", "goto": "g1"}
+        if len(text) < _POSTING_MIN_CHARS:
+            return {"goto": "g_read_failed_notice"}
+        # This gate's text is the job posting, never resume material.
+        material = {key: value for key, value in answer.items() if key != "text"}
+        inputs = merge_inputs(current.get("inputs") or {}, material)
+        pages = dict(inputs.get("pages") or {})
+        pages[_PASTED_POSTING] = text
+        inputs["pages"] = pages
+        inputs.pop("read_intent", None)
+        await _remember_pasted_posting(
+            db, current.get("user_id"), {**current, "inputs": inputs}, text
+        )
+        return {
+            "inputs": inputs,
+            "gate_epoch": int(current.get("gate_epoch") or 0) + 1,
+            "status": "active",
+            "phase": "analyze",
+            "goto": "end",
+        }
 
     async def design_node(state: ResumeGraphState) -> dict:
-        reply = "검증을 마쳤어요. 디자인을 골라 주세요."
+        reply = "검토를 마쳤어요. 디자인을 골라 주세요."
         emit({"token": reply})
         return {"reply": reply, "reply_job": running_job(), "phase": "review"}
 
     async def approach_node(state: ResumeGraphState) -> dict:
-        reply = "접근 방식을 골라 주세요."
+        reply = "방향을 골라 주세요."
         emit({"token": reply})
         return {
             "reply": reply,
@@ -2585,8 +2790,10 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 ),
             ]
             output = _parsed(await chat.ainvoke(messages))
+            if output is None:
+                output = {"valid": False}
         if _invalid(output):
-            return _failed_check(state, "approach", "방향 검증을 통과하지 못했어요.")
+            return _failed_check(state, "approach", "방향이 맞는지 확인하지 못했어요.")
         return {
             "phase": "blueprints",
             "status": "active",
@@ -2621,6 +2828,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 ),
             ]
             output = _parsed(await chat.ainvoke(messages))
+            if output is None:
+                output = {"valid": False}
         artifacts = dict(state.get("artifacts") or {})
         artifacts["04_validation_report.json"] = await save_named(
             state, "04_validation_report.json", output
@@ -2629,7 +2838,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         kept, plan = blueprints_plan(blueprints.get("projects"), output)
         # Every plan the check dropped counts as a failed check.
         if _invalid(output) or (titled_projects(blueprints.get("projects")) and not kept):
-            failed = _failed_check(state, "blueprints", "설계안 검증을 통과하지 못했어요.")
+            failed = _failed_check(state, "blueprints", "기획서가 맞는지 확인하지 못했어요.")
             return {**failed, "artifacts": artifacts}
         if plan is not None:
             emit(plan)
@@ -2734,6 +2943,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     add("p4a_review", work_node("review"))
     add("g_quality", quality_gate)
     add("g4a", gate_node("review"))
+    add("g_read_failed_notice", read_failed_notice)
     add("g_read_failed", read_failed_gate)
     add("g_ask", gate_node("ask"))
     add("p5_publish", work_node("publish"))
@@ -2748,6 +2958,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     add("p2x_validate_bp", validate_bp_node)
     add("g_validate_cap", gate_node("validate_cap"))
     add("g2x", gate_node("projects"))
+    add("g_path", gate_node("path"))
     graph.add_conditional_edges(
         START,
         route_phase,
@@ -2782,8 +2993,11 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     graph.add_edge("explore_github", "classify_scenario")
     graph.add_edge("analyze_job", "classify_scenario")
     graph.add_conditional_edges(
-        "classify_scenario", after_classify, {"g1": "g1", "g_read_failed": "g_read_failed", "g_ask": "g_ask"}
+        "classify_scenario",
+        after_classify,
+        {"g1": "g1", "g_read_failed": "g_read_failed_notice", "g_ask": "g_ask"},
     )
+    graph.add_edge("g_read_failed_notice", "g_read_failed")
     graph.add_edge("p2b_feedback", "g_feedback")
     graph.add_edge("p4b_design", "g4a")
     graph.add_edge("p2x_approach", "g_approach")
@@ -2832,6 +3046,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         "g_prevention",
         "g_validate_cap",
         "g2x",
+        "g_path",
     ):
         graph.add_conditional_edges(name, route_goto, _EXITS)
     return graph.compile(checkpointer=checkpointer)

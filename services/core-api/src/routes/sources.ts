@@ -1,27 +1,17 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
+import { objectKeyOf, readFile, sourceKey } from "../files.ts";
 import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { assertUploadQuota, declaredTooLarge } from "./images.ts";
+import { DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, sniffDocument } from "../upload-rules.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
-const MAX_SOURCE_BYTES = 20 << 20;
-export const SOURCE_UPLOAD_BODY_CAP = MAX_SOURCE_BYTES + (64 << 10);
-export const SOURCE_QUOTA = { files: 100, bytes: 300 << 20 };
-const SOURCE_USAGE = "SELECT count(*)::int AS files, COALESCE(sum(size), 0)::bigint AS bytes FROM sources WHERE user_id = $1";
-
-const ALLOWED_SOURCE_MIME = new Set([
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "text/plain",
-  "text/markdown",
-  "application/octet-stream",
-]);
+export const SOURCE_UPLOAD_BODY_CAP = DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES;
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
@@ -34,15 +24,15 @@ const base64 = (bytes: Uint8Array): string => {
 type SourceUpload = { kind: string; fileName: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
 
 const readMultipart = async (request: Request): Promise<SourceUpload> => {
-  if (declaredTooLarge(request, MAX_SOURCE_BYTES)) {throw tooLarge();}
+  if (declaredTooLarge(request, DOCUMENT_MAX_BYTES)) {throw tooLarge();}
   const form = await request.formData();
   const kind = form.get("kind");
   if (!kind || typeof kind !== "string") {throw fieldError("kind", "required");}
   const file = form.get("file");
   if (!(file instanceof File)) {throw fieldError("file", "required");}
-  if (file.size > MAX_SOURCE_BYTES) {throw tooLarge();}
+  if (file.size > DOCUMENT_MAX_BYTES) {throw tooLarge();}
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (bytes.length > MAX_SOURCE_BYTES) {throw tooLarge();}
+  if (bytes.length > DOCUMENT_MAX_BYTES) {throw tooLarge();}
   return { kind, fileName: file.name, mime: mimeBody(file.type), bytes };
 };
 
@@ -50,26 +40,36 @@ const readRaw = async (request: Request): Promise<SourceUpload> => {
   const kind = new URL(request.url).searchParams.get("kind");
   if (!kind) {throw fieldError("kind", "required");}
   const fileName = fileNameHeader(request);
-  return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, MAX_SOURCE_BYTES) };
+  return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, DOCUMENT_MAX_BYTES) };
 };
 
 export const createSource = async (ctx: Ctx): Promise<Response> => {
-  const { kind, fileName, mime, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
-  if (!ALLOWED_SOURCE_MIME.has(mime)) {throw fieldError("file", "unsupported file type " + mime);}
-  await assertUploadQuota(ctx, SOURCE_USAGE, SOURCE_QUOTA, bytes.length);
+  const { kind, fileName, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const mime = sniffDocument(bytes, declared);
+  if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, bytes.length);
   const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;
-  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), base64(bytes)];
+  // With the FILES bucket bound the bytes go to R2 and the row keeps only the key.
+  const bucket = ctx.env.FILES;
+  const objectKey = bucket ? sourceKey(ctx.user.id, id) : null;
+  if (bucket && objectKey) {await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });}
+  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey ? null : base64(bytes)];
   try {
-    await query(ctx.deps.query,
-      "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11)",
-      [...stored, docKind]);
+    try {
+      await query(ctx.deps.query,
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, doc_kind, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11,$12)",
+        [...stored, docKind, objectKey]);
+    } catch (error) {
+      if (!isUndefinedColumn(error)) {throw error;}
+      await query(ctx.deps.query,
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11)",
+        [...stored, objectKey]);
+    }
   } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    await query(ctx.deps.query,
-      "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'))",
-      stored);
+    if (bucket && objectKey) {await bucket.delete(objectKey).catch(() => undefined);}
+    throw error;
   }
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
@@ -80,25 +80,28 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   });
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"));
   return data(201, {
-    id, fileName, mimeType: mime, size: bytes.length, sha256: sha, status: "STORED", jobId,
+    id, fileName, mimeType: mime, size: bytes.length, sha256: sha, status: "STORED",
+    textQuality: "UNKNOWN", jobId,
   }, ctx.rid);
 };
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
-type LibraryItem = { id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
+type LibraryItem = { id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
 
 const kindOf = (value: unknown): string | null => (value === null || value === undefined) || value === "" ? null : String(value);
 
 export const sourceItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
-  pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count), createdAt: ts(row.created_at),
+  pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
+  textQuality: row.text_quality === null || row.text_quality === undefined ? "UNKNOWN" : String(row.text_quality),
+  createdAt: ts(row.created_at),
   origin: row.origin ? String(row.origin) : "UPLOAD", kind: kindOf(row.doc_kind), company: null, postingTitle: null,
 });
 
 export const documentLibraryItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.title), mimeType: "application/json", size: 0, pageCount: null,
-  createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
+  textQuality: "READABLE", createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
@@ -127,7 +130,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
   const tail = (a: string): string => `${page.cursor ? ` AND (${a}created_at, ${a}id) < ($2, $3)` : ""} ORDER BY ${a}created_at DESC, ${a}id DESC LIMIT $${params.length}`;
   const [uploads, documents] = await Promise.all([
     kind === "AI" ? null : query(ctx.deps.query,
-      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind FROM sources WHERE user_id = $1" + tail(""), params),
+      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE user_id = $1" + tail(""), params),
     kind === "UPLOAD" ? null : query(ctx.deps.query,
       "SELECT d.id, d.title, d.created_at, to_jsonb(d)->>'kind' AS kind, a.company, a.title AS posting_title FROM documents d LEFT JOIN applications a ON a.id = d.application_id WHERE d.user_id = $1 AND d.status <> 'ARCHIVED'" + tail("d."), params),
   ]);
@@ -148,7 +151,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
 
 const loadSource = async (ctx: Ctx, id: string): Promise<Row> => {
   const row = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, size, sha256, status, created_at FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -157,7 +160,8 @@ export const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const row = await loadSource(ctx, requireUuid(idRaw, "id"));
   return data(200, {
     id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
-    sha256: String(row.sha256), status: String(row.status), createdAt: ts(row.created_at),
+    sha256: String(row.sha256), status: String(row.status),
+    textQuality: String(row.text_quality ?? "UNKNOWN"), createdAt: ts(row.created_at),
   }, ctx.rid);
 };
 
@@ -166,7 +170,7 @@ export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> =
   const body = await readObject(ctx.request);
   const fileName = textOf(typeof body.fileName === "string" ? body.fileName.trim() : body.fileName, "fileName", 1, 200);
   const row = await one(ctx.deps.query,
-    "UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind",
+    "UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality",
     [id, ctx.user.id, fileName]);
   if (!row) {throw notFound();}
   return data(200, sourceItem(row), ctx.rid);
@@ -177,10 +181,12 @@ const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(at
 export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    "SELECT mime_type, encode(COALESCE(content, ''::bytea), 'base64') AS content FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT mime_type, object_key, encode(COALESCE(content, ''::bytea), 'base64') AS content FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   const mime = String(row.mime_type);
-  const body = fromBase64(String(row.content || "").replaceAll(/\s+/g, ""));
+  const key = objectKeyOf(row.object_key);
+  const body = key ? await readFile(ctx.env.FILES, key) : fromBase64(String(row.content || "").replaceAll(/\s+/g, ""));
+  if (!body) {throw notFound();}
   return new Response(body, {
     status: 200,
     headers: {

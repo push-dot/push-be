@@ -664,38 +664,6 @@ test("a double submit of the move moves once and the loser does not clear the wi
   assert.equal(db.users.find((row) => row.id === OAUTH)?.phone, PHONE);
 });
 
-test("a Stripe cancel that fails after the move keeps the move and raises a billing alert", async () => {
-  const { db, sent } = await takenPhone("phone");
-  const owner = db.users.find((row) => row.id === OWNER);
-  if (owner) {owner.stripe_customer_id = "cus_merged";}
-  const alerts: Array<Array<unknown>> = [];
-  const base = contactDb(db, []);
-  const query: Deps["query"] = async (sql, params = []) => {
-    if (sql.startsWith("INSERT INTO billing_alerts")) {alerts.push(params);}
-    return base(sql, params);
-  };
-  const stripeCalls: Array<string> = [];
-  const failingStripe: typeof fetch = async (input) => {
-    stripeCalls.push(String(input));
-    return new Response("{}", { status: 500 });
-  };
-  const orig = console.error;
-  console.error = () => undefined;
-  let moved: Response;
-  try {
-    moved = await contactPhone(db, sent, [], { phone: PHONE, code: sent[0].code, moveDocuments: true },
-      { env: { STRIPE_SECRET_KEY: "sk_test_x" }, deps: { query, transaction: fakeTransaction({ ...db, query }), fetch: failingStripe } });
-  } finally {
-    console.error = orig;
-  }
-  assert.equal(moved.status, 200);
-  assert.equal(stripeCalls.some((url) => url.includes("customer=cus_merged")), true);
-  assert.equal(db.users.find((row) => row.id === OAUTH)?.phone, PHONE);
-  assert.equal(db.users.find((row) => row.id === OWNER)?.deletion_requested_at, NOW.toISOString());
-  assert.equal(alerts.length, 1);
-  assert.deepEqual(alerts[0].slice(1, 4), [null, "CANCEL_FAILED", `merge:${OWNER}`]);
-});
-
 test("a contact phone held by an account with another login moves only the number", async () => {
   const { db, sent } = await takenPhone("google");
   const copies: Array<string> = [];

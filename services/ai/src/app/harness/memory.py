@@ -8,7 +8,7 @@ from langgraph.types import Command
 
 from app.framework.untrusted import as_data
 
-_SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash"
+_SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거절한 것"
 
 COMPACT_ABOVE = 24_000

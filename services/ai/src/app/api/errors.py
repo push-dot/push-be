@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.domain.errors import DomainError
+from app.observability import get_datadog_trace_context
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +132,8 @@ class RequestIDMiddleware:
                     "method": scope.get("method", ""),
                     "path": scope.get("path", ""), "statusCode": status,
                     "durationMs": round(
-                        (time.perf_counter() - started) * 1000, 2)}))
+                        (time.perf_counter() - started) * 1000, 2),
+                    **get_datadog_trace_context()}))
             await send(message)
 
         await self.app(scope, receive, send_with_rid)

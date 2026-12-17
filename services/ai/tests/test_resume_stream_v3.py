@@ -123,7 +123,7 @@ async def test_feedback_node_emits_tool_plan_token():
     assert events[1]["type"] == "plan"
     assert events[1]["id"] == "feedback"
     assert events[1]["meta"] == "3개"
-    assert events[2]["token"] == "이 공고 기준으로 고칠 점이에요."
+    assert events[2]["token"] == "이 공고에 맞춰 고칠 점이에요."
 
 
 async def test_invalid_strategy_does_not_emit_a_plan():
@@ -190,7 +190,7 @@ async def test_blueprints_say_how_many_then_list_the_ones_that_passed():
         "결제 이벤트 아웃박스",
         "닫기",
     ]
-    assert gate["submit"] == {"label": "구현하기"}
+    assert gate["submit"] == {"label": "만들기"}
 
 
 async def test_blueprints_all_dropped_by_the_check_count_as_a_failed_check():

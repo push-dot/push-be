@@ -1,8 +1,7 @@
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, data } from "../http.ts";
-import type { Ctx, UserRow } from "../types.ts";
+import type { Ctx } from "../types.ts";
 import { revokeAll, userById } from "./auth.ts";
-import { cancelSubscriptions, raiseAlert } from "./billing.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
 import { checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -28,8 +27,8 @@ const COPY_DOCUMENTS = `WITH d AS (
     INSERT INTO document_versions (id, user_id, document_id, application_id, number, content, blocks, change_note, quality, created_at)
     SELECT d.vid, $2, d.nid, NULL, 1, v.content, v.blocks, '', v.quality, $3 FROM d JOIN document_versions v ON v.id = d.latest_version_id
   ), files AS (
-    INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, page_count, origin, content, doc_kind)
-    SELECT gen_random_uuid(), $2, s.file_name, s.mime_type, s.size, s.sha256, s.path, s.status, $3, s.page_count, s.origin, s.content, s.doc_kind
+    INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, page_count, origin, content, object_key, doc_kind)
+    SELECT gen_random_uuid(), $2, s.file_name, s.mime_type, s.size, s.sha256, s.path, s.status, $3, s.page_count, s.origin, s.content, s.object_key, s.doc_kind
     FROM sources s WHERE s.user_id = $1 RETURNING id
   )
   SELECT (SELECT count(*) FROM docs) AS documents, (SELECT count(*) FROM files) AS files`;
@@ -114,20 +113,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     await setPhone(tx, phone);
     return rows;
   });
-  if (merged) {await cancelMerged(ctx, merged);}
   return data(200, { phone, moved: { documents: Number(copied?.documents ?? 0), files: Number(copied?.files ?? 0) } }, ctx.rid);
-};
-
-// Stripe cannot join the transaction, so after the move commits a failed cancel goes to an operator instead of undoing it.
-const cancelMerged = async (ctx: Ctx, merged: UserRow): Promise<void> => {
-  try {
-    await cancelSubscriptions({ ...ctx, user: merged });
-  } catch {
-    await raiseAlert(ctx, null, "CANCEL_FAILED", `merge:${merged.id}`,
-      `phone merge marked ${merged.id} for deletion; cancel Stripe customer ${merged.stripeCustomerId ?? ""} subscriptions by hand`)
-      // raiseAlert logs before it writes, so a failed write still leaves the alert in the logs.
-      .catch(() => undefined);
-  }
 };
 
 const sendEmail = async (ctx: Ctx): Promise<Response> => {

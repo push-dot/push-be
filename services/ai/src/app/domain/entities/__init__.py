@@ -68,7 +68,6 @@ from app.domain.entities.billing import (
     SUB_NONE,
     BillingStatus,
     LedgerEntry,
-    StripeCheckout,
     valid_plan,
 )
 from app.domain.entities.conversation import (
@@ -163,6 +162,7 @@ from app.domain.entities.operations import (
     APPROVAL_APPLICATION_SUBMIT,
     APPROVAL_APPROVED,
     APPROVAL_CLI_EXECUTE,
+    APPROVAL_PROJECT_RUN,
     APPROVAL_CONSUMED,
     APPROVAL_DENIED,
     APPROVAL_DOCUMENT_FINALIZE,
@@ -241,6 +241,7 @@ __all__ = [
     "APPROVAL_APPLICATION_SUBMIT",
     "APPROVAL_APPROVED",
     "APPROVAL_CLI_EXECUTE",
+    "APPROVAL_PROJECT_RUN",
     "APPROVAL_CONSUMED",
     "APPROVAL_DENIED",
     "APPROVAL_DOCUMENT_FINALIZE",
@@ -411,7 +412,6 @@ __all__ = [
     "Session",
     "Source",
     "SourceLocation",
-    "StripeCheckout",
     "Submission",
     "SubmissionDraft",
     "TestResults",

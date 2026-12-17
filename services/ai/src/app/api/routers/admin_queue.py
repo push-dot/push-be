@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.queue.config import QUEUE_GROUPS
 from app.queue.credits import ShortBalance, lock_busy
+from app.queue.notices import NoticeError, broadcast, dated, parse_notice, preview
 
 
 def admin_router(dispatcher) -> APIRouter:
@@ -78,6 +79,23 @@ def admin_router(dispatcher) -> APIRouter:
         if not done:
             raise HTTPException(status_code=409)
         return ok({"id": id, "status": "CANCELLED"})
+
+    @router.post("/notices")
+    async def notices(request: Request):
+        try:
+            notice = dated(parse_notice(await request.json()), dispatcher.now())
+        except ValueError as err:
+            field = err.field if isinstance(err, NoticeError) else "body"
+            return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR", "field": field,
+                                                                    "message": str(err)}})
+        if notice.mail is not None and dispatcher.mail is None:
+            raise HTTPException(status_code=503, detail="MAIL_NOT_CONFIGURED")
+        if notice.dry_run:
+            return ok(preview(notice, await with_db(lambda db: db.notice_audience(notice.user_ids))))
+        sent = await with_db(lambda db: broadcast(db, notice, dispatcher.now(), dispatcher.push, dispatcher.mail))
+        if sent is None:
+            raise HTTPException(status_code=409, detail="ALREADY_SENT")
+        return ok(sent, 201)
 
     @router.post("/queues/{name}/pause")
     async def pause(name: str):

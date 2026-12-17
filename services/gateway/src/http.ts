@@ -19,8 +19,12 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 const ALLOWED_HEADERS = new Set([
   "origin", "content-type", "accept", "authorization",
-  "idempotency-key", "x-request-id", "x-csrf", "a2ui-version",
+  "idempotency-key", "last-event-id", "x-request-id", "x-csrf", "a2ui-version", "x-client-app",
 ]);
+const PREFLIGHT_HEADERS = [
+  "authorization", "content-type", "idempotency-key", "last-event-id", "x-request-id",
+  "x-client-app", "a2ui-version",
+];
 
 export const USER_CACHE_CONTROL = "private, no-cache";
 
@@ -45,6 +49,7 @@ export function corsHeaders(request: Request, env: FrontEnv): Headers {
   if (origin && (ALLOWED_ORIGINS.has(origin) || (env.APP_ENV === "development" && ORIGIN_RE.test(origin)))) {
     headers.set("access-control-allow-origin", origin);
     headers.set("access-control-allow-credentials", "true");
+    headers.set("access-control-expose-headers", "x-request-id");
   }
   // The allow-origin header depends on Origin, so a cache must key on it either way.
   headers.set("vary", "Origin");
@@ -158,16 +163,16 @@ export function pageLimit(url: URL, rid: string): { limit: number } | Response {
 }
 export function preflight(request: Request, env: FrontEnv): Response {
   const headers = corsHeaders(request, env);
-  const requested = (request.headers.get("access-control-request-headers") || "")
-    .split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
-  const allowHeaders = requested.filter((h) => ALLOWED_HEADERS.has(h));
+  const allow = new Set<string>(PREFLIGHT_HEADERS);
+  const requested = (request.headers.get("access-control-request-headers") || "").split(",");
+  for (const header of requested) {
+    const name = header.trim().toLowerCase();
+    if (name && ALLOWED_HEADERS.has(name)) {allow.add(name);}
+  }
   headers.set("access-control-allow-methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-  headers.set("access-control-allow-headers", allowHeaders.join(", ") || "Authorization, Content-Type");
+  headers.set("access-control-allow-headers", [...allow].join(", "));
   headers.set("access-control-max-age", "600");
-  const body = "OK";
-  headers.set("content-type", "text/plain; charset=utf-8");
-  headers.set("content-length", String(body.length));
-  return new Response(body, { status: 200, headers });
+  return new Response(null, { status: 204, headers });
 }
 export function jsonRows(value: unknown): Array<Row> {
   let raw = value;

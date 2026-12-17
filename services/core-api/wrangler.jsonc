@@ -7,26 +7,29 @@
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CORE service binding.
   "workers_dev": false,
-  "triggers": { "crons": ["15 * * * *"] },
+  // Hourly: notifications, Toss renewals, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
+  "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
   "observability": { "enabled": true },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  // start_code calls code-api over this binding. The worker must exist
+  // before this script is deployed, or the deploy fails.
+  "services": [
+    { "binding": "CODE", "service": "code-api" }
+  ],
   "vars": {
     "APP_ENV": "production",
-    // "1" opens checkout, top-up and IAP verify. 사업자 정보가 약관 4조에 표시돼 있어 켬 (약관 11조7항).
+    // "1" opens Toss checkout, top-up and IAP verify. 사업자 정보가 약관 4조에 표시돼 있어 켬 (약관 11조7항).
     "PAYMENTS_ENABLED": "1",
     // Secrets, set with `wrangler secret put` (never here): TOSS_SECRET_KEY, the Toss Payments secret key of the employer web payments.
     // Billing keys are encrypted at rest with TOKEN_ENCRYPTION_KEY.
     "MANAGED_AI": "1",
     // Comma list of user ids allowed to buy with App Store Sandbox / Google test purchases in production. Must include the Apple App Review demo account.
     "STORE_SANDBOX_USER_IDS": "",
-    // Web origins Stripe Checkout may return employers to (comma list, first is the default).
-    "STRIPE_RETURN_ORIGINS": "https://push.devcyjoon.tech",
     // fo-web origin that verify, reset and invite mail links open.
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
     "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
-    "STRIPE_PORTAL_RETURN_URL": "push://billing/portal",
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
     "QUEUE_BACKEND": "redis",
     "DISPATCH_ORIGIN": "https://dispatch.187-127-112-169.sslip.io",
@@ -40,7 +43,11 @@
     "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
     "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
     "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
-    "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
+    "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "datadoghq.com",
+    "SENTRY_ENVIRONMENT": "production",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
   },
   // Test server: push-be-core-staging behind push-be-staging (see the gateway).
   // APP_ENV=development turns on DEV_AUTH_TOKEN. Phone codes go out as real SMS through
@@ -48,15 +55,24 @@
   "env": {
     "staging": {
       "name": "push-be-core-staging",
-      "triggers": { "crons": ["15 * * * *"] },
+      "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
+      "services": [
+        { "binding": "CODE", "service": "code-api-staging" }
+      ],
+      // User files (FILES) and images (IMAGES). Production has neither binding yet: until push-files and push-images exist
+      // and are bound there, production uploads keep their bytes in Postgres.
+      "r2_buckets": [
+        { "binding": "FILES", "bucket_name": "push-files-staging" },
+        { "binding": "IMAGES", "bucket_name": "push-images-staging" }
+      ],
       "vars": {
         "APP_ENV": "development",
         "PAYMENTS_ENABLED": "1",
         // The AI service seeds this user at startup when DEV_AUTH_TOKEN is set.
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",
+        // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
+        "STORAGE_SWEEP_QUEUE": "1",
         "MANAGED_AI": "1",
-        "STRIPE_RETURN_ORIGINS": "http://localhost:5174,http://localhost:5175",
-        "STRIPE_PORTAL_RETURN_URL": "push://billing/portal",
         "QUEUE_BACKEND": "redis",
         "DISPATCH_ORIGIN": "https://dispatch-staging.187-127-112-169.sslip.io",
         // The VPS sms-api behind the dispatch host at /sms-api. It holds the SENS keys, which NCP allows only from the VPS IPv4.
@@ -70,7 +86,11 @@
         "IAP_BOT_PRODUCT_PRO": "push.bot.pro.monthly",
         "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
         "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
-        "GOOGLE_PLAY_PACKAGE": "app.push.mobile"
+        "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
+    // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
+    "DD_SITE": "datadoghq.com",
+    "SENTRY_ENVIRONMENT": "staging",
+    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
       }
     }
   }

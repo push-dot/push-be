@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from app.domain.entities import PLAN_CREDITS_MICRO, PLAN_FREE, PLAN_PRO, PLAN_ULTRA
 
-_DEFAULT_FREE = "deepseek/deepseek-v4.1-flash"
+_DEFAULT_FREE = "deepseek/deepseek-v4.1-flash-1017"
 _DEFAULT_PRO = "anthropic/claude-sonnet-5-5"
 _DEFAULT_ULTRA = "anthropic/claude-opus-5-5"
 _DEFAULT_EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
@@ -57,15 +57,30 @@ def levers_for(audience: str, plan: str | None, config: object) -> PlanLevers:
 # on requests. Checked 2026-11-09 against openrouter.ai/api/v1/models/<model>/endpoints and
 # /api/v1/providers (headquarters US); see decisions.tsv. A prefix ending in "/" covers its family.
 _US_PROVIDERS = (
-    ("deepseek/deepseek-v4.1-flash", ("together", "fireworks", "novita")),
+    ("deepseek/deepseek-v4.1-flash-1017", ("together", "fireworks", "novita")),
     ("anthropic/", ("anthropic",)),
     ("openai/text-embedding-3-small", ("openai",)),
 )
 
 
-def provider_for(model: str) -> dict:
+# Vision input is not declared by the text pin's providers on OpenRouter's model page
+# (features.supports_image_urls / supports_base64_image_input are null for together and fireworks).
+# DeepInfra and Particle AI declare both, are US-headquartered and do not train on requests, so only
+# the vision call path may use them. Checked 2026-12-14 against the model page and
+# /api/v1/providers.
+_VISION_PROVIDERS = ("deepinfra", "particle-ai")
+
+
+def provider_for(model: str, *, vision: bool = False) -> dict:
     """OpenRouter provider preferences; a model without a pinned list is refused before any call."""
     base = model.removesuffix(":online")
+    if vision and base == _DEFAULT_FREE:
+        return {
+            "only": list(_VISION_PROVIDERS),
+            "allow_fallbacks": False,
+            "data_collection": "deny",
+            "zdr": True,
+        }
     for name, only in _US_PROVIDERS:
         if base == name or (name.endswith("/") and base.startswith(name)):
             return {"only": list(only), "allow_fallbacks": False, "data_collection": "deny"}
@@ -73,9 +88,9 @@ def provider_for(model: str) -> dict:
     raise not_configured("model " + base + " has no approved provider")
 
 
-def openrouter_route(model: str) -> dict:
+def openrouter_route(model: str, *, vision: bool = False) -> dict:
     """Request fields every OpenRouter chat call carries. Web search always runs on Exa."""
-    route: dict = {"provider": provider_for(model)}
+    route: dict = {"provider": provider_for(model, vision=vision)}
     if model.endswith(":online"):
         route["plugins"] = [{"id": "web", "engine": "exa"}]
     return route

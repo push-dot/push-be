@@ -104,7 +104,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/documents/{id}/profile", {
     tag: "documents",
     summary: "Save a hub profile document or an uploaded file as an application profile",
-    description: "target defaults to application. A HUB_PROFILE document id keeps the old behavior: application with no applicationId does not write the hub profile; application with applicationId requires expectedRevision and links that document; a revision mismatch is 409 REVISION_CONFLICT; target hub uses the same write as POST /documents/{id}/base-profile. sections is only valid with target hub. Omitted sections copies every present heading. Present sections replaces only those keys and does not clear a key whose heading is absent. An empty list writes nothing. applied lists the keys that were written. An uploaded source id the caller owns creates a new HUB_PROFILE application profile and does not write the base profile. text/plain and text/markdown return 200. pdf, docx, and octet-stream return 202 with jobId; the version stays empty until that ingest job finishes. A missing id and another user's source are both 404. An archived document is 409 INVALID_TRANSITION.",
+    description: "target defaults to application. A HUB_PROFILE document id keeps the old behavior: application with no applicationId does not write the hub profile; application with applicationId requires expectedRevision and links that document; a revision mismatch is 409 REVISION_CONFLICT; target hub uses the same write as POST /documents/{id}/base-profile. sections is only valid with target hub. Omitted sections copies every present heading. Present sections replaces only those keys and does not clear a key whose heading is absent. An empty list writes nothing. applied lists the keys that were written. An uploaded source id the caller owns creates a new HUB_PROFILE application profile and does not write the base profile. text/plain and text/markdown return 200. pdf, docx, and octet-stream return 202 with jobId; the version stays empty until that ingest job finishes. An uploaded source whose textQuality is UNREADABLE is 422 UNREADABLE_SOURCE with details {field: sourceId, textQuality: UNREADABLE} and creates no document. UNKNOWN is allowed because the ingest job assesses pdf/docx. A missing id and another user's source are both 404. An archived document is 409 INVALID_TRANSITION.",
     params: [id],
     body: body(closed({
       target: enumOf("hub", "application"),
@@ -360,7 +360,7 @@ export const routes: Array<Route> = [
   get("ai", "/api/v1/sources/{id}/profile-draft", {
     tag: "sources",
     summary: "Parse a profile draft from a source",
-    description: "422 VALIDATION_ERROR (details.field sourceId) when the source has no stored file or its PDF cannot be read. 400 when the file is neither a PDF nor text.",
+    description: "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
     params: [id],
     responses: { 200: ok(ref("DocumentsProfileDraft")) },
   }),
@@ -510,6 +510,9 @@ export const schemas = {
     id: uuid,
     revision: int,
     applicationId: nullable(uuid),
+    baseDocumentId: nullable(uuid),
+    postingId: nullable(uuid),
+    jobId: nullable(uuid),
     title: str,
     kind: documentKind,
     template: enumOf("SIMPLE", "MODERN", "CREATIVE", "ATS"),
@@ -598,6 +601,7 @@ export const schemas = {
     size: int,
     sha256: str,
     status: str,
+    textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
     createdAt: dateTime,
   }),
   DocumentsSourceUpload: obj({
@@ -607,6 +611,7 @@ export const schemas = {
     size: int,
     sha256: str,
     status: enumOf("STORED"),
+    textQuality: enumOf("UNKNOWN"),
     jobId: uuid,
   }),
   DocumentsLibraryItem: obj({
@@ -615,6 +620,7 @@ export const schemas = {
     mimeType: str,
     size: int,
     pageCount: nullable(int),
+    textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
     createdAt: dateTime,
     origin: { type: "string", description: "UPLOAD, AI, or the stored source origin" },
     kind: { ...nullable(str), description: "Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored." },
@@ -626,9 +632,16 @@ export const schemas = {
     headline: str,
     tenureYears: nullable(int),
     intro: str,
-    careers: arr(obj({ company: str, title: str, start: str, end: str })),
+    careers: arr(obj({
+      company: str,
+      title: str,
+      start: str,
+      end: str,
+      description: { type: "string", maxLength: 500 },
+    }, ["company", "title", "start", "end"])),
+    projects: arr(obj({ name: str, description: str, start: str, end: str })),
     skills: arr(str),
-  }),
+  }, ["displayName", "headline", "tenureYears", "intro", "careers", "skills"]),
   CareerEvidence: obj({
     id: uuid,
     revision: int,

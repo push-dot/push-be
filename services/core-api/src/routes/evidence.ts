@@ -31,11 +31,15 @@ const provenance = (value: DbValue) => {
   const p = objectOf(value) ?? {};
   const sourceId = pick(p, "sourceId", "source_id");
   const projectEvidenceId = pick(p, "projectEvidenceId", "project_evidence_id");
+  const codeSessionId = pick(p, "codeSessionId", "code_session_id");
+  const prUrl = pick(p, "prUrl", "pr_url");
   return {
     sourceId: (sourceId === null || sourceId === undefined) ? null : String(sourceId),
     projectEvidenceId: (projectEvidenceId === null || projectEvidenceId === undefined) ? null : String(projectEvidenceId),
     contentHash: String(pick(p, "contentHash", "content_hash") ?? ""),
     sourceLocation: location(pick(p, "sourceLocation", "source_location")),
+    codeSessionId: (codeSessionId === null || codeSessionId === undefined) ? null : String(codeSessionId),
+    prUrl: (prUrl === null || prUrl === undefined) ? null : String(prUrl),
   };
 };
 

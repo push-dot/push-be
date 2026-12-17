@@ -1,15 +1,19 @@
 import { base64ToBytes } from "../crypto.ts";
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
+import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
+import { attachmentObjectKey, objectKeyOf, readFile } from "../files.ts";
 import { HttpError, asBool, codePoints, data, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
+import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
+import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { rejectArchived } from "./documents.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -52,8 +56,6 @@ export const CANONICAL_ACCESS: AccessModes = {
   SUGGEST: "AUTO",
   CONFIRM_ACTIONS: "ALWAYS_ASK",
 };
-const PDF_MAX_BYTES = 10 * 1024 * 1024;
-const FORM_OVERHEAD_BYTES = 64 * 1024;
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
 const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
@@ -323,15 +325,28 @@ export async function allowChat(ctx: Ctx, ai: JsonObject | null): Promise<void> 
 
 export { scheduleChatJob };
 
+/** The app shows a notice that points to the secure card. The event never carries the value. A failure here must not undo the send. */
+const noteSecretInChat = async (ctx: Ctx, jobId: string, messageId: string): Promise<void> => {
+  try {
+    await query(ctx.deps.query, "INSERT INTO chat_events (job_id, type, payload) VALUES ($1, 'secret_in_chat', $2::jsonb)", [jobId, JSON.stringify({ messageId })]);
+  } catch {
+    // The text is already scrubbed; only the notice is lost.
+  }
+};
+
 /** `attachments` is what the USER row stores. Core owns that column: the AI service fills in the rest of the row and leaves it. */
 export const enqueueChatMessage = async (
   ctx: Ctx,
   conversationId: string,
-  payload: JsonObject,
-  text: string,
+  rawPayload: JsonObject,
+  rawText: string,
   attachments: Array<JsonObject> = [],
   liveOwner = false,
 ): Promise<Response> => {
+  // A password typed into the chat never reaches the message row, the job payload or the AI (보안 입력: 채팅 값 삭제).
+  const guarded = scrubChatText(rawText);
+  const text = guarded.text;
+  const payload: JsonObject = typeof rawPayload.text === "string" ? { ...rawPayload, text: scrubChatText(rawPayload.text).text } : rawPayload;
   const owned = await one(ctx.deps.query,
     "SELECT c.id, c.company_id, co.plan AS company_plan, u.plan AS user_plan FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2 WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (" + memberOfCaller("c.company_id", "$2") + "))",
     [conversationId, ctx.user.id]);
@@ -364,6 +379,7 @@ export const enqueueChatMessage = async (
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
     [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
   if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
   else {await kick;}
@@ -377,6 +393,7 @@ export const enqueueChatMessage = async (
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
     inputRequest: null,
+    userMessage: { id: messageId, text, masked: guarded.found },
     createdAt: now,
     updatedAt: now,
   }, ctx.rid);
@@ -445,12 +462,16 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     if ((owned.verified_at === null || owned.verified_at === undefined)) {throw new HttpError(403, "BUSINESS_NOT_VERIFIED", "company is not verified");}
     if (intent === "interview") {assertPlanAllows(owned.plan, "employer_interview");}
   }
-  const payload = {
+  const draft = {
     text: body.text, context, ai, accessMode: canonical, access_mode: canonical, intent, applicationId: messageApplicationId,
   };
+  // The redis path scrubs inside enqueueChatMessage.
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis") {
-    return enqueueChatMessage(ctx, conversationId, payload, body.text);
+    return enqueueChatMessage(ctx, conversationId, draft, body.text);
   }
+  const guarded = scrubChatText(body.text);
+  const text = guarded.text;
+  const payload = { ...draft, text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
@@ -458,8 +479,9 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     + "job AS (INSERT INTO chat_jobs (id, user_id, conversation_id, payload) SELECT $3, $1, conv.id, $4::jsonb FROM conv RETURNING id), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $6, $1, conv.id, 'USER', $7, '[]'::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT job.id, 'status', $5::jsonb FROM job RETURNING job_id) SELECT job.id FROM job JOIN ev ON ev.job_id = job.id LEFT JOIN msg ON true",
-    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, body.text]);
+    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, guarded.text]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   await scheduleChatJob(ctx, jobId, (owned.company_id === null || owned.company_id === undefined) ? undefined : String(owned.company_id));
   const now = ts(ctx.now);
   return data(202, {
@@ -471,6 +493,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
     inputRequest: null,
+    userMessage: { id: messageId, text, masked: guarded.found },
     createdAt: now,
     updatedAt: now,
   }, ctx.rid);
@@ -486,26 +509,37 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     throw new HttpError(403, "BUSINESS_NOT_VERIFIED", "company is not verified");
   }
   assertPlanAllows(row.plan, "pdf_attachment");
-  if (Number(ctx.request.headers.get("content-length") ?? 0) > PDF_MAX_BYTES + FORM_OVERHEAD_BYTES) {
-    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 10 MiB", { field: "file" });
+  if (declaredTooLarge(ctx.request, DOCUMENT_MAX_BYTES)) {
+    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 20 MiB", { field: "file" });
   }
   const form = await ctx.request.formData();
   const file = form.get("file");
   if (!(file instanceof File)) {
     throw new HttpError(400, "VALIDATION_ERROR", "file is required", { field: "file" });
   }
-  if (file.type !== "application/pdf") {
-    throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
-  }
-  if (file.size > PDF_MAX_BYTES) {
-    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 10 MiB", { field: "file" });
+  if (file.size > DOCUMENT_MAX_BYTES) {
+    throw new HttpError(413, "PAYLOAD_TOO_LARGE", "file must be at most 20 MiB", { field: "file" });
   }
   const content = new Uint8Array(await file.arrayBuffer());
+  if (!isPdf(content)) {
+    throw new HttpError(400, "VALIDATION_ERROR", "only pdf files are accepted", { field: "file" });
+  }
+  const mime = "application/pdf";
+  await assertCompanyStorageRoom(ctx.deps.query, String(row.company_id), content.byteLength);
   const id = crypto.randomUUID();
-  await query(ctx.deps.query,
-    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content) VALUES ($1,$2,$3,$4,$5,$6)",
-    [id, conversationId, String(row.company_id), file.name, file.type, content]);
-  return data(201, { id, fileName: file.name, mimeType: file.type, size: content.byteLength }, ctx.rid);
+  // With the FILES bucket bound the bytes go to R2 and the row keeps the key; without it (production today) they stay in the row.
+  const bucket = ctx.env.FILES;
+  const key = bucket ? attachmentObjectKey(conversationId, id) : null;
+  if (bucket && key) {await bucket.put(key, content, { httpMetadata: { contentType: mime } });}
+  try {
+    await query(ctx.deps.query,
+      "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, content, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [id, conversationId, String(row.company_id), file.name, mime, key ? null : content, key, content.byteLength, ctx.user.id]);
+  } catch (error) {
+    if (bucket && key) {await bucket.delete(key).catch(() => undefined);}
+    throw error;
+  }
+  return data(201, { id, fileName: file.name, mimeType: mime, size: content.byteLength }, ctx.rid);
 };
 
 const cardOptionIds = (raw: unknown): Array<string> => {
@@ -541,7 +575,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   const body = await readObject(ctx.request);
   forbidExtra(body, ["optionId", "optionIds"]);
   const row = await one(ctx.deps.query,
-    `SELECT id, status, kind, options, job_id, expires_at FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
+    `SELECT id, status, kind, options, job_id, expires_at, tool_args FROM approvals WHERE id = $1 AND conversation_id = $2 AND ((user_id = $3 AND NOT EXISTS (SELECT 1 FROM conversations owned WHERE owned.id = approvals.conversation_id AND owned.company_id IS NOT NULL)) OR EXISTS (
        SELECT 1 FROM company_members m JOIN conversations owned ON owned.company_id = m.company_id
        WHERE owned.id = approvals.conversation_id AND m.user_id = $3))`,
     [approvalId, conversationId, ctx.user.id]);
@@ -563,13 +597,59 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
     throw new HttpError(410, "APPROVAL_EXPIRED", "approval expired");
   }
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
+  // Checked before the card is spent so a FREE user can still answer it later.
+  if (optionId === "start_code") {assertPlanAllows(ctx.user.plan, "code_session");}
   const kind = String(row.kind ?? "");
+  // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.
+  if (VAULT_KINDS.includes(kind)) {throw new HttpError(400, "VALIDATION_ERROR", "answer this card through the vault", { field: "optionId" });}
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
   const updated = await one(ctx.deps.query,
     "UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1 WHERE id = $3 AND status = 'PENDING' RETURNING id",
     [status, optionId, approvalId, ctx.user.id]);
   if (!updated) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   const result = { id: approvalId, status, optionId, ...(picked.optionIds ? { optionIds: picked.optionIds } : undefined) };
+  // The Code session is the continuation. The bot job is not resumed.
+  if (optionId === "start_code") {
+    try {
+      const codeSession = await openCodeSession(ctx, conversationId, approvalId);
+      return data(200, { ...result, codeSession }, ctx.rid);
+    } catch (error) {
+      await query(ctx.deps.query,
+        "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
+        [approvalId, status]);
+      throw error;
+    }
+  }
+  // The evidence draft is answered here, not by a resumed AI run: add keeps it, skip deletes it,
+  // and edit leaves it PENDING for the app's evidence editor.
+  if (kind === "EVIDENCE_DRAFT") {
+    const raw: unknown = typeof row.tool_args === "string" ? JSON.parse(row.tool_args) : row.tool_args;
+    const args = isJsonObject(raw) ? raw : {};
+    const evidenceId = typeof args.evidenceId === "string" ? args.evidenceId : "";
+    if (evidenceId && optionId === "add") {
+      await query(ctx.deps.query,
+        "UPDATE career_evidence SET verification_status = 'USER_PROVIDED', updated_at = now() WHERE id = $1 AND user_id = $2",
+        [evidenceId, ctx.user.id]);
+      try {
+        const jobId = await enqueueResumeJob(ctx, {
+          conversationId, userId: ctx.user.id,
+          payload: { resume: { approvalId, optionId: "add" } },
+          idempotencyKey: `approval:${approvalId}`,
+        });
+        return data(202, { ...result, jobId }, ctx.rid);
+      } catch (error) {
+        await query(ctx.deps.query,
+          "UPDATE approvals SET status = 'PENDING', option_id = NULL, decided_at = NULL, decided_by = NULL, updated_at = now() WHERE id = $1 AND status = $2",
+          [approvalId, status]);
+        throw error;
+      }
+    } else if (evidenceId && optionId === "skip") {
+      await query(ctx.deps.query,
+        "DELETE FROM career_evidence WHERE id = $1 AND user_id = $2 AND verification_status = 'PENDING'",
+        [evidenceId, ctx.user.id]);
+    }
+    return data(200, result, ctx.rid);
+  }
   const resumes = RESUMABLE.has(kind) || (row.job_id !== null && row.job_id !== undefined);
   if (!resumes) {return data(200, result, ctx.rid);}
   const resume: JsonObject = { approvalId, optionId };
@@ -625,7 +705,7 @@ const artifactName = (raw: string): string => {
   return name;
 };
 
-const ARTIFACT_SQL = "SELECT encode(COALESCE(content, convert_to(body, 'UTF8')), 'base64') AS content FROM workspace_files"
+const ARTIFACT_SQL = "SELECT object_key, encode(COALESCE(content, convert_to(body, 'UTF8')), 'base64') AS content FROM workspace_files"
   + " WHERE conversation_id = $1 AND name = $3 AND EXISTS (SELECT 1 FROM conversations c WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR ("
   + memberOfCaller("c.company_id", "$2") + ")))";
 
@@ -634,8 +714,10 @@ export const getArtifact = async (ctx: Ctx, idRaw: string, nameRaw: string): Pro
   const id = requireUuid(idRaw, "id");
   const name = artifactName(nameRaw);
   const row = await one(ctx.deps.query, ARTIFACT_SQL, [id, ctx.user.id, name]);
-  if (!row || (row.content === null || row.content === undefined)) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const bytes = base64ToBytes(String(row.content).replaceAll(/\s+/g, ""));
+  const key = objectKeyOf(row?.object_key);
+  const stored = key ? await readFile(ctx.env.FILES, key) : null;
+  if (!row || (!stored && (row.content === null || row.content === undefined))) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  const bytes = stored ?? base64ToBytes(String(row.content).replaceAll(/\s+/g, ""));
   const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
   const ascii = name.replaceAll(/[^\u0020-\u007e]|["\\]/g, "_");
   return new Response(new Uint8Array(bytes), {

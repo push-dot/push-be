@@ -6,7 +6,9 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
+from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
+from app.ingest.text_quality import assess_text_quality
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -27,18 +29,31 @@ def docx_text(data: bytes) -> str:
 
 async def read_source(query, source_id: UUID) -> dict | None:
     row = await query.fetchrow(
-        "SELECT id, user_id, mime_type, file_name, path, content FROM sources WHERE id = $1", source_id)
+        "SELECT id, user_id, mime_type, file_name, path, content, object_key, "
+        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "FROM sources WHERE id = $1", source_id)
     if row is None:
         return None
+    try:
+        ocr_text = row["ocr_text"] or ""
+    except (KeyError, IndexError):
+        ocr_text = ""
+    if ocr_text:
+        return {"user_id": row["user_id"], "text": str(ocr_text),
+                "text_quality": assess_text_quality(str(ocr_text))}
     mime = row["mime_type"]
-    data = bytes(row["content"] or b"")
-    if mime == "application/pdf":
-        text = await read_pdf_text(data)
-    elif mime == DOCX:
-        text = await asyncio.to_thread(docx_text, data)
-    else:
-        text = data.decode("utf-8", errors="replace")
-    return {"user_id": row["user_id"], "text": text}
+    data = await stored_bytes(row)
+    try:
+        if mime == "application/pdf":
+            text = await read_pdf_text(data)
+        elif mime == DOCX:
+            text = await asyncio.to_thread(docx_text, data)
+        else:
+            text = data.decode("utf-8", errors="replace")
+    except Exception:
+        text = ""
+    return {"user_id": row["user_id"], "text": text,
+            "text_quality": assess_text_quality(text)}
 
 
 async def read_posting(query, posting_id: UUID) -> dict | None:

@@ -312,7 +312,7 @@ test("model catalog follows the deployed flags and validates provider", async ()
   const body = parseJson<{ data: Array<{ model: string; available: boolean }> }>(await first.text());
   assert.equal(body.data.length, 1);
   assert.equal(body.data.some((m) => m.model.startsWith("opencode-go/") || m.model.startsWith("openai/")), false);
-  assert.equal(body.data.find((m) => m.model === "deepseek/deepseek-v4.1-flash")?.available, true);
+  assert.equal(body.data.find((m) => m.model === "deepseek/deepseek-v4.1-flash-1017")?.available, true);
   const second = await handle(new Request("https://push-be.example/api/v1/ai/models", {
     headers: { authorization: "Bearer secret-token" },
   }), { ...env(), MANAGED_AI: "0" }, d);
@@ -1076,7 +1076,7 @@ test("CORS preflight is answered without calling Python", async () => {
     method: "OPTIONS",
     headers: { origin: "http://localhost:5173", "access-control-request-method": "GET", "access-control-request-headers": "authorization, x-request-id" },
   }), { ...env({ async fetch() { proxied += 1; return new Response(""); } }), APP_ENV: "development" }, deps(async () => []));
-  assert.equal(res.status, 200);
+  assert.equal(res.status, 204);
   assert.equal(res.headers.get("access-control-allow-origin"), "http://localhost:5173");
   assert.match(res.headers.get("access-control-allow-headers") || "", /authorization/);
   assert.equal(proxied, 0);
@@ -1235,6 +1235,23 @@ test("billing top-up, iap, and store webhooks are owned by core", () => {
   assert.equal(ownerOf("GET", "/api/v1/search/trending"), "core");
   assert.equal(ownerOf("GET", "/api/v1/skills"), "core");
   assert.equal(ownerOf("GET", "/api/v1/billing/topup"), "deny");
+});
+
+test("internal vault routes are owned by core", () => {
+  assert.equal(ownerOf("POST", "/api/v1/internal/vault/requests"), "core");
+  assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/status`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/reveal`), "core");
+  assert.equal(ownerOf("GET", "/api/v1/internal/vault/requests"), "deny");
+  assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/status`), "deny");
+  assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/reveal`), "deny");
+  assert.equal(ownerOf("POST", `/api/v1/internal/vault/secrets/${USER}/extra/reveal`), "deny");
+  for (const method of ["PUT", "GET", "DELETE"]) {
+    assert.equal(ownerOf(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), "core");
+  }
+  for (const method of ["POST", "PATCH"]) {
+    assert.equal(ownerOf(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), "deny");
+  }
+  assert.equal(ownerOf("PUT", "/api/v1/internal/vault/site-sessions/saramin.co.kr/extra"), "deny");
 });
 
 const COMPANY = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";

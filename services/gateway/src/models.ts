@@ -12,7 +12,7 @@ export interface ModelRow {
 }
 
 export const OPENAI_MODELS: Array<{ provider: string; model: string; label: string }> = [
-  { provider: "OPENAI", model: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash" },
+  { provider: "OPENAI", model: "deepseek/deepseek-v4.1-flash-1017", label: "DeepSeek V4.1 Flash 1017" },
 ];
 
 export function validProvider(value: string): boolean {

@@ -3,6 +3,8 @@ import { get, post, patch, del, ok, okPage, obj, closed, arr, str, int, num, boo
 
 const stage = enumOf("DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN");
 const cliProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD");
+const actionProvider = enumOf("PUSH", "ANTHROPIC", "OPENAI");
+const anyProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD", "PUSH", "ANTHROPIC", "OPENAI");
 const runState = enumOf("DRAFT", "APPROVAL_REQUIRED", "RUNNING", "VERIFYING", "VERIFIED", "FAILED");
 const launchStatus = enumOf("NOT_CLAIMED", "CLAIMED", "STARTED", "UNKNOWN", "FINISHED");
 const rfc3339 = { type: "string", description: "RFC3339 timestamp; naive values are treated as UTC" };
@@ -231,6 +233,50 @@ export const routes: Array<Route> = [
     body: body(closed({ applicationId: uuid, gapAnalysisId: uuid, ...aiOpt }, ["applicationId", "gapAnalysisId"])),
     responses: op,
   }),
+  get("core", "/api/v1/projects/blueprints/{id}", {
+    tag: "projects",
+    summary: "Get a graph project blueprint's status and access path",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("ProjectBlueprintAccess")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/access", {
+    tag: "projects",
+    summary: "Record the chosen execution path for a project blueprint",
+    description: "BYOK is always allowed. CREDIT requires credits left: FREE is one lifetime trial (a second use is 403 PLAN_REQUIRED), PRO and ULTRA need a positive balance (402 INSUFFICIENT_CREDITS). Repeating the saved path is idempotent; a different path is 409 ACCESS_PATH_LOCKED.",
+    params: [pathParam("id")],
+    body: body(closed({ path: enumOf("CREDIT", "BYOK") }, ["path"])),
+    responses: { 200: ok(ref("ProjectBlueprintAccess")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/repo", {
+    tag: "projects",
+    summary: "Register the repository a device created",
+    description: "The server never creates the repository. With the GitHub App installation token it checks that the repository belongs to the connected account and was created after the connection, then commits README.md, docs/tasks.md, .gitignore, scripts/test.sh, scripts/measure.sh and .github/workflows/push-project.yml. 404 NOT_FOUND when GitHub has no such repository, 403 FORBIDDEN when the account or creation time does not match, 409 GITHUB_NOT_CONNECTED without an installation and 409 REPO_LOCKED for a second repository.",
+    params: [pathParam("id")],
+    body: body(closed({ repoFullName: str }, ["repoFullName"])),
+    responses: { 200: ok(ref("ProjectRepo")) },
+  }),
+  post("core", "/api/v1/projects/blueprints/{id}/runs", {
+    tag: "projects",
+    summary: "Create a GitHub Actions run",
+    description: "runner is GITHUB_ACTIONS. The blueprint needs a recorded access path and a registered repository (409 ACCESS_PATH_REQUIRED, 409 REPO_REQUIRED). The CREDIT path needs a positive balance (402 INSUFFICIENT_CREDITS); the provider defaults to PUSH there and to ANTHROPIC on BYOK. The run starts APPROVAL_REQUIRED and the blueprint moves to IN_PROGRESS.",
+    params: [pathParam("id")],
+    body: body(closed({ runner: enumOf("GITHUB_ACTIONS"), provider: actionProvider }, ["runner"])),
+    responses: { 201: ok(ref("ProjectRun"), "Created") },
+  }),
+  post("core", "/api/v1/projects/runs/{id}/start", {
+    tag: "projects",
+    summary: "Start a GitHub Actions run",
+    description: "Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED).",
+    params: [pathParam("id")],
+    body: body(closed({ approvalId: uuid }, ["approvalId"])),
+    responses: { 200: ok(ref("ProjectRun")) },
+  }),
+  get("core", "/api/v1/projects/runs/{id}", {
+    tag: "projects",
+    summary: "Get a run and its evidence",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("ProjectRunDetail")) },
+  }),
   get("core", "/api/v1/projects/{id}", {
     tag: "projects",
     summary: "Get a project blueprint",
@@ -389,6 +435,51 @@ export const routes: Array<Route> = [
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
   }),
 
+  get("core", "/api/v1/integrations/github", {
+    tag: "integrations",
+    summary: "Get GitHub App connection status",
+    responses: { 200: ok(ref("GitHubIntegration")) },
+  }),
+  del("core", "/api/v1/integrations/github", {
+    tag: "integrations",
+    summary: "Disconnect GitHub",
+    description: "Revokes the user's GitHub App user token at GitHub (a failed revoke does not block), deletes the stored user tokens, and marks the installation disconnected. The installation row stays so a later install of the same installation revives it.",
+    responses: { 204: noContent },
+  }),
+  post("core", "/api/v1/integrations/github/install", {
+    tag: "integrations",
+    summary: "Start GitHub App installation",
+    description: "Returns the GitHub App installation URL and a state valid for 10 minutes. 503 NOT_CONFIGURED when the app id or slug is missing.",
+    responses: { 200: ok(obj({ installUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  post("core", "/api/v1/integrations/github/authorize", {
+    tag: "integrations",
+    summary: "Start GitHub App user authorization",
+    description: "For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.",
+    responses: { 200: ok(obj({ authorizeUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  get("core", "/api/v1/integrations/github/repos", {
+    tag: "integrations",
+    summary: "List repositories the GitHub App installation can access",
+    description: "Read with a metadata-only installation token, at most 1000 (10 pages of 100). 409 GITHUB_NOT_CONNECTED without an installation.",
+    responses: { 200: ok(arr(ref("GitHubRepo"))) },
+  }),
+  get("core", "/api/v1/integrations/github/repo-files", {
+    tag: "integrations",
+    summary: "List files of a connected repository",
+    description: "Files and folders on the default branch of a repository the user's GitHub App installation can read, for an @ file mention. Paths containing query (case ignored), at most 50, in tree order. An empty repository returns []. 409 GITHUB_NOT_CONNECTED without an installation, 404 when the installation cannot see the repository.",
+    params: [query("repo", str, "owner/name"), query("query", str, "Part of a path, at most 200 characters")],
+    responses: { 200: ok(arr(ref("RepoFile"))) },
+  }),
+  get("core", "/api/v1/integrations/github/app/callback", {
+    tag: "integrations",
+    summary: "GitHub App installation callback",
+    description: "GitHub redirects here after an install (setup_action, installation_id), after a user authorization (code), or both when the app requests user authorization during installation. Validates the state, stores installation_id, trades code for the user's tokens (stored encrypted), and redirects to push://integrations/github/callback?status=connected (install), updated (setup_action=update or nothing new) or authorized (code only). Every redirect carries &state=<state>. Failures redirect with status=error&reason=invalid_state|state_expired|missing_installation|authorization_denied|exchange_failed|not_configured.",
+    auth: "public",
+    params: [query("state"), query("installation_id"), query("setup_action"), query("code"), query("error")],
+    responses: { 302: redirect("Redirect to push://integrations/github/callback with a status") },
+  }),
+
   post("ai", "/api/v1/ai/generate", {
     tag: "ai",
     summary: "Generate free-form AI text for an application",
@@ -399,6 +490,7 @@ export const routes: Array<Route> = [
 ];
 
 export const schemas = {
+  RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
   CareerAiOptions: {
     ...obj({
       provider: str,
@@ -544,19 +636,37 @@ export const schemas = {
     createdAt: dateTime,
     updatedAt: dateTime,
   }),
+  ProjectBlueprintAccess: obj({
+    id: uuid,
+    status: str,
+    path: nullable(enumOf("CREDIT", "BYOK")),
+  }),
   CareerProjectManifest: obj({
     projectId: uuid,
     blueprintRevision: int,
     files: arr(obj({ path: str, encoding: enumOf("utf8"), content: str, sha256: str })),
   }),
+  ProjectRepo: obj({
+    blueprintId: uuid,
+    repoId: nullable(int),
+    repoFullName: nullable(str),
+    visibility: nullable(enumOf("PUBLIC", "PRIVATE")),
+    defaultBranch: nullable(str),
+    registeredAt: nullable(dateTime),
+  }),
   ProjectRun: obj({
     id: uuid,
     revision: int,
     projectId: uuid,
-    applicationId: uuid,
-    provider: cliProvider,
-    workingDirectory: str,
-    executable: str,
+    applicationId: nullable(uuid),
+    provider: anyProvider,
+    runner: enumOf("DEVICE_CLI", "GITHUB_ACTIONS"),
+    repoFullName: nullable(str),
+    workflowRunId: nullable(int),
+    runUrl: nullable(str),
+    prUrl: nullable(str),
+    workingDirectory: nullable(str),
+    executable: nullable(str),
     arguments: arr(str),
     prompt: str,
     payloadHash: str,
@@ -572,8 +682,15 @@ export const schemas = {
     commitSha: nullable(str),
     stdoutHash: nullable(str),
     stderrHash: nullable(str),
+    inputTokens: nullable(int),
+    outputTokens: nullable(int),
+    creditUsed: nullable(int),
     createdAt: dateTime,
     updatedAt: dateTime,
+  }),
+  ProjectRunDetail: obj({
+    run: ref("ProjectRun"),
+    evidence: arr(ref("CareerProjectEvidence")),
   }),
   CareerProjectEvidence: obj({
     id: uuid,
@@ -588,6 +705,9 @@ export const schemas = {
     status: { ...enumOf("PENDING", "SELF_REPORTED", "VERIFIED"), description: "SELF_REPORTED is evidence the owner confirmed from its own recorded test run. VERIFIED is reserved for independently checked evidence." },
     verificationMethod: nullable(str),
     verifiedAt: nullable(dateTime),
+    runUrl: nullable(str),
+    artifactId: nullable(int),
+    artifactSha256: nullable(str),
     careerEvidenceId: nullable(uuid),
     createdAt: dateTime,
     updatedAt: dateTime,
@@ -600,6 +720,16 @@ export const schemas = {
     calendarStatus: enumOf("CONNECTED", "DISCONNECTED"),
     lastSyncedAt: nullable(dateTime),
   }),
+  GitHubIntegration: obj({
+    enabled: { type: "boolean", description: "Server has the GitHub App id and slug" },
+    connected: bool,
+    installationId: nullable(int),
+    accountLogin: nullable(str),
+    connectedAt: nullable(dateTime),
+    userAuthorized: { type: "boolean", description: "A GitHub App user token is stored and is live or can be refreshed" },
+    userLogin: nullable(str),
+  }),
+  GitHubRepo: obj({ fullName: str, private: bool, defaultBranch: str }),
   CareerGoogleMessage: obj({
     id: uuid,
     threadId: str,

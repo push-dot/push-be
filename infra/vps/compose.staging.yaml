@@ -9,7 +9,8 @@
 # project's own internal network; nothing here joins push-ai_edge or push-ai_push-internal,
 # so staging cannot reach production's push-bot, push-agent, dispatcher or Redis. The
 # staging- prefix keeps Traefik's service names distinct.
-# Every plan runs on Sonnet 5.5 here, and APP_ENV=development turns on DEV_AUTH_TOKEN.
+# Staging uses a cheap OpenRouter model for every plan (tool calling + streaming).
+# APP_ENV=development turns on DEV_AUTH_TOKEN.
 
 x-hardened: &hardened
   restart: unless-stopped
@@ -53,6 +54,16 @@ x-queue-env: &queue-env
   DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
   QUEUE_BACKEND: redis
   REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@staging-redis:6379/0
+  # Optional observability. Empty keys disable Sentry/Datadog; the deploy job
+  # only writes secrets that exist in GitHub. DD_SITE targets US1 by default.
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-staging}
+  SENTRY_RELEASE: ${SENTRY_RELEASE:-}
+  SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.1}
+  DD_API_KEY: ${DD_API_KEY:-}
+  DD_SITE: ${DD_SITE:-datadoghq.com}
+  DD_ENV: ${DD_ENV:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
 
 x-ai-env: &ai-env
   <<: *queue-env
@@ -67,16 +78,25 @@ x-ai-env: &ai-env
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
-  MODEL_FREE: anthropic/claude-sonnet-5-5
-  MODEL_PRO: anthropic/claude-sonnet-5-5
-  MODEL_ULTRA: anthropic/claude-sonnet-5-5
-  MODEL_EMPLOYER_ULTRA: anthropic/claude-sonnet-5-5
+  # User file bytes in R2 bucket push-files-staging (app/infrastructure/files.py).
+  R2_ENDPOINT: ${R2_ENDPOINT:-}
+  R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+  R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+  R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
+  CHAT_MAX_OUTPUT_TOKENS: "4096"
+  MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
+  MODEL_FALLBACK: anthropic/claude-haiku-5-5
+  MODEL_PRO: deepseek/deepseek-v4.1-flash-1017
+  MODEL_ULTRA: deepseek/deepseek-v4.1-flash-1017
+  MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
   RERANK_PROVIDER: similarity
   CORE_ORIGIN: ${CORE_ORIGIN:-}
+  CODE_ORIGIN: ${CODE_ORIGIN:-}
+  CODE_HMAC_SECRET: ${CODE_HMAC_SECRET:-}
   INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:-}
   INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:-}
 
@@ -84,7 +104,8 @@ services:
   staging-dispatcher:
     <<: *bot-image
     command: ["python", "-m", "app.workers.dispatcher_main"]
-    mem_limit: 128m
+    stop_grace_period: 30s
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -95,6 +116,10 @@ services:
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      # POST /admin/notices: send a test notice to test accounts only (userIds).
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - staging-ai-data:/data:ro
     depends_on:
@@ -122,7 +147,7 @@ services:
   # staging routes, and the production proxy config stays as it is.
   staging-front:
     <<: *hardened
-    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    image: traefik:v3.8.1@sha256:e7db1d52872c35deece0a5094549bd49ff8f63f940b88b92b9fc6a48a80c729a
     user: "65532:65532"
     command: ["--configFile=/etc/traefik/staging-front.yml"]
     mem_limit: 64m
@@ -177,6 +202,7 @@ services:
   staging-push-bot:
     <<: *bot-image
     command: ["python", "-m", "push_bot.worker"]
+    stop_grace_period: 30s
     mem_limit: 768m
     shm_size: 64m
     environment:
@@ -201,6 +227,7 @@ services:
   staging-push-agent:
     <<: *agent-image
     command: ["python", "-m", "push_agent.worker"]
+    stop_grace_period: 30s
     mem_limit: 256m
     environment:
       <<: *ai-env
@@ -224,6 +251,7 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.ingest_worker_main"]
+    stop_grace_period: 30s
     mem_limit: 384m
     environment:
       <<: *ai-env
@@ -242,14 +270,16 @@ services:
     healthcheck:
       disable: true
     command: ["python", "-m", "app.workers.notify_worker_main"]
-    mem_limit: 128m
+    stop_grace_period: 30s
+    mem_limit: 256m
     pids_limit: 64
     tmpfs:
       - /tmp:size=16m,mode=1777
       - /home/app:size=8m,uid=10001,gid=10001,mode=0700
     environment:
-      <<: *queue-env
+      <<: *ai-env
       QUEUE_GROUP: notify
+      EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
     depends_on:
       - staging-redis
     networks:
@@ -257,7 +287,7 @@ services:
 
   staging-redis:
     <<: *hardened
-    image: redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     user: redis
     command:
       - redis-server

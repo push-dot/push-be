@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from types import SimpleNamespace
 from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -26,12 +27,28 @@ from app.harness.graph import (
 from app.harness.kstyle import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
-from app.harness.personal.resume.graph import merge_inputs
+from app.harness.personal.code_session import (
+    OPEN_CODE_GATE, code_build_card_request, code_session_request)
+from app.harness.personal.resume.graph import (
+    DECISION_GATES,
+    _pasted_material,
+    _remember_pasted_posting,
+    merge_inputs,
+)
 from app.harness.personal.resume.profile_document import resolve_uploaded_source
+from app.harness.personal.resume.turn_intent import (
+    _ANSWER_WORDS, about_flow, obvious_flow_reply,
+)
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.router import select_harness
+from app.harness.source_text import (
+    SOURCE_TEXT_PER_DOCUMENT_CAP,
+    SOURCE_TEXT_TOTAL_CAP,
+    SOURCE_TEXT_TRUNCATED,
+    read_source_text,
+)
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, wire_time
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
@@ -43,6 +60,8 @@ _PLACEHOLDER_TITLES = {"새 채팅", "New chat", ""}
 _TEXT_GATES = ("RESUME_GATE", "EMPLOYER_GATE")
 _POSTING_TEXT_CAP = 6000
 _PAGES_PER_TURN = 2
+# The embed service is on the same host; a slower call skips the save instead of holding the done event.
+_REMEMBER_TIMEOUT_S = 3
 _INPUT_KEYS = ("pages", "attachments", "documentId", "postingId", "github", "links")
 
 
@@ -51,6 +70,16 @@ def _column(row: Any, key: str) -> Any:
         return row[key]
     except (KeyError, IndexError):
         return None
+
+
+async def _shield_settle_turn(coro) -> None:
+    """Finish usage settle/release when the stream generator is torn down on shutdown."""
+    task = asyncio.create_task(coro)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
 
 
 def _job_uuid(job_id: object) -> UUID | None:
@@ -92,6 +121,32 @@ def _stable_ids(job_id) -> tuple:
                 assistant_message_id(jid),
                 uuid5(NAMESPACE_URL, base + ":op"))
     return uuid4(), uuid4(), uuid4()
+
+
+def _user_text(payload: dict[str, Any]) -> str:
+    if payload.get("system_note"):
+        return ""
+    return payload.get("text") or ""
+
+
+def _user_message(payload: dict[str, Any], conversation: Any, now: datetime) -> ent.Message:
+    user_msg_id, _, op_id = _stable_ids(payload.get("job_id"))
+    return ent.Message(
+        id=user_msg_id, user_id=payload["user_id"], conversation_id=conversation.id,
+        role="USER", text=_user_text(payload), attachments=[], operation_id=op_id,
+        created_at=now)
+
+
+def _evidence_added_note(args: dict) -> str:
+    summary = str(args.get("summary") or "").strip()[:1500]
+    return (
+        "[시스템] 사용자가 방금 Code에서 만든 프로젝트를 경력에 넣었어요. "
+        f"evidenceId={args.get('evidenceId', '')}. 내용: {summary}\n"
+        "이 대화에서 준비하던 공고가 있으면, 그 공고에 맞춘 이력서에 이 프로젝트를 넣는 수정을 "
+        "edit_document로 제안해요(공고 id를 넣어 공고용 사본을 고쳐요). "
+        "이력서가 없거나 공고가 없으면 한두 문장으로 경력에 저장됐다고만 알려요. "
+        "이 안내문은 사용자에게 보이지 않아요. 인용하지 마요."
+    )
 
 
 def _saved_resume(raw) -> dict:
@@ -171,12 +226,55 @@ _RESUME_KEYS = (
 )
 
 
+_CLOSED = {"status": "cancelled"}
+
+
+def _answers_gate(text: str) -> bool:
+    return text.strip().startswith(_ANSWER_WORDS)
+
+
+def _without_flow(snapshot):
+    """The snapshot as the new request sees it: the flow the closed card belonged to is over."""
+    values = {**(getattr(snapshot, "values", None) or {}), "resume": dict(_CLOSED)}
+    return SimpleNamespace(values=values, tasks=(), next=())
+
+
 def _gate_answer(resume: dict) -> dict:
     answer = {"option_id": resume.get("optionId")}
+    # A vault card's answer carries the id of the secret it saved, never a value.
+    if isinstance(resume.get("secretRef"), str):
+        answer["secret_ref"] = resume["secretRef"]
     ids = resume.get("optionIds")
     if isinstance(ids, list) and ids:
         answer["option_ids"] = [str(item) for item in ids]
     return answer
+
+
+async def _evidence_text(db, user_id, ids: list[str]) -> str:
+    """Attached source text for a plain chat turn, capped per document and in total."""
+    parts: list[str] = []
+    total = 0
+    for raw in ids:
+        try:
+            found = await read_source_text(db, user_id, raw)
+        except Exception:
+            continue
+        if found is None:
+            continue
+        if found.get("error"):
+            parts.append(f"{raw}: {found['error']}")
+            continue
+        text = str(found.get("text") or "")
+        if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:
+            text = text[:SOURCE_TEXT_PER_DOCUMENT_CAP] + SOURCE_TEXT_TRUNCATED
+        remaining = SOURCE_TEXT_TOTAL_CAP - total
+        if remaining <= 0:
+            break
+        if len(text) > remaining:
+            text = text[:remaining] + SOURCE_TEXT_TRUNCATED
+        parts.append(f"### {found.get('title') or raw}\n{text}")
+        total += len(text)
+    return "\n\n".join(parts)
 
 
 async def _turn_inputs(payload: dict) -> dict:
@@ -191,7 +289,9 @@ async def _turn_inputs(payload: dict) -> dict:
     for url, body in zip(urls, bodies):
         if isinstance(body, BaseException):
             logging.getLogger(__name__).warning("page prefetch failed", exc_info=body)
-        elif body:
+            # Keep the link so the resume flow knows a posting was given but could not be read.
+            pages[url] = ""
+        else:
             pages[url] = body
     incoming = {"pages": pages, "attachments": [str(item) for item in context.get("evidenceIds") or []]}
     document_id = context.get("documentId")
@@ -211,6 +311,24 @@ def _pending(snapshot) -> dict | None:
             if isinstance(item.value, dict):
                 return item.value
     return None
+
+
+def _option_labels(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    labels = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        if label:
+            labels.append(label)
+    return labels
 
 
 def _already_ran(snapshot, job_id) -> bool:
@@ -419,7 +537,7 @@ class HarnessRuntime:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
             gate = getattr(self.svc, "ai", None)
             if gate is not None:
-                await settle_turn(gate, turn, ok)
+                await _shield_settle_turn(settle_turn(gate, turn, ok))
             if plan_token is not None:
                 reset_employer_plan(plan_token)
             for var, token in reversed(tokens):
@@ -430,6 +548,14 @@ class HarnessRuntime:
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
         text = payload.get("text") or ""
+        code_tap = None
+        kind, card_args = await self._stored_card(resume.get("approvalId"))
+        if kind == "EVIDENCE_DRAFT":
+            if spec.id != "personal" or resume.get("optionId") != "add":
+                return
+            text = _evidence_added_note(card_args)
+            payload = {**payload, "text": text, "resume": {}, "system_note": True}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -441,6 +567,36 @@ class HarnessRuntime:
                 )
                 return
             resume["optionId"] = "cancel"
+        if await self._stored_gate(resume.get("approvalId")) == OPEN_CODE_GATE:
+            # The card answer is enough: no user message is made for the tap. "닫기" keeps the plan
+            # and ends here; "Code로 만들기" opens the session from the plan on the card.
+            if resume.get("optionId") != "code":
+                return
+            code_tap = str(resume["approvalId"])
+            text = ""
+            payload = {**payload, "text": "", "resume": {}}
+            resume = {}
+        code_request = spec.id == "personal" and bool(text.strip()) and code_session_request(text)
+        # read_failed waits for text with no card (no approval_id): its text is the posting.
+        resume_card = (
+            waiting is not None and waiting.get("kind") == "RESUME_GATE"
+            and bool(waiting.get("approval_id"))
+        )
+        flowing_now = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
+        other = False
+        if (spec.id == "personal" and text.strip() and not code_request
+                and not _already_ran(snapshot, payload.get("job_id"))
+                and (resume_card or (waiting is None and flowing_now))):
+            title, labels = await self._card_prompt(waiting)
+            other = (not obvious_flow_reply(text, labels)
+                     and not await about_flow(turn_model.get(), title, labels, text))
+        # A new message while a decision card waits closes the card; it is not an answer to it.
+        # A message about something else closes a resume card the same way.
+        closing = other or (
+            waiting is not None and waiting.get("gate") in DECISION_GATES and bool(text.strip())
+            and not resume.get("approvalId") and not _answers_gate(text)
+            and not _already_ran(snapshot, payload.get("job_id"))
+        )
         if resume.get("approvalId"):
             if waiting is None:
                 if not snapshot.next:
@@ -448,18 +604,25 @@ class HarnessRuntime:
                 state = None
             else:
                 state = Command(resume=_gate_answer(resume))
-        elif (waiting is not None and waiting.get("kind") in _TEXT_GATES
+        elif (not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES
               and _already_ran(snapshot, payload.get("job_id"))):
             return
-        elif waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
+        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES and text:
             await self._answer_gate(waiting.get("approval_id"))
             state = Command(resume={"text": text, **await self._inputs(payload)})
-        elif waiting is not None and waiting.get("kind") in _TEXT_GATES:
+        elif not closing and waiting is not None and waiting.get("kind") in _TEXT_GATES:
             return
         else:
             state = _state(payload, conversation)
             if waiting is not None:
                 await self._reject_waiting(payload["conversation_id"])
+            if closing:
+                await self._close_card(
+                    waiting.get("approval_id") if waiting is not None else None,
+                    payload["conversation_id"])
+                conversation = {**conversation, "resume_state": _CLOSED}
+                snapshot = _without_flow(snapshot)
+                state["resume"] = dict(_CLOSED)
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
             state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]
@@ -468,15 +631,41 @@ class HarnessRuntime:
                 if start is not None:
                     state["start_flow"] = start
             flowing = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
-            if spec.id == "personal" and flowing and waiting is None and text.strip():
+            # Per-turn flag: set it false too, so a Code turn does not capture the next turn.
+            state["code_request"] = code_request
+            state["plan_ask"] = code_request and code_build_card_request(text)
+            state["plan_write"] = False
+            # A card tap is decided here, not by the model: the route opens Code from the plan.
+            state["code_tap"] = code_tap
+            if text.strip():
+                await self._close_code_cards(payload["conversation_id"])
+            if (spec.id == "personal" and flowing and waiting is None and text.strip()
+                    and not code_request and not other):
                 # A message mid-flow with no gate open steers the flow instead of going unread.
                 state["steer"] = text
+                if _pasted_material("analyze", text):
+                    await _remember_pasted_posting(
+                        self.svc.db, str(payload.get("user_id") or ""),
+                        (snapshot.values or {}).get("resume"), text,
+                    )
             if spec.id == "personal" and not flowing:
                 saved = _saved_resume(conversation.get("resume_state"))
                 context = payload.get("context") if isinstance(payload.get("context"), dict) else {}
-                state["context"] = context
+                evidence_ids = [str(item) for item in context.get("evidenceIds") or []]
+                if evidence_ids:
+                    state["context"] = {
+                        **context,
+                        "evidenceText": await _evidence_text(
+                            self.svc.db, payload.get("user_id"), evidence_ids
+                        ),
+                    }
+                else:
+                    state["context"] = context
                 state["quick_start"] = None
                 state["quick_start_done"] = False
+                # Per-turn: the checkpoint keeps the last intent, which would restart an old
+                # quick start.
+                state["intent"] = None
                 asked = not payload.get("intent") and resume_request(text, context)
                 # A plain "이력서 만들어줘" with material is the posting quick start.
                 intent = "match_posting" if asked else payload.get("intent")
@@ -535,6 +724,11 @@ class HarnessRuntime:
         else:
             reply = _final_text(after.values)
             operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
+        if text.strip() and operation is None:
+            # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
+            await self._persist_user_text(payload)
+        if spec.id == "personal" and operation is not None:
+            await self._remember_turn(payload, strip_exfil(reply, seen))
         found = listed()
         if done is not None:
             extra = {"operation": to_jsonable(operation)} if operation is not None else {}
@@ -569,6 +763,83 @@ class HarnessRuntime:
         if isinstance(raw, dict):
             return str(raw.get("gate") or "")
         return ""
+
+    async def _stored_card(self, approval_id) -> tuple[str, dict]:
+        if not approval_id:
+            return "", {}
+        try:
+            row = await self.svc.db.q().fetchrow(
+                "SELECT kind, tool_args FROM approvals WHERE id = $1", UUID(str(approval_id)))
+        except Exception:
+            return "", {}
+        if not row:
+            return "", {}
+        try:
+            kind = row["kind"]
+            raw = row["tool_args"]
+        except (KeyError, TypeError):
+            return "", {}
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                return "", {}
+        if not isinstance(raw, dict):
+            return "", {}
+        return str(kind or ""), raw
+
+    async def _approval_card(self, approval_id: Any) -> tuple[str, list[str]]:
+        if not approval_id:
+            return "", []
+        try:
+            row = await self.svc.db.q().fetchrow(
+                "SELECT title, options FROM approvals WHERE id = $1", UUID(str(approval_id)))
+        except Exception:
+            return "", []
+        if not row:
+            return "", []
+        try:
+            title = row["title"]
+        except (KeyError, IndexError, TypeError):
+            title = None
+        try:
+            options = row["options"]
+        except (KeyError, IndexError, TypeError):
+            options = None
+        return str(title or "").strip(), _option_labels(options)
+
+    async def _card_prompt(self, waiting: dict[str, Any] | None) -> tuple[str, list[str]]:
+        """The open card's question and option labels, for deciding whether text belongs to it."""
+        if waiting is None:
+            return "이력서 작업", []
+        title = str(waiting.get("title") or "").strip()
+        labels = _option_labels(waiting.get("options"))
+        if not title or not labels:
+            stored_title, stored_labels = await self._approval_card(waiting.get("approval_id"))
+            title = title or stored_title
+            labels = labels or stored_labels
+        return title or "이력서 작업", labels
+
+    async def _close_code_cards(self, conversation_id) -> None:
+        """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
+        await self.svc.db.q().execute(
+            "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+            "WHERE conversation_id = $1 AND status = 'PENDING' AND tool_args->>'gate' = $2",
+            UUID(str(conversation_id)), OPEN_CODE_GATE)
+
+    async def _close_card(self, approval_id, conversation_id) -> None:
+        """The card the user left unanswered, and the flow it belonged to, end here."""
+        if approval_id:
+            await self.svc.db.q().execute(
+                "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+                "WHERE id = $1 AND status = 'PENDING'",
+                UUID(str(approval_id)),
+            )
+        await self.svc.db.q().execute(
+            "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
+            conversation_id,
+            json.dumps(_CLOSED, ensure_ascii=False),
+        )
 
     async def _reject_waiting(self, conversation_id) -> None:
         await self.svc.db.q().execute(
@@ -607,6 +878,26 @@ class HarnessRuntime:
                 value = getattr(chunk["__interrupt__"][0], "value", None) or {}
                 yield "custom", {"type": "done", "awaiting": value.get("awaiting") or "approval"}
 
+    async def _remember_turn(self, payload: dict, reply: str) -> None:
+        from app.harness.personal.conversation_memory import remember_turn, self_hosted, shared_embedder
+        if not self_hosted():
+            return
+        try:
+            await asyncio.wait_for(remember_turn(
+                self.svc.db, shared_embedder(), payload.get("user_id"), payload.get("conversation_id"),
+                _stable_ids(payload.get("job_id"))[1], _user_text(payload), reply), _REMEMBER_TIMEOUT_S)
+        except Exception:
+            # The reply is already saved; a turn left out of memory only recalls less later.
+            logging.getLogger(__name__).warning("conversation memory save failed", exc_info=True)
+
+    async def _persist_user_text(self, payload: dict[str, Any]) -> None:
+        if not _user_text(payload):
+            return
+        svc = self.svc
+        conversation = await svc.conversations.get(payload["user_id"], payload["conversation_id"])
+        now = datetime.now(UTC)
+        await svc.conversations.upsert_user_message(_user_message(payload, conversation, now))
+
     async def _persist(self, payload: dict, reply: str, ai, turn: dict) -> ent.Operation:
         from app.domain.services.ai import record_usage
         svc = self.svc
@@ -614,10 +905,8 @@ class HarnessRuntime:
         conversation = await svc.conversations.get(user_id, payload["conversation_id"])
         now = datetime.now(timezone.utc)
         user_msg_id, assistant_msg_id, op_id = _stable_ids(payload.get("job_id"))
-        text = payload.get("text") or ""
-        user_msg = ent.Message(
-            id=user_msg_id, user_id=user_id, conversation_id=conversation.id,
-            role="USER", text=text, attachments=[], operation_id=op_id, created_at=now)
+        text = _user_text(payload)
+        user_msg = _user_message(payload, conversation, now)
         assistant_msg = ent.Message(
             id=assistant_msg_id, user_id=user_id, conversation_id=conversation.id,
             role="ASSISTANT", text=reply, attachments=[], operation_id=op_id, created_at=now)

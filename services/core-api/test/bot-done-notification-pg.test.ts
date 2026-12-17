@@ -55,7 +55,7 @@ const threadFor = async (user: Person, botId: string): Promise<string> => {
     "INSERT INTO messages (id, user_id, conversation_id, role, text) VALUES ($1::uuid, $2::uuid, $3::uuid, 'ASSISTANT', $4)",
     [crypto.randomUUID(), user.id, id, PREVIEW]);
   await db!.pg.query(
-    "INSERT INTO user_devices (user_id, token, platform) VALUES ($1::uuid, $2, 'ios')",
+    "INSERT INTO user_devices (user_id, token, platform, app) VALUES ($1::uuid, $2, 'ios', 'push-bot')",
     [user.id, "ExponentPushToken[s7]"]);
   return id;
 };
@@ -108,13 +108,13 @@ test("a muted bot sends nothing, one job sends once, and erase drops the row", a
   assert.equal(second.id, null);
   const row = (await db.pg.query(
     "SELECT title, body, target, conversation_id FROM notifications WHERE id = $1::uuid", [first.id])).rows[0];
-  assert.equal(row.title, "Bot 작업 완료");
+  assert.equal(row.title, "모아페이 Bot이 답했어요");
   assert.equal(row.body, PREVIEW);
   assert.equal(String(row.conversation_id), thread);
   assert.deepEqual(row.target, { kind: "bot", id: botId });
   assert.equal(first.pushed.length, 1);
-  assert.equal(first.pushed[0].includes(PREVIEW), false);
-  assert.equal(first.pushed[0].includes("모아페이 Bot이 작업을 마쳤어요"), true);
+  assert.equal(first.pushed[0].includes(PREVIEW), true);
+  assert.equal(first.pushed[0].includes("모아페이 Bot이 답했어요"), true);
   assert.equal((await db.call(user, "DELETE", `/bots/${botId}`)).status, 204);
   assert.equal(Number((await db.pg.query("SELECT count(*)::int AS n FROM notifications WHERE conversation_id = $1::uuid", [thread])).rows[0].n), 0);
 });
@@ -158,7 +158,7 @@ test("redis stores the job, the worker row, and erase removes both", async (t) =
   assert.equal(job.type, "notify");
   assert.equal(String(job.conversation_id), thread);
   assert.equal(job.payload.body, PREVIEW);
-  assert.equal(String(job.payload.pushBody).includes(PREVIEW), false);
+  assert.equal(job.payload.pushBody, PREVIEW);
   const listed = await db.pg.query("SELECT id FROM chat_jobs WHERE conversation_id = $1::uuid", [thread]);
   assert.equal(listed.rows.some((row) => String(row.id) === String(job.id)), false);
   assert.equal(listed.rows.some((row) => String(row.id) === chatId), true);

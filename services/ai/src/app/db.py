@@ -13,6 +13,12 @@ logger = logging.getLogger(__name__)
 _tx: contextvars.ContextVar[Any | None] = contextvars.ContextVar("tx", default=None)
 
 
+def is_pool_closed_error(exc: BaseException) -> bool:
+    if type(exc).__name__ != "InterfaceError":
+        return False
+    return "pool is closed" in str(exc).lower()
+
+
 class NotFoundError(Exception):
     pass
 
@@ -181,6 +187,26 @@ def unique_violation(err: Exception) -> bool:
 _MIGRATION_LOCK_KEY = 0x707573685F6D6967
 
 
+def migration_file_names(dir_: str) -> list[str]:
+    return sorted(
+        p.name for p in Path(dir_).iterdir() if p.suffix == ".sql" and p.is_file())
+
+
+async def pending_migration_names(pool, dir_: str) -> list[str]:
+    """Read-only: migration files on disk that are not in schema_migrations yet."""
+    names = migration_file_names(dir_)
+    async with pool.acquire() as conn:
+        try:
+            rows = await conn.fetch("SELECT name FROM schema_migrations")
+        except Exception as err:
+            if getattr(err, "sqlstate", None) == "42P01":
+                rows = []
+            else:
+                raise
+        applied = {row["name"] for row in rows}
+    return [name for name in names if name not in applied]
+
+
 async def run_migrations(pool, dir_: str) -> None:
     async with pool.acquire() as lock_conn:
         await lock_conn.execute(
@@ -188,8 +214,7 @@ async def run_migrations(pool, dir_: str) -> None:
         try:
             await lock_conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
-            names = sorted(p.name for p in Path(dir_).iterdir()
-                           if p.suffix == ".sql" and p.is_file())
+            names = migration_file_names(dir_)
             for name in names:
                 applied = await lock_conn.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name=$1)",

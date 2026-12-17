@@ -3,20 +3,24 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
+from typing import ClassVar
 from uuid import UUID
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
+from app.config import Config
 from app.domain import entities as ent
 from app.domain.errors import DomainError
+from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
 from app.harness.model import GateModel, settle_turn
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
-from app.queue.worker import JobCancelled
+from app.infrastructure.store_chat_jobs import assistant_message_id
+from app.queue.worker import JobCancelled, JobFailed
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 
 
@@ -149,6 +153,78 @@ async def test_resume_turn_saves_the_assistant_message():
     assert done[0]["awaiting"] == "choice"
     assert done[0]["operation"]["result"]["value"]["assistantMessageId"] == str(svc.messages[-1].id)
     assert ("custom", {"token": "어떤 방식으로 쓸지 골라 주세요"}) in items
+
+
+async def test_evidence_add_resume_runs_the_graph_with_a_system_note():
+    from tests.harness_fakes import Rows
+
+    evidence_id = "22222222-2222-4222-8222-222222222222"
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    summary = "Added the test."
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {"evidenceId": evidence_id, "summary": summary},
+    }
+    ScriptedLC.replies = [{"content": "이력서에 넣을까요?"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "add"}))
+
+    state = await runtime._graph(REGISTRY["personal"]).aget_state(
+        {"configurable": {"thread_id": str(CONV)}})
+    notes = [m.content for m in state.values["messages"]
+             if isinstance(m, HumanMessage) and m.content.startswith("[시스템]")]
+    assert len(notes) == 1
+    assert evidence_id in notes[0]
+    assert summary in notes[0]
+
+
+async def test_evidence_add_resume_stores_no_user_system_note():
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {
+            "evidenceId": "22222222-2222-4222-8222-222222222222", "summary": "Added the test."},
+    }
+    ScriptedLC.replies = [{"content": "이력서에 넣을까요?"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "add"}))
+
+    assert not [m for m in svc.messages
+                if m.role == "USER" and m.text.startswith("[시스템]")]
+
+
+async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "EVIDENCE_DRAFT",
+        "tool_args": {
+            "evidenceId": "22222222-2222-4222-8222-222222222222", "summary": "Added the test."},
+    }
+    svc = service(rows)
+    runtime = HarnessRuntime(svc)
+
+    async def fail(*args, **kwargs):
+        raise AssertionError("the graph ran")
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", fail)
+    await run(runtime, _payload(
+        "", ai=None, job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": approval_id, "optionId": "skip"}))
+    assert svc.messages == []
 
 
 async def test_start_document_cancel_choice_resets_flow():
@@ -369,7 +445,7 @@ async def test_turn_inputs_fetches_pages_concurrently_and_logs_failures(monkeypa
     monkeypatch.setattr(runtime_module, "fetch_page_text", fetch)
     async with asyncio.timeout(1):
         inputs = await runtime_module._turn_inputs({"text": "https://a.example/1 https://b.example/2"})
-    assert inputs["pages"] == {"https://a.example/1": "첫 공고"}
+    assert inputs["pages"] == {"https://a.example/1": "첫 공고", "https://b.example/2": ""}
     assert "page prefetch failed" in caplog.text
 
 
@@ -398,6 +474,122 @@ async def test_gate_model_times_out_a_hung_llm_call(monkeypatch):
     assert err.value.code == "PROVIDER_ERROR"
 
 
+def _first_chunk_timeout(model: str, chunks_received: int = 0):
+    try:
+        from langchain_openai import StreamChunkTimeoutError
+    except ImportError:
+        class StreamChunkTimeoutError(TimeoutError):
+            def __init__(self, timeout_s, *, model_name=None, chunks_received=0):
+                self.timeout_s = timeout_s
+                self.model_name = model_name
+                self.chunks_received = chunks_received
+                super().__init__(f"no chunks in {timeout_s}s")
+    return StreamChunkTimeoutError(
+        120.0, model_name=model, chunks_received=chunks_received)
+
+
+class _FallbackGate(Gate):
+    def __init__(self, fallback: str = ""):
+        super().__init__()
+        self.fallback = fallback
+
+    def _levers_config(self):
+        from app.config import Config
+        return Config(model_fallback=self.fallback)
+
+
+class _TimeoutThenAnswer:
+    """First model call gets langchain-openai's first-chunk timeout; the next streams."""
+
+    models: ClassVar[list[str]] = []
+    failures: ClassVar[int] = 1
+
+    def __init__(self, **kwargs):
+        self.model = kwargs["model"]
+        type(self).models.append(self.model)
+        self.attempt = len(type(self).models)
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    async def astream(self, messages, **kwargs):
+        if self.attempt <= type(self).failures:
+            raise _first_chunk_timeout(self.model)
+        yield AIMessageChunk(
+            content="답",
+            usage_metadata={"input_tokens": 3, "output_tokens": 2, "total_tokens": 5},
+        )
+
+
+async def test_gate_model_retries_first_chunk_timeout_on_fallback_model():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_TimeoutThenAnswer)
+    parts = [chunk.content async for chunk in model.astream([HumanMessage("hi")])]
+    assert parts == ["답"]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+    assert turn["model"] == "anthropic/claude-haiku-5-5"
+    await settle_turn(gate, turn, True)
+    assert gate.settled == [("anthropic/claude-haiku-5-5", 3, 2)]
+
+
+async def test_gate_model_retries_on_the_same_model_when_fallback_is_empty():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    gate = _FallbackGate()
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_TimeoutThenAnswer)
+    parts = [chunk.content async for chunk in model.astream([HumanMessage("hi")])]
+    assert parts == ["답"]
+    assert _TimeoutThenAnswer.models == ["anthropic/claude-sonnet-5-5"] * 2
+    assert turn["model"] == "anthropic/claude-sonnet-5-5"
+
+
+async def test_gate_model_retry_failure_raises_the_provider_error():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 2
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", {},
+                      cls=_TimeoutThenAnswer)
+    with pytest.raises(DomainError) as err:
+        async for _ in model.astream([HumanMessage("hi")]):
+            pass
+    assert (err.value.status, err.value.code, err.value.message) == (
+        502, "PROVIDER_ERROR", "AI provider request failed")
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
+async def test_gate_model_does_not_retry_a_timeout_after_a_chunk_streamed():
+    calls = []
+
+    class StreamThenTimeout:
+        def __init__(self, **kwargs):
+            calls.append(kwargs["model"])
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        async def astream(self, messages, **kwargs):
+            yield AIMessageChunk(content="반")
+            raise _first_chunk_timeout("anthropic/claude-sonnet-5-5", chunks_received=1)
+
+    model = GateModel(_FallbackGate("anthropic/claude-haiku-5-5"), USER,
+                      ent.AiOptions(**managed_ai()), "job", {}, cls=StreamThenTimeout)
+    parts = []
+    with pytest.raises(DomainError) as err:
+        async for chunk in model.astream([HumanMessage("hi")]):
+            parts.append(chunk.content)
+    assert parts == ["반"]
+    assert calls == ["anthropic/claude-sonnet-5-5"]
+    assert err.value.code == "PROVIDER_ERROR"
+
+
 async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model():
     built = []
 
@@ -408,7 +600,7 @@ async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model()
 
     class FreeGate(Gate):
         async def check(self, user_id, ai):
-            ai.model = "deepseek/deepseek-v4.1-flash"
+            ai.model = "deepseek/deepseek-v4.1-flash-1017"
 
         async def _route(self, user_id, ai):
             chat = SimpleNamespace(base_url="http://llm.test", config=SimpleNamespace())
@@ -519,6 +711,49 @@ async def test_queue_turn_keeps_a_batch_the_timer_is_writing_when_the_stream_end
     ctx = SlowCtx()
     await jobs.run_queue_turn(SimpleNamespace(graph=Graph()), ctx, cancelled)
     assert ctx.events == [("token", {"text": "마지막"})]
+
+
+def _runtime_ctx() -> _JobCtx:
+    ctx = _JobCtx()
+    ctx.job["payload"] = {
+        "text": "hi", "ai": managed_ai(), "access_mode": "AUTO", "context": {}}
+    return ctx
+
+
+async def _not_cancelled(_job_id):
+    return False
+
+
+async def test_queue_turn_retries_first_chunk_timeout_and_emits_done():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    svc = service()
+    svc.ai._levers_config = lambda: Config(model_fallback="anthropic/claude-haiku-5-5")
+    runtime = HarnessRuntime(svc, model_cls=_TimeoutThenAnswer)
+    ctx = _runtime_ctx()
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+    assert result["operationId"]
+    assert ctx.events[-1][0] == "done"
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == ["답"]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
+
+
+async def test_queue_turn_provider_timeout_after_retry_emits_normal_error():
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 2
+    svc = service()
+    svc.ai._levers_config = lambda: Config(model_fallback="anthropic/claude-haiku-5-5")
+    runtime = HarnessRuntime(svc, model_cls=_TimeoutThenAnswer)
+    ctx = _runtime_ctx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["message"] == "AI provider request failed"
+    assert [payload for kind, payload in ctx.events if kind == "error"] == [
+        {"error": err.value.error}]
+    assert _TimeoutThenAnswer.models == [
+        "anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"]
 
 
 async def test_queue_turn_writes_the_pending_batch_when_the_graph_fails():
@@ -736,16 +971,260 @@ async def test_text_at_a_resume_gate_still_answers_it_not_steers(monkeypatch):
     assert state.resume["text"] == "회사 기술 위주로 봐줘"
 
 
+class _IntentLLM:
+    def __init__(self, answer=None, error=None):
+        self.answer = answer
+        self.error = error
+        self.calls: list = []
+
+    async def ainvoke(self, messages, **kwargs):
+        self.calls.append(messages)
+        if self.error is not None:
+            raise self.error
+        return AIMessage(content=self.answer or "")
+
+
+async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=None, done=False,
+                     retried=False):
+    from app.harness.graph import turn_model
+    from app.harness.runtime import _stable_ids
+    from tests.harness_fakes import Rows
+
+    payload = _payload(text, ai=None)
+    messages = []
+    if retried:
+        messages = [HumanMessage(content=text, id=str(_stable_ids(payload["job_id"])[0]))]
+    task = SimpleNamespace(
+        interrupts=[SimpleNamespace(value=waiting)] if waiting else (),
+        state=SimpleNamespace(values={}),
+    )
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": messages},
+        tasks=(task,) if waiting else (),
+        next=(),
+    )
+    sent = []
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        if isinstance(state, dict) and "resume" in state:
+            snapshot.values = {**snapshot.values, "resume": state["resume"]}
+        if done:
+            yield "custom", {"type": "done", "awaiting": "choice"}
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    if waiting and waiting.get("approval_id"):
+        rows.approvals[str(waiting["approval_id"])] = {
+            "id": waiting["approval_id"],
+            "kind": waiting.get("kind"),
+            "title": "어떤 말투로 쓸까요?",
+            "options": json.dumps([
+                {"id": "preserve", "label": "원래 말투로"},
+                {"id": "concise", "label": "짧게"},
+                {"id": "technical", "label": "기술 중심으로"},
+                {"id": "collaborative", "label": "협업 중심으로"},
+            ]),
+        }
+    svc = service(rows)
+    llm = _IntentLLM(answer, error)
+    token = turn_model.set(llm)
+    try:
+        _ = [item async for item in HarnessRuntime(svc)._chat_turn(
+            FakeGraph(), payload, {"resume_state": resume}, {}, None, None, {},
+            REGISTRY["personal"])]
+    finally:
+        turn_model.reset(token)
+    return (sent[0] if sent else None), rows, svc, llm
+
+
+_TONE_GATE = {
+    "kind": "RESUME_GATE",
+    "gate": "tone",
+    "approval_id": "11111111-1111-4111-8111-111111111111",
+}
+
+
+async def test_unrelated_text_closes_the_resume_card_and_reaches_the_agent(monkeypatch):
+    from app.harness.graph import _route_resume
+
+    state, rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "steer" not in state
+    assert llm.calls
+    assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
+    assert any("UPDATE approvals SET status = 'REJECTED'" in sql for sql, _ in rows.executed)
+
+
+@pytest.mark.parametrize("text", [
+    "사람인 로그인 정보를 저장해 줘",
+    "Please save my Sara in.co.kr login info.",
+])
+async def test_later_turn_does_not_restart_the_quick_start(monkeypatch, text):
+    from app.harness.graph import _route_resume
+
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text=text,
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "intent" in state and state["intent"] is None
+
+
+async def test_plain_turn_clears_the_checkpointed_quick_start_intent(monkeypatch):
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "cancelled"},
+        text="사람인 로그인 정보를 저장해 줘",
+    )
+    assert state["intent"] is None
+
+
+async def test_retried_job_keeps_the_card_and_skips_the_model(monkeypatch):
+    state, rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+        retried=True,
+    )
+    assert state is None
+    assert llm.calls == []
+    assert rows.executed == []
+    assert rows.conversation["resume_state"] == {"status": "active", "phase": "tone"}
+
+
+async def test_label_text_answers_the_card_without_the_model(monkeypatch):
+    from langgraph.types import Command
+
+    async def fail(*args):
+        raise AssertionError("about_flow called")
+
+    monkeypatch.setattr(runtime_module, "about_flow", fail)
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="짧게",
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "짧게"
+
+
+async def test_flow_adjustment_text_answers_the_card(monkeypatch):
+    from langgraph.types import Command
+
+    state, _rows, _svc, llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="좀 더 담백하게 써 줘",
+        answer="FLOW",
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "좀 더 담백하게 써 줘"
+    assert llm.calls
+
+
+async def test_unrelated_text_mid_flow_does_not_steer_and_reaches_the_agent(monkeypatch):
+    from app.harness.graph import _route_resume
+
+    state, rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "active", "phase": "analyze"},
+        text="사람인 로그인 정보를 저장해 줘",
+        answer="OTHER",
+    )
+    assert isinstance(state, dict)
+    assert _route_resume(state) == "agent"
+    assert "steer" not in state
+    assert state["resume"] == {"status": "cancelled"}
+    assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
+
+
+async def test_intent_model_error_keeps_todays_gate_answer(monkeypatch):
+    from langgraph.types import Command
+
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="사람인 로그인 정보를 저장해 줘",
+        error=RuntimeError("boom"),
+    )
+    assert isinstance(state, Command)
+    assert state.resume["text"] == "사람인 로그인 정보를 저장해 줘"
+
+
+async def test_typed_gate_answer_is_stored_once_when_the_turn_ends_at_a_card(monkeypatch):
+    _state, _rows, svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text="짧게",
+        done=True,
+    )
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["짧게"]
+
+
+async def test_steer_turn_stores_one_user_message(monkeypatch):
+    state, _rows, svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=None,
+        resume={"status": "active", "phase": "analyze"},
+        text="회사 기술 위주로 봐줘",
+        answer="FLOW",
+        done=True,
+    )
+    assert state["steer"] == "회사 기술 위주로 봐줘"
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["회사 기술 위주로 봐줘"]
+
+
+async def test_normal_turn_stores_one_user_message():
+    ScriptedLC.replies = [{"content": "안녕하세요"}]
+    ScriptedLC.bound = []
+    svc = service()
+    await run(HarnessRuntime(svc, model_cls=ScriptedLC), _payload())
+    assert [m.text for m in svc.messages if m.role == "USER"] == ["안녕"]
+
+
 @pytest.mark.parametrize(("model", "cached"), [
     ("anthropic/claude-sonnet-5-5", True),
     ("anthropic/claude-sonnet-5-5:online", True),
-    ("deepseek/deepseek-v4.1-flash", False),
+    ("deepseek/deepseek-v4.1-flash-1017", False),
 ])
 def test_prompt_caching_is_asked_only_for_anthropic_models(model, cached):
     pytest.importorskip("langchain_openai")
     from app.framework.llm import chat_model_for
 
-    config = SimpleNamespace(managed_ai_key="k", ai_base_url="https://openrouter.ai/api/v1")
+    config = SimpleNamespace(
+        managed_ai_key="k", ai_base_url="https://openrouter.ai/api/v1", chat_max_output_tokens=8192)
     chat = chat_model_for(SimpleNamespace(model=model, effort=""), config=config)
     assert ("cache_control" in chat.extra_body) is cached
     if cached:
@@ -870,3 +1349,232 @@ async def test_a_quick_start_on_another_posting_starts_with_an_empty_ledger(post
     left = {name for name, body in rows.files.items() if body.startswith("posting-a")}
     assert left == ({"00_notes.json", "01_agent_company.json"} if kept else set())
     assert "resume.md" in rows.files
+
+
+class _SourceRows(Rows):
+    def __init__(self, conversation, text):
+        super().__init__(conversation)
+        self.source_text = text
+
+    async def fetchrow(self, sql, *args):
+        if "FROM sources" in sql:
+            return {
+                "file_name": "resume.txt",
+                "mime_type": "text/plain",
+                "content": self.source_text.encode(),
+            }
+        return await super().fetchrow(sql, *args)
+
+
+async def test_plain_chat_injects_attached_source_text(monkeypatch):
+    from tests.harness_fakes import ScriptedLC
+
+    source_id = "13131313-1313-4313-8313-131313131313"
+    text = "결제 플랫폼 백엔드 개발자입니다. 주문 API를 만들었습니다."
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    seen = []
+
+    class Capture(ScriptedLC):
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(
+        HarnessRuntime(service(rows), model_cls=Capture),
+        _payload("이력서 봐줘", context={"evidenceIds": [source_id]}),
+    )
+    assert any(text in str(getattr(message, "content", "")) for message in seen)
+
+
+async def test_evidence_text_caps_each_document_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_PER_DOCUMENT_CAP, SOURCE_TEXT_TRUNCATED
+
+    long_text = "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 50)
+    rows = _SourceRows({"company_id": None, "resume_state": None}, long_text)
+    out = await runtime_module._evidence_text(rows, USER, ["13131313-1313-4313-8313-131313131313"])
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert "가" * (SOURCE_TEXT_PER_DOCUMENT_CAP + 1) not in out
+
+
+async def test_evidence_text_caps_the_total_and_marks_truncation():
+    from app.harness.source_text import SOURCE_TEXT_TOTAL_CAP, SOURCE_TEXT_TRUNCATED
+
+    text = "가" * 6_000
+    rows = _SourceRows({"company_id": None, "resume_state": None}, text)
+    ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
+    out = await runtime_module._evidence_text(rows, USER, ids)
+    assert SOURCE_TEXT_TRUNCATED in out
+    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + 120
+
+
+async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
+    rows = _SourceRows({"company_id": None, "resume_state": None}, "짧음")
+    out = await runtime_module._evidence_text(
+        rows, USER, ["13131313-1313-4313-8313-131313131313"]
+    )
+    assert "UNREADABLE_SOURCE" in out
+    assert "짧음" not in out
+
+
+# ---- a new message while a decision card waits closes the card ------------------------------------
+_CARD_ID = "11111111-1111-4111-8111-111111111111"
+
+
+def _waiting_card(gate: str):
+    return SimpleNamespace(interrupts=[SimpleNamespace(value={
+        "kind": "RESUME_GATE", "gate": gate, "approval_id": _CARD_ID})])
+
+
+async def _new_message_at_card(monkeypatch, text, gate="strategy"):
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": gate}
+    rows = Rows({"company_id": None, "resume_state": resume})
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card(gate),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(), _payload(text, ai=None), rows.conversation, {}, None, None, {},
+        REGISTRY["personal"])]
+    return sent[0], rows
+
+
+async def test_new_request_at_the_strategy_card_closes_it_and_runs_as_a_new_turn(monkeypatch):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘")
+    assert not isinstance(state, Command)
+    assert state["messages"][0].content == "이 공고에 맞춘 포트폴리오 웹사이트 만들어 줘"
+    assert state["resume"] == {"status": "cancelled"}
+    assert "steer" not in state
+    # The fake graph's state never changes, so its own save at the end of the turn is not checked.
+    cancels = [args[1] for sql, args in rows.executed if "UPDATE conversations SET resume_state" in sql]
+    assert json.loads(cancels[0]) == {"status": "cancelled"}
+    rejected = [args for sql, args in rows.executed if "UPDATE approvals SET status = 'REJECTED'" in sql and "WHERE id = $1" in sql]
+    assert [str(args[0]) for args in rejected] == [_CARD_ID]
+
+
+@pytest.mark.parametrize("text", ["피드백만 볼게요", "그만할래요", "취소"])
+async def test_words_that_answer_the_card_still_go_to_the_gate(monkeypatch, text):
+    from langgraph.types import Command
+
+    state, rows = await _new_message_at_card(monkeypatch, text)
+    assert isinstance(state, Command)
+    assert state.resume["text"] == text
+    assert _saved_flow(rows)["status"] == "active"
+
+
+async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
+    from langgraph.types import Command
+    from tests.harness_fakes import Rows
+
+    resume = {"status": "active", "phase": "strategy"}
+    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card("strategy"),), next=("resume_flow",))
+
+    class FakeGraph:
+        async def aget_state(self, config, subgraphs=False):
+            return snapshot
+
+    sent = []
+
+    async def stream(self, graph, state, config, stream_mode):
+        sent.append(state)
+        return
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
+    async def persist(self, *args):
+        return None
+
+    monkeypatch.setattr(HarnessRuntime, "_persist", persist)
+    rows = Rows({"company_id": None, "resume_state": resume})
+    runtime = HarnessRuntime(service(rows))
+    _ = [item async for item in runtime._chat_turn(
+        FakeGraph(),
+        _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
+        rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
+    assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}
+
+
+class _FailedTurnSvc:
+    def __init__(self, graph):
+        self.graph = graph
+        self.messages = []
+        self.conversations = SimpleNamespace(
+            create_message=self._create_message, message_exists=self._message_exists)
+
+    async def _create_message(self, message):
+        self.messages.append(message)
+
+    async def _message_exists(self, message_id):
+        return any(m.id == message_id for m in self.messages)
+
+
+async def test_queue_turn_provider_rate_limit_streams_and_stores_the_fallback_reply():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            raise ProviderHttpError(429)
+            yield
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["details"]["cause"] == "rate_limit"
+    assert ctx.events == [
+        ("token", {"text": jobs.FAILED_REPLY}),
+        ("error", {"error": err.value.error}),
+    ]
+    assert [(m.role, m.text) for m in svc.messages] == [("ASSISTANT", jobs.FAILED_REPLY)]
+    assert svc.messages[0].id == assistant_message_id(ctx.job["id"])
+
+
+async def test_queue_turn_failure_after_a_token_keeps_the_partial_reply_only():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            yield "custom", {"token": "반쯤"}
+            raise ProviderHttpError(429)
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+    assert ctx.events == [
+        ("token", {"text": "반쯤"}),
+        ("error", {"error": err.value.error}),
+    ]
+    assert svc.messages == []
+
+
+async def test_queue_turn_cancel_stores_no_fallback_reply():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            yield "custom", {"token": "a"}
+
+    async def cancelled(_job_id):
+        return True
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobCancelled):
+        await jobs.run_queue_turn(svc, ctx, cancelled)
+    assert ctx.events == []
+    assert svc.messages == []

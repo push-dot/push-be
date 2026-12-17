@@ -16,8 +16,9 @@ const material = {
     }),
     obj({
       kind: tag("document"), id: uuid, title: str, docKind: str, origin, createdBy,
+      baseDocumentId: nullable(uuid), postingTitle: nullable(str),
       updatedAt: { ...dateTime, description: "The document's last edit." },
-    }),
+    }, ["kind", "id", "title", "docKind", "origin", "createdBy", "updatedAt"]),
     obj({
       kind: tag("posting"), id: uuid, title: str, company: str, deadline: nullable(date),
       closed: { ...bool, description: "The posting no longer takes applications." },

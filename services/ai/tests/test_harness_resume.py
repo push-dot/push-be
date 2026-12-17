@@ -26,6 +26,8 @@ class _Approvals:
     def __init__(self):
         self.rows = {}
         self.files = {}
+        self.sql = []
+        self.calls = []
 
     def q(self):
         return self
@@ -34,6 +36,8 @@ class _Approvals:
         return self.rows.get(str(args[0]))
 
     async def execute(self, sql, *args):
+        self.sql.append(sql)
+        self.calls.append((sql, args))
         if "workspace_files" in sql:
             self.files[args[1]] = args[2]
             return "INSERT 1"
@@ -179,7 +183,9 @@ async def test_stops_at_every_gate_with_a_choice_in_auto():
         posted.append(payload)
 
     graph = _graph(_Approvals(), poster)
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     gates = [
         event["gate"]
         for events, snap in seen
@@ -454,8 +460,8 @@ async def test_new_document_while_active_asks():
 
 
 _GATE_QUESTIONS = {
-    "mode_select": "어떤 방식으로 진행할까요?",
-    "output_targets": "어떤 산출물을 만들까요?",
+    "mode_select": "어떻게 진행할까요?",
+    "output_targets": "무엇을 만들까요?",
     "tone": "어떤 말투로 쓸까요?",
     "intake": "이대로 분석을 시작할까요?",
     "analyze": "이 공고에 맞춰 이력서를 고칠까요?",
@@ -467,7 +473,9 @@ _GATE_QUESTIONS = {
 
 async def test_gate_title_is_the_question():
     graph = _graph(_Approvals())
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     titles = {
         event["gate"]: event["title"]
         for events, snap in seen
@@ -506,7 +514,12 @@ async def test_scenario_e_continues_into_boost_after_the_fit_report():
     db = _Approvals()
     graph = _graph(db, model=_PhaseModel({"analyze": {"scenario": "E", "fit": {"score": 3}}}))
     config = _config()
-    gates, titles, snap = await _until_done(graph, config, _base(phase="analyze"))
+    gates, titles, snap = await _until_done(
+        graph, config,
+        _base(phase="analyze", inputs={
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        }),
+    )
     assert "analyze" not in gates
     assert gates[0] == "boost"
     assert titles["boost"] == "점수를 한 번 더 올릴까요?"
@@ -569,7 +582,7 @@ def _interrupt_gate(snap) -> str:
     return ""
 
 
-async def _blueprint(graph, config, payload, stop, answers=None, notices=None):
+async def _blueprint(graph, config, payload, stop, answers=None, notices=None, seen_events=None):
     answers = answers or {}
     gates = []
     titles = {}
@@ -582,8 +595,10 @@ async def _blueprint(graph, config, payload, stop, answers=None, notices=None):
                 events.append(chunk)
                 if notices is not None and chunk.get("type") == "notice":
                     notices.append(chunk["text"])
+        if seen_events is not None:
+            seen_events.extend(events)
         snap = await graph.aget_state(config)
-        if snap.values.get("status") == "done":
+        if snap.values.get("status") in {"done", "cancelled"}:
             return gates, titles, choices, snap
         if snap.next:
             choice = next((event for event in reversed(events) if event.get("type") == "choice" and not event.get("auto")), None)
@@ -635,6 +650,98 @@ async def test_blueprint_mode_never_enters_craft():
         assert name in graph.nodes
 
 
+async def test_the_chosen_blueprint_is_saved_before_the_path_card():
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [{"id": "01", "title": "결제 재시도 큐"}]},
+    })
+    graph = _graph(db, model=model)
+    gates, titles, choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": "byok"}},
+    )
+    assert "path" in gates
+    assert titles["path"] == "부족한 경험, 프로젝트로 채워 볼까요?"
+    assert [option["id"] for option in choices["path"]["options"]] == ["credit", "byok", "cancel"]
+    assert choices["path"]["options"][2]["label"] == "나중에 할게요"
+    assert choices["path"]["options"][1]["desc"].startswith("Anthropic")
+    assert choices["path"]["blueprintId"] == snap.values["blueprint_id"]
+    assert snap.values["access_path"] == "BYOK"
+    assert snap.values["status"] == "done"
+    assert any(
+        "INSERT INTO project_blueprints" in sql and "'GRAPH'" in sql for sql in db.sql
+    )
+
+
+def _open_code_cards(events):
+    return [
+        event for event in events
+        if event.get("type") == "choice" and event.get("gate") == "open_code"
+    ]
+
+
+def _open_code_approvals(db):
+    return [
+        (sql, args) for sql, args in db.calls
+        if sql.lstrip().startswith("INSERT INTO approvals")
+        and len(args) > 8 and isinstance(args[8], dict) and args[8].get("gate") == "open_code"
+    ]
+
+
+@pytest.mark.parametrize(("option_id", "access_path"), [("credit", "CREDIT"), ("byok", "BYOK")])
+async def test_path_answer_offers_the_code_card_with_the_blueprint_brief(option_id, access_path):
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [
+            {"id": "01", "title": "결제 재시도 큐", "category": "안정성",
+             "stack": ["Python", "Redis"]},
+        ]},
+    })
+    graph = _graph(db, model=model)
+    seen_events = []
+    _gates, _titles, _choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": option_id}},
+        seen_events=seen_events,
+    )
+    assert snap.values["status"] == "done"
+    assert snap.values["access_path"] == access_path
+    (card,) = _open_code_cards(seen_events)
+    assert card["title"] == "이 기획서로 Code에서 만들까요?"
+    assert [(option["id"], option["label"]) for option in card["options"]] == [
+        ("code", "Code로 만들기"), ("close", "닫기"),
+    ]
+    (sql, args), = _open_code_approvals(db)
+    assert "'PENDING'" in sql
+    assert args[8]["title"] == "결제 재시도 큐"
+    assert args[8]["brief"].startswith("# 결제 재시도 큐\n## category\n안정성")
+    assert "## stack\n- Python\n- Redis" in args[8]["brief"]
+
+
+async def test_path_cancel_shows_no_code_card():
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [{"id": "01", "title": "결제 재시도 큐"}]},
+    })
+    graph = _graph(db, model=model)
+    seen_events = []
+    _gates, _titles, _choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": "cancel"}},
+        seen_events=seen_events,
+    )
+    assert snap.values["status"] == "cancelled"
+    assert snap.values.get("access_path") is None
+    assert _open_code_cards(seen_events) == []
+    assert _open_code_approvals(db) == []
+
+
 async def test_failed_validation_returns_to_approach():
     model = _PhaseModel({"validate": {"valid": False}})
     graph = _graph(_Approvals(), model=model)
@@ -667,7 +774,7 @@ async def test_third_failed_approach_validation_stops_without_a_fourth_call():
         {"approach": {"option_id": "bottleneck"}, "level": {"option_id": "L2"}},
         notices,
     )
-    assert notices == ["방향 검증을 통과하지 못했어요."], "only the failure that stops the flow"
+    assert notices == ["방향이 맞는지 확인하지 못했어요."], "only the failure that stops the flow"
     assert "validate_cap" in gates
     assert titles["validate_cap"] == "어떻게 할까요?"
     assert [item["label"] for item in choices["validate_cap"]["options"]] == [
@@ -723,7 +830,7 @@ async def test_failed_blueprint_validation_returns_to_blueprints_until_the_cap()
         _on_cap,
         notices=notices,
     )
-    assert notices == ["설계안 검증을 통과하지 못했어요."]
+    assert notices == ["기획서가 맞는지 확인하지 못했어요."]
     assert "validate_cap" in gates
     assert "projects" not in gates
     assert titles["validate_cap"] == "어떻게 할까요?"
@@ -761,7 +868,7 @@ def test_projects_gate_offers_every_blueprint():
         ("cancel", "닫기"),
     ]
     assert event["recommended"] == "01"
-    assert event["submit"] == {"label": "구현하기"}
+    assert event["submit"] == {"label": "만들기"}
 
 
 def test_unchecked_materials_are_dropped_from_the_inputs():
@@ -775,7 +882,7 @@ def test_unchecked_materials_are_dropped_from_the_inputs():
     assert set(kept) == {"postingId", "posting"}
 
 
-async def test_only_the_materials_the_card_offered_can_be_dropped():
+async def test_output_targets_answer_keeps_every_material():
     graph = _graph(_Approvals())
     config = _config()
     inputs = {"fileName": "a.pdf", "posting": {"description": "본문"}, "postingId": "p1"}
@@ -786,9 +893,9 @@ async def test_only_the_materials_the_card_offered_can_be_dropped():
     resume = {"option_id": "submit", "option_ids": ["submit", "resume", "m_file", "preserve"]}
     async for _mode, _chunk in graph.astream(Command(resume=resume), config, stream_mode=["values"]):
         pass
-    saved = (await graph.aget_state(config)).values["inputs"]
-    assert saved["posting"] == {"description": "본문"}
-    assert saved["postingId"] == "p1"
+    snap = await graph.aget_state(config)
+    assert snap.values["inputs"] == inputs
+    assert snap.values["output_targets"] == ["resume"]
 
 
 async def _craft_run(monkeypatch, changes):
@@ -830,6 +937,14 @@ async def test_craft_body_is_what_gets_saved_and_linked(monkeypatch):
     assert any("/docs/push/doc-1" in t for t in tokens)
 
 
+def test_merge_inputs_keeps_pasted_resume_text():
+    from app.harness.personal.resume.graph import merge_inputs
+
+    merged = merge_inputs({"pages": {"https://a.kr/1": "공고"}}, {"text": "이력서 본문"})
+    assert merged["text"] == "이력서 본문"
+    assert merged["pages"] == {"https://a.kr/1": "공고"}
+
+
 def test_merge_inputs_keeps_github_and_drops_stale_fit_terms():
     from app.harness.personal.resume.graph import merge_inputs
 
@@ -861,3 +976,39 @@ async def test_fit_posting_is_frozen_once_and_feeds_every_score(monkeypatch):
     await _run(graph, {}, config)
     assert calls
     assert all(call == (["React"], ["FE"]) for call in calls)
+
+
+async def test_fit_scoring_receives_every_required_and_preferred_item(monkeypatch):
+    calls = []
+
+    async def fake(requirements, keywords, *_args, **kwargs):
+        calls.append((list(requirements), list(kwargs.get("preferred") or [])))
+        return {"fitScore": 5.0, "parts": {}, "topGap": "도메인", "plan": "FREE"}
+
+    monkeypatch.setattr("app.framework.fit_judge.judge_fit", fake)
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    job = {"company": "랠릿", "required": required, "preferred": preferred, "keywords": ["백엔드"]}
+    graph = _graph(_Approvals(), model=_PhaseModel({"analyze": {"scenario": "E", "jobs": job}}))
+    config = _config()
+    await _run(graph, _base(phase="analyze", scenario="E", inputs={"document": "본문"}), config)
+    await _run(graph, {}, config)
+    assert calls
+    assert all(call == (required, preferred) for call in calls)
+
+
+def test_analysis_keeps_every_requirement_for_fit_and_strategy():
+    from app.harness.personal.resume.graph import _fit_posting, normalize_analysis
+
+    required = [f"필수 요건 {n}" for n in range(1, 7)]
+    preferred = [f"우대 사항 {n}" for n in range(1, 8)]
+    analysis = normalize_analysis(
+        {}, {"jobs": {"company": "랠릿", "required": required, "preferred": preferred}}
+    )
+    assert analysis["jobs"]["required"] == required
+    assert analysis["jobs"]["preferred"] == preferred
+    assert _fit_posting({"analysis": analysis, "inputs": {}}) == {
+        "required": required,
+        "preferred": preferred,
+        "keywords": [],
+    }

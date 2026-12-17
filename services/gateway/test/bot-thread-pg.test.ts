@@ -185,9 +185,11 @@ test("a send streams the queued run by bot, and a follow resumes after a seq wit
   const [queued] = await w.rows(
     `SELECT e.id, ${TS("e.created_at")} AS at, ${TS("j.created_at")} AS since FROM chat_events e JOIN ai_jobs j ON j.id = e.job_id WHERE j.id = $1::uuid`, [job]);
 
-  assert.deepEqual(framesOf(await sent.text()), [{
-    type: "status", text: "대기 중", phase: "queued", ahead: 0, since: queued.since, seq: Number(queued.id), at: queued.at, turn: job,
-  }]);
+  const [user] = await w.rows("SELECT id FROM messages WHERE conversation_id = $1::uuid AND role = 'USER'", [thread]);
+  assert.deepEqual(framesOf(await sent.text()), [
+    { type: "user_message", id: String(user.id), text: "Stream에 맞춰 줘", masked: false },
+    { type: "status", text: "대기 중", phase: "queued", ahead: 0, since: queued.since, seq: Number(queued.id), at: queued.at, turn: job },
+  ]);
 
   const operation = {
     id: crypto.randomUUID(), type: "CHAT_MESSAGE", status: "SUCCEEDED",

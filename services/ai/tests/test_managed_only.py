@@ -29,5 +29,5 @@ def test_models_are_available_only_through_managed():
     r = _client().get("/api/v1/ai/models")
     assert r.status_code == 200
     rows = {m["model"]: m["available"] for m in r.json()["data"]}
-    assert rows["deepseek/deepseek-v4.1-flash"] is True
-    assert "opencode-go/deepseek-v4.1-flash" not in rows
+    assert rows["deepseek/deepseek-v4.1-flash-1017"] is True
+    assert "opencode-go/deepseek-v4.1-flash-1017" not in rows

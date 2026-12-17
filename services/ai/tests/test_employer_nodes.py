@@ -172,7 +172,7 @@ def test_report_summary_counts_checks():
         Flag(title="a", level="CHECK", reason="r"),
         Flag(title="b", level="SUPPORTED", reason="r"),
     ]
-    assert nodes.report_summary(flags) == "다만 아래 1곳은 면접에서 직접 확인해 보는 게 좋아요."
+    assert nodes.report_summary(flags) == "아래 1곳은 면접에서 직접 확인해 보세요."
     assert "찾지 못했어요" in nodes.report_summary([])
 
 

@@ -1,5 +1,6 @@
 import { routes as accountRoutes, schemas as accountSchemas } from "./account.ts";
 import { routes as careerRoutes, schemas as careerSchemas } from "./career.ts";
+import { routes as codeRoutes, schemas as codeSchemas } from "./code.ts";
 import { routes as conversationsRoutes, schemas as conversationsSchemas } from "./conversations.ts";
 import { routes as documentsRoutes, schemas as documentsSchemas } from "./documents.ts";
 import { routes as postingsRoutes, schemas as postingsSchemas } from "./postings.ts";
@@ -9,25 +10,26 @@ import { routes as socialRoutes, schemas as socialSchemas } from "./social.ts";
 import { routes as botsRoutes, schemas as botsSchemas } from "./bots.ts";
 import { routes as botApprovalsRoutes, schemas as botApprovalsSchemas } from "./bot-approvals.ts";
 import { routes as botChatRoutes, schemas as botChatSchemas } from "./bot-chat.ts";
-import { routes as botSchedulesRoutes, schemas as botSchedulesSchemas } from "./bot-schedules.ts";
 import { routes as botTranscriptRoutes, schemas as botTranscriptSchemas } from "./bot-transcript.ts";
 import { routes as materialsRoutes, schemas as materialsSchemas } from "./materials.ts";
 import { routes as memoriesRoutes, schemas as memoriesSchemas } from "./memories.ts";
+import { routes as vaultRoutes, schemas as vaultSchemas } from "./vault.ts";
 
 const areas = [
   { routes: accountRoutes, schemas: accountSchemas },
   { routes: botsRoutes, schemas: botsSchemas },
   { routes: botApprovalsRoutes, schemas: botApprovalsSchemas },
   { routes: botChatRoutes, schemas: botChatSchemas },
-  { routes: botSchedulesRoutes, schemas: botSchedulesSchemas },
   { routes: botTranscriptRoutes, schemas: botTranscriptSchemas },
   { routes: careerRoutes, schemas: careerSchemas },
+  { routes: codeRoutes, schemas: codeSchemas },
   { routes: conversationsRoutes, schemas: conversationsSchemas },
   { routes: documentsRoutes, schemas: documentsSchemas },
   { routes: materialsRoutes, schemas: materialsSchemas },
   { routes: memoriesRoutes, schemas: memoriesSchemas },
   { routes: postingsRoutes, schemas: postingsSchemas },
   { routes: socialRoutes, schemas: socialSchemas },
+  { routes: vaultRoutes, schemas: vaultSchemas },
 ];
 
 export const routes: Array<Route> = areas.flatMap((area) => area.routes);

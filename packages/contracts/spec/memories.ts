@@ -21,6 +21,12 @@ export const routes: Array<Route> = [
     summary: "Forget everything",
     responses: { 204: noContent },
   }),
+  del("core", "/api/v1/me/conversation-memories", {
+    tag: "me",
+    summary: "Forget past Bot conversations",
+    description: "Deletes the user's conversation memory (embedded past turns that bots recall in later threads). The threads themselves stay. Turning the conversationMemory consent off deletes them too.",
+    responses: { 204: noContent },
+  }),
   patch("core", "/api/v1/me/memories/{id}", {
     tag: "me",
     summary: "Correct a memory",

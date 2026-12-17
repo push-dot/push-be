@@ -27,6 +27,7 @@ const UPDATE = `WITH locked AS (
   SELECT * FROM kept UNION ALL SELECT * FROM changed`;
 const DELETE = "DELETE FROM user_memories WHERE id = $1 AND user_id = $2";
 const CLEAR = "DELETE FROM user_memories WHERE user_id = $1";
+const CLEAR_CONVERSATIONS = "DELETE FROM conversation_memories WHERE user_id = $1";
 
 const memoryDto = (row: Row): JsonObject => ({
   id: String(row.id),
@@ -75,10 +76,16 @@ const clearMemories = async (ctx: Ctx): Promise<Response> => {
   return noContent(ctx.rid);
 };
 
+const clearConversationMemories = async (ctx: Ctx): Promise<Response> => {
+  await query(ctx.deps.query, CLEAR_CONVERSATIONS, [ctx.user.id]);
+  return noContent(ctx.rid);
+};
+
 export const dispatchMemories = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === "/api/v1/me/memories" && method === "GET") {return listMemories(ctx);}
   if (path === "/api/v1/me/memories" && method === "DELETE") {return clearMemories(ctx);}
+  if (path === "/api/v1/me/conversation-memories" && method === "DELETE") {return clearConversationMemories(ctx);}
   const item = path.match(/^\/api\/v1\/me\/memories\/([^/]+)$/);
   if (item && method === "PATCH") {return patchMemory(ctx, item[1]);}
   if (item && method === "DELETE") {return deleteMemory(ctx, item[1]);}

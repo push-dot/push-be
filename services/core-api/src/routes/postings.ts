@@ -1,4 +1,5 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
+import { objectKeyOf, readFile } from "../files.ts";
 import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
@@ -36,6 +37,7 @@ import {
   postingDto,
   POSTING_COLS,
   openClause,
+  liveClause,
   withPublicStatus,
   countWhere,
   relevance,
@@ -200,7 +202,7 @@ async function listPostings(ctx: Ctx): Promise<Response> {
   const loaded = await withPublicStatus(async (withStatus) => {
     const page = pageOf(ctx.url);
     const params: Array<unknown> = [ctx.user.id];
-    let where = ` FROM job_postings p WHERE ${openClause(withStatus)}`;
+    let where = ` FROM job_postings p WHERE ${liveClause(withStatus)}`;
     where = appendPostingFilters(where, params, ctx.url, true);
     where = deadlineWindow(ctx, params, where);
     // $1 (the user) is only used by the row flags; Postgres rejects a bind with unused parameters, so reference it.
@@ -233,7 +235,7 @@ async function listPostingLocations(ctx: Ctx): Promise<Response> {
   const rows = await withPublicStatus(async (withStatus) => {
     const params: Array<unknown> = [ctx.user.id];
     const place = level === "city" ? String.raw`(regexp_split_to_array(btrim(p.location), '\s+'))[1]` : "p.location";
-    let sql = `SELECT ${place} AS location, count(*)::int AS count FROM job_postings p WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+    let sql = `SELECT ${place} AS location, count(*)::int AS count FROM job_postings p WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
     sql = appendPostingFilters(sql, params, ctx.url, false);
     sql += level === "city" ? " GROUP BY 1 ORDER BY 2 DESC, 1 ASC" : " GROUP BY p.location ORDER BY count DESC, p.location ASC";
     return query(ctx.deps.query, sql, params);
@@ -242,7 +244,7 @@ async function listPostingLocations(ctx: Ctx): Promise<Response> {
 }
 
 const facetWhere = (withStatus: boolean): string =>
-  ` FROM job_postings p WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+  ` FROM job_postings p WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
 
 const careerFacet = async (ctx: Ctx): Promise<Array<{ id: string; count: number }>> => {
   const row = await withPublicStatus(async (withStatus) => {
@@ -295,7 +297,7 @@ const locationFacet = async (ctx: Ctx): Promise<Array<{ id: string; count: numbe
 export const skillRows = async (ctx: Ctx, filtered: boolean): Promise<Array<{ id: string; count: number }>> => {
   const rows = await withPublicStatus(async (withStatus) => {
     const params: Array<unknown> = [ctx.user.id];
-    let sql = `SELECT sk AS id, count(*)::int AS count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+    let sql = `SELECT sk AS id, count(*)::int AS count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
     if (filtered) {sql = appendPostingFilters(sql, params, ctx.url, true, { skills: true });}
     sql += " GROUP BY sk ORDER BY count DESC, sk ASC";
     return sharedRows(ctx, sql, params);
@@ -321,7 +323,7 @@ const listSkills = async (ctx: Ctx): Promise<Response> => {
   const limit = skillLimit(ctx.url);
   const rows = await withPublicStatus((withStatus) => query(ctx.deps.query,
     `SELECT sk AS name, count(*)::int AS posting_count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk
-     WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL AND ($2::text = '' OR strpos(lower(sk), lower($2::text)) > 0)
+     WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL AND ($2::text = '' OR strpos(lower(sk), lower($2::text)) > 0)
      GROUP BY sk ORDER BY (strpos(lower(sk), lower($2::text)) = 1) DESC, posting_count DESC, sk ASC LIMIT $3::int`,
     [ctx.user.id, needle, limit]));
   return data(200, rows.rows.map((row) => ({ name: String(row.name ?? ""), postingCount: Number(row.posting_count ?? 0) })), ctx.rid);
@@ -565,9 +567,9 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     SELECT gen_random_uuid(), app.id, d.document_id, d.title, d.content, $9
     FROM app, jsonb_to_recordset($14::jsonb) AS d(document_id uuid, title text, content text)
   ), files AS (
-    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, content, created_at)
+    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, content, object_key, created_at)
     SELECT gen_random_uuid(), app.id, s.id, NULL, COALESCE(s.file_name, ''), COALESCE(s.mime_type, 'application/octet-stream'), COALESCE(s.size, 0),
-      s.page_count, COALESCE(s.path, s.id::text), s.content, $9
+      s.page_count, COALESCE(s.path, s.id::text), s.content, s.object_key, $9
     FROM app, jsonb_array_elements_text($15::jsonb) AS r(id) JOIN sources s ON s.id = r.id::uuid AND s.user_id = $2
   )
   SELECT id FROM app`;
@@ -1120,14 +1122,16 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
   const fileId = requireUuid(fileRaw, "fileId");
   await requirePostingMember(ctx, postingId);
   const row = await one(ctx.deps.query,
-    `SELECT f.file_name, f.mime_type, f.content
+    `SELECT f.file_name, f.mime_type, f.content, f.object_key
      FROM application_files f
      JOIN applications a ON a.id = f.application_id
      JOIN jobs j ON j.id = a.job_id
      WHERE f.id = $1 AND f.application_id = $2 AND j.source_posting_id = $3`,
     [fileId, applicationId, postingId]);
-  const bytes = fileBytes(row?.content);
-  if (!row || !bytes) {throw notFound();}
+  if (!row) {throw notFound();}
+  const key = objectKeyOf(row.object_key);
+  const bytes = key ? await readFile(ctx.env.FILES, key) : fileBytes(row.content);
+  if (!bytes) {throw notFound();}
   return new Response(bytes, {
     status: 200,
     headers: {
@@ -1199,7 +1203,7 @@ export async function searchPostings(ctx: Ctx, q: string): Promise<Response> {
     const forms = queryForms(q);
     const params: Array<unknown> = [ctx.user.id, forms.raw, forms.choseong, forms.jamo, forms.hangul, forms.hangulJamo];
     const cols = withStatus ? `${POSTING_COLS}, p.status` : POSTING_COLS;
-    let sql = `SELECT ${cols}, ${postingFlags("$1")} FROM job_postings p WHERE ${openClause(withStatus)} AND (
+    let sql = `SELECT ${cols}, ${postingFlags("$1")} FROM job_postings p WHERE ${liveClause(withStatus)} AND (
         p.title ILIKE '%' || $2 || '%' ESCAPE '\\' OR p.company ILIKE '%' || $2 || '%' ESCAPE '\\'
         OR ($3 <> '' AND p.search_choseong LIKE '%' || $3 || '%' ESCAPE '\\')
         OR ($4 <> '' AND p.search_jamo LIKE $4 || '%' ESCAPE '\\')

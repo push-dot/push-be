@@ -86,7 +86,7 @@ async def test_ultra_reviews_an_attached_pdf_and_keeps_it_in_the_conversation():
     # External PDFs end at the report: the fixed final reply has no next step.
     assert out["flow"]["reply"] == (
         "만든 것\n• 요건 1개를 서류와 맞춰 봤어요\n• 면접에서 확인할 곳 1곳을 짚었어요\n\n"
-        "대신 정한 것\n• 비교할 참고 서류가 충분하지 않아 다른 서류와 비교하지 않았어요"
+        "대신 정한 것\n• 비교할 참고 서류가 모자라 다른 서류와 비교하지 않았어요"
     )
 
 

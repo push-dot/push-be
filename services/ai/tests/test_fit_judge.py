@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from uuid import UUID, uuid4
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from app.config import Config
@@ -110,7 +111,7 @@ async def test_judge_weights_five_dimensions_from_structured_output():
     }
 
 
-async def test_judge_runs_without_reasoning_at_temperature_zero():
+async def test_judge_keeps_reasoning_on_and_lifts_the_output_cap_above_the_chat_cap():
     from app.framework.fit_judge import judge_fit
 
     await judge_fit(
@@ -118,6 +119,18 @@ async def test_judge_runs_without_reasoning_at_temperature_zero():
     kwargs = _Scripted.last["kwargs"]
     assert kwargs["temperature"] == 0
     assert "reasoning" not in kwargs["extra_body"]
+    assert kwargs["max_tokens"] == 12288 > Config().chat_max_output_tokens
+
+
+async def test_judge_raises_on_an_unparseable_answer():
+    from app.framework.fit_judge import judge_fit
+
+    class _Cut(_Scripted):
+        async def ainvoke(self, messages, config=None, **kwargs):
+            return AIMessage(content="", tool_calls=[])
+
+    with pytest.raises(ValueError, match="unreadable answer"):
+        await judge_fit(["Python"], [], "", "Python", "PRO", config=Config(), cls=_Cut)
 
 
 async def test_judge_aligns_flags_to_numbered_required_and_preferred_items():

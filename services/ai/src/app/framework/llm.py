@@ -13,6 +13,8 @@ def chat_model_for(
     config,
     cls=None,
     temperature: float | None = None,
+    vision: bool = False,
+    max_tokens: int | None = None,
 ):
     from app.framework.models import chat_model
 
@@ -27,6 +29,8 @@ def chat_model_for(
         streaming=streaming,
         cls=cls,
         temperature=temperature,
+        max_tokens=max_tokens or config.chat_max_output_tokens,
+        vision=vision,
     )
     extra = getattr(chat, "extra_body", None)
     if model.startswith("anthropic/") and isinstance(extra, dict):
@@ -119,8 +123,9 @@ def _callback_type():
 
     class _AiUsageCallback(AsyncCallbackHandler):
         def __init__(self, store, user_id, job_id, reservation_id, generation=None,
-                     release_on_error=True):
+                     release_on_error=True, *, model):
             super().__init__()
+            self.model = model
             self.store = store
             self.user_id = user_id
             self.job_id = job_id
@@ -156,14 +161,23 @@ def _callback_type():
                     self.reservation_id,
                     incoming,
                     outgoing,
-                    ai_cost_micro_credits("OPENAI", "", incoming, outgoing),
+                    ai_cost_micro_credits("OPENAI", self.model, incoming, outgoing),
                     self.generation,
                 )
             except LostClaim:
                 # Released here because the fit judge never settles after the call; gate paths still raise from their own settle.
                 await self._release()
                 return
-            except Exception:
+            except Exception as exc:
+                from app.db import is_pool_closed_error
+
+                if is_pool_closed_error(exc):
+                    logging.getLogger(__name__).warning(
+                        "usage settle skipped: database pool closed id=%s "
+                        "(reservation remains for reconciliation)",
+                        self.reservation_id,
+                    )
+                    return
                 logging.getLogger(__name__).exception(
                     "usage settle failed id=%s", self.reservation_id
                 )
@@ -179,6 +193,6 @@ def _callback_type():
 
 class AiUsageCallback:
     def __new__(cls, store, user_id, job_id, reservation_id, generation=None,
-                release_on_error=True):
+                release_on_error=True, *, model):
         return _callback_type()(
-            store, user_id, job_id, reservation_id, generation, release_on_error)
+            store, user_id, job_id, reservation_id, generation, release_on_error, model=model)

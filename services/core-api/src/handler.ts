@@ -9,7 +9,7 @@ import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
-import { appleWebhook, billingStatus, checkout, googleWebhook, ledger, portal, topup, verifyIap, webhook } from "./routes/billing.ts";
+import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, getArtifact, patchConversation, postAttachment, postMessage, resolveApproval, withApprovalAnswerKey } from "./routes/conversations.ts";
 import { listUsage } from "./routes/usage.ts";
@@ -23,6 +23,11 @@ import { dispatchExperiments } from "./routes/experiments.ts";
 import { dispatchInterviews } from "./routes/interviews.ts";
 import { dispatchProjects } from "./routes/projects.ts";
 import { dispatchIntegrations, isGoogleCallback } from "./routes/integrations.ts";
+import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
+import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
+import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
+import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
+import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
@@ -39,15 +44,18 @@ import { dispatchProfiles } from "./routes/profiles.ts";
 import { dispatchSearch } from "./routes/search.ts";
 import { dispatchBotApprovals } from "./routes/bot-approvals.ts";
 import { dispatchBotChat } from "./routes/bot-chat.ts";
-import { dispatchBotSchedules, runBotSchedules } from "./routes/bot-schedules.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
+import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
+import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
 
+const SERVICE = "core-api";
+
 const PAYMENT_PATHS = new Set([
-  "/api/v1/billing/checkout", "/api/v1/billing/topup", "/api/v1/billing/iap/verify",
+  "/api/v1/billing/iap/verify",
   "/api/v1/billing/toss/billing-auth", "/api/v1/billing/toss/billing-confirm", "/api/v1/billing/toss/topup",
   "/api/v1/billing/toss/topup-confirm", "/api/v1/billing/toss/cancel",
 ]);
@@ -56,7 +64,6 @@ const PUBLIC = new Set([
   "/api/v1/auth/exchange",
   "/api/v1/auth/refresh",
   "/api/v1/auth/logout",
-  "/api/v1/billing/webhook",
   "/api/v1/billing/webhook/app-store",
   "/api/v1/billing/webhook/google-play",
 ]);
@@ -120,11 +127,45 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
     }
-    if (request.method === "POST" && path === "/api/v1/internal/bots/schedules/run") {
-      return await runBotSchedules(base(request, env, deps, rid, url, now, anonymous()));
-    }
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    // Code run routes hand out a model key and a repository token: code-api only, never a user's bearer token.
+    if (path === CODE_RUNS || path.startsWith(CODE_RUNS + "/")) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeRuns(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    if (path === CODE_NOTIFICATION) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeNotification(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    // A published Code project becomes a career evidence draft, and a card in the session's bot thread.
+    if (path.startsWith(CODE_SESSIONS + "/")) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeEvidence(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    // Code actions act on GitHub with the user's or the app's token: code-api only, like the run routes.
+    if (path.startsWith(CODE_ACTIONS + "/")) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
+      return (await dispatchCodeActions(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    // Vault routes hand a secret to the AI's browser step: act-as only, and never through the idempotency store.
+    if (isVaultInternal(path)) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const user = await userForActAs(deps.query, runner);
+      if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
+        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      }
+      return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
@@ -169,10 +210,12 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
       return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
     }
     const ctx = base(request, env, deps, rid, url, now, user);
-    if (request.method !== "POST" || path.endsWith("/stream")) {return await dispatch(ctx, path);}
+    // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
+    if (request.method !== "POST" || path.endsWith("/stream") || skipsIdempotency(request.method, path)) {return await dispatch(ctx, path);}
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
+    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }
@@ -199,6 +242,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
+  if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
   return authorization === "" && isGuestRead(method, path);
 }
@@ -253,12 +297,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "GET" && path === "/api/v1/billing") {return billingStatus(ctx);}
   const toss = await dispatchToss(ctx, path);
   if (toss) {return toss;}
-  if (method === "POST" && path === "/api/v1/billing/checkout") {return checkout(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/topup") {return topup(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/portal") {return portal(ctx);}
   if (method === "POST" && path === "/api/v1/billing/iap/verify") {return verifyIap(ctx);}
   if (method === "GET" && path === "/api/v1/billing/ledger") {return ledger(ctx);}
-  if (method === "POST" && path === "/api/v1/billing/webhook") {return webhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/app-store") {return appleWebhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/google-play") {return googleWebhook(ctx);}
 
@@ -286,8 +326,6 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (botApprovals) {return botApprovals;}
   const botChat = await dispatchBotChat(ctx, path);
   if (botChat) {return botChat;}
-  const botSchedules = await dispatchBotSchedules(ctx, path);
-  if (botSchedules) {return botSchedules;}
   const bots = await dispatchBots(ctx, path);
   if (bots) {return bots;}
   const materials = await dispatchMaterials(ctx, path);
@@ -330,8 +368,12 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (interviews) {return interviews;}
   const projects = await dispatchProjects(ctx, path);
   if (projects) {return projects;}
+  const github = await dispatchGithub(ctx, path);
+  if (github) {return github;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
+  const vault = await dispatchVault(ctx, path);
+  if (vault) {return vault;}
   const documents = await dispatchDocuments(ctx, path);
   if (documents) {return documents;}
 

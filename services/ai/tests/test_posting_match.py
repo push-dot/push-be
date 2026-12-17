@@ -226,6 +226,7 @@ def test_match_sql_uses_tenant_filter_and_llamaindex_similarity():
     assert "1 - (posting.embedding <=> user_node.embedding)" in POSTING_MATCH_SQL
     assert "user_node.document_id = $3" in POSTING_MATCH_SQL
     assert "p.status = 'OPEN'" in POSTING_MATCH_SQL
+    assert "p.deadline IS NULL OR p.deadline >= " in POSTING_MATCH_SQL
     assert "ORDER BY similarity DESC" in POSTING_MATCH_SQL
     assert "LIMIT $4" in POSTING_MATCH_SQL
     assert CANDIDATE_CAP == 60

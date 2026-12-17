@@ -31,9 +31,9 @@ async def test_blueprints():
     app_id, cid = uuid4(), uuid4()
     p = await s.list_blueprints(USER, app_id, page(1, Cursor(NOW, cid)))
     assert_scoped(conn.last, USER)
-    assert conn.last[2] == (USER, app_id, NOW, cid, 2) and p.has_more
+    assert conn.last[2] == (USER, "GAP", app_id, NOW, cid, 2) and p.has_more
     await s.list_blueprints(USER, None, page())
-    assert conn.last[2] == (USER, 51)
+    assert conn.last[2] == (USER, "GAP", 51)
     with pytest.raises(ConflictError):
         await s.update_blueprint(b, 1)
     assert_scoped(conn.calls[-2], USER)

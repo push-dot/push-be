@@ -1,12 +1,27 @@
-import json
 from uuid import UUID, uuid4
 
-from app.infrastructure.resume_workspace import md_to_doc
+from app.domain.profile_draft import draft_to_document
+from app.framework.profile_draft_llm import parse_profile_draft_llm
+from app.infrastructure.store_evidence import SourceStore
+from app.ingest.text_quality import UNREADABLE, assess_text_quality
+from app.ingest.vision_text import ensure_ocr_text
 from app.queue.worker import JobFailed
 from app.rag.readers import (
     read_document, read_evidence, read_job, read_posting, read_source,
 )
 from app.rag.tenant import Tenant
+
+
+class _QueryDB:
+    def __init__(self, query):
+        self._query = query
+
+    def q(self):
+        return self._query()
+
+
+def _sources(query) -> SourceStore:
+    return SourceStore(_QueryDB(query))
 
 
 def _uuid(value) -> UUID | None:
@@ -31,16 +46,31 @@ async def _each(missing, heartbeat, step) -> int:
         after = batch[-1]["id"]
 
 
-async def reindex_all(query, store, ingestor, heartbeat) -> int:
+async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
     model = ingestor.embedder.model
+    source_store = _sources(query)
 
     async def sources(after):
         return await store.sources_missing(model, after)
 
     async def one_source(row):
         source = await read_source(query(), row["id"])
-        await ingestor.ingest_text(
-            Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], source["text"] if source else "")
+        if source is not None:
+            text = source["text"]
+            quality = source["text_quality"]
+            if quality == UNREADABLE:
+                recovered = await ensure_ocr_text(
+                    _QueryDB(query), _uuid(row["user_id"]), row["id"],
+                    config=config, plan="FREE")
+                if recovered:
+                    text = recovered
+                    quality = assess_text_quality(text)
+            await source_store.set_text_quality(_uuid(row["user_id"]), row["id"], quality)
+            await ingestor.ingest_text(
+                Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], text)
+        else:
+            await ingestor.ingest_text(
+                Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], "")
 
     async def evidence(after):
         return await store.evidence_missing(model, after)
@@ -84,12 +114,34 @@ async def reindex_all(query, store, ingestor, heartbeat) -> int:
     return done + await _each(postings, heartbeat, one_posting)
 
 
-async def _fill_profile_document(query, user_id, source_id: UUID, document_id: UUID) -> dict:
+async def _plan_of(conn, user_id) -> str:
+    row = await conn.fetchrow("SELECT plan FROM users WHERE id = $1", user_id)
+    if row is None or not row["plan"]:
+        return "FREE"
+    return str(row["plan"])
+
+
+async def _fill_profile_document(
+    query, user_id, source_id: UUID, document_id: UUID, *, parse_draft, config,
+) -> dict:
     conn = query()
     source = await read_source(conn, source_id)
     if source is None or _uuid(source["user_id"]) != user_id:
         raise _missing()
-    content, blocks = md_to_doc(source["text"])
+    text = source["text"]
+    quality = source["text_quality"]
+    plan = None
+    if quality == UNREADABLE:
+        plan = await _plan_of(conn, user_id)
+        text = await ensure_ocr_text(_QueryDB(query), user_id, source_id, config=config, plan=plan)
+        quality = assess_text_quality(text) if text else UNREADABLE
+    await _sources(query).set_text_quality(user_id, source_id, quality)
+    if quality == UNREADABLE:
+        raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
+    if plan is None:
+        plan = await _plan_of(conn, user_id)
+    draft = await parse_draft(text, plan=plan, config=config)
+    content, blocks = draft_to_document(draft, text)
     rows = [
         {"id": block.id, "text": block.text, "evidenceRefs": [], "claimStatus": "UNSUPPORTED"}
         for block in blocks
@@ -104,33 +156,49 @@ async def _fill_profile_document(query, user_id, source_id: UUID, document_id: U
            UPDATE documents SET latest_version_id = ins.id, updated_at = now()
            FROM ins WHERE documents.id = $3 AND documents.user_id = $2""",
         uuid4(), user_id, document_id,
-        json.dumps(content, ensure_ascii=False),
-        json.dumps(rows, ensure_ascii=False),
-        json.dumps({"method": "RULE_BASED", "evidenceFidelity": 0}),
+        content,
+        rows,
+        {"method": "RULE_BASED", "evidenceFidelity": 0},
     )
     return {"documentId": str(document_id)}
 
 
-def make_ingest(query, store, ingestor):
+def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
+    sources = _sources(query)
+    parse_draft = parse_draft or parse_profile_draft_llm
+
     async def ingest(ctx) -> dict:
         job = ctx.job
         payload = job["payload"]
         user_id = _uuid(job["user_id"])
         company_id = _uuid(job.get("company_id"))
         if payload.get("reindex"):
-            return {"sources": await reindex_all(query, store, ingestor, ctx.heartbeat)}
+            return {"sources": await reindex_all(
+                query, store, ingestor, ctx.heartbeat, config=config)}
         if payload.get("profileDocumentId"):
             if not payload.get("sourceId"):
                 raise JobFailed({"code": "VALIDATION_ERROR", "message": "unknown ingest payload"})
             return await _fill_profile_document(
-                query, user_id, UUID(payload["sourceId"]), UUID(payload["profileDocumentId"]))
+                query, user_id, UUID(payload["sourceId"]), UUID(payload["profileDocumentId"]),
+                parse_draft=parse_draft, config=config)
         if payload.get("sourceId"):
             source_id = UUID(payload["sourceId"])
             source = await read_source(query(), source_id)
             if source is None or _uuid(source["user_id"]) != user_id:
                 raise _missing()
+            quality = source["text_quality"]
+            text = source["text"]
+            if quality == UNREADABLE:
+                text = await ensure_ocr_text(
+                    sources, user_id, source_id, config=config, plan="FREE")
+                quality = assess_text_quality(text) if text else UNREADABLE
+            await sources.set_text_quality(user_id, source_id, quality)
+            if quality == UNREADABLE:
+                await ingestor.ingest_text(
+                    Tenant(user_id=user_id, company_id=company_id), "source", source_id, "")
+                return {"nodes": 0, "textQuality": UNREADABLE}
             nodes = await ingestor.ingest_text(
-                Tenant(user_id=user_id, company_id=company_id), "source", source_id, source["text"])
+                Tenant(user_id=user_id, company_id=company_id), "source", source_id, text)
             return {"nodes": nodes}
         if payload.get("evidenceId"):
             evidence_id = UUID(payload["evidenceId"])

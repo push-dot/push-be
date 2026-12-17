@@ -1,0 +1,87 @@
+import { neon, types } from "@neondatabase/serverless";
+
+import { sweepAttachments } from "./attachments.ts";
+import { CodeSession, durableHost, toolEnv } from "./durable.ts";
+import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
+import { handle } from "./handler.ts";
+import { data, errorResponse, requestIdOf } from "./http.ts";
+import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
+import { postgresStore, rowsOf } from "./postgres.ts";
+import type { Sql } from "./postgres.ts";
+import { NO_SANDBOX } from "./runner.ts";
+import { SessionRuntime, capsOf, localHost } from "./session.ts";
+import type { CodeEnv } from "./types.ts";
+
+export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress };
+
+// OID 1114 timestamp, 1184 timestamptz. Leave the wire text alone so
+// microseconds are not rounded through a JS Date.
+types.setTypeParser(1114, (value: string) => value);
+types.setTypeParser(1184, (value: string) => value);
+
+interface WorkerContext {
+  waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+function neonQuery(databaseUrl: string): Sql {
+  const sql = neon(databaseUrl);
+  return {
+    query: async (text, params) => rowsOf(await sql.query(text, params ?? [])),
+  };
+}
+
+const now = (): Date => new Date();
+const nowMs = (): number => Date.now();
+
+export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerContext, sqlOverride?: Sql): Promise<Response> {
+  const rid = requestIdOf(request);
+  const path = new URL(request.url).pathname;
+  if (request.method === "GET" && (path === "/healthz" || path === "/api/v1/healthz")) {
+    return data(200, { status: "ok" }, rid);
+  }
+  if (!env.DATABASE_URL) {return errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid);}
+  const production = (env.APP_ENV || "production") !== "development";
+  if (production && !env.CODE_SESSIONS) {
+    return errorResponse(500, "NOT_CONFIGURED", "code sessions are not configured", rid);
+  }
+  if (production && !env.CODE_NONCES) {
+    return errorResponse(500, "NOT_CONFIGURED", "code replay store is not configured", rid);
+  }
+  const sql = sqlOverride ?? neonQuery(env.DATABASE_URL);
+  const store = postgresStore(sql);
+  const planOf = async (userId: string): Promise<string | null> => {
+    const rows = await sql.query(`SELECT plan FROM users WHERE id = $1`, [userId]);
+    const plan = rows[0]?.plan;
+    return typeof plan === "string" ? plan : null;
+  };
+  const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
+  const host = env.CODE_SESSIONS
+    ? durableHost(env.CODE_SESSIONS)
+    // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
+    : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
+  const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
+  return handle(request, env, { store, host, now, nowMs, planOf, nonces, tools, bucket: env.ATTACHMENTS });
+}
+
+/** Cron: unused uploads and the R2 objects of deleted attachments. */
+export async function runScheduled(env: CodeEnv, sqlOverride?: Sql): Promise<void> {
+  if (!env.DATABASE_URL || !env.ATTACHMENTS) {
+    console.error("code-api cron: DATABASE_URL or ATTACHMENTS is not configured");
+    return;
+  }
+  const store = postgresStore(sqlOverride ?? neonQuery(env.DATABASE_URL));
+  await sweepAttachments(store, env.ATTACHMENTS, now());
+}
+
+const worker = {
+  fetch(request: Request, env: CodeEnv, ctx?: WorkerContext): Promise<Response> {
+    return handleWorker(request, env, ctx);
+  },
+  scheduled(_event: unknown, env: CodeEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): void {
+    ctx.waitUntil(runScheduled(env).catch((error: unknown) => {
+      console.error(`code-api cron failed: ${error instanceof Error ? error.message : String(error)}`);
+    }));
+  },
+};
+
+export default worker;

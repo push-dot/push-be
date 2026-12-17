@@ -11,6 +11,7 @@ _COMPANY = ("company", "회사 조사")
 _POSTING = ("posting", "공고 분석")
 _FIT = ("fit", "적합도 계산")
 _EXTRA_CAP = 10
+_REQUIREMENT_CAP = 15
 _STRONG = 7.0
 _WEAK = 6.0
 _PROJECTED_FLOOR = 8.0
@@ -88,13 +89,26 @@ def _count(value) -> int | None:
     return len(value) if isinstance(value, list) else None
 
 
-def _names(items) -> list[str]:
+def _all_names(items) -> list[str]:
     names = []
     for item in items if isinstance(items, list) else []:
         name = item.get("name") if isinstance(item, dict) else item
         if isinstance(name, str) and name.strip():
             names.append(name.strip())
-    return names[:_EXTRA_CAP]
+    return names
+
+
+def _names(items, cap: int = _EXTRA_CAP) -> list[str]:
+    return _all_names(items)[:cap]
+
+
+def _capped_names(items, cap: int) -> list[str]:
+    """The names, plus a visible marker when the cap leaves some out."""
+    names = _all_names(items)
+    kept = names[:cap]
+    if len(names) > cap:
+        kept.append(f"외 {len(names) - cap}개 생략")
+    return kept
 
 
 def _file_name(inputs: dict) -> str:
@@ -185,14 +199,12 @@ def posting_line(analysis: dict, *, failed: bool = False) -> dict:
         "공고 읽기",
         target=target,
         resultLine=result,
-        extra=_names(
-            (required if isinstance(required, list) else [])
-            + (preferred if isinstance(preferred, list) else [])
-        ),
+        extra=_capped_names(required, _REQUIREMENT_CAP)
+        + _capped_names(preferred, _REQUIREMENT_CAP),
     )
 
 
-_FIT_TARGET = "5개 항목 · 가중치 반영"
+_FIT_TARGET = "5개 항목을 가중치로 계산"
 
 
 def fit_line(score: float) -> dict:
@@ -385,18 +397,20 @@ def verify_items(findings: list[dict]) -> list[str]:
 def verify_text(findings: list[dict]) -> str:
     """The "확인이 필요한 점" block for what the retry left; "" when nothing is left."""
     items = verify_items(findings)
-    return marked_text("확인이 필요한 점이 있어요.", items) if items else ""
+    return marked_text("확인할 게 있어요.", items) if items else ""
 
 
 def quality_text(labels: list[str]) -> str:
-    return marked_text("품질 검사를 마치고 추천 수정까지 반영했어요.", labels) + "\n"
+    return marked_text("품질 검사를 마치고 추천한 곳까지 고쳤어요.", labels) + "\n"
 
 
 def draft_link(document_id: str, label: str) -> str:
     return f"[{label}](/docs/push/{document_id})"
 
 
-def craft_text(version: int, changes: list[str], document_id: str = "") -> str | None:
+def craft_text(
+    version: int, changes: list[str], document_id: str = "", kind: str = "이력서"
+) -> str | None:
     if not changes:
         return None
     head = f"초안(v{version})을 다시 만들었어요."
@@ -404,7 +418,7 @@ def craft_text(version: int, changes: list[str], document_id: str = "") -> str |
         head = "첫 번째 초안(v1)을 만들었어요."
     text = marked_text(head, changes[:4])
     if document_id:
-        text += "\n" + draft_link(document_id, f"이력서 초안 v{version}") + " · 미리보기"
+        text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
     return text
 
 
@@ -547,6 +561,10 @@ _PAPER_KIND = {
 }
 
 
+def paper_kind(target: str) -> str:
+    return _PAPER_KIND.get(target, target)
+
+
 def _strip_md(text: str) -> str:
     return text.replace("#", "").replace("*", "").replace("_", "").replace("`", "")
 
@@ -584,7 +602,7 @@ def paper_event(
         cleaned = _body_line(stripped)
         if cleaned:
             lines.append(cleaned[:120])
-    kind = _PAPER_KIND.get(target, target)
+    kind = paper_kind(target)
     number = int(version)
     return {
         "type": "paper",
@@ -683,7 +701,7 @@ def intake_panel(inputs: dict | None, analysis: dict | None = None) -> list[dict
         {
             "id": "targets",
             "kind": "chips",
-            "title": "어떤 산출물을 만들까요?",
+            "title": "무엇을 만들까요?",
             "multiple": True,
             "options": [
                 {"id": "resume", "label": "이력서"},
@@ -758,7 +776,7 @@ def apply_recommendations_line(labels: list[str]) -> dict | None:
         "name": "apply_recommendations",
         "state": "ok",
         "tier": "SAFE_WRITE",
-        "summary": "추천 수정 반영",
+        "summary": "추천한 곳 고치기",
         "target": f"{len(picked)}개",
         "resultLine": " · ".join(picked),
     }

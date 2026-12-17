@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import logging
+import math
 from datetime import datetime
+from fractions import Fraction
 from typing import Optional
 from uuid import UUID
 
@@ -37,18 +40,56 @@ class AIModelInfo(BaseModel):
 
 # Only models with a pinned provider in plan_levers.provider_for; anything else is refused.
 OPENAI_MODELS = [
-    AIModelInfo(provider="OPENAI", model="deepseek/deepseek-v4.1-flash",
-                label="DeepSeek V4.1 Flash"),
+    AIModelInfo(provider="OPENAI", model="deepseek/deepseek-v4.1-flash-1017",
+                label="DeepSeek V4.1 Flash 1017"),
 ]
 
-_DEFAULT_MICRO_PER_1M = (2_000_000, 8_000_000)
+# Model list price in micro-USD per 1M tokens (input, output).
+# A use is charged at CREDIT_MULTIPLIER.
+# Each price is the most expensive standard endpoint among the pinned providers
+# (plan_levers._US_PROVIDERS), read 2026-12-14 from openrouter.ai/api/v1/models/<model>/endpoints.
+# Opt-in speed tiers (fast, ultrafast, spot, flex) are left out: a pinned call never asks for them.
+# Cache reads and writes are not metered, so they bill at the input rate (never below real cost).
+# Changing a model setting without adding its price here fails test_model_prices.
+# Vision OCR (fix/resume-extract-unreadable, not on develop yet) calls model_free pinned to deepinfra/particle-ai;
+# their standard endpoints are at most 0.098 in / 0.90 out USD (2026-12-14), under the deepseek rate below.
+# That call passes no AiUsageCallback, so it is unmetered: pass model=levers.model when it lands.
+MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
+    # fireworks/us 0.45 / 1.80 USD
+    "deepseek/deepseek-v4.1-flash": (450_000, 1_800_000),
+    "deepseek/deepseek-v4.1-flash-1017": (450_000, 1_800_000),
+    # anthropic 0.10 / 0.50 USD
+    "anthropic/claude-haiku-5-5": (100_000, 500_000),
+    # anthropic 2 / 10 USD
+    "anthropic/claude-sonnet-5-5": (2_000_000, 10_000_000),
+    # anthropic 4 / 20 USD
+    "anthropic/claude-opus-5-5": (4_000_000, 20_000_000),
+    # anthropic 10 / 50 USD
+    "anthropic/claude-fable-5-1": (10_000_000, 50_000_000),
+    # openai 0.10 / 0.50 USD
+    "openai/gpt-6-luna": (100_000, 500_000),
+    # openai 1 / 5 USD
+    "openai/gpt-6.1-terra": (1_000_000, 5_000_000),
+    # openai 0.02 USD input only
+    "openai/text-embedding-3-small": (20_000, 0),
+}
+
+
+# Credits charged per micro-USD of model cost.
+# core-api credit-multiplier.ts CREDIT_MULTIPLIER is the same value.
+CREDIT_MULTIPLIER = Fraction(5, 2)
 
 
 def ai_cost_micro_credits(provider: str, model: str, in_tokens: int, out_tokens: int) -> int:
     if provider != "OPENAI":
         return 0
-    rates = _DEFAULT_MICRO_PER_1M
-    return (in_tokens * rates[0] + out_tokens * rates[1]) // 1_000_000
+    rates = MODEL_MICRO_PER_1M.get(model.removesuffix(":online"))
+    if rates is None:
+        # A priceless model is a CI failure; at run time bill the dearest rate rather than nothing.
+        logging.getLogger(__name__).error("no price for model %r", model)
+        rates = max(MODEL_MICRO_PER_1M.values())
+    cost = Fraction(in_tokens * rates[0] + out_tokens * rates[1], 1_000_000)
+    return math.ceil(cost * CREDIT_MULTIPLIER)
 
 
 USAGE_RESERVED = "RESERVED"

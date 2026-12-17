@@ -401,3 +401,45 @@ async def test_sync_stamps_a_new_document_and_skips_an_update():
     again = [sql for sql, _args in db.executes if "UPDATE documents SET created_by_bot_id" in sql]
     assert again == stamps
     assert synced[0]["document_id"]
+
+
+async def test_with_r2_the_saved_pdf_goes_to_the_bucket_and_the_row_keeps_the_key(monkeypatch):
+    from app.harness.personal.resume import profile_document as docs
+    from app.infrastructure import files
+
+    puts, deletes = [], []
+
+    async def put(key, data, content_type):
+        puts.append((key, data, content_type))
+
+    async def delete(key):
+        deletes.append(key)
+
+    monkeypatch.setattr(files, "configured", lambda: True)
+    monkeypatch.setattr(files, "put_object", put)
+    monkeypatch.setattr(files, "delete_object", delete)
+    db = _Exec()
+    bucket, token = _bind()
+    try:
+        assert await docs._insert_source(db, {"user_id": str(USER)}, "이력서.pdf", b"%PDF", 1)
+    finally:
+        current_sources.reset(token)
+    sql, args = db.calls[0]
+    key = f"sources/{USER}/{args[0]}"
+    assert puts == [(key, b"%PDF", "application/pdf")]
+    assert "object_key" in sql
+    assert args[7] is None
+    assert args[10] == key
+
+    broken = _Exec()
+
+    async def fail(sql, *args):
+        raise RuntimeError("down")
+
+    broken.execute = fail
+    _, token = _bind()
+    try:
+        assert await docs._insert_source(broken, {"user_id": str(USER)}, "이력서.pdf", b"%PDF", 1) is False
+    finally:
+        current_sources.reset(token)
+    assert len(deletes) == 1 and deletes[0].startswith(f"sources/{USER}/")

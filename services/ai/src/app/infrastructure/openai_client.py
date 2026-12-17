@@ -6,20 +6,24 @@ import httpx
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route, provider_for
+from app.framework.provider_failure import ProviderHttpError
 
 
-def completion_body(model: str, messages: list, reasoning: str = "") -> dict:
-    body = {"model": model, "messages": messages, **openrouter_route(model)}
+def completion_body(
+        model: str, messages: list, reasoning: str = "", *, vision: bool = False) -> dict:
+    route = openrouter_route(model, vision=True) if vision else openrouter_route(model)
+    body = {"model": model, "messages": messages, **route}
     if reasoning:
         body["reasoning"] = {"effort": reasoning}
     return body
 
 
-def stream_body(model: str, messages: list, reasoning: str) -> dict:
-    body = completion_body(model, messages, reasoning)
+def stream_body(model: str, messages: list, reasoning: str, max_tokens: int = 8192,
+                *, vision: bool = False) -> dict:
+    body = completion_body(model, messages, reasoning, vision=vision)
     body["stream"] = True
     body["stream_options"] = {"include_usage": True}
-    body["max_tokens"] = 65536
+    body["max_tokens"] = max_tokens
     return body
 
 
@@ -31,10 +35,11 @@ class OpenAIClient:
 
     async def chat(self, api_key: str, model: str, system: str,
                    user: str, reasoning: str = "",
-                   extra_headers: Optional[dict] = None) -> dict:
+                   extra_headers: Optional[dict] = None,
+                   vision: bool = False) -> dict:
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
-        body = completion_body(model, messages, reasoning)
+        body = completion_body(model, messages, reasoning, vision=vision)
         headers = {"Authorization": "Bearer " + api_key}
         headers.update(extra_headers or {})
         resp = await self._client.post(
@@ -45,7 +50,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"openai status {resp.status_code}"
-            raise ValueError(msg)
+            raise ProviderHttpError(resp.status_code, msg)
         if not body.get("choices"):
             raise ValueError("openai returned no choices")
         return ent.AICompletion(
@@ -56,7 +61,8 @@ class OpenAIClient:
     async def chat_stream(self, api_key: str, model: str, system: str,
                           user: str, usage: dict, reasoning: str = "",
                           extra_headers: Optional[dict] = None,
-                          assistant_prefix: str = ""):
+                          assistant_prefix: str = "",
+                          vision: bool = False):
         messages = ([{"role": "system", "content": system}] if system else []) + [
             {"role": "user", "content": user}]
         if assistant_prefix:
@@ -66,14 +72,17 @@ class OpenAIClient:
         headers.update(extra_headers or {})
         async with self._client.stream(
                 "POST", self.base_url + "/chat/completions",
-                json=stream_body(model, messages, reasoning),
+                json=stream_body(
+                    model, messages, reasoning,
+                    getattr(self.config, "chat_max_output_tokens", 8192) if self.config else 8192,
+                    vision=vision),
                 headers=headers) as resp:
             if resp.status_code != 200:
                 await resp.aread()
                 body = resp.json()
                 msg = (body.get("error") or {}).get("message") or \
                     f"openai status {resp.status_code}"
-                raise ValueError(msg)
+                raise ProviderHttpError(resp.status_code, msg)
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -102,7 +111,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"embeddings status {resp.status_code}"
-            raise ValueError(msg)
+            raise ProviderHttpError(resp.status_code, msg)
         data = sorted(body.get("data") or [], key=lambda d: d["index"])
         return [d["embedding"] for d in data]
 

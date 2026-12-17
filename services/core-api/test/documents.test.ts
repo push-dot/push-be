@@ -475,7 +475,7 @@ test("a source the caller owns becomes an application profile document", async (
     if (sql.includes("FROM documents WHERE id")) {return [];}
     if (sql.includes("FROM sources WHERE id")) {return [{
       id: SOURCE, file_name: "이력서.md", mime_type: "text/markdown",
-      content: Buffer.from(text, "utf8").toString("base64"),
+      content: Buffer.from(text, "utf8").toString("base64"), text_quality: "UNKNOWN",
     }];}
     return null;
   });
@@ -499,6 +499,7 @@ test("a pdf source returns 202 and a job the app can follow", async () => {
     if (sql.includes("FROM documents WHERE id")) {return [];}
     if (sql.includes("FROM sources WHERE id")) {return [{
       id: SOURCE, file_name: "이력서.pdf", mime_type: "application/pdf", content: "",
+      text_quality: "UNKNOWN",
     }];}
     if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: String(params[0]), queue: String(params[2]) }];}
     return null;
@@ -513,6 +514,25 @@ test("a pdf source returns 202 and a job the app can follow", async () => {
   assert.match(String(job?.params[7]), /profileDocumentId/);
   assert.match(String(job?.params[7]), new RegExp(SOURCE));
   assert.equal(calls.some((call) => call.sql.includes("INSERT INTO document_versions")), false);
+});
+
+test("an unreadable uploaded source is 422 and creates nothing", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { calls, query } = recorder((sql) => {
+    if (sql.includes("FROM documents WHERE id")) {return [];}
+    if (sql.includes("FROM sources WHERE id")) {return [{
+      id: SOURCE, file_name: "이력서.pdf", mime_type: "application/pdf", content: "",
+      text_quality: "UNREADABLE",
+    }];}
+    return null;
+  });
+  const res = await handle(postJson(`/api/v1/documents/${SOURCE}/profile`, {}, "00000000-0000-4000-8000-0000000000a2"), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 422);
+  const body = await readJson<{ error: { code: string; details: unknown } }>(res);
+  assert.equal(body.error.code, "UNREADABLE_SOURCE");
+  assert.deepEqual(body.error.details, { field: "sourceId", textQuality: "UNREADABLE" });
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO documents")), false);
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO ai_jobs")), false);
 });
 
 test("another user's source is 404", async () => {

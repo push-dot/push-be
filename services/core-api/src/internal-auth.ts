@@ -27,7 +27,27 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/me\/profile$/, new Set(["GET", "PATCH"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
+  // Bot tool update_application_stage: the user's own application stage, after the card (services/ai policy ASK_UNLESS_BYPASS).
+  [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],
+  // Code session @ file mentions: code-api lists the session user's repository files.
+  [/^\/api\/v1\/integrations\/github\/repo-files$/, new Set(["GET"])],
+  // Code runs: code-api reserves and settles credits, issues the run key, mints the token to push an approved publish, and opens the run's pull request (routes/code-runs.ts).
+  [/^\/api\/v1\/internal\/code-runs$/, new Set(["POST"])],
+  [/^\/api\/v1\/internal\/code-runs\/[^/]+\/(settle|pull-request|push-token|key)$/, new Set(["POST"])],
+  // Code pushes: code-api tells the session owner a run ended or an action waits (routes/code-notifications.ts).
+  [/^\/api\/v1\/internal\/notifications\/code$/, new Set(["POST"])],
+  // Code publishes: code-api files a published project as a career evidence draft (routes/code-evidence.ts).
+  [/^\/api\/v1\/internal\/code-sessions\/[^/]+\/published$/, new Set(["POST"])],
+  // Code actions: code-api reads the session pull request and runs an approved merge, issue or comment (routes/code-actions.ts).
+  [/^\/api\/v1\/internal\/code-actions\/[^/]+\/(pull-state|merge|issue|comment)$/, new Set(["POST"])],
+  // Vault: the AI opens a secure-input card, asks whether a secret exists, and reveals one from the browser fill step only (routes/vault.ts).
+  [/^\/api\/v1\/internal\/vault\/requests$/, new Set(["POST"])],
+  [/^\/api\/v1\/vault\/sites$/, new Set(["GET"])],
+  [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/, new Set(["GET"])],
+  [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/, new Set(["POST"])],
+  // Vault stage 2: the AI stores and reads the site's own cookies; Google's never reach it.
+  [/^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/, new Set(["PUT", "GET", "DELETE"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],
@@ -111,7 +131,7 @@ const asCompany = (tool: string, keys: ReadonlyArray<string>, fields: ReadonlyAr
   async (asked: Asked): Promise<Need> => ((await companyOf(asked)) ? fixed(tool, keys, fields)(asked) : null);
 
 const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
-  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"]) },
+  { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"], ["documentIds", "sourceIds"]) },
   { method: "POST", pattern: /^\/api\/v1\/me\/offers\/([^/]+)\/accept$/, need: fixed("accept_offer", ["offer_id"]) },
   { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)\/applicants\/([^/]+)$/, need: fixed("change_applicant_stage", ["posting_id", "application_id"], ["stage"]) },
   { method: "PATCH", pattern: /^\/api\/v1\/postings\/([^/]+)$/, need: postingPatch },
