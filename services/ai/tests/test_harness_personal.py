@@ -546,6 +546,14 @@ def test_prompt_says_card_failed_only_when_the_tool_failed():
     assert "도구를 부르지 않았으면 카드가 열리지 않았다고 말하지 않아요" in prompt
 
 
+def test_prompt_forbids_repeats_and_self_apology():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "같은 뜻을 두 문장으로 되풀이하지 않아요" in prompt
+    assert "바로잡을 때 사과하거나" in prompt
+
+
 async def test_edit_document_conflict_is_a_tool_error():
     core = _CoreEdits(error="REVISION_CONFLICT")
     events = await _events(_edit_graph("BYPASS", _Approvals(), core.client()), "BYPASS")
