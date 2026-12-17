@@ -102,6 +102,9 @@ def service(rows: Rows | None = None):
     async def create_message(message):
         messages.append(message)
 
+    async def message_exists(message_id):
+        return any(m.id == message_id for m in messages)
+
     async def create_op(op):
         ops.append(op)
 
@@ -115,7 +118,7 @@ def service(rows: Rows | None = None):
         db=rows or Rows(),
         conversations=SimpleNamespace(
             get=get, create_message=create_message, upsert_user_message=create_message,
-            company_plan=company_plan),
+            message_exists=message_exists, company_plan=company_plan),
         ops=SimpleNamespace(create=create_op),
         usage=SimpleNamespace(attach_operations=attach_operations),
         ai=Gate(),

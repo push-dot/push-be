@@ -79,6 +79,9 @@ class StubConversationStore:
     async def create_message(self, m):
         self.messages.append(m)
 
+    async def message_exists(self, message_id):
+        return any(getattr(m, "id", None) == message_id for m in self.messages)
+
     async def upsert_user_message(self, m):
         await self.create_message(m)
 
