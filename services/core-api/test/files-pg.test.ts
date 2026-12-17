@@ -67,7 +67,7 @@ test("a row without a key queues nothing", { skip: URL_ ? false : SKIP }, async 
   const before = (await pg.query("SELECT count(*)::int AS n FROM file_purges")).rows[0]?.n;
   const id = crypto.randomUUID();
   await pg.query(
-    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content) VALUES ($1, $2, 'old.txt', 'text/plain', 1, 'x', $3, 'STORED', now(), decode('41', 'hex'))",
+    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at) VALUES ($1, $2, 'old.txt', 'text/plain', 1, 'x', $3, 'STORED', now())",
     [id, user.id, `db://sources/${id}`]);
   await pg.query("DELETE FROM sources WHERE id = $1", [id]);
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM file_purges")).rows[0]?.n, before);

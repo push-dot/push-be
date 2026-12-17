@@ -6,6 +6,7 @@ import pytest
 
 from app.rag import readers
 from app.rag.readers import DOCX, docx_text, read_posting, read_source
+from tests.r2_fake import object_key
 
 SOURCE = UUID("55555555-5555-4555-8555-555555555555")
 POSTING = UUID("66666666-6666-4666-8666-666666666666")
@@ -32,7 +33,8 @@ class RowQuery:
 
 
 def source_row(mime, content):
-    return {"id": SOURCE, "user_id": USER, "mime_type": mime, "file_name": "f", "path": "p", "content": content}
+    return {"id": SOURCE, "user_id": USER, "mime_type": mime, "file_name": "f", "path": "p",
+            "object_key": object_key(content)}
 
 
 def test_docx_text_joins_runs_per_paragraph_and_trims():
@@ -69,7 +71,7 @@ async def test_read_source_marks_long_text_readable():
     assert out["text_quality"] == "READABLE"
 
 
-async def test_read_source_handles_null_content_and_memoryview():
+async def test_read_source_handles_a_missing_key_and_memoryview():
     assert (await read_source(RowQuery(source_row("text/markdown", None)), SOURCE))["text"] == ""
     out = await read_source(RowQuery(source_row("text/plain", memoryview(b"abc"))), SOURCE)
     assert out["text"] == "abc"

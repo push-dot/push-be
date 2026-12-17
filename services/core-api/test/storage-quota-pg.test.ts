@@ -24,25 +24,25 @@ test("a person's usage counts every kind once, however many rows share the bytes
   await pg.query(
     "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key) VALUES ($1, $2, 'cv.pdf', 'application/pdf', 1000, 'x', 'p', $3)",
     [source, user.id, key]);
-  // A pre-R2 source, its bytes in the row, and an application file copied from it.
+  // A source with no object key, and an application file copied from it.
   const legacy = crypto.randomUUID();
   await pg.query(
-    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, content) VALUES ($1, $2, 'old.pdf', 'application/pdf', 30, 'x', 'p', decode('00', 'hex'))",
+    "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path) VALUES ($1, $2, 'old.pdf', 'application/pdf', 30, 'x', 'p')",
     [legacy, user.id]);
   const job = crypto.randomUUID();
   const application = crypto.randomUUID();
   await pg.query("INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) VALUES ($1, $2, 'c', 't', 'TEXT', 's')", [job, user.id]);
   await pg.query("INSERT INTO applications (id, user_id, job_id, company, title, stage, applied_at) VALUES ($1, $2, $3, 'c', 't', 'APPLIED', now())", [application, user.id, job]);
   await pg.query(
-    `INSERT INTO application_files (id, application_id, source_id, file_name, mime_type, size, storage_key, object_key, content)
-     VALUES (gen_random_uuid(), $1, $2, 'cv.pdf', 'application/pdf', 1000, 'k', $3, NULL), (gen_random_uuid(), $1, $4, 'old.pdf', 'application/pdf', 30, 'k', NULL, decode('00', 'hex'))`,
+    `INSERT INTO application_files (id, application_id, source_id, file_name, mime_type, size, storage_key, object_key)
+     VALUES (gen_random_uuid(), $1, $2, 'cv.pdf', 'application/pdf', 1000, 'k', $3), (gen_random_uuid(), $1, $4, 'old.pdf', 'application/pdf', 30, 'k', NULL)`,
     [application, source, key, legacy]);
   await pg.query(
     "INSERT INTO material_bin (user_id, kind, id, deleted_at, snapshot) VALUES ($1, 'file', $2, now(), jsonb_build_object('object_key', $3::text, 'size', 1000))",
     [user.id, crypto.randomUUID(), key]);
   await pg.query("INSERT INTO upload_images (key, user_id, mime_type, object_key, size) VALUES ($1, $2, 'image/png', $3, 200)",
     [`${crypto.randomUUID().replaceAll("-", "")}.png`, user.id, `images/${crypto.randomUUID()}`]);
-  await pg.query("INSERT INTO upload_images (key, user_id, mime_type, content) VALUES ($1, $2, 'image/png', decode('010203', 'hex'))",
+  await pg.query("INSERT INTO upload_images (key, user_id, mime_type, size) VALUES ($1, $2, 'image/png', 3)",
     [`${crypto.randomUUID().replaceAll("-", "")}.png`, user.id]);
   const boss = await db.employer(`Quota ${crypto.randomUUID()}`, `quota-${crypto.randomUUID()}@example.com`);
   const conv = crypto.randomUUID();
@@ -67,12 +67,12 @@ test("a company's pool counts its attachments once per object, and the plan sets
   const conv = crypto.randomUUID();
   await pg.query("INSERT INTO conversations (id, user_id, title, company_id) VALUES ($1, $2, 't', $3)", [conv, boss.id, companyId]);
   const key = `attachments/${conv}/${crypto.randomUUID()}`;
-  const attach = (objectKey: string | null, size: number | null, content: string | null) => pg.query(
-    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, content, uploaded_by) VALUES (gen_random_uuid(), $1, $2, 'a.pdf', 'application/pdf', $3, $4, decode($5, 'hex'), $6)",
-    [conv, companyId, objectKey, size, content, boss.id]);
-  await attach(key, 4000, null);
-  await attach(key, 4000, null);
-  await attach(null, null, "0102");
+  const attach = (objectKey: string | null, size: number) => pg.query(
+    "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES (gen_random_uuid(), $1, $2, 'a.pdf', 'application/pdf', $3, $4, $5)",
+    [conv, companyId, objectKey, size, boss.id]);
+  await attach(key, 4000);
+  await attach(key, 4000);
+  await attach(null, 2);
   assert.deepEqual(await companyStorageUsage(pg.query, companyId), { limitBytes: 200 << 20, usedBytes: 4002 });
   await pg.query("UPDATE companies SET plan = 'BASIC' WHERE id = $1", [companyId]);
   assert.equal((await companyStorageUsage(pg.query, companyId)).limitBytes, 5 * 2 ** 30);

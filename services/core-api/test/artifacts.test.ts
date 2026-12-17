@@ -11,15 +11,20 @@ const OTHER = "87654321-4321-4321-8321-876543218765";
 const CONV = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x00, 0xff, 0xfe]);
 
-const env = (): CoreEnv => ({ APP_ENV: "production" });
+// A PDF artifact lives in R2 under its key; a markdown artifact is text in body.
+const pdfKey = `workspace/${CONV}/05_final_resume.pdf`;
+const stored = new MemoryBucket();
+await stored.put(pdfKey, PDF);
 
-const files = new Map([
-  ["05_final_resume.pdf", Buffer.from(PDF).toString("base64")],
-  ["05_final_resume.md", Buffer.from("# 이력서\n경력", "utf8").toString("base64")],
-  ["이력서 최종.md", Buffer.from("본문", "utf8").toString("base64")],
-]);
+const env = (): CoreEnv => ({ APP_ENV: "production", FILES: stored });
 
 type Row = Awaited<ReturnType<Deps["query"]>>["rows"][number];
+
+const files = new Map<string, Row>([
+  ["05_final_resume.pdf", { object_key: pdfKey, body: null }],
+  ["05_final_resume.md", { object_key: null, body: "# 이력서\n경력" }],
+  ["이력서 최종.md", { object_key: null, body: "본문" }],
+]);
 
 const rows = (list: Array<Row>) => ({ rows: list, rowCount: list.length });
 
@@ -30,8 +35,8 @@ const query = (caller: string): Deps["query"] => async (sql, params = []) => {
   if (sql.includes("rate_limits")) {return rows([{ hits: 1 }]);}
   if (sql.includes("FROM workspace_files")) {
     const visible = params[0] === CONV && params[1] === caller && caller === OWNER;
-    const content = files.get(String(params[2]));
-    return rows(visible && content ? [{ content }] : []);
+    const found = files.get(String(params[2]));
+    return rows(visible && found ? [found] : []);
   }
   return rows([]);
 };
@@ -86,7 +91,7 @@ test("an artifact kept in R2 is read from the FILES bucket; a missing object is 
   const r2Query: Deps["query"] = async (sql, params = []) => {
     if (sql.includes("FROM workspace_files")) {
       const key = `workspace/${CONV}/${String(params[2])}`;
-      return rows(params[1] === OWNER ? [{ object_key: key, content: null }] : []);
+      return rows(params[1] === OWNER ? [{ object_key: key, body: null }] : []);
     }
     return query(OWNER)(sql, params);
   };

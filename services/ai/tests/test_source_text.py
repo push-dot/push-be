@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.harness.source_text import read_source_text
+from tests.r2_fake import object_key
 
 USER = "88888888-8888-4888-8888-888888888888"
 SOURCE = "13131313-1313-4313-8313-131313131313"
@@ -20,7 +21,7 @@ class _Db:
 
 
 def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None) -> dict:
-    row = {"file_name": name, "mime_type": mime, "content": text.encode()}
+    row = {"file_name": name, "mime_type": mime, "object_key": object_key(text.encode())}
     if ocr_text is not None:
         row["ocr_text"] = ocr_text
     return row

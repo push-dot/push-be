@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { fillProviderProfile, personName, photoUrlOf } from "../src/routes/provider-profile.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { ctxFor, recorder, USER } from "../test-support/recorder.ts";
 import type { Row } from "../test-support/recorder.ts";
 
@@ -17,8 +18,9 @@ const photoFetch = (fetched: Array<string>, res: () => Response = () => new Resp
 const setup = (avatar: string | null, res?: () => Response) => {
   const fetched: Array<string> = [];
   const db = recorder((sql): Array<Row> | null => (sql.startsWith("SELECT avatar_key") ? [{ avatar_key: avatar }] : null));
-  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch(fetched, res) });
-  return { ctx, calls: db.calls, fetched };
+  const images = new MemoryBucket();
+  const ctx = ctxFor({ query: db.query, now: () => new Date(), fetch: photoFetch(fetched, res) }, { APP_ENV: "production", IMAGES: images });
+  return { ctx, calls: db.calls, fetched, images };
 };
 
 test("personName puts a Korean family name first and an English one last", () => {
@@ -55,13 +57,14 @@ test("fillProviderProfile skips an empty or placeholder name", async () => {
 });
 
 test("fillProviderProfile stores the provider photo when the profile has none", async () => {
-  const { ctx, calls, fetched } = setup(null);
+  const { ctx, calls, fetched, images } = setup(null);
   await fillProviderProfile(ctx, USER, { name: "", picture: GOOGLE_PHOTO });
   assert.deepEqual(fetched, ["https://lh3.googleusercontent.com/a/abc=s400-c"]);
   const insert = calls.find((c) => c.sql.startsWith("INSERT INTO upload_images"));
   assert.equal(insert?.params[2], "image/png");
   const key = String(insert?.params[0]);
   assert.match(key, /^[0-9a-f]{32}\.png$/);
+  assert.deepEqual(images.objects.get(`images/${key}`)?.bytes, PNG);
   const update = calls.find((c) => c.sql.startsWith("UPDATE profiles"));
   assert.ok(update?.sql.includes("avatar_key IS NULL"));
   assert.deepEqual(update?.params.slice(0, 2), [USER, key]);

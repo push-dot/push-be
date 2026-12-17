@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
+import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import type { Row } from "../test-support/recorder.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
@@ -115,7 +116,7 @@ test("the storage quota follows the plan: BASIC and PRO get 1 GiB, ULTRA 5 GiB",
     const over = await handle(sourceUpload(), { APP_ENV: "production" }, { query: queryOf(full, { plan, used_bytes: limit - 4 }), now: () => NOW });
     assert.equal(over.status, 413, plan);
     resetLimits();
-    const fits = await handle(sourceUpload(), { APP_ENV: "production" }, { query: queryOf([], { plan, used_bytes: limit - 5 }), now: () => NOW });
+    const fits = await handle(sourceUpload(), { APP_ENV: "production", FILES: new MemoryBucket() }, { query: queryOf([], { plan, used_bytes: limit - 5 }), now: () => NOW });
     assert.equal(fits.status, 201, plan);
   }
 });
@@ -123,6 +124,6 @@ test("the storage quota follows the plan: BASIC and PRO get 1 GiB, ULTRA 5 GiB",
 test("upload under quota still succeeds", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(imageUpload(), { APP_ENV: "production" }, { query: queryOf(seen, { plan: "FREE", used_bytes: 1000 }), now: () => NOW });
+  const res = await handle(imageUpload(), { APP_ENV: "production", IMAGES: new MemoryBucket() }, { query: queryOf(seen, { plan: "FREE", used_bytes: 1000 }), now: () => NOW });
   assert.equal(res.status, 201);
 });

@@ -214,7 +214,7 @@ async def _load_user_file(ctx: ToolContext, file_id: UUID) -> dict[str, Any] | N
         return None
     try:
         row = await ctx.db.q().fetchrow(
-            "SELECT file_name, mime_type, size, content, object_key "
+            "SELECT file_name, mime_type, size, object_key "
             "FROM sources WHERE id = $1 AND user_id = $2",
             file_id,
             owner,

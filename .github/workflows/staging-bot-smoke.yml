@@ -120,6 +120,33 @@ jobs:
             tail -40 "$OUT"
             exit 1
           fi
+          # The gateway closes a stream after ~17 s (MAX_POLLS) without a terminal frame.
+          # Reconnect with Last-Event-ID until the turn reaches done/error/cancelled.
+          deadline=$(( $(date +%s) + 170 ))
+          RC=""
+          while ! grep -qE '"type"[[:space:]]*:[[:space:]]*"(done|error|cancelled)"' "$OUT" \
+            && [ "$(date +%s)" -lt "$deadline" ]; do
+            LAST="$(grep -E '^id:' "$OUT" | tail -1 | sed -E 's/^id:[[:space:]]*//' || true)"
+            RC="$(curl -sS -N -w "%{http_code}" -o "$OUT.next" "${HDR[@]}" \
+              -H "Last-Event-ID: ${LAST:-0}" "${BASE}/bots/push/stream" --max-time 60 || true)"
+            if [ -f "$OUT.next" ]; then cat "$OUT.next" >> "$OUT"; fi
+            if [ "$RC" = "204" ]; then break; fi
+            if [ "$RC" != "200" ] && [ "$RC" != "204" ]; then
+              echo "::error::GET /bots/push/stream HTTP $RC"
+              tail -20 "$OUT.next"
+              exit 1
+            fi
+          done
+          if ! grep -qE '"type"[[:space:]]*:[[:space:]]*"(done|error|cancelled)"' "$OUT" \
+            && [ "$RC" = "204" ]; then
+            TURN="$(curl -sf "${HDR[@]}" "${BASE}/bots/push/transcript?limit=1" || true)"
+            if printf '%s' "$TURN" | jq -e '(((try .data.items) // (try .data) // .) | .[0].status) == "DONE"' >/dev/null 2>&1; then
+              echo "ok: turn DONE (stream closed before done frame)"
+              exit 0
+            fi
+            echo "turn status after stream close: $(printf '%s' "$TURN" \
+              | jq -r '((try .data.items) // (try .data) // .) | .[0].status // "unknown"' 2>/dev/null || true)"
+          fi
           if grep -qE '"cause"[[:space:]]*:[[:space:]]*"credit"' "$OUT"; then
             echo "::error::stream reported provider credit failure"
             grep -E 'credit|PROVIDER_ERROR|402' "$OUT" | head -20 || true

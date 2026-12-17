@@ -25,20 +25,20 @@ def test_seed_allows_development(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_image_bytes_reads_postgres_and_rejects_bad_keys():
+async def test_image_bytes_rejects_bad_keys_and_reads_no_bytes_from_postgres():
     seen = []
 
     class Q:
         async def fetchrow(self, sql, *args):
             seen.append(args)
-            return {"content": b"\x89PNG", "object_key": None}
+            return {"object_key": None}
 
     class Db:
         def q(self):
             return Q()
 
     key = "0123456789abcdef0123456789abcdef.png"
-    assert await image_bytes(Db(), key) == b"\x89PNG"
+    assert await image_bytes(Db(), key) is None
     assert await image_bytes(Db(), "../etc/passwd") is None
     assert seen == [(key,)]
 

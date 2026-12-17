@@ -567,9 +567,9 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     SELECT gen_random_uuid(), app.id, d.document_id, d.title, d.content, $9
     FROM app, jsonb_to_recordset($14::jsonb) AS d(document_id uuid, title text, content text)
   ), files AS (
-    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, content, object_key, created_at)
+    INSERT INTO application_files (id, application_id, source_id, document_id, file_name, mime_type, size, page_count, storage_key, object_key, created_at)
     SELECT gen_random_uuid(), app.id, s.id, NULL, COALESCE(s.file_name, ''), COALESCE(s.mime_type, 'application/octet-stream'), COALESCE(s.size, 0),
-      s.page_count, COALESCE(s.path, s.id::text), s.content, s.object_key, $9
+      s.page_count, COALESCE(s.path, s.id::text), s.object_key, $9
     FROM app, jsonb_array_elements_text($15::jsonb) AS r(id) JOIN sources s ON s.id = r.id::uuid AND s.user_id = $2
   )
   SELECT id FROM app`;
@@ -950,17 +950,6 @@ const documentKinds = (value: unknown): Array<string> => {
   return DOCUMENT_KINDS.filter((kind) => present.has(kind));
 };
 
-const fileBytes = (value: unknown): Uint8Array<ArrayBuffer> | null => {
-  if (value === null || value === undefined) {return null;}
-  if (value instanceof Uint8Array) {return new Uint8Array(value);}
-  if (typeof value !== "string") {return null;}
-  const hex = value.startsWith(String.raw`\x`) ? value.slice(2) : "";
-  if (!hex || hex.length % 2 !== 0 || /[^0-9a-fA-F]/.test(hex)) {return null;}
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i += 1) {out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);}
-  return out;
-};
-
 const snapshotDocuments = async (ctx: Ctx, applicationId: string): Promise<Array<{ id: string; title: string; content: string }>> => {
   const rows = await query(ctx.deps.query,
     "SELECT id, title, content FROM application_snapshots WHERE application_id = $1 ORDER BY created_at, id",
@@ -1122,7 +1111,7 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
   const fileId = requireUuid(fileRaw, "fileId");
   await requirePostingMember(ctx, postingId);
   const row = await one(ctx.deps.query,
-    `SELECT f.file_name, f.mime_type, f.content, f.object_key
+    `SELECT f.file_name, f.mime_type, f.object_key
      FROM application_files f
      JOIN applications a ON a.id = f.application_id
      JOIN jobs j ON j.id = a.job_id
@@ -1130,7 +1119,7 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
     [fileId, applicationId, postingId]);
   if (!row) {throw notFound();}
   const key = objectKeyOf(row.object_key);
-  const bytes = key ? await readFile(ctx.env.FILES, key) : fileBytes(row.content);
+  const bytes = key ? await readFile(ctx.env.FILES, key) : null;
   if (!bytes) {throw notFound();}
   return new Response(bytes, {
     status: 200,

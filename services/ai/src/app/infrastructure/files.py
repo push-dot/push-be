@@ -1,7 +1,7 @@
 """User file bytes in R2 (bucket push-files) through its S3 API.
 
-Postgres keeps a source's metadata and its object key (sources.object_key). Rows written before the
-move keep their bytes in sources.content; stored_bytes reads whichever the row has.
+Postgres keeps a source's metadata and its object key (sources.object_key); bytes live only in R2.
+Without R2 config a write raises FilesUnavailable instead of keeping bytes in Postgres.
 Config comes from
 R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_FILES_BUCKET. The keys are never logged.
 """
@@ -150,8 +150,6 @@ def _field(row: Any, name: str) -> Any:
 
 
 async def stored_bytes(row: Any) -> bytes:
-    """A source row's bytes: its R2 object when it has object_key, else the legacy content."""
+    """A row's bytes from its R2 object; empty without an object_key or when the object is gone."""
     key = _field(row, "object_key")
-    if key:
-        return await get_object(str(key)) or b""
-    return bytes(_field(row, "content") or b"")
+    return (await get_object(str(key)) or b"") if key else b""

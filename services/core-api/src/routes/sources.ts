@@ -1,5 +1,5 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
-import { objectKeyOf, readFile, sourceKey } from "../files.ts";
+import { objectKeyOf, readFile, requireFilesBucket, sourceKey } from "../files.ts";
 import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
@@ -14,12 +14,6 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 export const SOURCE_UPLOAD_BODY_CAP = DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES;
 
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-
-const base64 = (bytes: Uint8Array): string => {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x80_00) {bin += String.fromCharCode(...bytes.subarray(i, i + 0x80_00));}
-  return btoa(bin);
-};
 
 type SourceUpload = { kind: string; fileName: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
 
@@ -51,24 +45,23 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;
-  // With the FILES bucket bound the bytes go to R2 and the row keeps only the key.
-  const bucket = ctx.env.FILES;
-  const objectKey = bucket ? sourceKey(ctx.user.id, id) : null;
-  if (bucket && objectKey) {await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });}
-  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey ? null : base64(bytes)];
+  const bucket = requireFilesBucket(ctx.env.FILES);
+  const objectKey = sourceKey(ctx.user.id, id);
+  await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });
+  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
   try {
     try {
       await query(ctx.deps.query,
-        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, doc_kind, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11,$12)",
-        [...stored, docKind, objectKey]);
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+        [...stored, docKind]);
     } catch (error) {
       if (!isUndefinedColumn(error)) {throw error;}
       await query(ctx.deps.query,
-        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, content, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,decode($10,'base64'),$11)",
-        [...stored, objectKey]);
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        stored);
     }
   } catch (error) {
-    if (bucket && objectKey) {await bucket.delete(objectKey).catch(() => undefined);}
+    await bucket.delete(objectKey).catch(() => undefined);
     throw error;
   }
   const { jobId } = await enqueueJob(ctx.deps.query, {
@@ -176,16 +169,14 @@ export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> =
   return data(200, sourceItem(row), ctx.rid);
 };
 
-const fromBase64 = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(text), (ch) => ch.charCodeAt(0));
-
 export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    "SELECT mime_type, object_key, encode(COALESCE(content, ''::bytea), 'base64') AS content FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT mime_type, object_key FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   const mime = String(row.mime_type);
   const key = objectKeyOf(row.object_key);
-  const body = key ? await readFile(ctx.env.FILES, key) : fromBase64(String(row.content || "").replaceAll(/\s+/g, ""));
+  const body = key ? await readFile(ctx.env.FILES, key) : null;
   if (!body) {throw notFound();}
   return new Response(body, {
     status: 200,

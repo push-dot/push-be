@@ -1,7 +1,6 @@
-"""Uploaded images. `upload_images` rows are written by push-be-core: newer ones keep their bytes in
-R2 (object_key), older ones in Postgres (content). R2 images are read through core's public image
-route on CORE_ORIGIN, so this service needs no key for the images bucket. Files under
-STORAGE_DIR/images are the pre-migration copies."""
+"""Uploaded images. `upload_images` rows are written by push-be-core and keep their bytes in R2
+(object_key). They are read through core's public image route on CORE_ORIGIN, so this service needs
+no key for the images bucket. Files under STORAGE_DIR/images are the pre-migration copies."""
 
 from __future__ import annotations
 
@@ -17,12 +16,8 @@ def image_dir(storage_dir: str) -> str:
 async def image_bytes(db, key: str) -> bytes | None:
     if not _safe_key(key):
         return None
-    row = await db.q().fetchrow("SELECT content, object_key FROM upload_images WHERE key = $1", key)
-    if row is None:
-        return None
-    if row["content"] is not None:
-        return bytes(row["content"])
-    if not row["object_key"]:
+    row = await db.q().fetchrow("SELECT object_key FROM upload_images WHERE key = $1", key)
+    if row is None or not row["object_key"]:
         return None
     return await _from_core(key)
 

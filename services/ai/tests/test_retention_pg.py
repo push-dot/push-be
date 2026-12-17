@@ -92,10 +92,11 @@ async def seed_company(conn, days_ago: int) -> dict:
         days_ago,
     )
     await conn.execute(
-        "INSERT INTO upload_images (key, user_id, mime_type, content) "
-        "VALUES ($1, $2, 'image/png', 'x')",
+        "INSERT INTO upload_images (key, user_id, mime_type, object_key, size) "
+        "VALUES ($1, $2, 'image/png', $3, 1)",
         logo,
         ids["admin"],
+        f"images/{logo}",
     )
     await conn.execute(
         "INSERT INTO company_members (company_id, user_id, role) VALUES ($1, $2, 'ADMIN')",
@@ -162,7 +163,7 @@ async def seed_company(conn, days_ago: int) -> dict:
     )
     await conn.execute(
         "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, "
-        "mime_type, content) VALUES ($1, $2, $3, 'a.pdf', 'application/pdf', 'x')",
+        "mime_type, object_key) VALUES ($1, $2, $3, 'a.pdf', 'application/pdf', 'attachments/x')",
         uuid.uuid4(),
         ids["conversation"],
         ids["company"],

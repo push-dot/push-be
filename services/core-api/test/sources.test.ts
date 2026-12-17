@@ -22,7 +22,8 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 
 type Call = { sql: string; params: Array<unknown> };
 
-const env: CoreEnv = { APP_ENV: "production" };
+const bare: CoreEnv = { APP_ENV: "production" };
+const env: CoreEnv = { ...bare, FILES: new MemoryBucket() };
 
 const authRow = {
   id: USER, display_name: "Ada", locale: "ko", plan: "FREE",
@@ -53,7 +54,7 @@ const upload = (file: File | null, kind: string | null = "RESUME") => {
   });
 };
 
-test("source upload stores the bytes in postgres and enqueues an ingest job", async () => {
+test("source upload stores the bytes in R2, the key in postgres and enqueues an ingest job", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const bytes = new TextEncoder().encode("hello resume");
@@ -72,9 +73,10 @@ test("source upload stores the bytes in postgres and enqueues an ingest job", as
   assert.ok(insert);
   assert.equal(insert.params[0], body.data.id);
   assert.equal(insert.params[6], `db://sources/${body.data.id}`);
-  assert.equal(insert.params[9], Buffer.from(bytes).toString("base64"));
+  assert.equal(insert.params[9], `sources/${USER}/${String(body.data.id)}`);
   assert.equal(insert.params[10], "RESUME");
   assert.match(insert.sql, /doc_kind/);
+  assert.doesNotMatch(insert.sql, /\bcontent\b/);
   const job = seen.find((call) => call.sql.includes("INSERT INTO ai_jobs"));
   assert.ok(job);
   assert.equal(job.params[0], body.data.jobId);
@@ -105,7 +107,7 @@ test("source upload retries without doc_kind when the column is missing", async 
   assert.equal(inserts.length, 2);
   assert.equal(inserts[0].params[10], "PORTFOLIO");
   assert.equal(inserts[1].sql.includes("doc_kind"), false);
-  assert.equal(inserts[1].params.length, 11);
+  assert.equal(inserts[1].params.length, 10);
 });
 
 test("source upload keeps the python validation errors", async () => {
@@ -311,12 +313,14 @@ test("renaming rejects a missing, blank, non-string or over-200-character name a
 test("source content is served with nosniff so the browser keeps the stored type", async () => {
   resetLimits();
   const base = deps([]);
+  const bucket = new MemoryBucket();
+  await bucket.put("sources/u/html", new TextEncoder().encode("<script>1</script>"));
   const query: Deps["query"] = async (sql, params) => sql.includes("FROM sources WHERE id")
-    ? { rows: [{ mime_type: "text/html", content: btoa("<script>1</script>") }], rowCount: 1 }
+    ? { rows: [{ mime_type: "text/html", object_key: "sources/u/html" }], rowCount: 1 }
     : base.query(sql, params);
   const res = await handle(new Request("https://core.example/api/v1/sources/f1000000-0000-4000-8000-000000000001/content", {
     headers: { authorization: "Bearer t" },
-  }), env, { ...base, query });
+  }), { ...env, FILES: bucket }, { ...base, query });
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
 });
@@ -349,7 +353,7 @@ test("a raw body upload stores the same row and answers the same shape as multip
   const [rowA, rowB] = [stored(seenRaw), stored(seenForm)];
   assert.ok(rowA && rowB);
   assert.deepEqual(rowA.params.slice(1, 6), rowB.params.slice(1, 6));
-  assert.equal(rowA.params[9], rowB.params[9]);
+  assert.match(String(rowA.params[9]), /^sources\//);
   assert.equal(rowA.params[10], "RESUME");
 });
 
@@ -498,7 +502,7 @@ test("a raw upload replays across file name encodings and MIME parameters of the
   assert.deepEqual(await readJson(res), { data: { replayed: true } });
 });
 
-test("with the FILES bucket an upload puts the bytes in R2 and the row keeps only the key", async () => {
+test("an upload puts the bytes in R2 and the row keeps only the key", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const bucket = new MemoryBucket();
@@ -511,8 +515,16 @@ test("with the FILES bucket an upload puts the bytes in R2 and the row keeps onl
   assert.equal(bucket.objects.get(key)?.contentType, "text/plain");
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
   const insert = seen.find((call) => call.sql.includes("INSERT INTO sources"));
-  assert.equal(insert?.params[9], null);
-  assert.equal(insert?.params[11], key);
+  assert.equal(insert?.params[9], key);
+});
+
+test("without the FILES bucket an upload is 503 NOT_CONFIGURED and writes no row", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(upload(new File(["hello"], "cv.txt", { type: "text/plain" })), bare, deps(seen));
+  assert.equal(res.status, 503);
+  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "NOT_CONFIGURED");
+  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO sources")), false);
 });
 
 test("a failed insert removes the object it just put", async () => {
@@ -540,24 +552,23 @@ test("source content reads an R2 object when the row has a key", async () => {
   resetLimits();
   const bucket = new MemoryBucket();
   await bucket.put("sources/u/1", new TextEncoder().encode("from r2"));
-  const res = await handle(contentRequest(KEY), { ...env, FILES: bucket }, contentDeps({ mime_type: "text/plain", object_key: "sources/u/1", content: "" }));
+  const res = await handle(contentRequest(KEY), { ...env, FILES: bucket }, contentDeps({ mime_type: "text/plain", object_key: "sources/u/1" }));
   assert.equal(res.status, 200);
   assert.equal(await res.text(), "from r2");
 });
 
-test("source content falls back to the bytes in postgres for a row without a key", async () => {
+test("source content is 404 for a row without a key: postgres keeps no bytes", async () => {
   resetLimits();
-  const res = await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps({ mime_type: "text/plain", object_key: null, content: btoa("legacy") }));
-  assert.equal(res.status, 200);
-  assert.equal(await res.text(), "legacy");
+  const res = await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps({ mime_type: "text/plain", object_key: null }));
+  assert.equal(res.status, 404);
 });
 
 test("source content is 404 when the object is gone and 503 when no bucket is bound", async () => {
   resetLimits();
-  const row = { mime_type: "text/plain", object_key: "sources/u/missing", content: "" };
+  const row = { mime_type: "text/plain", object_key: "sources/u/missing" };
   assert.equal((await handle(contentRequest(KEY), { ...env, FILES: new MemoryBucket() }, contentDeps(row))).status, 404);
   resetLimits();
-  assert.equal((await handle(contentRequest(KEY), env, contentDeps(row))).status, 503);
+  assert.equal((await handle(contentRequest(KEY), bare, contentDeps(row))).status, 503);
 });
 
 test("a source's type comes from its bytes: a PDF sent as octet-stream is stored as a PDF", async () => {

@@ -22,6 +22,7 @@ from app.harness.runtime import HarnessRuntime
 from app.infrastructure.store_chat_jobs import assistant_message_id
 from app.queue.worker import JobCancelled, JobFailed
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
+from tests.r2_fake import object_key
 
 
 def _payload(text: str = "안녕", **extra) -> dict:
@@ -1361,7 +1362,7 @@ class _SourceRows(Rows):
             return {
                 "file_name": "resume.txt",
                 "mime_type": "text/plain",
-                "content": self.source_text.encode(),
+                "object_key": object_key(self.source_text.encode()),
             }
         return await super().fetchrow(sql, *args)
 
