@@ -29,7 +29,7 @@ def docx_text(data: bytes) -> str:
 
 async def read_source(query, source_id: UUID) -> dict | None:
     row = await query.fetchrow(
-        "SELECT id, user_id, mime_type, file_name, path, content, object_key, "
+        "SELECT id, user_id, mime_type, file_name, path, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
         "FROM sources WHERE id = $1", source_id)
     if row is None:

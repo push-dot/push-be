@@ -11,6 +11,7 @@ from langgraph.types import Command
 from app.harness.kstyle import stats
 from app.harness.personal.resume.graph import build_resume_graph
 from tests.fakes import data_json
+from tests.r2_fake import object_key
 from tests.test_harness_resume import _base, _config
 
 
@@ -426,7 +427,7 @@ class _Profile(_Files):
             return {"resume_source_id": self.source_id}
         if "FROM sources" in sql:
             return {"file_name": "profile.txt", "mime_type": "text/plain",
-                    "content": self.text.encode()}
+                    "object_key": object_key(self.text.encode())}
         return await super().fetchrow(sql, *args)
 
 

@@ -44,6 +44,12 @@ const bucketFor = (buckets: Buckets, key: string): FilesBucket | undefined => (k
 
 const unavailable = (): HttpError => new HttpError(503, "FILES_UNAVAILABLE", "file storage is not available");
 
+/** The bucket an upload writes to. Bytes never go to Postgres, so without one the upload is 503 NOT_CONFIGURED. */
+export const requireFilesBucket = (bucket: FilesBucket | undefined): FilesBucket => {
+  if (!bucket) {throw new HttpError(503, "NOT_CONFIGURED", "file storage is not configured");}
+  return bucket;
+};
+
 /** The object's bytes, or null when the object is gone. 503 when the row has a key but no bucket is bound. */
 export const readFile = async (bucket: FilesBucket | undefined, key: string): Promise<Uint8Array<ArrayBuffer> | null> => {
   if (!bucket) {throw unavailable();}

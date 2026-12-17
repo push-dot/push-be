@@ -470,16 +470,17 @@ const OTHER_SOURCE = "50000000-0000-4000-8000-0000000000a2";
 
 test("a source the caller owns becomes an application profile document", async () => {
   const { handle } = await import("../src/handler.ts");
-  const text = "# 경력\n백엔드";
+  const { MemoryBucket } = await import("../test-support/memory-bucket.ts");
+  const files = new MemoryBucket();
+  await files.put("sources/u/md", new TextEncoder().encode("# 경력\n백엔드"));
   const { calls, query } = recorder((sql) => {
     if (sql.includes("FROM documents WHERE id")) {return [];}
     if (sql.includes("FROM sources WHERE id")) {return [{
-      id: SOURCE, file_name: "이력서.md", mime_type: "text/markdown",
-      content: Buffer.from(text, "utf8").toString("base64"), text_quality: "UNKNOWN",
+      id: SOURCE, file_name: "이력서.md", mime_type: "text/markdown", object_key: "sources/u/md", text_quality: "UNKNOWN",
     }];}
     return null;
   });
-  const res = await handle(postJson(`/api/v1/documents/${SOURCE}/profile`, {}, "00000000-0000-4000-8000-0000000000a1"), ENV, { query, now: () => NOW });
+  const res = await handle(postJson(`/api/v1/documents/${SOURCE}/profile`, {}, "00000000-0000-4000-8000-0000000000a1"), { ...ENV, FILES: files }, { query, now: () => NOW });
   assert.equal(res.status, 200);
   const body = await readJson<{ data: { target: string; documentId: string; applicationId: string | null } }>(res);
   assert.equal(body.data.target, "application");
@@ -498,7 +499,7 @@ test("a pdf source returns 202 and a job the app can follow", async () => {
   const { calls, query } = recorder((sql, params) => {
     if (sql.includes("FROM documents WHERE id")) {return [];}
     if (sql.includes("FROM sources WHERE id")) {return [{
-      id: SOURCE, file_name: "이력서.pdf", mime_type: "application/pdf", content: "",
+      id: SOURCE, file_name: "이력서.pdf", mime_type: "application/pdf", object_key: null,
       text_quality: "UNKNOWN",
     }];}
     if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: String(params[0]), queue: String(params[2]) }];}

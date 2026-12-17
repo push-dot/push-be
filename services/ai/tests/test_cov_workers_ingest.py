@@ -7,6 +7,7 @@ import pytest
 from app.queue.worker import JobFailed
 from app.rag.tenant import Tenant
 from app.workers.handlers.ingest import make_ingest, reindex_all
+from tests.r2_fake import object_key
 
 USER = UUID("33333333-3333-4333-8333-333333333333")
 OTHER = UUID("44444444-4444-4444-8444-444444444444")
@@ -26,7 +27,7 @@ class Query:
             hit = self.sources.get(args[0])
             return None if hit is None else {
                 "id": args[0], "user_id": hit[0], "mime_type": "text/plain", "file_name": "a.txt",
-                "path": "p", "content": hit[1].encode()}
+                "path": "p", "object_key": object_key(hit[1].encode())}
         if "FROM job_postings" in sql:
             if args[0] not in self.postings:
                 return None

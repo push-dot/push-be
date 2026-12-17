@@ -1,4 +1,4 @@
-"""R2 file storage over the S3 API: request signing, reads with the legacy fallback, and writes."""
+"""R2 file storage over the S3 API: request signing, reads and writes. Postgres keeps no bytes."""
 
 import datetime
 import hashlib
@@ -90,9 +90,9 @@ async def test_an_error_answer_raises(r2):
         await files.put_object("sources/u/s1", b"x", "text/plain", transport=transport)
 
 
-async def test_stored_bytes_reads_legacy_content_without_a_key():
-    assert await files.stored_bytes({"content": b"legacy", "object_key": None}) == b"legacy"
-    assert await files.stored_bytes({"content": None}) == b""
+async def test_stored_bytes_is_empty_without_a_key():
+    assert await files.stored_bytes({"object_key": None}) == b""
+    assert await files.stored_bytes({}) == b""
 
 
 async def test_stored_bytes_reads_r2_for_a_key(monkeypatch):
@@ -100,11 +100,18 @@ async def test_stored_bytes_reads_r2_for_a_key(monkeypatch):
         return b"from r2" if key == "sources/u/s1" else None
 
     monkeypatch.setattr(files, "get_object", fake_get)
-    assert await files.stored_bytes({"content": None, "object_key": "sources/u/s1"}) == b"from r2"
+    assert await files.stored_bytes({"object_key": "sources/u/s1"}) == b"from r2"
 
 
 async def test_a_key_without_r2_config_fails_loudly(monkeypatch):
     for name in R2_ENV:
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(files.FilesUnavailable):
-        await files.stored_bytes({"content": None, "object_key": "sources/u/s1"})
+        await files.stored_bytes({"object_key": "sources/u/s1"})
+
+
+async def test_a_write_without_r2_config_fails(monkeypatch):
+    for name in R2_ENV:
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(files.FilesUnavailable):
+        await files.put_object("sources/u/s1", b"%PDF", "application/pdf")

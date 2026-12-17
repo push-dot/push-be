@@ -15,6 +15,7 @@ from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
 from app.harness.tools import ToolContext
 from tests.fakes import data_json
+from tests.r2_fake import STORE
 
 _ORDER = (
     "mode_select", "output_targets", "tone", "intake",
@@ -239,7 +240,7 @@ async def test_template_choice_reaches_the_pdf_renderer():
     await _run(graph, {}, config)
     text = "\n".join(
         page.extract_text() or ""
-        for page in PdfReader(io.BytesIO(db.files["05_final_resume.pdf"])).pages)
+        for page in PdfReader(io.BytesIO(STORE[db.files["05_final_resume.pdf"]])).pages)
     assert "ATS" in text
     assert "백엔드" in text
 
@@ -305,7 +306,7 @@ async def test_compact_choice_document_template_matches_the_pdf():
         await _run(graph, {}, config)
         text = "\n".join(
             page.extract_text() or ""
-            for page in PdfReader(io.BytesIO(db.files["05_final_resume.pdf"])).pages)
+            for page in PdfReader(io.BytesIO(STORE[db.files["05_final_resume.pdf"]])).pages)
         stored = next(
             name for name in ("SIMPLE", "MODERN", "CREATIVE", "ATS") if name in text)
         doc = next(iter(store.docs.values()))

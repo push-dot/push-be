@@ -8,6 +8,7 @@ import app.harness.personal.tools as personal
 from app.domain.errors import DomainError
 from app.harness.personal.resume import tools as resume_tools
 from app.harness.tools import ToolContext
+from tests.r2_fake import object_key
 
 USER = "88888888-8888-4888-8888-888888888888"
 SOURCE = "13131313-1313-4313-8313-131313131313"
@@ -32,7 +33,8 @@ class _Db:
 
 
 def _row(text: str) -> dict:
-    return {"file_name": "resume.txt", "mime_type": "text/plain", "content": text.encode()}
+    return {"file_name": "resume.txt", "mime_type": "text/plain",
+            "object_key": object_key(text.encode())}
 
 
 def _ctx(db, inputs=None) -> ToolContext:

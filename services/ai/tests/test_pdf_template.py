@@ -18,6 +18,7 @@ from app.db import NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import DomainError
 from app.domain.services.document import DocumentService
+from app.infrastructure import images
 from app.infrastructure.doc_render import render_pdf
 from tests.stubs import FakeDB
 
@@ -150,8 +151,7 @@ class _Db:
     async def fetchrow(self, sql, *args):
         self.calls.append((sql, args))
         if "FROM upload_images" in sql:
-            content = self.images.get(args[0])
-            return None if content is None else {"content": content, "object_key": None}
+            return {"object_key": "images/" + args[0]} if args[0] in self.images else None
         return {"avatar_key": self.avatar_key}
 
     async def fetchval(self, sql, *args):
@@ -296,12 +296,17 @@ def test_export_rejects_an_unknown_template(tmp_path):
     assert _wrote(db, documents) is False
 
 
-def test_export_photo_uses_the_uploaded_image_row(tmp_path):
+def test_export_photo_uses_the_uploaded_image_row(tmp_path, monkeypatch):
     pytest.importorskip("reportlab")  # photo embedding needs the local extra
     doc = _document("ATS")
     version = _version(doc)
     key = "ab" * 16 + ".png"
     db = _Db(avatar_key=key, images={key: _png()})
+
+    async def from_core(k):  # core's image route, which reads R2
+        return db.images.get(k)
+
+    monkeypatch.setattr(images, "_from_core", from_core)
     client, documents = _client(doc, version, db, str(tmp_path))
     plain = _export(client, doc, version)
     photo = _export(client, doc, version, photo="1")

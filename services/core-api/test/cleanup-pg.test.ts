@@ -33,8 +33,8 @@ test("DELETE /sources deletes an unreferenced resume and leaves its profile poin
   const user = await db.person("PRO");
   const id = crypto.randomUUID();
   await sql(
-    `INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, content, page_count)
-     VALUES ($1, $2, 'cv.pdf', 'application/pdf', 10, 'h', 'db://sources/test', '\\x255044'::bytea, 1)`, [id, user.id]);
+    `INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, object_key, page_count)
+     VALUES ($1, $2, 'cv.pdf', 'application/pdf', 10, 'h', 'db://sources/test', $3, 1)`, [id, user.id, `sources/${user.id}/${id}`]);
   await sql("INSERT INTO profiles (user_id, resume_source_id) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET resume_source_id = $2", [user.id, id]);
 
   assert.equal((await db.call(user, "DELETE", `/sources/${id}`)).status, 204);

@@ -49,7 +49,7 @@ const imageUpload = (): Request => {
   });
 };
 
-test("with the IMAGES bucket an image upload puts the bytes in R2 and the row keeps the key and size", async () => {
+test("an image upload puts the bytes in R2 and the row keeps the key and size", async () => {
   const { handle } = await import("../src/handler.ts");
   const { resetLimits } = await import("../src/ratelimit.ts");
   resetLimits();
@@ -62,22 +62,40 @@ test("with the IMAGES bucket an image upload puts the bytes in R2 and the row ke
   assert.deepEqual([...bucket.objects.keys()], [`images/${data.key}`]);
   assert.equal(bucket.objects.get(`images/${data.key}`)?.contentType, "image/png");
   const insert = calls.find((c) => c.sql.startsWith("INSERT INTO upload_images"));
-  assert.deepEqual(insert?.params.slice(3), [null, NOW.toISOString(), `images/${data.key}`, PNG.length]);
+  assert.deepEqual(insert?.params.slice(3), [NOW.toISOString(), `images/${data.key}`, PNG.length]);
 });
 
-test("an image read serves the R2 object, and falls back to postgres for an old row", async () => {
+test("without the IMAGES bucket an image upload is 503 NOT_CONFIGURED and writes no row", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { resetLimits } = await import("../src/ratelimit.ts");
+  resetLimits();
+  const { calls, query } = recorder();
+  const res = await handle(imageUpload(), ENV, { query, now: () => NOW });
+  assert.equal(res.status, 503);
+  const body: { error: { code: string } } = await res.json();
+  assert.equal(body.error.code, "NOT_CONFIGURED");
+  assert.equal(calls.some((c) => c.sql.includes("INSERT INTO upload_images")), false);
+});
+
+test("an OAuth profile photo is skipped without the IMAGES bucket", async () => {
+  const { storeImage } = await import("../src/routes/images.ts");
+  const { calls, query } = recorder();
+  assert.equal(await storeImage(query, undefined, "u", PNG, NOW.toISOString()), null);
+  assert.equal(calls.length, 0);
+});
+
+test("an image read serves the R2 object; a row without a key is 404", async () => {
   const { handle } = await import("../src/handler.ts");
   const bucket = new MemoryBucket();
   const key = "0123456789abcdef0123456789abcdef.png";
   await bucket.put(`images/${key}`, PNG);
   const read = (row: Row) => handle(new Request(`https://core.example/api/v1/uploads/images/${key}`),
     { ...ENV, IMAGES: bucket }, { query: recorder((sql) => (sql.startsWith("SELECT object_key") ? [row] : null)).query, now: () => NOW });
-  const fromR2 = await read({ object_key: `images/${key}`, content: null });
+  const fromR2 = await read({ object_key: `images/${key}` });
   assert.equal(fromR2.status, 200);
   assert.deepEqual(new Uint8Array(await fromR2.arrayBuffer()), PNG);
-  const legacy = await read({ object_key: null, content: btoa("old") });
-  assert.equal(await legacy.text(), "old");
-  assert.equal((await read({ object_key: "images/gone.png", content: null })).status, 404);
+  assert.equal((await read({ object_key: null })).status, 404);
+  assert.equal((await read({ object_key: "images/gone.png" })).status, 404);
 });
 
 test("an OAuth profile photo over the storage quota is skipped", async () => {
@@ -99,7 +117,7 @@ test("an image's type comes from its bytes, not the declared type", async () => 
     form.set("file", new File([bytes], "a", { type }));
     return handle(new Request("https://core.example/api/v1/uploads/images", {
       method: "POST", headers: { authorization: "Bearer t", "idempotency-key": key }, body: form,
-    }), ENV, { query: recorder().query, now: () => NOW });
+    }), { ...ENV, IMAGES: new MemoryBucket() }, { query: recorder().query, now: () => NOW });
   };
   resetLimits();
   const jpeg = await send(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]), "image/png", "00000000-0000-4000-8000-000000000003");

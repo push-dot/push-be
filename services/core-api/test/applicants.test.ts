@@ -1499,12 +1499,15 @@ test("an applicant file with a Korean name downloads with an RFC 5987 filename",
   const { handle } = await import("../src/handler.ts");
   const { query } = recorder((sql) => {
     if (sql.includes("JOIN company_members m")) {return [{ id: POSTING }];}
-    if (sql.includes("FROM application_files f")) {return [{ file_name: "이력서 \"최종\".pdf", mime_type: "application/pdf", content: String.raw`\x255044` }];}
+    if (sql.includes("FROM application_files f")) {return [{ file_name: "이력서 \"최종\".pdf", mime_type: "application/pdf", object_key: "sources/u/cv" }];}
     return null;
   });
+  const { MemoryBucket } = await import("../test-support/memory-bucket.ts");
+  const files = new MemoryBucket();
+  await files.put("sources/u/cv", new Uint8Array([0x25, 0x50, 0x44]));
   const res = await handle(new Request(`https://core.example/api/v1/postings/${POSTING}/applicants/${APP}/files/${FILE}`, {
     headers: { authorization: "Bearer t" },
-  }), ENV, { query, now: () => NOW });
+  }), { ...ENV, FILES: files }, { query, now: () => NOW });
   assert.equal(res.status, 200);
   const disposition = res.headers.get("content-disposition") ?? "";
   assert.match(disposition, /^attachment; filename="[\u0020-\u007e]*"; filename\*=UTF-8''/);

@@ -25,6 +25,7 @@ from app.ingest.vision_text import (
     render_pdf_pages,
     vision_read_pdf,
 )
+from tests.r2_fake import object_key
 
 USER = UUID("88888888-8888-4888-8888-888888888888")
 SOURCE = UUID("13131313-1313-4313-8313-131313131313")
@@ -289,7 +290,7 @@ class _Db:
 
 
 def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text="", content=b"%PDF"):
-    return {"content": content, "mime_type": mime, "ocr_text": ocr_text}
+    return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text}
 
 
 async def test_ensure_ocr_text_returns_stored_text_without_calling_the_model(monkeypatch):

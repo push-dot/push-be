@@ -23,9 +23,9 @@ const sql = async (text: string, params: Array<unknown> = []) => (await db!.pg.q
 const file = async (user: Person, name: string, minutesAgo: number, more: { mime?: string; maker?: string } = {}): Promise<string> => {
   const id = crypto.randomUUID();
   await sql(
-    `INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, created_at, content, page_count, created_by_bot_id)
-     VALUES ($1, $2, $3, $4, 312000, 'h', 'db://sources/test', now() - make_interval(mins => $5), '\\x255044'::bytea, 2, $6)`,
-    [id, user.id, name, more.mime ?? "application/pdf", minutesAgo, more.maker ?? null]);
+    `INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, created_at, object_key, page_count, created_by_bot_id)
+     VALUES ($1, $2, $3, $4, 312000, 'h', 'db://sources/test', now() - make_interval(mins => $5), $7, 2, $6)`,
+    [id, user.id, name, more.mime ?? "application/pdf", minutesAgo, more.maker ?? null, `sources/${user.id}/${id}`]);
   return id;
 };
 

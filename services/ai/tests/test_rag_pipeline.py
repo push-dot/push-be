@@ -14,6 +14,7 @@ from app.rag.readers import docx_text
 from app.rag.store import RagNodeStore, vector_literal
 from app.rag.tenant import Tenant
 from app.workers.handlers.ingest import make_ingest, reindex_all
+from tests.r2_fake import object_key
 
 USER = UUID("33333333-3333-4333-8333-333333333333")
 OTHER = UUID("44444444-4444-4444-8444-444444444444")
@@ -66,7 +67,8 @@ class SourceQuery:
     async def fetchrow(self, sql, *args):
         if "FROM sources" in sql:
             return {"id": args[0], "user_id": self.owner, "mime_type": "text/plain",
-                    "file_name": "a.txt", "path": "db://sources/x", "content": self.text.encode()}
+                    "file_name": "a.txt", "path": "db://sources/x",
+                    "object_key": object_key(self.text.encode())}
         return None
 
     async def execute(self, sql, *args):
