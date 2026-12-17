@@ -147,6 +147,8 @@ class SiteSession:
         self._login_forms: set[str] = set()
         # What site_type/site_select/site_upload/site_fill_secret put into this page's form.
         self._filled: dict[int, dict[str, str]] = {}
+        # Source id behind each uploaded file field, so site_submit can match the model's id.
+        self._file_ids: dict[int, str] = {}
         self._filled_url: str | None = None
 
     @property

@@ -4,11 +4,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from app.browser.site_session import SiteBrowser, SiteSession
+from app.harness.approval import approval_conversation_id
 from app.harness.personal import site_tools
 from app.harness.personal.fill_secret import _PROPS
 from app.harness.personal.site_tools import (
@@ -27,6 +28,7 @@ from app.harness.tools import ToolContext
 
 DOMAIN = "shop.example.test"
 REF = "22222222-2222-4222-8222-222222222222"
+OTHER_REF = "33333333-3333-4333-8333-333333333333"
 
 
 class FakeCore:
@@ -88,6 +90,9 @@ class FakeLocator:
             if asyncio.iscoroutine(result):
                 await result
 
+    async def set_input_files(self, payload, **kwargs):
+        self.files = payload
+
 
 class FakePage:
     url = f"https://{DOMAIN}/"
@@ -141,6 +146,7 @@ class FakeSession:
         self.closed = False
         self._login_forms: set[str] = set()
         self._filled: dict[int, dict[str, str]] = {}
+        self._file_ids: dict[int, str] = {}
         self.domain = DOMAIN
 
     def element(self, i):
@@ -915,6 +921,115 @@ async def test_upload_allowed_pdf_sets_the_file(site_browser, page, monkeypatch)
     assert result["status"] == "ok"
     assert await page.locator("input[type=file]").evaluate("el => el.files[0].name") == "resume.pdf"
     assert session._filled[i] == {"label": "resume", "value": "resume.pdf", "kind": "file"}
+
+
+async def _fake_upload(monkeypatch, name="resume.pdf"):
+    file_locator = FakeLocator(
+        tag="input", props={"tag": "input", "type": "file"}, label="resume"
+    )
+    button = FakeLocator(tag="button", label="지원하기")
+    session = FakeSession(elements=[file_locator, button])
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    async def load(_ctx, file_id):
+        assert file_id == UUID(REF)
+        return {"name": name, "mime": "application/pdf", "size": 3, "data": b"pdf"}
+
+    monkeypatch.setattr(site_tools, "_load_user_file", load)
+    return session, button
+
+
+async def test_upload_result_names_the_file_for_site_submit(monkeypatch):
+    session, _button = await _fake_upload(monkeypatch)
+
+    result = await site_tools.site_upload(ctx_of(), SiteUploadArgs(i=0, file_id=UUID(REF)))
+
+    assert result["status"] == "ok"
+    assert result["filled"] == {"label": "resume", "value": "resume.pdf", "kind": "file"}
+    assert result["note"] == (
+        "site_submit의 fields에는 이 칸을 값 'resume.pdf'(kind file)으로 넣어요."
+    )
+    assert session._file_ids == {0: REF}
+
+
+async def test_site_submit_accepts_the_uploaded_source_id_for_a_file_field(monkeypatch):
+    session, button = await _fake_upload(monkeypatch)
+    await site_tools.site_upload(ctx_of(), SiteUploadArgs(i=0, file_id=UUID(REF)))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(
+            i=1,
+            label="지원하기",
+            url=session.page.url,
+            fields=[{"label": "resume", "value": REF, "kind": "file"}],
+        ),
+    )
+
+    assert result["status"] == "ok"
+    assert result["submitted"] is True
+    assert button.clicks
+
+
+async def test_site_submit_rejects_an_unknown_source_id_for_a_file_field(monkeypatch):
+    session, button = await _fake_upload(monkeypatch)
+    await site_tools.site_upload(ctx_of(), SiteUploadArgs(i=0, file_id=UUID(REF)))
+
+    result = await site_tools.site_submit(
+        ctx_of(),
+        SiteSubmitArgs(
+            i=1,
+            label="지원하기",
+            url=session.page.url,
+            fields=[{"label": "resume", "value": OTHER_REF, "kind": "file"}],
+        ),
+    )
+
+    assert result["status"] == "changed"
+    assert result["submitted"] is False
+    assert button.clicks == []
+
+
+class _CardDb:
+    def __init__(self, owner_id, file_names):
+        self.owner_id = owner_id
+        self.file_names = file_names
+        self.queries: list[tuple[str, tuple]] = []
+
+    def q(self):
+        return self
+
+    async def fetchrow(self, sql, *args):
+        self.queries.append((sql, args))
+        if "FROM conversations" in sql:
+            return {"user_id": self.owner_id} if self.owner_id is not None else None
+        if "FROM sources" in sql:
+            name = self.file_names.get(args[0])
+            return {"file_name": name} if name is not None else None
+        return None
+
+
+async def test_site_submit_card_shows_the_users_file_name_for_a_source_id():
+    source_id = uuid4()
+    db = _CardDb(uuid4(), {source_id: "resume.pdf"})
+    args = SiteSubmitArgs(
+        i=0,
+        label="지원하기",
+        url=f"https://{DOMAIN}/apply",
+        fields=[
+            {"label": "이력서", "value": str(source_id), "kind": "file"},
+            {"label": "다른 파일", "value": OTHER_REF, "kind": "file"},
+        ],
+    )
+    token = approval_conversation_id.set(str(uuid4()))
+    try:
+        rows = await site_tools._site_submit_rows(args, db)
+    finally:
+        approval_conversation_id.reset(token)
+
+    assert rows[2] == {"label": "이력서", "value": "resume.pdf"}
+    assert rows[3] == {"label": "다른 파일", "value": OTHER_REF}
+    assert all("content" not in sql for sql, _args in db.queries)
 
 
 @pytest.mark.parametrize(
