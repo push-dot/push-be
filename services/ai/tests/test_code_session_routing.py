@@ -12,8 +12,14 @@ from uuid import uuid4
 import pytest
 
 from app.harness.personal.code_session import (
-    PLAN_READ_TOOLS, blueprint_brief, code_build_card_request, code_session_request, plan_title,
-    tap_summary)
+    PLAN_READ_TOOLS,
+    blueprint_brief,
+    code_build_card_request,
+    code_session_request,
+    plan_title,
+    tap_summary,
+    titled_brief,
+)
 from app.harness.personal.resume.subject import resume_request
 from app.harness.runtime import HarnessRuntime
 from tests.harness_fakes import Rows, ScriptedLC, managed_ai, run, service
@@ -264,6 +270,31 @@ async def test_plain_chat_code_request_opens_code_session(monkeypatch):
     assert saved.get("status") != "active"
 
 
+async def test_model_open_code_session_prompt_is_not_given_a_heading(monkeypatch):
+    monkeypatch.setattr("app.harness.personal.code_session.code_from_env", lambda: _FakeCode())
+    _FakeCode.opened = []
+    ScriptedLC.replies = [
+        {"tool_calls": [{
+            "name": "open_code_session",
+            "id": "c1",
+            "type": "tool_call",
+            "args": {"title": "Code", "prompt": "Create a file notes.txt"},
+        }]},
+        {"content": "코드 세션을 열었어요."},
+    ]
+    ScriptedLC.bound = []
+    rows = _CodeRows({"company_id": None, "resume_state": None})
+    runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
+    await run(
+        runtime,
+        _payload("포트폴리오 웹사이트를 코드로 만들어 줘", ai=managed_ai(),
+                 context={"evidenceIds": ["src-1"]}, job_id=_FIRST_JOB),
+    )
+    (opened,) = _FakeCode.opened
+    assert opened["prompt"] == "Create a file notes.txt"
+    assert not opened["prompt"].startswith("#")
+
+
 async def test_plain_chat_document_request_without_material_stays_with_the_agent():
     rows = _CodeRows({"company_id": None, "resume_state": None})
     items = await run(
@@ -307,6 +338,16 @@ def test_a_pasted_resume_that_mentions_a_web_app_gets_no_plan_card():
 def test_plan_title_is_the_first_heading():
     assert plan_title(_PLAN) == _TITLE
     assert plan_title("무엇을 만들까요?") == ""
+
+
+def test_titled_brief_starts_with_the_session_title_heading():
+    brief = titled_brief("간단한 소개 페이지", "소개 페이지를 만들어요.\n\n## 구성\n- 헤더")
+    assert brief.startswith("# 간단한 소개 페이지\n\n소개 페이지를 만들어요.")
+    assert "## 구성" in brief
+
+
+def test_titled_brief_drops_the_plans_own_title_line():
+    assert titled_brief("A", "# A\n\n## x") == "# A\n\n## x"
 
 
 def test_blueprint_brief_is_a_plan_titled_by_the_project():
@@ -435,7 +476,9 @@ async def test_tapping_code_opens_the_plan_as_the_brief_with_no_model_call(monke
     (session,) = _code_sessions(items)
     assert (session["sessionId"], session["title"]) == (_SESSION_ID, _TITLE)
     (opened,) = _FakeCode.opened
-    assert (opened["title"], opened["prompt"]) == (_TITLE, _PLAN)
+    assert (opened["title"], opened["prompt"]) == (_TITLE, titled_brief(_TITLE, _PLAN))
+    assert opened["prompt"].startswith(f"# {_TITLE}\n\n")
+    assert "## 공고 요건" in opened["prompt"]
     assert ScriptedLC.bound == [] and len(ScriptedLC.replies) == 2
     assert {e["name"] for e in _events(items) if e.get("type") == "tool"} == {"open_code_session"}
     said = svc.messages[-1].text
@@ -456,8 +499,9 @@ async def test_tapping_code_on_a_blueprint_card_opens_that_blueprint(monkeypatch
     (session,) = _code_sessions(items)
     assert (session["sessionId"], session["title"]) == (_SESSION_ID, "결제 재시도 큐")
     (opened,) = _FakeCode.opened
-    assert (opened["title"], opened["prompt"]) == ("결제 재시도 큐", brief)
-    assert opened["prompt"].startswith("# 결제 재시도 큐\n## category\n안정성")
+    assert (opened["title"], opened["prompt"]) == (
+        "결제 재시도 큐", titled_brief("결제 재시도 큐", brief))
+    assert opened["prompt"].startswith("# 결제 재시도 큐\n\n## category\n안정성")
 
 
 async def test_tapping_code_makes_no_user_message(monkeypatch):
