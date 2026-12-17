@@ -285,7 +285,15 @@ async def test_captcha_page_blocks_every_tool_without_action(monkeypatch, tool, 
 
     result = await tool(ctx_of(), args)
 
-    assert result == {"status": "blocked", "reason": "captcha"}
+    if tool is site_tools.site_submit:
+        assert result == {
+            "status": "blocked",
+            "reason": "captcha",
+            "submitted": False,
+            "note": "제출하지 않았어요. 보안문자나 추가 인증이 나와서 누르지 않았어요.",
+        }
+    else:
+        assert result == {"status": "blocked", "reason": "captcha"}
     locator.assert_untouched()
     assert session.page.routes == []
     assert session.page.waits == []
