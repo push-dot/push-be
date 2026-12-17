@@ -146,6 +146,31 @@ def test_fastapi_process_loads_fastapi_instrumentation() -> None:
     )
 
 
+def test_openai_integration_is_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sentry_sdk.integrations import DidNotEnable
+
+    try:
+        import sentry_sdk.integrations.openai as openai_integration
+    except (ImportError, DidNotEnable):
+        pytest.skip("openai is not installed")
+
+    captured: dict[str, object] = {}
+    monkeypatch.setattr(
+        "app.observability.sentry_sdk.init", lambda **kwargs: captured.update(kwargs)
+    )
+    monkeypatch.setenv("SENTRY_DSN", "https://public@o0.ingest.sentry.io/0")
+
+    init_observability("svc")
+
+    disabled = captured["disabled_integrations"]
+    assert isinstance(disabled, list)
+    assert any(
+        isinstance(integration, openai_integration.OpenAIIntegration) for integration in disabled
+    )
+
+
 def test_langchain_integration_leaves_model_errors_to_the_app() -> None:
     from sentry_sdk.integrations.langchain import LangchainIntegration
 

@@ -109,8 +109,18 @@ def init_observability(service_name: str, *, fastapi: bool = False) -> Observabi
 
 
 def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
+    from sentry_sdk.integrations import DidNotEnable
     from sentry_sdk.integrations.httpx import HttpxIntegration
     from sentry_sdk.integrations.logging import LoggingIntegration
+
+    # openai ships only with the `local` extra; without it there is nothing to disable.
+    disabled_integrations: list[Any] = []
+    try:
+        from sentry_sdk.integrations.openai import OpenAIIntegration
+    except (ImportError, DidNotEnable):
+        pass
+    else:
+        disabled_integrations.append(OpenAIIntegration())
 
     integrations = [
         HttpxIntegration(),
@@ -139,6 +149,10 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
         },
         before_send=sanitize_event,  # type: ignore[arg-type]
         integrations=integrations,
+        # The app handles model-call errors itself (MODEL_FALLBACK retry, provider_failure logs a
+        # real failure once); the OpenAI integration would report every handled 429/5xx.
+        # LangChain keeps spans.
+        disabled_integrations=disabled_integrations,
         # Auto-enabling imports every installed integration (including FastAPI),
         # so leave it off in the lightweight workers.
         auto_enabling_integrations=fastapi,
