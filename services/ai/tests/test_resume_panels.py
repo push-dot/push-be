@@ -165,7 +165,11 @@ async def test_auto_mode_uses_section_defaults(monkeypatch):
         graph,
         _base(
             access_mode="BYPASS",
-            inputs={"attachments": ["resume.pdf"], "fileName": "a.pdf"},
+            inputs={
+                "attachments": ["resume.pdf"],
+                "fileName": "a.pdf",
+                "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+            },
         ),
         config,
     )

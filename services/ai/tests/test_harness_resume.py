@@ -183,7 +183,9 @@ async def test_stops_at_every_gate_with_a_choice_in_auto():
         posted.append(payload)
 
     graph = _graph(_Approvals(), poster)
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     gates = [
         event["gate"]
         for events, snap in seen
@@ -471,7 +473,9 @@ _GATE_QUESTIONS = {
 
 async def test_gate_title_is_the_question():
     graph = _graph(_Approvals())
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     titles = {
         event["gate"]: event["title"]
         for events, snap in seen
@@ -510,7 +514,12 @@ async def test_scenario_e_continues_into_boost_after_the_fit_report():
     db = _Approvals()
     graph = _graph(db, model=_PhaseModel({"analyze": {"scenario": "E", "fit": {"score": 3}}}))
     config = _config()
-    gates, titles, snap = await _until_done(graph, config, _base(phase="analyze"))
+    gates, titles, snap = await _until_done(
+        graph, config,
+        _base(phase="analyze", inputs={
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        }),
+    )
     assert "analyze" not in gates
     assert gates[0] == "boost"
     assert titles["boost"] == "점수를 한 번 더 올릴까요?"

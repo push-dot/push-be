@@ -61,6 +61,7 @@ from app.harness.personal.resume.progress import (
     github_line,
     intake_panel,
     paper_event,
+    paper_kind,
     posting_line,
     quality_diff,
     quality_line,
@@ -514,6 +515,17 @@ def _fit_posting(state) -> dict:
     }
 
 
+def _has_posting(state) -> bool:
+    """A job posting is attached: a bookmark, a pasted/read posting, or frozen fit terms."""
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
+        return True
+    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    if any("github.com" not in str(url).lower() for url in pages):
+        return True
+    return any(_fit_posting(state).values())
+
+
 def _boost_detail(step: dict) -> str:
     gain = step["gain"]
     signed = f"+{gain:.1f}" if gain >= 0 else f"{gain:.1f}"
@@ -937,6 +949,7 @@ _READ_FAILED_ASK = (
     "공고 내용을 읽지 못했어요. 주요 업무와 자격 요건을 복사해 "
     "여기에 붙여 넣어 주세요."
 )
+_NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
 _PASTED_POSTING = "붙여넣은 공고"
 # A reply shorter than this is not a posting; the same request goes out again.
 _POSTING_MIN_CHARS = 20
@@ -2030,6 +2043,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
                     str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)
                 if left:
@@ -2417,7 +2431,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
 
-        if current_ai_gate() is None:
+        if current_ai_gate() is None or not _has_posting(state):
             return None
         working(SCORE_FIT)
         text = await resume_text(state)
@@ -2451,7 +2465,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         fit_from = None
         for index, (key, _text) in enumerate(steps):
             if key == "fit":
-                if not failed:
+                if not failed and _has_posting(state):
                     fit_from = await analyze_fit(state)
             elif key == "posting" and failed:
                 line = posting_line(analysis, failed=True)
@@ -2463,6 +2477,15 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return fit_from
 
     async def boost(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            emit({"token": _NO_POSTING_ASK})
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         drafts = dict(state.get("drafts") or {})
         if not draft_text(drafts):
             body = await resume_text_for(db, state)
@@ -2534,6 +2557,14 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         }
 
     async def boost_gate(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         outcome = boost_cycle(
             {
                 "scores": state.get("scores") or [],
