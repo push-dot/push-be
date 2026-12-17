@@ -7,16 +7,17 @@ from typing import Optional
 from uuid import UUID
 
 from app.db import DB
+from app.domain import entities as ent
 from app.domain.managed_ai import with_managed_default
 from app.domain.employer_chat import turn_from_payload
-from app.domain.errors import DomainError, missing_provider_key
+from app.domain.errors import DomainError, FAILED_REPLY, missing_provider_key
 from app.domain.services.ai import AIGate
 from app.domain.services.interview import InterviewService
 from app.domain.a2ui import CARD_KINDS, mint_sid, surfaces
 from app.jobs import get_job_scheduler, set_job_scheduler
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_applications import ApplicationStore
-from app.infrastructure.store_chat_jobs import ChatJobStore
+from app.infrastructure.store_chat_jobs import ChatJobStore, assistant_message_id
 from app.rag.store import RagNodeStore
 from app.infrastructure.store_conversations import ConversationStore
 from app.infrastructure.store_documents import DocumentStore
@@ -75,6 +76,24 @@ def _live_event(chunk: dict, job_id):
         if projections is not None:
             payload["a2ui"] = projections
     return kind, payload
+
+
+async def store_failed_reply(svc, job) -> None:
+    """Leave the fallback reply of a failed turn that streamed nothing, once per job."""
+    try:
+        conversations = getattr(svc, "conversations", None)
+        if conversations is None:
+            return
+        message_id = assistant_message_id(job["id"])
+        exists = getattr(conversations, "message_exists", None)
+        if exists is not None and await exists(message_id):
+            return
+        await conversations.create_message(ent.Message(
+            id=message_id, user_id=job["user_id"], conversation_id=job["conversation_id"],
+            role="ASSISTANT", text=FAILED_REPLY, attachments=[], operation_id=None,
+            created_at=utcnow()))
+    except Exception:
+        logging.getLogger(__name__).exception("failed reply save failed")
 
 
 IDLE_MIN_S = 1.0
@@ -257,6 +276,9 @@ class ConversationService:
         except Exception:
             logging.getLogger(__name__).exception("AI_DONE insert failed")
 
+    async def _store_failed_reply(self, job) -> None:
+        await store_failed_reply(self, job)
+
     async def _run_job(self, job: dict) -> None:
         log = logging.getLogger(__name__)
         job_id = job["id"]
@@ -264,6 +286,7 @@ class ConversationService:
         terminal = False
         operation_seen = False
         awaiting = None
+        streamed = False
         try:
             async for mode, chunk in self.graph.astream(
                 {
@@ -289,6 +312,7 @@ class ConversationService:
                     if chunk.get("type") == "done" and chunk.get("awaiting"):
                         awaiting = chunk["awaiting"]
                     if "token" in chunk:
+                        streamed = True
                         await self.jobs.emit(job_id, "token", {"text": chunk["token"]})
                     else:
                         live = _live_event(chunk, job_id)
@@ -318,6 +342,8 @@ class ConversationService:
                 {"error": {"code": e.code, "message": e.message, "details": e.details}},
             )
             await self.jobs.finish(job_id, "FAILED", e.code)
+            if not streamed:
+                await self._store_failed_reply(job)
             await self._notify_ai_done(job, None, "failed")
             terminal = True
         except Exception as e:
@@ -334,6 +360,8 @@ class ConversationService:
                     },
                 )
                 await self.jobs.finish(job_id, "FAILED", "NOT_CONFIGURED")
+                if not streamed:
+                    await self._store_failed_reply(job)
                 await self._notify_ai_done(job, None, "failed")
                 terminal = True
             elif job["attempt"] < 3:
@@ -344,6 +372,8 @@ class ConversationService:
                     job_id, "error", {"error": {"code": "INTERNAL", "message": "internal error"}}
                 )
                 await self.jobs.finish(job_id, "FAILED", str(e)[:500])
+                if not streamed:
+                    await self._store_failed_reply(job)
                 await self._notify_ai_done(job, None, "failed")
                 terminal = True
 

@@ -12,12 +12,14 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Too
 from app.config import Config
 from app.domain import entities as ent
 from app.domain.errors import DomainError
+from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
 from app.harness.model import GateModel, settle_turn
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
+from app.infrastructure.store_chat_jobs import assistant_message_id
 from app.queue.worker import JobCancelled, JobFailed
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 
@@ -1509,3 +1511,70 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
         _payload("", ai=None, resume={"approvalId": _CARD_ID, "optionId": "write"}),
         rows.conversation, {}, None, None, {}, REGISTRY["personal"])]
     assert isinstance(sent[0], Command) and sent[0].resume == {"option_id": "write"}
+
+
+class _FailedTurnSvc:
+    def __init__(self, graph):
+        self.graph = graph
+        self.messages = []
+        self.conversations = SimpleNamespace(
+            create_message=self._create_message, message_exists=self._message_exists)
+
+    async def _create_message(self, message):
+        self.messages.append(message)
+
+    async def _message_exists(self, message_id):
+        return any(m.id == message_id for m in self.messages)
+
+
+async def test_queue_turn_provider_rate_limit_streams_and_stores_the_fallback_reply():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            raise ProviderHttpError(429)
+            yield
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["details"]["cause"] == "rate_limit"
+    assert ctx.events == [
+        ("token", {"text": jobs.FAILED_REPLY}),
+        ("error", {"error": err.value.error}),
+    ]
+    assert [(m.role, m.text) for m in svc.messages] == [("ASSISTANT", jobs.FAILED_REPLY)]
+    assert svc.messages[0].id == assistant_message_id(ctx.job["id"])
+
+
+async def test_queue_turn_failure_after_a_token_keeps_the_partial_reply_only():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            yield "custom", {"token": "반쯤"}
+            raise ProviderHttpError(429)
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+    assert ctx.events == [
+        ("token", {"text": "반쯤"}),
+        ("error", {"error": err.value.error}),
+    ]
+    assert svc.messages == []
+
+
+async def test_queue_turn_cancel_stores_no_fallback_reply():
+    class Graph:
+        async def astream(self, *args, **kwargs):
+            yield "custom", {"token": "a"}
+
+    async def cancelled(_job_id):
+        return True
+
+    svc = _FailedTurnSvc(Graph())
+    ctx = _JobCtx()
+    with pytest.raises(JobCancelled):
+        await jobs.run_queue_turn(svc, ctx, cancelled)
+    assert ctx.events == []
+    assert svc.messages == []
