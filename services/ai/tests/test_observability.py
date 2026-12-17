@@ -149,7 +149,7 @@ def test_fastapi_process_loads_fastapi_instrumentation() -> None:
 def test_openai_integration_is_disabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from sentry_sdk.integrations.openai import OpenAIIntegration
+    openai_integration = pytest.importorskip("sentry_sdk.integrations.openai")
 
     captured: dict[str, object] = {}
     monkeypatch.setattr(
@@ -161,7 +161,9 @@ def test_openai_integration_is_disabled(
 
     disabled = captured["disabled_integrations"]
     assert isinstance(disabled, list)
-    assert any(isinstance(integration, OpenAIIntegration) for integration in disabled)
+    assert any(
+        isinstance(integration, openai_integration.OpenAIIntegration) for integration in disabled
+    )
 
 
 def test_langchain_integration_leaves_model_errors_to_the_app() -> None:
