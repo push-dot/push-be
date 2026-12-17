@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -12,6 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
+from app.harness.personal.tools import calendar_window
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -115,7 +117,7 @@ _CORE = {
     "decline_offer": ({"offer_id": O}, ("POST", f"/api/v1/me/offers/{O}/decline")),
     "send_offer_message": ({"offer_id": O, "body": "hi"}, ("POST", f"/api/v1/me/offers/{O}/messages")),
     "send_offer": ({"profile_id": U, "message": "커피챗 하실래요?"}, ("POST", f"/api/v1/profiles/{U}/offer")),
-    "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events")),
+    "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events?from=")),
     "create_calendar_event": ({"type": "INTERVIEW", "title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"}, ("POST", "/api/v1/calendar/events")),
     "update_calendar_event": ({"event_id": E, "title": "면접"}, ("PATCH", f"/api/v1/calendar/events/{E}")),
     "delete_calendar_event": ({"event_id": E}, ("DELETE", f"/api/v1/calendar/events/{E}")),
@@ -172,13 +174,41 @@ async def test_core_tool_paths(name):
         core=core,
     )
     await tool.run(ctx, tool.args_model.model_validate(args))
-    assert (seen[0].method, seen[0].url.path) == expected
+    if name == "list_calendar_events":
+        assert seen[0].method == expected[0]
+        assert str(seen[0].url).startswith(f"http://core.test{expected[1]}")
+    else:
+        assert (seen[0].method, seen[0].url.path) == expected
     assert seen[0].headers.get("x-push-approval") == (
         approval_id_for("job-1", "call-1") if name in ALWAYS_ASK_TOOLS else None)
     if expected[0] in _WRITES:
         assert seen[0].headers["idempotency-key"]
     if seen[0].content:
         assert set(json.loads(seen[0].content)) <= _CORE_FIELDS
+
+
+def test_calendar_window_defaults_to_this_week_monday_kst():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window(None, None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
+
+
+def test_calendar_window_uses_given_start_and_end():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00", now) == (
+        "2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00")
+
+
+def test_calendar_window_end_before_start_moves_to_next_day():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-20T09:00:00+09:00", "2026-12-19T09:00:00+09:00", now) == (
+        "2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00")
+
+
+def test_calendar_window_bad_start_falls_back_to_default():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("abc", None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
 
 
 def _search_postings_tool(handler):
