@@ -1,10 +1,11 @@
+import type { Action, ActionStatus } from "./actions.ts";
 import type { BlobBucket } from "./blobs.ts";
 import type { JsonObject } from "./http.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
 
-export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending";
+export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending" | "action_pending";
 
 export type MessageRole = "user" | "assistant" | "system";
 
@@ -133,6 +134,13 @@ export interface SessionStore {
   putPublish(row: Publish): Promise<void>;
   /** Writes `next` over the row with its id while its status is one of `from`. False when it was not. */
   updatePublish(next: Publish, from: Array<PublishStatus>): Promise<boolean>;
+  /** The session's actions, newest first, optionally only those with this status. */
+  listActions(sessionId: string, status?: ActionStatus): Promise<Array<Action>>;
+  /** The action with this id in this session, or null. */
+  getAction(sessionId: string, id: string): Promise<Action | null>;
+  insertAction(row: Action): Promise<void>;
+  /** Writes `next` over the row with its id while its status is one of `from`. False when it was not. */
+  updateAction(next: Action, from: Array<ActionStatus>): Promise<boolean>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
   insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
@@ -167,6 +175,14 @@ export interface CodeEnv {
   CODE_MAX_RUNS_PER_USER?: string;
   /** Most Code runs running at once across the account. Default 25. */
   CODE_MAX_RUNS_TOTAL?: string;
+  /** Container size of a Code session (sandbox.ts instanceOf): "standard-1" or "standard-2". Default "standard-1". */
+  CODE_INSTANCE?: string;
+  /** Milliseconds a session's container sleeps after its last request (sandbox.ts idleMsOf): 300000 to 600000, clamped. Default 600000. */
+  CODE_IDLE_MS?: string;
+  /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
+  CODE_KEY_PROXY?: string;
+  /** "1": the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. Needs CODE_KEY_PROXY=1. */
+  CODE_EGRESS_ALLOWLIST?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;
 }

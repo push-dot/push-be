@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -118,6 +118,20 @@ async def test_auto_runs_safe_and_asks_risky():
         {"id": "reject", "label": "닫기"},
     ]
     assert approval["toolName"] == "apply_to_posting"
+
+
+async def test_agent_messages_carry_kst_now_after_the_fixed_prompt():
+    runs = []
+    model = ScriptedChat([{"content": "done"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    sent = model.seen[-1]
+    assert isinstance(sent[0], SystemMessage) and sent[0].content == "help"
+    notes = [
+        message for message in sent
+        if isinstance(message, SystemMessage) and str(message.content).startswith("지금은 ")
+    ]
+    assert len(notes) == 1
 
 
 async def test_resume_approve_executes_once():
@@ -345,7 +359,27 @@ class _PostingDb(MemApprovals):
         return await super().fetchrow(sql, *args)
 
 
-async def _apply_card(db, posting_id):
+class _AttachmentDb(_PostingDb):
+    def __init__(self, posting, user_id, documents, sources):
+        super().__init__(posting)
+        self.user_id = user_id
+        self.documents = documents
+        self.sources = sources
+
+    async def fetchrow(self, sql, *args):
+        if "FROM conversations" in sql:
+            return {"user_id": self.user_id}
+        return await super().fetchrow(sql, *args)
+
+    async def fetch(self, sql, *args):
+        if "FROM documents" in sql:
+            return self.documents
+        if "FROM sources" in sql:
+            return self.sources
+        return []
+
+
+async def _apply_card(db, posting_id, **attachments):
     from uuid import uuid4
 
     from app.harness.approval import create_tool_approval
@@ -358,7 +392,7 @@ async def _apply_card(db, posting_id):
         conversation_id=uuid4(),
         job_id="job-1",
         tool=tool,
-        args=tool.args_model(posting_id=posting_id),
+        args=tool.args_model(posting_id=posting_id, **attachments),
         tool_call_id="c1",
     )
     return event
@@ -379,6 +413,37 @@ async def test_apply_card_title_stays_generic_for_an_unknown_posting():
 
     event = await _apply_card(_PostingDb(None), uuid4())
     assert event["title"] == "이 공고에 지원해요"
+
+
+async def test_apply_card_lists_attachment_names_and_keeps_their_ids_in_tool_args():
+    from uuid import uuid4
+
+    posting_id, document_id, foreign_id, source_id = uuid4(), uuid4(), uuid4(), uuid4()
+    db = _AttachmentDb(
+        {"company": "모아페이", "title": "백엔드 엔지니어"},
+        uuid4(),
+        documents=[{"id": document_id, "title": "백엔드 이력서"}],
+        sources=[{"id": source_id, "file_name": "portfolio.pdf"}],
+    )
+    event = await _apply_card(
+        db, posting_id, document_ids=[document_id, foreign_id], source_ids=[source_id]
+    )
+    assert event["args"] == {
+        "posting_id": str(posting_id),
+        "documentIds": [str(document_id), str(foreign_id)],
+        "sourceIds": [str(source_id)],
+    }
+    assert event["rows"] == [
+        {"label": "첨부 서류", "value": "백엔드 이력서"},
+        {"label": "첨부 파일", "value": "portfolio.pdf"},
+    ]
+
+
+async def test_apply_card_without_attachments_says_so():
+    from uuid import uuid4
+
+    event = await _apply_card(_PostingDb(None), uuid4())
+    assert event["rows"] == [{"label": "첨부", "value": "첨부 없이 지원해요"}]
 
 
 def test_resume_flow_follows_the_job_of_the_current_turn():

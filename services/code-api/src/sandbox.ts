@@ -5,6 +5,37 @@
  * command that needs it.
  */
 
+/** Container sizes start() takes (workers-types ContainerStartupOptions.instance). */
+export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
+
+/** Used when CODE_INSTANCE is unset or not one core-api can bill. */
+export const DEFAULT_INSTANCE: Instance = "standard-1";
+/** The sizes core-api prices container time for (core-api code-run-prices.ts CONTAINER_MICRO_PER_100_SECONDS). */
+const BILLED_INSTANCES: ReadonlyArray<Instance> = ["standard-1", "standard-2"];
+
+/** CODE_INSTANCE, or DEFAULT_INSTANCE when it is unset or names a size core-api does not bill. */
+export function instanceOf(value: string | undefined): Instance {
+  const name = value?.trim() ?? "";
+  return BILLED_INSTANCES.find((item) => item === name) ?? DEFAULT_INSTANCE;
+}
+
+/** Idle sleep bounds (ms): CODE_IDLE_MS is clamped to them. The upper bound is also the default. */
+export const MIN_IDLE_MS = 5 * 60_000;
+export const MAX_IDLE_MS = 10 * 60_000;
+export const DEFAULT_IDLE_MS = MAX_IDLE_MS;
+
+/** CODE_IDLE_MS clamped to MIN_IDLE_MS..MAX_IDLE_MS, or DEFAULT_IDLE_MS when it is unset or not a number. */
+export function idleMsOf(value: string | undefined): number {
+  const ms = Number(value?.trim());
+  if (!value?.trim() || !Number.isFinite(ms)) {return DEFAULT_IDLE_MS;}
+  return Math.min(MAX_IDLE_MS, Math.max(MIN_IDLE_MS, Math.round(ms)));
+}
+
+/** A `ctx.exports.<Class>({ props })` entrypoint stub (workers-types Fetcher). */
+export interface EgressBinding {
+  fetch(request: Request): Promise<Response>;
+}
+
 /** The parts of the runtime's `ctx.container` (workers-types `Container`) this file uses. */
 export interface ContainerLike {
   readonly running: boolean;
@@ -12,10 +43,14 @@ export interface ContainerLike {
   start(options: {
     image: string;
     enableInternet: boolean;
-    instance: "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
+    instance: Instance;
     env?: Record<string, string>;
   }): void;
   setInactivityTimeout(durationMs: number): Promise<void>;
+  /** Sends the container's outbound HTTPS to `addr` through a Worker entrypoint. Register before start() so the CA file exists. */
+  interceptOutboundHttps(addr: string, binding: EgressBinding): Promise<void>;
+  /** Sends all the container's plain HTTP (port 80) through a Worker entrypoint. */
+  interceptAllOutboundHttp(binding: EgressBinding): Promise<void>;
   exec(cmd: Array<string>, options?: {
     cwd?: string;
     env?: Record<string, string>;
@@ -44,11 +79,40 @@ export interface ExecOptions {
   signal?: AbortSignal;
   /** Written to the command's stdin, then closed. */
   stdin?: string;
+  /** Default AGENT_USER. */
+  user?: string;
+}
+
+/**
+ * Keeps the model key out of the container: the container's HTTPS to openrouter.ai goes through a Worker
+ * that adds the key (egress.ts), so the agent only sees a dummy key.
+ */
+export interface KeyProxy {
+  /** Makes the proxy use `key` ("" stops it) and checks the container trusts the proxy's CA. Throws SandboxError if it cannot. */
+  setKey(key: string): Promise<void>;
+}
+
+/** How long ready() spent starting the container, then waiting until it ran a command. */
+export interface ReadyTiming {
+  startMs: number;
+  readyMs: number;
+}
+
+/** Why a container may start: a run, or the approval of a publish. Logged when ready() really starts it. */
+export interface StartWhy {
+  sessionId: string;
+  reason: "run" | "publish";
 }
 
 export interface Sandbox {
+  /** The size the container is started with. */
+  readonly instance: Instance;
   /** Starts the container if it is not running and waits until it runs commands. */
-  ready(signal: AbortSignal): Promise<void>;
+  ready(signal: AbortSignal, why: StartWhy): Promise<ReadyTiming>;
+  /** Present only when the key proxy is enabled (CODE_KEY_PROXY=1). */
+  readonly keyProxy?: KeyProxy;
+  /** True when the container has no internet except through the EgressGate (CODE_EGRESS_ALLOWLIST=1). */
+  readonly allowlist?: boolean;
   exec(argv: Array<string>, options?: ExecOptions): Promise<SandboxProcess>;
 }
 
@@ -56,11 +120,32 @@ export interface Sandbox {
 export const AGENT_IMAGE = "agent";
 /** Commands run as this user (container/Dockerfile), not root. */
 export const AGENT_USER = "agent";
-/** The container sleeps after this long without a request, and the workspace goes with it. */
-const INACTIVITY_MS = 10 * 60_000;
 const READY_TIMEOUT_MS = 120_000;
 /** A line longer than this is cut. The agent prints one JSON event per line, far below it. */
 const MAX_LINE = 1_000_000;
+
+/** The host the proxy serves, and where Cloudflare writes the CA it signs the intercepted TLS with. */
+export const PROXIED_HOST = "openrouter.ai";
+export const CA_SOURCE = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
+const CA_TRUSTED = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
+
+/**
+ * With the allowlist on, every tool in the container talks HTTPS through Cloudflare's CA. After update-ca-certificates the system
+ * store holds it; these point each tool at that store (node also gets the CA file itself, for its own bundled roots).
+ */
+const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+export const CA_ENV = {
+  NODE_EXTRA_CA_CERTS: CA_SOURCE,
+  SSL_CERT_FILE: SYSTEM_BUNDLE,
+  GIT_SSL_CAINFO: SYSTEM_BUNDLE,
+  CURL_CA_BUNDLE: SYSTEM_BUNDLE,
+  PIP_CERT: SYSTEM_BUNDLE,
+  REQUESTS_CA_BUNDLE: SYSTEM_BUNDLE,
+  CARGO_HTTP_CAINFO: SYSTEM_BUNDLE,
+} as const satisfies Record<string, string>;
+
+/** Builds the proxy's entrypoint stub for a key (ctx.exports.OpenRouterEgress({ props: { key } })). */
+export type EgressFactory = (key: string) => EgressBinding;
 
 export class SandboxError extends Error {
   readonly code: string;
@@ -114,47 +199,84 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
   }
 }
 
-export function containerSandbox(container: ContainerLike, nowMs: () => number = Date.now): Sandbox {
+export function containerSandbox(
+  container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory, idleMs: number = DEFAULT_IDLE_MS,
+  gate?: EgressBinding,
+): Sandbox {
+  const run = async (argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> => {
+    const proc = await container.exec(argv, {
+      cwd: options.cwd,
+      env: options.env,
+      user: options.user ?? AGENT_USER,
+      signal: options.signal,
+      stdin: options.stdin === undefined ? undefined : new Response(options.stdin).body ?? undefined,
+      stdout: "pipe",
+      stderr: "combined",
+    });
+    return {
+      lines: linesOf(proc.stdout as ReadableStream<Uint8Array> | null),
+      exitCode: proc.exitCode,
+      kill: () => {
+        try { proc.kill(9); } catch { /* already exited */ }
+      },
+    };
+  };
+  /** As root, idempotent: a container started before the proxy existed has no CA file, which is an error, never a reason to send the key as is. */
+  const trustCa = async (signal?: AbortSignal): Promise<void> => {
+    const script = `test -f ${CA_TRUSTED} && exit 0; test -f ${CA_SOURCE} || exit 3; cp ${CA_SOURCE} ${CA_TRUSTED} && update-ca-certificates`;
+    const proc = await run(["sh", "-c", script], { user: "root", signal });
+    for await (const line of proc.lines) {void line;}
+    const code = await proc.exitCode;
+    if (code === 3) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the container has no proxy CA (it started before the key proxy); start a new session");}
+    if (code !== 0) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the container could not trust the proxy CA");}
+  };
+  const keyProxy: KeyProxy | undefined = egress && {
+    async setKey(key) {
+      // Registered every time, not once: a container that outlives its Durable Object keeps the intercept, and a re-registration replaces the handler.
+      await container.interceptOutboundHttps(PROXIED_HOST, egress(key));
+      if (key) {await trustCa();}
+    },
+  };
   return {
-    async ready(signal) {
-      if (!container.running) {
+    instance,
+    keyProxy,
+    allowlist: gate !== undefined,
+    async ready(signal, why) {
+      const begun = nowMs();
+      const cold = !container.running;
+      if (cold) {
         const image = container.images[AGENT_IMAGE];
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
-        container.start({ image, enableInternet: true, instance: "standard-2" });
+        // Before start(), so Cloudflare writes its CA into the container. The empty key refuses requests until a run sets its own.
+        if (egress) {await container.interceptOutboundHttps(PROXIED_HOST, egress(""));}
+        // After the hostname intercept: it must come first or it gets nothing. Everything else goes to the gate.
+        if (gate) {
+          await container.interceptOutboundHttps("*", gate);
+          await container.interceptAllOutboundHttp(gate);
+        }
+        console.info(JSON.stringify({ event: "code_container_start", sessionId: why.sessionId, reason: why.reason, instance }));
+        container.start({ image, enableInternet: !gate, instance });
       }
-      await container.setInactivityTimeout(INACTIVITY_MS);
+      await container.setInactivityTimeout(idleMs);
+      const polling = nowMs();
       // start() returns before the container takes commands. Poll with a no-op until it does.
-      const deadline = nowMs() + READY_TIMEOUT_MS;
+      const deadline = polling + READY_TIMEOUT_MS;
       let wait = 250;
       for (;;) {
         try {
           const probe = await container.exec(["true"], { stdout: "ignore", stderr: "ignore", signal });
-          if (await probe.exitCode === 0) {return;}
+          if (await probe.exitCode === 0) {
+            if (egress && cold) {await trustCa(signal);}
+            return { startMs: polling - begun, readyMs: nowMs() - polling };
+          }
         } catch (error) {
-          if (signal.aborted) {throw error;}
+          if (signal.aborted || error instanceof SandboxError) {throw error;}
         }
         if (nowMs() >= deadline) {throw new SandboxError("SANDBOX_START_FAILED", "the sandbox did not start");}
         await pause(wait, signal);
         wait = Math.min(wait * 2, 4000);
       }
     },
-    async exec(argv, options = {}) {
-      const proc = await container.exec(argv, {
-        cwd: options.cwd,
-        env: options.env,
-        user: AGENT_USER,
-        signal: options.signal,
-        stdin: options.stdin === undefined ? undefined : new Response(options.stdin).body ?? undefined,
-        stdout: "pipe",
-        stderr: "combined",
-      });
-      return {
-        lines: linesOf(proc.stdout as ReadableStream<Uint8Array> | null),
-        exitCode: proc.exitCode,
-        kill: () => {
-          try { proc.kill(9); } catch { /* already exited */ }
-        },
-      };
-    },
+    exec: run,
   };
 }

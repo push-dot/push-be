@@ -28,6 +28,7 @@ class _Approvals:
         self.rows = {}
         self.files = {}
         self.sql = []
+        self.calls = []
 
     def q(self):
         return self
@@ -37,6 +38,7 @@ class _Approvals:
 
     async def execute(self, sql, *args):
         self.sql.append(sql)
+        self.calls.append((sql, args))
         if "workspace_files" in sql:
             self.files[args[1]] = args[2]
             return "INSERT 1"
@@ -182,7 +184,9 @@ async def test_stops_at_every_gate_with_a_choice_in_auto():
         posted.append(payload)
 
     graph = _graph(_Approvals(), poster)
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     gates = [
         event["gate"]
         for events, snap in seen
@@ -470,7 +474,9 @@ _GATE_QUESTIONS = {
 
 async def test_gate_title_is_the_question():
     graph = _graph(_Approvals())
-    seen = await _drive(graph, _config(), _base())
+    seen = await _drive(graph, _config(), _base(
+        inputs={"posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]}},
+    ))
     titles = {
         event["gate"]: event["title"]
         for events, snap in seen
@@ -509,7 +515,12 @@ async def test_scenario_e_continues_into_boost_after_the_fit_report():
     db = _Approvals()
     graph = _graph(db, model=_PhaseModel({"analyze": {"scenario": "E", "fit": {"score": 3}}}))
     config = _config()
-    gates, titles, snap = await _until_done(graph, config, _base(phase="analyze"))
+    gates, titles, snap = await _until_done(
+        graph, config,
+        _base(phase="analyze", inputs={
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        }),
+    )
     assert "analyze" not in gates
     assert gates[0] == "boost"
     assert titles["boost"] == "점수를 한 번 더 올릴까요?"
@@ -572,7 +583,7 @@ def _interrupt_gate(snap) -> str:
     return ""
 
 
-async def _blueprint(graph, config, payload, stop, answers=None, notices=None):
+async def _blueprint(graph, config, payload, stop, answers=None, notices=None, seen_events=None):
     answers = answers or {}
     gates = []
     titles = {}
@@ -585,8 +596,10 @@ async def _blueprint(graph, config, payload, stop, answers=None, notices=None):
                 events.append(chunk)
                 if notices is not None and chunk.get("type") == "notice":
                     notices.append(chunk["text"])
+        if seen_events is not None:
+            seen_events.extend(events)
         snap = await graph.aget_state(config)
-        if snap.values.get("status") == "done":
+        if snap.values.get("status") in {"done", "cancelled"}:
             return gates, titles, choices, snap
         if snap.next:
             choice = next((event for event in reversed(events) if event.get("type") == "choice" and not event.get("auto")), None)
@@ -661,6 +674,73 @@ async def test_the_chosen_blueprint_is_saved_before_the_path_card():
     assert any(
         "INSERT INTO project_blueprints" in sql and "'GRAPH'" in sql for sql in db.sql
     )
+
+
+def _open_code_cards(events):
+    return [
+        event for event in events
+        if event.get("type") == "choice" and event.get("gate") == "open_code"
+    ]
+
+
+def _open_code_approvals(db):
+    return [
+        (sql, args) for sql, args in db.calls
+        if sql.lstrip().startswith("INSERT INTO approvals")
+        and len(args) > 8 and isinstance(args[8], dict) and args[8].get("gate") == "open_code"
+    ]
+
+
+@pytest.mark.parametrize(("option_id", "access_path"), [("credit", "CREDIT"), ("byok", "BYOK")])
+async def test_path_answer_offers_the_code_card_with_the_blueprint_brief(option_id, access_path):
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [
+            {"id": "01", "title": "결제 재시도 큐", "category": "안정성",
+             "stack": ["Python", "Redis"]},
+        ]},
+    })
+    graph = _graph(db, model=model)
+    seen_events = []
+    _gates, _titles, _choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": option_id}},
+        seen_events=seen_events,
+    )
+    assert snap.values["status"] == "done"
+    assert snap.values["access_path"] == access_path
+    (card,) = _open_code_cards(seen_events)
+    assert card["title"] == "이 기획서로 Code에서 만들까요?"
+    assert [(option["id"], option["label"]) for option in card["options"]] == [
+        ("code", "Code로 만들기"), ("close", "닫기"),
+    ]
+    (sql, args), = _open_code_approvals(db)
+    assert "'PENDING'" in sql
+    assert args[8]["title"] == "결제 재시도 큐"
+    assert args[8]["brief"].startswith("# 결제 재시도 큐\n## category\n안정성")
+    assert "## stack\n- Python\n- Redis" in args[8]["brief"]
+
+
+async def test_path_cancel_shows_no_code_card():
+    db = _Approvals()
+    model = _PromptModel({
+        "validate": {"valid": True},
+        "blueprints": {"projects": [{"id": "01", "title": "결제 재시도 큐"}]},
+    })
+    graph = _graph(db, model=model)
+    seen_events = []
+    _gates, _titles, _choices, snap = await _blueprint(
+        graph, _config(), _base(phase="analyze", work_mode="experience_blueprint"),
+        lambda _snap: False,
+        answers={"path": {"option_id": "cancel"}},
+        seen_events=seen_events,
+    )
+    assert snap.values["status"] == "cancelled"
+    assert snap.values.get("access_path") is None
+    assert _open_code_cards(seen_events) == []
+    assert _open_code_approvals(db) == []
 
 
 async def test_failed_validation_returns_to_approach():
@@ -803,7 +883,7 @@ def test_unchecked_materials_are_dropped_from_the_inputs():
     assert set(kept) == {"postingId", "posting"}
 
 
-async def test_only_the_materials_the_card_offered_can_be_dropped():
+async def test_output_targets_answer_keeps_every_material():
     graph = _graph(_Approvals())
     config = _config()
     inputs = {"fileName": "a.pdf", "posting": {"description": "본문"}, "postingId": "p1"}
@@ -814,9 +894,9 @@ async def test_only_the_materials_the_card_offered_can_be_dropped():
     resume = {"option_id": "submit", "option_ids": ["submit", "resume", "m_file", "preserve"]}
     async for _mode, _chunk in graph.astream(Command(resume=resume), config, stream_mode=["values"]):
         pass
-    saved = (await graph.aget_state(config)).values["inputs"]
-    assert saved["posting"] == {"description": "본문"}
-    assert saved["postingId"] == "p1"
+    snap = await graph.aget_state(config)
+    assert snap.values["inputs"] == inputs
+    assert snap.values["output_targets"] == ["resume"]
 
 
 async def _craft_run(monkeypatch, changes):

@@ -60,6 +60,16 @@ STEPS = (
 
 # The status line of a tool while it runs, keyed by tool name. A short noun and "는 중", no period.
 TOOL_STATUS = {
+    "request_secure_input": "보안 입력을 준비하는 중",
+    "request_secret_use": "비밀 사용을 확인하는 중",
+    "site_open": "사이트를 여는 중",
+    "site_click": "사이트에서 누르는 중",
+    "site_type": "사이트에 입력하는 중",
+    "site_select": "사이트에서 고르는 중",
+    "site_upload": "파일을 올리는 중",
+    "site_submit": "사이트에서 제출하는 중",
+    "site_fill_secret": "저장한 정보를 넣는 중",
+    "site_close": "사이트를 닫는 중",
     "search_postings": "공고를 찾는 중",
     "find_matching_postings": "맞는 공고를 찾는 중",
     "get_posting": "공고 요건을 읽는 중",
@@ -87,6 +97,7 @@ TOOL_STATUS = {
     "prepare_interview": "면접 준비를 시작하는 중",
     "remember": "기억해 두는 중",
     "apply_to_posting": "공고에 지원하는 중",
+    "update_application_stage": "지원 단계를 바꾸는 중",
     "accept_offer": "제안을 수락하는 중",
     "decline_offer": "제안을 거절하는 중",
     "send_offer_message": "제안에 답장을 보내는 중",

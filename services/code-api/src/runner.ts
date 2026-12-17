@@ -3,6 +3,7 @@
  * container. Tests drive the runtime with their own runner (test/mock-runner.ts).
  */
 
+import type { Action, ActionDraft } from "./actions.ts";
 import type { PublishedAs } from "./core-runs.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
@@ -16,6 +17,20 @@ export interface RunnerEvent {
 }
 
 export type RunOutcome = "completed" | "waiting_input" | "failed" | "cancelled";
+
+/** A checkpoint: a git bundle of one commit holding the working tree, on top of `parent` (the HEAD it was taken from). */
+export interface StoredCheckpoint {
+  bytes: Uint8Array;
+  parent: string;
+  createdAt: string;
+}
+
+/** The session's latest checkpoint. Only one is kept, and it is not part of the user's storage quota. */
+export interface CheckpointStore {
+  get(): Promise<StoredCheckpoint | null>;
+  put(bytes: Uint8Array, meta: { parent: string }): Promise<void>;
+  clear(): Promise<void>;
+}
 
 export interface RunInput {
   sessionId: string;
@@ -32,8 +47,12 @@ export interface RunInput {
   plugins: Array<ResolvedPlugin>;
   /** Bundle of the session's unapproved commits. The run starts from them instead of the pushed branch. */
   pending?: Uint8Array | null;
+  /** The session's mid-run checkpoint of uncommitted work. Present for runs with a repository and the R2 bucket. */
+  checkpoint?: CheckpointStore;
   /** Stores the run's commits as the session's publish, waiting for approval. Absent without the R2 bucket. */
   savePublish?: (draft: PublishDraft) => Promise<Publish>;
+  /** Stores a GitHub action the agent proposed, pending the user's approval. Absent without a repository. */
+  proposeAction?: (draft: ActionDraft) => Promise<Proposal>;
   /** Files the user attached to this message, with their bytes. */
   attachments?: Array<AttachmentFile>;
   /**
@@ -42,6 +61,9 @@ export interface RunInput {
    */
   callTool?: (name: string, args: JsonObject, context?: ToolCallContext) => Promise<Json>;
 }
+
+/** A stored proposal (created false: it repeated a pending action), or the code of why it was refused. */
+export type Proposal = { action: Action; created: boolean } | { refused: string };
 
 /** An approved publish to push. */
 export interface PublishJob {
@@ -64,6 +86,8 @@ export interface AgentRunner {
   run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal: AbortSignal): Promise<RunOutcome>;
   /** Pushes the publish's commits to its branch and opens the pull request. */
   publish?(job: PublishJob, signal: AbortSignal): Promise<PublishResult>;
+  /** The container tried to reach a host the allowlist refuses. Dropped when no run is active. */
+  networkBlocked?(host: string): Promise<void>;
 }
 
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {

@@ -76,6 +76,9 @@ class ToolSpec:
     approval_kind: str = "TOOL_ACTION"
     # display(args, db) -> rows for the approval card. Most tools have none.
     display: Callable[[Any, Any], Awaitable[list]] | None = None
+    # card_args(args) -> the tool_args stored with the approval card, when its keys differ from the
+    # model's field names (core binds the request body keys). Defaults to the model dump.
+    card_args: Callable[[Any], dict] | None = None
 
 
 def emit(event: dict) -> None:

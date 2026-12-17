@@ -1321,6 +1321,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/code/sessions/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the GitHub actions a run proposed
+         * @description Merges of the session's pull request, new issues and comments the agent proposed (stream event action_pending {actionId, actionType, repo, target, title}). Nothing reaches GitHub until one is approved. Newest first; none is [] (200). A PENDING merge shows mergeable and checks as they are now; the stored proposal keeps the state it was made with. A later run never changes an action; a proposal repeating a PENDING one (merge of the same pull request, comment on the same target with the same body, issue with the same title) is that action, with no new event. 400 VALIDATION_ERROR for an unknown status.
+         */
+        get: operations["getCodeSessionsByIdActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/actions/{actionId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a proposed GitHub action
+         * @description Needs an Idempotency-Key (400 without one). Runs the action once, as the user when they authorized the GitHub App (actedAs user) or else with an installation token scoped to the session's repository and to what the action needs (actedAs app). The same Idempotency-Key again returns the stored action. Conditions are checked again now. These leave the action PENDING, to approve again once the cause is fixed: 409 GITHUB_NOT_CONNECTED, 409 PR_NOT_FROM_SESSION, 409 PR_NOT_MERGEABLE (dirty, behind, draft, unknown, closed or merged; or the head moved), 409 CHECKS_FAILING (a check failed or is pending, or GitHub refused for a required check), 409 BRANCH_PROTECTED (protection or a required review), 403 GITHUB_PERMISSION_REQUIRED (the GitHub App lacks a permission the action needs; details.permissions names the scope asked for), 403 GITHUB_REPO_NOT_ALLOWED. Any other GitHub error is 502 GITHUB_CALL_FAILED with GitHub's message, scrubbed, and marks the action FAILED. 409 ACTION_NOT_PENDING when it is already DONE (with another key), DISCARDED or FAILED. 404 NOT_FOUND for an unknown action.
+         */
+        post: operations["postCodeSessionsByIdActionsByActionIdApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/actions/{actionId}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard a proposed GitHub action
+         * @description Marks a PENDING action DISCARDED without reaching GitHub. 409 ACTION_NOT_PENDING when it was already decided. 404 NOT_FOUND for an unknown action.
+         */
+        post: operations["postCodeSessionsByIdActionsByActionIdDiscard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/code/sessions/{id}/files": {
         parameters: {
             query?: never;
@@ -4903,6 +4963,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/vault/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the open secure cards after a reload
+         * @description status=pending only (400 otherwise). Each item is the stream frame of an open request without seq, at and turn. Answered cards are not replayed.
+         */
+        get: operations["getVaultRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secret-use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer a secret-use card
+         * @description Sent after device authentication succeeded when approved is true. The run resumes with optionId approved or denied; an approval lets the AI's browser step read the secret for 5 minutes. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
+         */
+        post: operations["postVaultSecretUse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the saved secrets
+         * @description Labels and sites only; no route returns a value to the app. Newest first, at most 200. Ephemeral secrets past their 10 minutes are left out.
+         */
+        get: operations["getVaultSecrets"];
+        put?: never;
+        /**
+         * Save what the user typed into a secure card
+         * @description requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). 400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). 403 IDENTITY_CONSENT_REQUIRED when the card asks for an identity document and identityConsent is not true. A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.
+         */
+        post: operations["postVaultSecrets"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel an open secure card
+         * @description The run resumes with optionId canceled. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING, 410 REQUEST_EXPIRED.
+         */
+        post: operations["postVaultSecretsCancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/secrets/{secretRef}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one saved secret
+         * @description 204 also when it is already gone.
+         */
+        delete: operations["deleteVaultSecretsBySecretRef"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/sites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sites the user logs in to
+         * @description googleEmail is the address of the user's Google sign-in; it is null when the Google account was connected from another sign-in.
+         */
+        get: operations["getVaultSites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vault/sites/{domain}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect a site
+         * @description In one transaction: the site's saved login, every secret bound to the domain and its stored site cookies are deleted. 204 also when nothing was there.
+         */
+        delete: operations["deleteVaultSitesByDomain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -6047,6 +6251,59 @@ export interface components {
             mode: "MANUAL_RECORD" | "ADAPTER";
             payloadHash: string;
         };
+        CodeAction: {
+            actedAs: ("user" | "app") | null;
+            /** @description merge: the commit message. issue: the issue body. comment: the comment. */
+            body: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            decidedAt: string | null;
+            error: {
+                code: string;
+                message: string;
+            } | null;
+            /** Format: uuid */
+            id: string;
+            merge: {
+                checks: {
+                    failed: number;
+                    passed: number;
+                    pending: number;
+                    /** @enum {string} */
+                    state: "success" | "failure" | "pending" | "none";
+                };
+                /** @enum {string} */
+                mergeable: "clean" | "blocked" | "dirty" | "unstable" | "behind" | "draft" | "unknown";
+                /** @enum {string} */
+                method: "squash";
+                pr: {
+                    number: number;
+                    url: string;
+                };
+            } | null;
+            /** @description owner/name, the session's repository */
+            repo: string;
+            /** @description Set once DONE. merge: the pull request url and number and the merge commit sha. issue: the new issue url and number. comment: the comment url, the target number and commentId. */
+            result: {
+                commentId: number | null;
+                number: number | null;
+                sha: string | null;
+                url: string;
+            } | null;
+            /** @enum {string} */
+            status: "PENDING" | "DONE" | "DISCARDED" | "FAILED";
+            /** @description merge: the session's pull request. issue: {kind: repo, number: null, url: null}. comment: the pull request or issue commented on. */
+            target: {
+                /** @enum {string} */
+                kind: "pull_request" | "issue" | "repo";
+                number: number | null;
+                url: string | null;
+            };
+            /** @description merge: the squash commit title (null: GitHub's default). issue: the issue title. comment: null. */
+            title: string | null;
+            /** @enum {string} */
+            type: "merge" | "issue" | "comment";
+        };
         CodeAttachment: {
             /** Format: date-time */
             createdAt: string;
@@ -6507,15 +6764,18 @@ export interface components {
              * @description Archived list only. When the document was archived, equal to updatedAt.
              */
             archivedAt?: string;
+            baseDocumentId?: string | null;
             /** Format: date-time */
             createdAt: string;
             finalizedVersionId: string | null;
             /** Format: uuid */
             id: string;
+            jobId?: string | null;
             /** @enum {string} */
             kind: "RESUME" | "PORTFOLIO" | "COVER_LETTER" | "CAREER_STATEMENT" | "HUB_PROFILE";
             language: string;
             latestVersionId: string | null;
+            postingId?: string | null;
             /**
              * Format: date-time
              * @description Archived list only. updatedAt plus 30 days, when the row is purged.
@@ -6848,6 +7108,7 @@ export interface components {
              */
             updatedAt: string;
         } | {
+            baseDocumentId?: string | null;
             /** @description The bot that made it. null when the user made it, or when that bot was deleted. */
             createdBy: components["schemas"]["BotRef"] | null;
             docKind: string;
@@ -6857,6 +7118,7 @@ export interface components {
             kind: "document";
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
+            postingTitle?: string | null;
             title: string;
             /**
              * Format: date-time
@@ -7355,6 +7617,25 @@ export interface components {
             kind: "file" | "dir";
             path: string;
         };
+        SaveVaultSecretBody: {
+            fields: {
+                code?: string;
+                password?: string;
+                username?: string;
+                value?: string;
+            };
+            identityConsent?: boolean;
+            /** @enum {string} */
+            kind: "login" | "otp" | "secret";
+            /** @enum {string} */
+            mode: "persistent" | "ephemeral";
+            /** Format: uuid */
+            requestId: string;
+            site?: {
+                domain: string;
+                name?: string;
+            } | null;
+        };
         /** @description Posting for type=postings, Profile for type=people, Post for type=posts. */
         SearchResult: components["schemas"]["Posting"] | components["schemas"]["Profile"] | components["schemas"]["Post"];
         SocialProfileCareer: {
@@ -7736,6 +8017,76 @@ export interface components {
             notifyDeadline: boolean;
             notifyOffer: boolean;
             profilePublic: boolean;
+        };
+        VaultRequestAnswered: {
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            status: "canceled" | "approved" | "denied";
+        };
+        VaultRequestBody: {
+            /** Format: uuid */
+            requestId: string;
+        };
+        /** @description A stream frame of an open request without seq, at and turn: request_secure_input or request_secret_use. status is pending. */
+        VaultRequestFrame: {
+            expiresAt?: string | null;
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            status: "pending";
+            /** @enum {string} */
+            type: "request_secure_input" | "request_secret_use";
+        } & {
+            [key: string]: unknown;
+        };
+        VaultRequestList: {
+            items: components["schemas"]["VaultRequestFrame"][];
+        };
+        VaultSecretItem: {
+            /** Format: date-time */
+            createdAt: string;
+            /** @enum {string} */
+            kind: "login" | "otp" | "secret";
+            label: string;
+            lastUsedAt: string | null;
+            /** @enum {string} */
+            mode: "persistent" | "ephemeral";
+            /** Format: uuid */
+            secretRef: string;
+            site: components["schemas"]["VaultSite"] | null;
+        };
+        VaultSecretList: {
+            items: components["schemas"]["VaultSecretItem"][];
+        };
+        VaultSecretSaved: {
+            /** Format: uuid */
+            secretRef: string;
+            /** @enum {string} */
+            status: "saved";
+        };
+        VaultSecretUseBody: {
+            approved: boolean;
+            /** Format: uuid */
+            requestId: string;
+        };
+        VaultSite: {
+            domain: string;
+            name: string;
+        };
+        VaultSiteList: {
+            googleConnected: boolean;
+            googleEmail: string | null;
+            items: components["schemas"]["VaultSiteLogin"][];
+        };
+        VaultSiteLogin: {
+            /** Format: date-time */
+            connectedAt: string;
+            domain: string;
+            lastLoginAt: string | null;
+            /** @enum {string} */
+            method: "google" | "password";
+            name: string;
         };
     };
     responses: {
@@ -10292,6 +10643,92 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getCodeSessionsByIdActions: {
+        parameters: {
+            query?: {
+                /** @description Only actions with this status */
+                status?: "PENDING" | "DONE" | "DISCARDED" | "FAILED";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdActionsByActionIdApprove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                actionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdActionsByActionIdDiscard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                actionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeAction"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getCodeSessionsByIdFiles: {
         parameters: {
             query?: {
@@ -11191,6 +11628,12 @@ export interface operations {
                             type: "CHAT_MESSAGE";
                             /** Format: date-time */
                             updatedAt: string;
+                            userMessage?: {
+                                /** Format: uuid */
+                                id: string;
+                                masked: boolean;
+                                text: string;
+                            };
                         };
                     };
                 };
@@ -17462,6 +17905,210 @@ export interface operations {
             header?: never;
             path: {
                 id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultRequests: {
+        parameters: {
+            query?: {
+                /** @description Only pending is supported */
+                status?: "pending";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecretUse: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultSecretUseBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestAnswered"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultSecrets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSecretList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecrets: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveVaultSecretBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSecretSaved"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postVaultSecretsCancel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRequestBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultRequestAnswered"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVaultSecretsBySecretRef: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                secretRef: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getVaultSites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["VaultSiteList"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteVaultSitesByDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain: string;
             };
             cookie?: never;
         };

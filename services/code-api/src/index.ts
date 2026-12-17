@@ -2,6 +2,7 @@ import { neon, types } from "@neondatabase/serverless";
 
 import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
+import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
 import { data, errorResponse, requestIdOf } from "./http.ts";
 import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
@@ -11,7 +12,7 @@ import { NO_SANDBOX } from "./runner.ts";
 import { SessionRuntime, capsOf, localHost } from "./session.ts";
 import type { CodeEnv } from "./types.ts";
 
-export { CodeSession, CodeNonce };
+export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress };
 
 // OID 1114 timestamp, 1184 timestamptz. Leave the wire text alone so
 // microseconds are not rounded through a JS Date.

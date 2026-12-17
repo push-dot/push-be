@@ -139,18 +139,72 @@ test("act-as may list repository files for Code but not change the GitHub connec
   assert.equal(actAsAllowed("GET", "/api/v1/integrations/github/repos"), false);
 });
 
+test("act-as may keep a site's own session only with the named methods", () => {
+  for (const method of ["PUT", "GET", "DELETE"]) {
+    assert.equal(actAsAllowed(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), true, method);
+  }
+  for (const method of ["POST", "PATCH"]) {
+    assert.equal(actAsAllowed(method, "/api/v1/internal/vault/site-sessions/saramin.co.kr"), false, method);
+  }
+  assert.equal(actAsAllowed("PUT", "/api/v1/internal/vault/site-sessions/saramin.co.kr/extra"), false);
+});
+
+test("act-as may move the user's own application stage but not read or delete it", async () => {
+  const application = "41414141-4141-4141-8141-414141414141";
+  assert.equal(actAsAllowed("PATCH", `/api/v1/applications/${application}`), true);
+  for (const method of ["GET", "DELETE"]) {
+    assert.equal(actAsAllowed(method, `/api/v1/applications/${application}`), false, method);
+    resetLimits();
+    const res = await handle(new Request(`https://core.example/api/v1/applications/${application}`, {
+      method,
+      headers: { "x-push-internal-secret": SECRET, "x-push-act-as": USER },
+    }), env(), deps(queryFor(null)));
+    assert.equal(res.status, 403, method);
+  }
+
+  const app = {
+    id: application, revision: 2, job_id: "51515151-5151-4151-8151-515151515151", company: "Acme", title: "Backend",
+    stage: "SCREENING", notes: "", applied_at: NOW, next_action_at: null, imported: false,
+    created_at: NOW, updated_at: NOW, stage_entered_at: { SCREENING: NOW },
+  };
+  const writes: Array<string> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("FROM applications WHERE id = $1 AND user_id = $2")) {return { rows: [app], rowCount: 1 };}
+    if (sql.includes("UPDATE applications")) {
+      writes.push(sql);
+      return { rows: [{ id: application }], rowCount: 1 };
+    }
+    return queryFor(null)(sql, params);
+  };
+  resetLimits();
+  const res = await handle(new Request(`https://core.example/api/v1/applications/${application}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", "x-push-internal-secret": SECRET, "x-push-act-as": USER },
+    body: JSON.stringify({ expectedRevision: 2, stage: "INTERVIEW" }),
+  }), env(), deps(query));
+  assert.equal(res.status, 200);
+  const body = await jsonOf<{ data: { stage: string } }>(res);
+  assert.equal(body.data.stage, "INTERVIEW");
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /STAGE_CHANGED/);
+});
+
 test("act-as apply, offer accept and stage change need the approved card for that target", async () => {
   const posting = "21212121-2121-4121-8121-212121212121";
   const offer = "31313131-3131-4131-8131-313131313131";
   const application = "41414141-4141-4141-8141-414141414141";
   const approval = "51515151-5151-4151-8151-515151515151";
+  const document = "61616161-6161-4161-8161-616161616161";
+  const source = "71717171-7171-4171-8171-717171717171";
   const cases = [
-    ["POST", `/api/v1/postings/${posting}/apply`, "apply_to_posting", { posting_id: posting }],
-    ["POST", `/api/v1/me/offers/${offer}/accept`, "accept_offer", { offer_id: offer }],
+    ["POST", `/api/v1/postings/${posting}/apply`, "apply_to_posting",
+      { posting_id: posting, documentIds: [document], sourceIds: [source] },
+      { documentIds: [document], sourceIds: [source] }],
+    ["POST", `/api/v1/me/offers/${offer}/accept`, "accept_offer", { offer_id: offer }, {}],
     ["PATCH", `/api/v1/postings/${posting}/applicants/${application}`, "change_applicant_stage",
-      { posting_id: posting, application_id: application, stage: "REJECTED" }],
+      { posting_id: posting, application_id: application, stage: "REJECTED" }, { stage: "REJECTED" }],
   ] as const;
-  for (const [method, path, tool, target] of cases) {
+  for (const [method, path, tool, target, body] of cases) {
     const asked: Array<Array<unknown>> = [];
     const query = (approved: boolean) => async (sql: string, params: Array<unknown> = []) => {
       if (sql.includes("UPDATE approvals")) {
@@ -167,7 +221,7 @@ test("act-as apply, offer accept and stage change need the approved card for tha
           "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
           "x-push-internal-secret": SECRET, "x-push-act-as": USER, ...headers,
         },
-        body: JSON.stringify(method === "PATCH" ? { stage: "REJECTED" } : {}),
+        body: JSON.stringify(body),
       }), env(), deps(query(approved)));
     };
 
@@ -184,6 +238,85 @@ test("act-as apply, offer accept and stage change need the approved card for tha
     const approved = await call({ "x-push-approval": approval }, true);
     assert.notEqual(await code(approved), "APPROVAL_REQUIRED", `${tool} with the approved card`);
   }
+});
+
+test("an apply card only approves the attachment ids it lists", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const document = "61616161-6161-4161-8161-616161616161";
+  const other = "81818181-8181-4181-8181-818181818181";
+  const card = { posting_id: posting, documentIds: [document], sourceIds: [] as Array<string> };
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {
+      const target = JSON.parse(String(params[3]));
+      const matches = Object.entries(card).every(
+        ([key, value]) => JSON.stringify(target[key]) === JSON.stringify(value));
+      return matches ? { rows: [{ id: approval }], rowCount: 1 } : empty;
+    }
+    if (sql.includes("INSERT INTO idempotency_keys")) {
+      return { rows: [{ id: "91919191-9191-4191-8191-919191919191" }], rowCount: 1 };
+    }
+    return queryFor(COMPANY)(sql, params);
+  };
+  const call = (body: unknown) => {
+    resetLimits();
+    return handle(new Request(`https://core.example/api/v1/postings/${posting}/apply`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-approval": approval,
+      },
+      body: JSON.stringify(body),
+    }), env(), deps(query));
+  };
+
+  const matching = await call({ documentIds: [document], sourceIds: [] });
+  assert.equal(matching.status, 404, "the ids on the card pass approval and reach the apply route");
+
+  const changed = await call({ documentIds: [other], sourceIds: [] });
+  assert.equal(changed.status, 403);
+  assert.equal(await code(changed), "APPROVAL_REQUIRED", "a document the card did not list");
+
+  const missing = await call({});
+  assert.equal(missing.status, 403);
+  assert.equal(await code(missing), "APPROVAL_REQUIRED", "a body that names no attachments");
+});
+
+test("an approved apply still 404s for a document the user does not own", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const foreign = "81818181-8181-4181-8181-818181818181";
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {return { rows: [{ id: approval }], rowCount: 1 };}
+    if (sql.includes("INSERT INTO idempotency_keys")) {
+      return { rows: [{ id: "91919191-9191-4191-8191-919191919191" }], rowCount: 1 };
+    }
+    if (sql.includes("FROM job_postings p WHERE p.id = $1")) {
+      return {
+        rows: [{ company: "Acme", title: "Backend", description: "Build", requirements: [], deadline: null }],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes("FROM users WHERE id = $1") && sql.includes("contact_email")) {
+      return {
+        rows: [{ phone: "+821012345678", contact_email: "ada@push.app", email: "ada@push.app", email_verified_at: NOW }],
+        rowCount: 1,
+      };
+    }
+    if (sql.includes("FROM documents d")) {return empty;}
+    return queryFor(COMPANY)(sql, params);
+  };
+  resetLimits();
+  const res = await handle(new Request(`https://core.example/api/v1/postings/${posting}/apply`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+      "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-approval": approval,
+    },
+    body: JSON.stringify({ documentIds: [foreign], sourceIds: [] }),
+  }), env(), deps(query));
+  assert.equal(res.status, 404);
+  assert.equal(await code(res), "NOT_FOUND");
 });
 
 test("act-as writes outside the approval list need no card", async () => {

@@ -152,6 +152,24 @@ const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tok
   };
 };
 
+const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
+  const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
+  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
+  const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
+  if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
+  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
+  const fresh = await tokenRequest(ctx, {
+    client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
+    refresh_token: refresh, grant_type: "refresh_token",
+  });
+  const sealed = await seal(key, fresh.accessToken, ctx.user.id);
+  gi.access_ciphertext = sealed.ct;
+  gi.access_nonce = sealed.nonce;
+  if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
+  await putIntegration(ctx, gi);
+  return { token: fresh.accessToken, refreshed: true };
+};
+
 const getJson = async (ctx: Ctx, token: string, url: string): Promise<{ status: number; body: Row }> => {
   const res = await http(ctx)(url, { headers: { authorization: "Bearer " + token } });
   return { status: res.status, body: objectOf(await res.json().catch(() => ({}))) };
@@ -409,27 +427,12 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     } catch { /* the error response matters more */ }
     throw providerError(message);
   };
-  let key: CryptoKey;
   let token = "";
   let spent = 0;
   try {
-    key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
-    token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
-    const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
-    if (expires !== null && ctx.now.getTime() > expires - 60_000 && gi.refresh_ciphertext) {
-      const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
-      const fresh = await tokenRequest(ctx, {
-        client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
-        refresh_token: refresh, grant_type: "refresh_token",
-      });
-      spent += 1;
-      const sealed = await seal(key, fresh.accessToken, ctx.user.id);
-      gi.access_ciphertext = sealed.ct;
-      gi.access_nonce = sealed.nonce;
-      if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
-      await putIntegration(ctx, gi);
-      token = fresh.accessToken;
-    }
+    const access = await accessTokenFor(ctx, gi);
+    token = access.token;
+    if (access.refreshed) {spent += 1;}
   } catch {
     await fail("PROVIDER_ERROR", "google access token unavailable");
   }

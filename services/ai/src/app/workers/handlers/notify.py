@@ -137,13 +137,19 @@ def expo_push(token: str, client: httpx.AsyncClient,
     return push
 
 
+# Keep in step with services/core-api/src/push/notifier.ts: same table, same tests.
 def navigate_of(target: dict) -> str | None:
     """push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens
-    only data.navigate. It names the target as a path (/notification/<kind>/<id>) so
-    push-bot's own routing table picks the screen."""
+    only data.navigate. The path is the app screen itself, so Exact quiet_push_when_shown
+    can hide a push for the screen in use."""
     kind, target_id = target.get("kind"), target.get("id")
     if not isinstance(kind, str) or not kind:
         return None
+    if isinstance(target_id, str) and target_id:
+        if kind == "code_session":
+            return f"/code/{quote(target_id, safe='')}"
+        if kind == "bot":
+            return f"/bots/{quote(target_id, safe='')}"
     target_id = target_id if isinstance(target_id, str) else ""
     return f"/notification/{quote(kind, safe='')}/{quote(target_id, safe='')}"
 
@@ -188,7 +194,8 @@ def make_notify(query, push):
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
             "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id "
-            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push')", user_id, source)
+            "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push') "
+            "AND ($3::text IS NULL OR d.app = $3)", user_id, source, payload.get("app"))
         messages = [
             {"to": row["token"], "title": title, "body": push_body,
              "data": data_for(row.get("app"), target)}

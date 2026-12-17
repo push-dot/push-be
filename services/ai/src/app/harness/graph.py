@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
-from uuid import UUID
 import logging
 import re
 import unicodedata
+from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
 from urllib.parse import unquote, urlsplit
+from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
@@ -32,7 +33,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.memory import memory_update, merge_memory
-from app.harness.policy import FLOW_STARTS, TRUSTED_READS, Decision, Exposure, Tier, decide
+from app.harness.policy import FLOW_STARTS, TRUSTED_READS, WAITING_TOOLS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
@@ -443,7 +444,7 @@ def _tool_chunk(chunk) -> bool:
     return bool(getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None))
 
 
-async def _complete(chat, messages, *, text_only: bool = False):
+async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False):
     stream = getattr(chat, "astream", None)
     if stream is None:
         reply = await chat.ainvoke(messages)
@@ -454,14 +455,15 @@ async def _complete(chat, messages, *, text_only: bool = False):
             if not text_only:
                 if _tool_chunk(chunk):
                     saw_tool = True
-                elif not saw_tool and _content(chunk):
+                elif not quiet and not saw_tool and _content(chunk):
                     emit({"token": _content(chunk)})
             reply = chunk if reply is None else reply + chunk
     if text_only and reply is not None:
         reply = AIMessage(content=_content(reply))
     one_shot = stream is None or text_only
     if (
-        one_shot
+        not quiet
+        and one_shot
         and reply is not None
         and not getattr(reply, "tool_calls", None)
         and _content(reply)
@@ -521,6 +523,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.tools import CARD_LABEL as labels
 
     async def agent(state: dict) -> dict:
+        # personal.tools imports this module, so the import stays lazy.
+        from app.harness.personal.tools import now_note
         messages = list(state.get("messages") or [])
         content = spec.prompt
         lines = []
@@ -569,6 +573,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if about:
             # After the fixed system prompt, so its cached prefix stays the same across threads.
             messages = [messages[0], SystemMessage(content=about), *messages[1:]]
+        # 시각은 분마다 바뀌니 고정 프롬프트 캐시를 깨지 않게 별도 메시지로 둬요.
+        messages = [
+            messages[0],
+            SystemMessage(content=now_note(datetime.now(UTC))),
+            *messages[1:],
+        ]
         remembered = (state.get("summary") or "").strip()
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))
@@ -585,12 +595,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
         target = chat if over else chat.bind_tools(offered)
         thinking()
-        reply = await _complete(target, messages, text_only=over)
+        reply = await _complete(target, messages, text_only=over, quiet=plan_only)
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
             if getattr(retry, "tool_calls", None):
                 reply = AIMessage(content=_content(reply), tool_calls=retry.tool_calls)
+        if plan_only and reply is not None and not getattr(reply, "tool_calls", None):
+            # plan_card replaces this reply with the cleaned plan through add_messages' id match.
+            reply.id = reply.id or uuid4().hex
         update = (
             {"others_in_prompt": bool(lines), "code_request": False}
             if spec.id == "personal" else {}
@@ -629,7 +642,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         for call in pending[:room]:
             name, raw_args, call_id = _parts(call)
             tool = _callable(state, name)
-            if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS
+            if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS or name in WAITING_TOOLS
                     or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
                                             exposure=exposure)):
                 break
@@ -813,12 +826,16 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             """The Code tap runs open_code_session itself, with the plan on the tapped card as the
             brief: no model call, so no other tool can run."""
             from app.harness.personal.code_session import (
-                OpenCodeSessionArgs, tap_failure, tap_summary)
+                OpenCodeSessionArgs,
+                tap_failure,
+                tap_summary,
+                titled_brief,
+            )
 
             stored = await _stored_plan(db, state.get("code_tap"))
             title = stored.get("title") or "Code"
             plan = stored.get("brief") or ""
-            args = OpenCodeSessionArgs(title=title, prompt=plan)
+            args = OpenCodeSessionArgs(title=title, prompt=titled_brief(title, plan))
             tool = tools_by_name["open_code_session"]
             summary = structured[tool.name].metadata["summary"](args)
             working(tool_status(tool.name))
@@ -832,15 +849,29 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             return {"messages": [AIMessage(content=said)], "code_request": False}
 
         async def plan_card(state: PersonalState) -> dict:
-            """Under the written plan: the Code-or-close card. A reply with no plan heading is a
-            question, not a plan, so it gets no card."""
-            from app.harness.personal.code_session import ask_open_code, plan_title
+            """Under the written plan: the Code-or-close card. The model may skip the `# ` title,
+            so the plan is rebuilt with one; a reply with no body gets no card."""
+            from app.harness.personal.code_session import (
+                ask_open_code,
+                plan_fallback_title,
+                plan_reply,
+            )
 
-            plan = next((_content(m) for m in reversed(state.get("messages") or [])
-                         if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None)), "")
-            if plan_title(plan):
-                await ask_open_code(db, state, plan)
-            return {}
+            reply = next((m for m in reversed(state.get("messages") or [])
+                          if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None)), None)
+            _title, plan = plan_reply(
+                _content(reply) if reply is not None else "",
+                plan_fallback_title(_human_text(state)),
+            )
+            if not plan.partition("\n\n")[2].strip():
+                emit({"token": "기획서를 만들지 못했어요. 한 번 더 보내 주세요."})
+                return {}
+            emit({"token": plan})
+            await ask_open_code(db, state, plan)
+            if reply is None:
+                return {"messages": [AIMessage(content=plan)]}
+            reply.id = reply.id or uuid4().hex
+            return {"messages": [AIMessage(content=plan, id=reply.id)]}
 
         async def route(state: PersonalState) -> dict | Command:
             memory = await memory_update(

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { ContainerRunner, OPENROUTER_MODEL, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import type { Action, ActionDraft } from "../src/actions.ts";
+import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
 import { HttpError, isJsonObject } from "../src/http.ts";
 import { DiffTally, presentPublish } from "../src/publish.ts";
@@ -9,11 +15,12 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
-import type { RunInput, RunnerEvent } from "../src/runner.ts";
-import { linesOf } from "../src/sandbox.ts";
+import type { CheckpointStore, Proposal, RunInput, RunnerEvent, StoredCheckpoint } from "../src/runner.ts";
+import { bucketCheckpoint } from "../src/checkpoint.ts";
+import { SandboxError, containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
-import type { ExecOptions, Sandbox, SandboxProcess } from "../src/sandbox.ts";
+import type { ContainerLike, ExecOptions, Instance, ReadyTiming, KeyProxy, Sandbox, SandboxProcess, StartWhy } from "../src/sandbox.ts";
 import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
@@ -49,6 +56,7 @@ const finished = (lines: Array<string>, code = 0): SandboxProcess => ({
 });
 
 const ignoreExit = (_code: number): void => undefined;
+const ignore = (): void => undefined;
 
 /** An agent that reports a little usage, then waits until it is stopped. */
 const hang = (): FakeSandbox => new FakeSandbox(async function* (signal) {
@@ -64,28 +72,68 @@ const plugin = (id: string, parts: Array<{ path: string; body: string }>): Resol
 /** Answers each command the runner sends by what it is. `agent` scripts the OpenCode output. */
 class FakeSandbox implements Sandbox {
   readonly execs: Array<Exec> = [];
+  instance: Instance = "standard-1";
+  /** A fake clock: ready() and the checkout move it forward by these. */
+  clock = { now: 0 };
+  boot: ReadyTiming = { startMs: 0, readyMs: 0 };
+  cloneMs = 0;
+  /** What the checkout prints and exits with. */
+  cloneOutput: { lines: Array<string>; exit: number } | null = null;
+  /** How long the warm probe and the commit script move the fake clock. */
+  checkMs = 0;
+  commitMs = 0;
   readied = 0;
+  readyWhy: Array<StartWhy> = [];
   marked = false;
   killed = 0;
   agent: (signal: AbortSignal) => AsyncIterable<string>;
   agentExit = 0;
+  keyProxy?: KeyProxy;
+  allowlist?: boolean;
   diff: Array<string> = PATCH;
   ahead = 1;
   pushExit = 0;
   /** HEAD after the checkout: what a restored bundle leaves. */
   head = "c0ffee1";
+  /** Checkpoint script: runs, whether the tree stays the same, whether it fails. */
+  checkpoints = 0;
+  checkpointStable = false;
+  checkpointFails = false;
+  restoreExit = 0;
+  /** The restore script finds the checkpoint's commit unrelated to HEAD. */
+  restoreRefused = false;
+  /** Lines push-action left in the proposals file. */
+  proposals: Array<string> = [];
 
   constructor(agent: Array<string> | ((signal: AbortSignal) => AsyncIterable<string>)) {
     this.agent = Array.isArray(agent) ? async function* () { yield* agent; } : agent;
   }
 
-  async ready(): Promise<void> {
+  /** ready() waits until it is aborted, like a container that takes long to start. */
+  hangReady = false;
+  readyAborted = false;
+
+  async ready(signal: AbortSignal | undefined, why: StartWhy): Promise<ReadyTiming> {
     this.readied += 1;
+    this.readyWhy.push(why);
+    if (this.hangReady && signal) {
+      await new Promise<void>((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          this.readyAborted = true;
+          reject(signal.reason);
+        }, { once: true });
+      });
+    }
+    this.clock.now += this.boot.startMs + this.boot.readyMs;
+    return this.boot;
   }
 
   async exec(argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> {
     this.execs.push({ argv, options });
-    if (argv[0] === "test") {return finished([], this.marked ? 0 : 1);}
+    if (argv[0] === "test") {
+      this.clock.now += this.checkMs;
+      return finished([], this.marked ? 0 : 1);
+    }
     if (argv[0] === "mkdir") {
       this.marked = true;
       return finished([]);
@@ -97,10 +145,26 @@ class FakeSandbox implements Sandbox {
     if (argv[0] === "base64") {return finished([btoa("bundle-1")]);}
     if (argv[0] === "bash") {
       const script = argv[2] ?? "";
-      if (script.includes("git clone") || script.includes("git init")) {return finished(["base=main", `head=${this.head}`]);}
+      if (script.includes("git clone") || script.includes("git init")) {
+        this.clock.now += this.cloneMs;
+        if (this.cloneOutput) {return finished(this.cloneOutput.lines, this.cloneOutput.exit);}
+        return finished(["base=main", `head=${this.head}`]);
+      }
+      if (script.includes("push-checkpoint.index")) {
+        this.checkpoints += 1;
+        if (this.checkpointFails) {return finished(["fatal: checkpoint broke"], 1);}
+        const tree = this.checkpointStable ? "t0" : `t${this.checkpoints}`;
+        if (options.env?.PUSH_LAST_TREE === tree) {return finished([`tree=${tree}`, "same=1"]);}
+        return finished([`tree=${tree}`, "parent=c0ffee1", "commit=abc", "size=8"]);
+      }
+      if (script.includes("refs/push/checkpoint") && script.includes("FETCH_HEAD")) {return finished([this.restoreRefused ? "refused=1" : "restored=1"], this.restoreExit);}
       if (script.includes("diff --cached --no-color")) {return finished(this.diff);}
       if (script.includes("git bundle create")) {return finished(["sha=c0ffee1", "size=8"]);}
-      if (script.includes("rev-list")) {return finished([`ahead=${this.ahead}`]);}
+      if (script.includes("rev-list")) {
+        this.clock.now += this.commitMs;
+        return finished([`ahead=${this.ahead}`]);
+      }
+      if (script.includes("actions.jsonl")) {return finished(this.proposals);}
     }
     if (argv[0] === "opencode") {
       const signal = options.signal ?? new AbortController().signal;
@@ -127,18 +191,39 @@ class FakeSandbox implements Sandbox {
 
 class FakeCore implements CoreRuns {
   started: Array<{ runId: string; sessionId: string; model: string; repoFullName: string | null }> = [];
-  settled: Array<{ runId: string; usage: RunUsage }> = [];
+  settled: Array<{ runId: string; usage: RunUsage; instance: Instance }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
+  timing: JsonObject | null = null;
+  /** Each call, in order: start, key (when asked), keyed (when answered), settle. */
+  calls: Array<string> = [];
+  keys: Array<string> = [];
+  failKey: HttpError | null = null;
+  /** The key answers once this settles. */
+  keyGate: Promise<void> | null = null;
+  /** Runs as the key answers, before the runner sees it. */
+  onKey: (() => void) | null = null;
 
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }) {
+    this.calls.push("start");
     if (this.failStart) {return Promise.reject(this.failStart);}
     this.started.push(input);
-    return Promise.resolve({ openrouterKey: OR_KEY, githubToken: input.repoFullName ? GH_TOKEN : null });
+    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
   }
 
-  settle(runId: string, usage: RunUsage) {
-    this.settled.push({ runId, usage: { ...usage } });
+  async key(runId: string) {
+    this.calls.push("key");
+    this.keys.push(runId);
+    if (this.keyGate) {await this.keyGate;}
+    this.onKey?.();
+    this.calls.push("keyed");
+    if (this.failKey) {throw this.failKey;}
+    return OR_KEY;
+  }
+
+  settle(runId: string, usage: RunUsage, instance: Instance) {
+    this.calls.push("settle");
+    this.settled.push({ runId, usage: { ...usage }, instance });
     return Promise.resolve();
   }
 
@@ -232,7 +317,17 @@ test("a run clones the repo, streams the agent, commits, keeps the commits for a
 test("secrets stay out of events and each reaches only the command that needs it", async () => {
   const sandbox = new FakeSandbox([text(`key ${OR_KEY} token ${GH_TOKEN} url https://x-access-token:${GH_TOKEN}@github.com/ada/app`), step(1, 1)]);
   const core = new FakeCore();
-  const { events } = await run(sandbox, core);
+  const logged: Array<unknown> = [];
+  const original = { info: console.info, error: console.error, log: console.log, warn: console.warn };
+  for (const name of ["info", "error", "log", "warn"] as const) {console[name] = (...args: Array<unknown>) => { logged.push(args); };}
+  let events: Array<RunnerEvent>;
+  try {
+    ({ events } = await run(sandbox, core));
+  } finally {
+    Object.assign(console, original);
+  }
+  assert.ok(logged.length > 0);
+  assert.equal(JSON.stringify(logged).includes(OR_KEY) || JSON.stringify(logged).includes(GH_TOKEN), false);
   const stored = JSON.stringify(events);
   assert.doesNotMatch(stored, /sk-or-v1-/);
   assert.doesNotMatch(stored, /ghs_/);
@@ -289,7 +384,63 @@ test("no credits: the run fails with the core error and nothing starts in the sa
   assert.equal(outcome, "failed");
   assert.equal(events.at(-1)?.payload.code, "INSUFFICIENT_CREDITS");
   assert.equal(sandbox.execs.length, 0);
+  assert.equal(sandbox.readied, 0);
+  assert.deepEqual(core.calls, ["start"]);
   assert.equal(core.settled.length, 0);
+});
+
+test("the agent waits for both the key and the container: the container starts before the key answers", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  const core = new FakeCore();
+  let answer = ignore;
+  core.keyGate = new Promise((resolve) => { answer = resolve; });
+  const pending = run(sandbox, core);
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  // The key is still out; the container is up, cloned and set up, and the agent has not launched.
+  assert.deepEqual(core.calls, ["start", "key"]);
+  assert.equal(sandbox.readied, 1);
+  assert.equal(sandbox.readyWhy[0]?.reason, "run");
+  assert.ok(sandbox.execs.some((exec) => (exec.argv[2] ?? "").includes("git clone")));
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  answer();
+  const { outcome, events } = await pending;
+  assert.equal(outcome, "completed");
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.deepEqual(core.keys, [core.settled[0]?.runId]);
+  assert.deepEqual(events.slice(0, 2).map((event) => event.payload.phase), ["preparing", "running"]);
+});
+
+test("a key core cannot issue stops the container work and fails the run without launching the agent", async () => {
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.hangReady = true;
+  const core = new FakeCore();
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 5); });
+  core.failKey = new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  assert.equal(events.at(-1)?.payload.code, "MODEL_KEY_ERROR");
+  assert.equal(sandbox.readyAborted, true);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode" || exec.argv[0] === "bash"), false);
+  // Core released the reservation when the key failed; the settle after it charges nothing and only retries a revoke.
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.deepEqual(core.settled[0]?.usage, { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("a container that fails waits for the key, then settles so core revokes it", async () => {
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.cloneOutput = { lines: [`fatal: repository not found ${GH_TOKEN}`], exit: 128 };
+  const core = new FakeCore();
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 10); });
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  const error = events.at(-1)?.payload ?? {};
+  assert.equal(error.code, "REPO_CHECKOUT_FAILED");
+  assert.equal(JSON.stringify(events).includes(GH_TOKEN), false);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  // The key answered before settle, so its hash is stored and settle revokes it.
+  assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
+  assert.equal(core.settled.length, 1);
 });
 
 test("a session without a model fails before any credit is reserved", async () => {
@@ -366,6 +517,7 @@ test("an approved publish is restored from its bundle, pushed to the session bra
   const runner = new ContainerRunner({ sandbox, core: () => core });
   const result = await runner.publish({ sessionId: SESSION, userId: USER, publish: PUBLISH, bundle: new TextEncoder().encode("b"), prUrl: null }, new AbortController().signal);
   assert.deepEqual(result, { prUrl: "https://github.com/ada/app/pull/7", publishedAs: "app" });
+  assert.deepEqual(sandbox.readyWhy, [{ sessionId: SESSION, reason: "publish" }]);
   assert.deepEqual(core.pushTokens, ["run-1"]);
   const push = sandbox.execs.find((exec) => exec.argv[0] === "git" && exec.argv[1] === "push");
   assert.deepEqual(push?.argv, ["git", "push", "--quiet", "origin", `c0ffee1:refs/heads/${branchOf(SESSION)}`]);
@@ -489,6 +641,99 @@ test("plugin bundles install under one folder per plugin; unsafe paths are skipp
   ]);
 });
 
+test("a run records its cold-start phases on the done event and logs them as one line, without secrets or the prompt", async () => {
+  const sandbox = new FakeSandbox(async function* () {
+    sandbox.clock.now += 7000;
+    yield text("first words");
+    sandbox.clock.now += 5000;
+    yield step(1, 1);
+  });
+  sandbox.instance = "standard-1";
+  sandbox.boot = { startMs: 300, readyMs: 4700 };
+  sandbox.cloneMs = 2500;
+  sandbox.checkMs = 50;
+  sandbox.commitMs = 600;
+  const core = new FakeCore();
+  core.timing = { lookup: 120, stale: 60, reserve: 700, github: 650 };
+  // The container is set up at 7550 ms; the key answers later, at 9000 ms, and the agent waits for it.
+  core.keyGate = new Promise((resolve) => { setTimeout(resolve, 0); });
+  core.onKey = () => { sandbox.clock.now = 9000; };
+  const logged: Array<string> = [];
+  const info = console.info;
+  console.info = (message: string) => { logged.push(message); };
+  try {
+    const runner = new ContainerRunner({ sandbox, core: () => core, nowMs: () => sandbox.clock.now });
+    const events: Array<RunnerEvent> = [];
+    assert.equal(await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal), "completed");
+    const timing = {
+      instance: "standard-1", coldStart: true,
+      ms: {
+        grant: 0, grantSteps: { lookup: 120, stale: 60, reserve: 700, github: 650 }, key: 9000, warmCheck: 50, start: 300, ready: 4700,
+        clone: 2500, setup: 0, firstOutput: 7000, agent: 12_000, commit: 600, total: 21_600,
+      },
+    };
+    assert.deepEqual(events.at(-1)?.payload.timing, timing);
+    assert.equal(logged.length, 1);
+    assert.deepEqual(JSON.parse(logged[0] ?? ""), { event: "code_run_timing", sessionId: SESSION, runId: core.settled[0]?.runId, ...timing });
+    assert.ok(!logged[0]?.includes(OR_KEY) && !logged[0]?.includes(GH_TOKEN) && !logged[0]?.includes("Rename"));
+    assert.equal(core.settled[0]?.instance, "standard-1");
+
+    // A warm container has no start or ready phase; a failed run keeps its timing on the error event.
+    logged.length = 0;
+    const warm = new FakeSandbox(async function* () {
+      warm.clock.now += 900;
+      yield step(1, 1);
+    });
+    warm.marked = true;
+    warm.agentExit = 2;
+    warm.cloneMs = 400;
+    const failed: Array<RunnerEvent> = [];
+    const outcome = await new ContainerRunner({ sandbox: warm, core: () => new FakeCore(), nowMs: () => warm.clock.now })
+      .run(input(), async (event) => { failed.push(event); }, new AbortController().signal);
+    assert.equal(outcome, "failed");
+    assert.equal(failed.at(-1)?.payload.code, "AGENT_FAILED");
+    assert.deepEqual(failed.at(-1)?.payload.timing, {
+      instance: "standard-1", coldStart: false,
+      ms: { grant: 0, grantSteps: null, key: 0, warmCheck: 0, start: null, ready: null, clone: 400, setup: 0, firstOutput: null, agent: 900, commit: null, total: 1300 },
+    });
+    assert.equal(logged.length, 1);
+  } finally {
+    console.info = info;
+  }
+});
+
+test("CODE_INSTANCE picks a size core bills; anything else falls back to standard-1", async () => {
+  assert.equal(instanceOf("standard-1"), "standard-1");
+  assert.equal(instanceOf(" standard-2 "), "standard-2");
+  for (const value of [undefined, "", "standard-3", "lite", "Standard-2 ", "Standard-1", "huge"]) {assert.equal(instanceOf(value), "standard-1");}
+
+  let now = 1000;
+  const starts: Array<string> = [];
+  let probes = 0;
+  const container: ContainerLike = {
+    running: false,
+    images: { agent: "registry/agent:1" },
+    start(options) {
+      starts.push(options.instance);
+      now += 40;
+    },
+    setInactivityTimeout: async () => undefined,
+    interceptOutboundHttps: async () => undefined,
+    interceptAllOutboundHttp: async () => undefined,
+    exec: async () => {
+      probes += 1;
+      now += 1500;
+      return { stdout: null, exitCode: Promise.resolve(probes < 3 ? 1 : 0), kill: () => undefined };
+    },
+  };
+  const sandbox = containerSandbox(container, instanceOf("standard-1"), () => now);
+  assert.equal(sandbox.instance, "standard-1");
+  const signal = new AbortController().signal;
+  assert.deepEqual(await sandbox.ready(signal, { sessionId: "s-1", reason: "run" }), { startMs: 40, readyMs: now - 1040 });
+  assert.deepEqual(starts, ["standard-1"]);
+  assert.equal(probes, 3);
+});
+
 test("sandbox output splits into lines across chunks", async () => {
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -597,6 +842,63 @@ test("through the session runtime: a run leaves a pending publish; approve pushe
   assert.equal(other.status, 409);
 });
 
+test("through the session runtime: a published project is posted to core once, and a core failure still returns 200", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("Added the test."), step(10, 5)]);
+  const core = new FakeCore();
+  const calls: Array<{ path: string; body: JsonObject }> = [];
+  let fail = false;
+  const binding = {
+    fetch: async (request: Request): Promise<Response> => {
+      const parsed: unknown = JSON.parse(await request.text());
+      calls.push({ path: new URL(request.url).pathname, body: isJsonObject(parsed) ? parsed : {} });
+      return fail
+        ? new Response(JSON.stringify({ error: { code: "NOPE", message: "no" } }), { status: 500 })
+        : new Response(JSON.stringify({ data: { evidenceId: "e", approvalId: null } }), { status: 201 });
+    },
+  };
+  const tools = { secret: "test-secret", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 };
+  const tasks: Array<Promise<unknown>> = [];
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), tools, (task) => tasks.push(task), bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "add a test" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  const approved = await approve(rt, id, "key-1");
+  assert.equal(approved.status, 200);
+  await Promise.all(tasks);
+  const publishedCalls = () => calls.filter((call) => call.path.endsWith("/published"));
+  assert.equal(publishedCalls().length, 1);
+  const published = await store.getPublish(id);
+  assert.ok(published);
+  assert.deepEqual(publishedCalls()[0], {
+    path: `/api/v1/internal/code-sessions/${id}/published`,
+    body: {
+      userId: USER,
+      sessionId: id,
+      publishId: published.id,
+      repo: published.repo,
+      prUrl: published.prUrl,
+      title: published.title,
+      summary: published.summary,
+      files: published.files.map((file) => file.path).slice(0, 20),
+    },
+  });
+
+  fail = true;
+  const otherTasks: Array<Promise<unknown>> = [];
+  const other = new SessionRuntime(store, new ContainerRunner({ sandbox: new FakeSandbox([text("Done."), step(1, 1)]), core: () => core }), () => new Date(AT), tools, (task) => otherTasks.push(task), new MemoryBucket());
+  const otherId = await liveSession(store);
+  await post(other, "/start", otherId, JSON.stringify({ text: "add a test" }));
+  await until(async () => (await store.getSession(otherId))?.status === "completed");
+  const failed = await approve(other, otherId, "key-2");
+  assert.equal(failed.status, 200);
+  await Promise.all(otherTasks);
+  const otherCalls = calls.filter((call) => call.path.endsWith("/published"));
+  assert.equal(otherCalls.length, 2);
+  assert.equal(otherCalls[1].path, `/api/v1/internal/code-sessions/${otherId}/published`);
+});
+
 test("through the session runtime: discard drops the commits; the next run starts without them", async () => {
   const store = new MemoryStore();
   const bucket = new MemoryBucket();
@@ -643,4 +945,608 @@ test("through the session runtime: a failed push marks the publish FAILED and ap
   sandbox.pushExit = 0;
   assert.equal((await approve(rt, id, "k")).status, 200);
   assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
+});
+
+test("with a repository the agent gets push-action; what it proposed becomes pending actions, scrubbed, after the run", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(10, 10)]);
+  sandbox.proposals = [
+    line({ type: "issue", title: "Flaky test", body: `seen with ${OR_KEY} and ${GH_TOKEN}`, target: null }),
+    line({ type: "merge", title: null, body: null, target: null }),
+    line({ type: "comment", title: null, body: "LGTM", target: { kind: "pull_request", number: 7 } }),
+    line({ type: "comment", title: null, body: "LGTM", target: { kind: "pull_request", number: 7 } }),
+    "not json",
+    line({ type: "deploy", title: "x" }),
+  ];
+  const drafts: Array<ActionDraft> = [];
+  const actions: Array<Action> = [];
+  const proposeAction = (draft: ActionDraft): Promise<Proposal> => {
+    drafts.push(draft);
+    if (draft.type === "merge") {return Promise.resolve({ refused: "PR_NOT_FROM_SESSION" });}
+    const repeat = actions.find((action) => action.type === draft.type && action.body === draft.body);
+    if (repeat) {return Promise.resolve({ action: repeat, created: false });}
+    const action: Action = {
+      id: `act-${actions.length + 1}`, sessionId: SESSION, type: draft.type, status: "PENDING", repo: "ada/app",
+      target: draft.target ? { ...draft.target, url: `https://github.com/ada/app/pull/${draft.target.number}` } : { kind: "repo", number: null, url: null },
+      title: draft.title, body: draft.body, merge: null, result: null, actedAs: null, error: null, idempotencyKey: null, createdAt: "2026-12-16T00:00:00.000Z", decidedAt: null,
+    };
+    actions.push(action);
+    return Promise.resolve({ action, created: true });
+  };
+  const logged: Array<string> = [];
+  const original = console.error;
+  console.error = (...args: Array<unknown>) => { logged.push(args.map(String).join(" ")); };
+  let result;
+  try {
+    result = await run(sandbox, new FakeCore(), { proposeAction });
+  } finally {
+    console.error = original;
+  }
+  const { outcome, events } = result;
+  assert.equal(outcome, "completed");
+  assert.deepEqual(drafts.map((draft) => draft.type), ["issue", "merge", "comment", "comment"]);
+  assert.equal(drafts[0]?.body, "seen with [redacted] and [redacted]");
+  const pending = events.filter((event) => event.kind === "action_pending").map((event) => event.payload);
+  assert.deepEqual(pending, [
+    { actionId: "act-1", actionType: "issue", repo: "ada/app", target: { kind: "repo", number: null, url: null }, title: "Flaky test" },
+    { actionId: "act-2", actionType: "comment", repo: "ada/app", target: { kind: "pull_request", number: 7, url: "https://github.com/ada/app/pull/7" }, title: null },
+  ]);
+  assert.ok(events.some((event) => event.kind === "status" && event.payload.phase === "action_refused" && event.payload.code === "PR_NOT_FROM_SESSION"));
+  const kinds = events.map((event) => event.kind);
+  assert.ok(kinds.indexOf("action_pending") < kinds.indexOf("done"), "proposals are shown before the run ends");
+
+  // The tool is installed before the agent starts, reaches the agent through PATH, and carries no secret.
+  const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && String(exec.options.stdin ?? "").includes("push-action"));
+  assert.ok(install, "push-action is installed");
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: `${REPLY_RULES}\n${ACTION_RULES}` });
+  assert.ok(sandbox.execs.indexOf(install) < sandbox.execs.findIndex((exec) => exec.argv[0] === "opencode"));
+  const agentEnv = sandbox.envOf("opencode");
+  assert.ok(agentEnv.PATH?.startsWith("/workspace/.push/bin:"));
+  const everything = JSON.stringify({ events, stdin: sandbox.execs.map((exec) => exec.options.stdin ?? ""), agentEnv: { ...agentEnv, OPENROUTER_API_KEY: "" }, logged });
+  for (const secret of [GH_TOKEN, USER_TOKEN]) {assert.ok(!everything.includes(secret), "a GitHub token reached the agent, an event or a log");}
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("without a repository push-action is installed off PATH and no proposals are read", async () => {
+  const sandbox = new FakeSandbox([text("Done.")]);
+  sandbox.proposals = [line({ type: "issue", title: "x", body: null, target: null })];
+  const drafts: Array<ActionDraft> = [];
+  const { outcome, events } = await run(sandbox, new FakeCore(), { repoFullName: null, proposeAction: (draft) => { drafts.push(draft); return Promise.resolve({ refused: "REPO_REQUIRED" }); } });
+  assert.equal(outcome, "completed");
+  assert.deepEqual(drafts, []);
+  assert.ok(!events.some((event) => event.kind === "action_pending"));
+  assert.ok(sandbox.execs.some((exec) => String(exec.options.stdin ?? "").includes("push-action")), "push-action is installed");
+  assert.ok(!sandbox.envOf("opencode").PATH?.includes(".push/bin"));
+});
+
+test("without a repository the agent still gets the reply rules in AGENTS.md", async () => {
+  const sandbox = new FakeSandbox([text("Done.")]);
+  const { outcome } = await run(sandbox, new FakeCore(), { repoFullName: null });
+  assert.equal(outcome, "completed");
+  const install = sandbox.execs.find((exec) => exec.argv[0] === "node" && exec.argv.join(" ").includes("AGENTS.md"));
+  assert.ok(install, "AGENTS.md is written");
+  assert.deepEqual(JSON.parse(String(install.options.stdin)), { tool: PUSH_ACTION, rules: REPLY_RULES });
+});
+
+test("proposal lines become drafts only when push-action could have written them", () => {
+  assert.deepEqual(actionDraftOf(line({ type: "comment", title: null, body: "x", target: { kind: "issue", number: 3 } })), { type: "comment", title: null, body: "x", target: { kind: "issue", number: 3 } });
+  assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "repo", number: 3 } })), null);
+  assert.equal(actionDraftOf(line({ type: "comment", body: "x", target: { kind: "issue", number: -1 } })), null);
+  assert.equal(actionDraftOf("[]"), null);
+});
+
+test("core's start answer gives the run its repository token and only the numbers of its step timing; key asks for the run's key", async () => {
+  const sent: Array<{ path: string; body: string }> = [];
+  let keyAnswer: JsonObject = { runId: "r", openrouterKey: OR_KEY, timingMs: { key: 2500 } };
+  const binding = {
+    fetch: async (request: Request) => {
+      sent.push({ path: new URL(request.url).pathname, body: await request.text() });
+      if (request.url.endsWith("/key")) {return Response.json({ data: keyAnswer }, { status: 201 });}
+      return Response.json({ data: {
+        runId: "r", reservedMicro: "15000000", githubToken: GH_TOKEN, timingMs: { lookup: 80, github: 640, note: OR_KEY, bad: null },
+      } }, { status: 201 });
+    },
+  };
+  const core = coreRuns({ secret: "s".repeat(32), origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
+  const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" });
+  assert.deepEqual(grant, { githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
+  assert.equal(await core.key("r"), OR_KEY);
+  assert.deepEqual(sent.map((item) => item.path), ["/api/v1/internal/code-runs", "/api/v1/internal/code-runs/r/key"]);
+  assert.equal(sent[1]?.body, "{}");
+  // An answer without a key fails the run: it never runs keyless.
+  keyAnswer = { runId: "r" };
+  await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
+});
+
+/** A checkpoint store that remembers what was done to it. */
+class FakeCheckpoints implements CheckpointStore {
+  puts: Array<{ bytes: Uint8Array; parent: string }> = [];
+  cleared = 0;
+  stored: StoredCheckpoint | null;
+  constructor(stored: StoredCheckpoint | null = null) { this.stored = stored; }
+  get() { return Promise.resolve(this.stored); }
+  put(bytes: Uint8Array, meta: { parent: string }) { this.puts.push({ bytes, parent: meta.parent }); return Promise.resolve(); }
+  clear() { this.cleared += 1; this.stored = null; return Promise.resolve(); }
+}
+
+const FAST = { debounceMs: 0, everyMs: 1_000_000, finalMs: 5000 };
+const runCp = (sandbox: FakeSandbox, store: FakeCheckpoints, timing = FAST, signal = new AbortController().signal, over: Partial<RunInput> = {}) => {
+  const events: Array<RunnerEvent> = [];
+  const runner = new ContainerRunner({ sandbox, core: () => new FakeCore(), limits: { wallMs: 60_000, silentMs: 60_000 }, checkpoint: timing });
+  const outcome = runner.run(input({ savePublish: keep([]), checkpoint: store, ...over }), async (event) => { events.push(event); }, signal);
+  return { outcome, events };
+};
+const edit = tool("edit", { filePath: "src/app.ts" });
+
+test("a checkpoint is taken after a file-changing tool, stored with its parent, and a read tool takes none", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([tool("read", { filePath: "a" }), edit, text("ok"), step(1, 1)]);
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 1);
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.puts[0]?.parent, "c0ffee1");
+  assert.equal(new TextDecoder().decode(store.puts[0]?.bytes), "bundle-1");
+  const script = sandbox.execs.find((exec) => (exec.argv[2] ?? "").includes("push-checkpoint.index"))?.argv[2] ?? "";
+  assert.match(script, /git add -A/);
+  assert.match(script, /GIT_INDEX_FILE/);
+  assert.equal(script.includes("--all"), false);
+});
+
+test("checkpoints are debounced: a burst of edits takes one", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, edit, edit, tool("bash", { command: "ls" }), step(1, 1)]);
+  const { outcome } = runCp(sandbox, store, { debounceMs: 1_000_000, everyMs: 1_000_000, finalMs: 5000 });
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 1);
+});
+
+test("an edit during a checkpoint is taken after it, and an unchanged tree is not uploaded again", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox(async function* () {
+    yield edit;
+    yield edit;
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    yield edit;
+    yield step(1, 1);
+  });
+  sandbox.checkpointStable = true;
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  assert.ok(sandbox.checkpoints >= 2);
+  assert.equal(store.puts.length, 1);
+});
+
+test("a failing checkpoint only logs: the run still completes", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, step(1, 1)]);
+  sandbox.checkpointFails = true;
+  const errors: Array<string> = [];
+  const original = console.error;
+  console.error = (message: string) => { errors.push(String(message)); };
+  try {
+    const { outcome, events } = runCp(sandbox, store);
+    assert.equal(await outcome, "completed");
+    assert.equal(events.at(-1)?.kind, "done");
+  } finally {
+    console.error = original;
+  }
+  assert.equal(store.puts.length, 0);
+  assert.ok(errors.some((message) => message.includes("code checkpoint failed: CHECKPOINT_FAILED")));
+  assert.equal(errors.some((message) => message.includes("checkpoint broke")), false);
+});
+
+test("a scratch run takes no checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, step(1, 1)]);
+  const { outcome } = runCp(sandbox, store, FAST, undefined, { repoFullName: null });
+  assert.equal(await outcome, "completed");
+  assert.equal(sandbox.checkpoints, 0);
+});
+
+test("a checkpoint taken on the current HEAD is restored as uncommitted work, then cleared when the run completes", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "c0ffee1", createdAt: "2026-12-16T01:00:00.000Z" });
+  const sandbox = new FakeSandbox([step(1, 1)]);
+  const { outcome, events } = runCp(sandbox, store);
+  assert.equal(await outcome, "completed");
+  const restore = sandbox.execs.findIndex((exec) => (exec.argv[2] ?? "").includes("reset --quiet --mixed"));
+  assert.ok(restore > sandbox.execs.findIndex((exec) => (exec.argv[2] ?? "").includes("git clone")));
+  assert.equal(sandbox.execs[restore]?.options.env?.PUSH_PARENT, "c0ffee1");
+  const placed = sandbox.execs.find((exec) => exec.argv[0] === "node" && (exec.argv[2] ?? "").includes("checkpoint.bundle"));
+  assert.equal(placed?.options.stdin, btoa("ckpt"));
+  const restored = events.find((event) => event.payload.phase === "restored");
+  assert.equal(restored?.payload.at, "2026-12-16T01:00:00.000Z");
+  assert.ok(events.findIndex((event) => event.payload.phase === "restored") < events.findIndex((event) => event.kind === "done"));
+  assert.equal(store.cleared, 1);
+});
+
+test("a checkpoint the restore script refuses is deleted; the run starts clean", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "deadbee", createdAt: "x" });
+  const sandbox = new FakeSandbox([step(1, 1), line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.agentExit = 1;
+  sandbox.restoreRefused = true;
+  const { outcome, events } = runCp(sandbox, store);
+  assert.equal(await outcome, "failed");
+  assert.equal(store.cleared, 1);
+  assert.equal(events.some((event) => event.payload.phase === "restored"), false);
+});
+
+test("a restore that fails is logged and the run goes on; the checkpoint stays", async () => {
+  const store = new FakeCheckpoints({ bytes: new TextEncoder().encode("ckpt"), parent: "c0ffee1", createdAt: "x" });
+  const sandbox = new FakeSandbox([step(1, 1), line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.restoreExit = 1;
+  sandbox.agentExit = 1;
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const { outcome, events } = runCp(sandbox, store);
+    assert.equal(await outcome, "failed");
+    assert.equal(events.some((event) => event.payload.phase === "restored"), false);
+    assert.ok(sandbox.execs.some((exec) => exec.argv[0] === "opencode"));
+  } finally {
+    console.error = original;
+  }
+  assert.equal(store.cleared, 0);
+});
+
+test("a failed run keeps the checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.agentExit = 1;
+  const { outcome } = runCp(sandbox, store);
+  assert.equal(await outcome, "failed");
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.cleared, 0);
+});
+
+test("a cancelled run keeps the checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const ac = new AbortController();
+  const sandbox = new FakeSandbox(async function* (signal) {
+    yield edit;
+    await new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+  });
+  const { outcome } = runCp(sandbox, store, FAST, ac.signal);
+  await new Promise((resolve) => { setTimeout(resolve, 30); });
+  ac.abort();
+  assert.equal(await outcome, "cancelled");
+  assert.equal(store.puts.length, 1);
+  assert.equal(store.cleared, 0);
+});
+
+test("the bucket checkpoint is one object per session with its parent and time as metadata", async () => {
+  const bucket = new MemoryBucket();
+  const store = bucketCheckpoint(bucket, SESSION, () => new Date("2026-12-16T02:00:00.000Z"));
+  assert.equal(await store.get(), null);
+  await store.put(new TextEncoder().encode("one"), { parent: "aaa" });
+  await store.put(new TextEncoder().encode("two"), { parent: "bbb" });
+  assert.deepEqual([...bucket.objects.keys()], [`checkpoints/${SESSION}`]);
+  const got = await store.get();
+  assert.equal(new TextDecoder().decode(got?.bytes), "two");
+  assert.equal(got?.parent, "bbb");
+  assert.equal(got?.createdAt, "2026-12-16T02:00:00.000Z");
+  await store.clear();
+  assert.equal(await store.get(), null);
+});
+
+test("a run whose publish cannot be staged keeps the checkpoint", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, step(1, 1)]);
+  const { outcome, events } = runCp(sandbox, store, FAST, undefined, { savePublish: () => Promise.reject(new Error("r2 down")) });
+  assert.equal(await outcome, "failed");
+  assert.equal(events.at(-1)?.kind, "error");
+  assert.equal(store.cleared, 0);
+});
+
+test("a failed run takes one last checkpoint of what changed since the last one", async () => {
+  const store = new FakeCheckpoints();
+  const sandbox = new FakeSandbox([edit, edit, line({ type: "error", error: { name: "E", data: { message: "boom" } } })]);
+  sandbox.agentExit = 1;
+  const { outcome } = runCp(sandbox, store, { debounceMs: 1_000_000, everyMs: 1_000_000, finalMs: 5000 });
+  assert.equal(await outcome, "failed");
+  assert.equal(sandbox.checkpoints, 2);
+  assert.equal(store.puts.length, 2);
+});
+
+test("a cancelled run takes the last checkpoint under its own signal, not the aborted run's", async () => {
+  const store = new FakeCheckpoints();
+  const ac = new AbortController();
+  const sandbox = new FakeSandbox(async function* (signal) {
+    yield edit;
+    yield edit;
+    await new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+  });
+  const { outcome } = runCp(sandbox, store, { debounceMs: 1_000_000, everyMs: 1_000_000, finalMs: 5000 }, ac.signal);
+  await new Promise((resolve) => { setTimeout(resolve, 30); });
+  ac.abort();
+  assert.equal(await outcome, "cancelled");
+  assert.equal(store.puts.length, 2);
+  const taken = sandbox.execs.filter((exec) => (exec.argv[2] ?? "").includes("push-checkpoint.index"));
+  assert.equal(taken.length, 2);
+  assert.equal(taken[1]?.options.signal?.aborted, false);
+  assert.equal(store.cleared, 0);
+});
+
+test("a final checkpoint that fails (container gone) only logs; the run still ends cancelled", async () => {
+  const store = new FakeCheckpoints();
+  const ac = new AbortController();
+  const sandbox = new FakeSandbox(async function* (signal) {
+    yield edit;
+    await new Promise<void>((resolve) => { signal.addEventListener("abort", () => { resolve(); }, { once: true }); });
+  });
+  sandbox.checkpointFails = true;
+  const original = console.error;
+  console.error = () => undefined;
+  try {
+    const { outcome } = runCp(sandbox, store, FAST, ac.signal);
+    await new Promise((resolve) => { setTimeout(resolve, 30); });
+    ac.abort();
+    assert.equal(await outcome, "cancelled");
+  } finally {
+    console.error = original;
+  }
+  assert.equal(store.puts.length, 0);
+});
+
+/** The checkpoint and restore scripts against real git, with the bundle file moved into a temp folder. */
+function gitSandbox() {
+  const dir = mkdtempSync(path.join(tmpdir(), "ckpt-"));
+  const bundle = path.join(dir, "ckpt.bundle");
+  const repo = path.join(dir, "repo");
+  mkdirSync(repo);
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const git = (...args: Array<string>): string => execFileSync("git", args, { cwd: repo, env, encoding: "utf8" }).trim();
+  const sh = (script: string, extra: Record<string, string> = {}): string =>
+    execFileSync("bash", ["-c", script.replaceAll(CHECKPOINT_FILE, bundle)], { cwd: repo, env: { ...env, ...extra }, encoding: "utf8" });
+  const write = (name: string, body: string): void => { writeFileSync(path.join(repo, name), body); };
+  git("init", "-q");
+  return { dir, git, sh, write };
+}
+
+test("scripts: a checkpoint holds edits and new files but not ignored ones, and the agent's own index stays as it was", () => {
+  const { dir, git, sh, write } = gitSandbox();
+  try {
+    write(".gitignore", "node_modules\n");
+    write("a.txt", "one\n");
+    git("add", "-A");
+    git("commit", "-qm", "first");
+    write("a.txt", "two\n");
+    write("new.txt", "n\n");
+    mkdirSync(path.join(dir, "repo", "node_modules"));
+    write("node_modules/x", "x");
+    const before = git("status", "--short");
+    const out = sh(CHECKPOINT);
+    assert.equal(git("status", "--short"), before);
+    assert.match(out, /parent=[0-9a-f]{40}/);
+    const files = git("ls-tree", "-r", "--name-only", "refs/push/checkpoint").split("\n");
+    assert.deepEqual(files.sort(), [".gitignore", "a.txt", "new.txt"]);
+    assert.equal(git("rev-list", "--count", "HEAD"), "1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scripts: restore brings back edits on the same HEAD, and the agent's own commits when HEAD is behind the checkpoint's parent", () => {
+  const { dir, git, sh, write } = gitSandbox();
+  try {
+    write("a.txt", "one\n");
+    git("add", "-A");
+    git("commit", "-qm", "first");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const first = git("rev-parse", "HEAD");
+    write("b.txt", "agent commit\n");
+    git("add", "-A");
+    git("commit", "-qm", "agent");
+    const second = git("rev-parse", "HEAD");
+    write("a.txt", "edited\n");
+    write("c.txt", "new\n");
+    const parent = /parent=(\w+)/.exec(sh(CHECKPOINT))?.[1] ?? "";
+    assert.equal(parent, second);
+    // The next run's checkout: the agent's commit is gone (HEAD is the older one).
+    git("reset", "-q", "--hard", first);
+    git("clean", "-fdq");
+    const out = sh(RESTORE, { PUSH_HEAD: first, PUSH_PARENT: parent });
+    assert.match(out, /restored=1/);
+    assert.equal(git("rev-parse", "HEAD"), second);
+    assert.equal(readFileSync(path.join(dir, "repo", "a.txt"), "utf8"), "edited\n");
+    assert.equal(readFileSync(path.join(dir, "repo", "c.txt"), "utf8"), "new\n");
+    assert.match(git("status", "--short"), /M a\.txt/);
+    assert.match(git("status", "--short"), /\?\? c\.txt/);
+    // The same HEAD as the parent restores too.
+    git("reset", "-q", "--hard", second);
+    git("clean", "-fdq");
+    assert.match(sh(RESTORE, { PUSH_HEAD: second, PUSH_PARENT: parent }), /restored=1/);
+    assert.equal(readFileSync(path.join(dir, "repo", "c.txt"), "utf8"), "new\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("scripts: restore refuses a checkpoint whose parent does not lead on from HEAD, and leaves the checkout alone", () => {
+  const { dir, git, sh, write } = gitSandbox();
+  try {
+    write("a.txt", "one\n");
+    git("add", "-A");
+    git("commit", "-qm", "first");
+    const base = git("rev-parse", "HEAD");
+    write("a.txt", "approved elsewhere\n");
+    git("commit", "-qam", "side");
+    const side = git("rev-parse", "HEAD");
+    write("a.txt", "wip\n");
+    const parent = /parent=(\w+)/.exec(sh(CHECKPOINT))?.[1] ?? "";
+    assert.equal(parent, side);
+    // The next run starts from a sibling of `side`, not an ancestor of it.
+    git("checkout", "-q", "-f", "-B", "other", base);
+    write("z.txt", "z\n");
+    git("add", "-A");
+    git("commit", "-qm", "sibling");
+    const head = git("rev-parse", "HEAD");
+    assert.match(sh(RESTORE, { PUSH_HEAD: head, PUSH_PARENT: parent }), /refused=1/);
+    assert.equal(git("rev-parse", "HEAD"), head);
+    assert.equal(readFileSync(path.join(dir, "repo", "a.txt"), "utf8"), "one\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("through the session runtime: approving or discarding a publish deletes the session's checkpoint", async () => {
+  for (const decision of ["approve", "discard"]) {
+    const store = new MemoryStore();
+    const bucket = new MemoryBucket();
+    const rt = new SessionRuntime(store, new ContainerRunner({ sandbox: new FakeSandbox([text("x"), step(1, 1)]), core: () => new FakeCore() }), () => new Date(AT), { secret: "test-only", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+    const id = await liveSession(store);
+    await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+    await until(async () => (await store.getSession(id))?.status === "completed");
+    await bucketCheckpoint(bucket, id, () => new Date(AT)).put(new TextEncoder().encode("ckpt"), { parent: "abc" });
+    assert.equal(bucket.objects.has(`checkpoints/${id}`), true);
+    const res = decision === "approve" ? await approve(rt, id, "k") : await post(rt, "/publish/discard", id);
+    assert.equal(res.status, 200);
+    assert.equal(bucket.objects.has(`checkpoints/${id}`), false);
+  }
+});
+
+const proxyOf = (keys: Array<string>, fail = false): KeyProxy => ({
+  async setKey(key) {
+    keys.push(key);
+    if (fail && key) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", `no CA for ${key}`);}
+  },
+});
+
+test("key proxy on: the agent gets a dummy key and the CA env, the real key is set for the run and cleared after", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([text(`key ${OR_KEY}`), step(1, 1)]);
+  sandbox.keyProxy = proxyOf(keys);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  const env = sandbox.envOf("opencode");
+  assert.equal(env.OPENROUTER_API_KEY, "push-proxied");
+  assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
+  assert.equal(env.SSL_CERT_FILE, "/etc/ssl/certs/ca-certificates.crt");
+  for (const exec of sandbox.execs) {assert.ok(!JSON.stringify(exec.options.env ?? {}).includes(OR_KEY));}
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("key proxy on: a failed agent run still clears the key", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  sandbox.agentExit = 1;
+  sandbox.keyProxy = proxyOf(keys);
+  const { outcome } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  assert.equal(sandbox.execs.some((exec) => JSON.stringify(exec.options.env ?? {}).includes(OR_KEY)), false);
+});
+
+test("key proxy on: a container that cannot use the proxy fails the run before the agent, and the key is cleared", async () => {
+  const keys: Array<string> = [];
+  const sandbox = new FakeSandbox([text("never")]);
+  sandbox.keyProxy = proxyOf(keys, true);
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.deepEqual(keys, [OR_KEY, ""]);
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  assert.equal(events.at(-1)?.payload.code, "KEY_PROXY_UNAVAILABLE");
+  assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("key proxy off: the agent gets the real key and no proxy env", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  await run(sandbox, new FakeCore());
+  const env = sandbox.envOf("opencode");
+  assert.equal(env.OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(env.NODE_EXTRA_CA_CERTS, undefined);
+  assert.equal(env.SSL_CERT_FILE, undefined);
+});
+
+/** A container that records the intercepts and what runs as root. `caExit` is what the CA script exits with. */
+function proxiedContainer(running: boolean, caExit: number) {
+  const log: Array<string> = [];
+  const container: ContainerLike = {
+    running,
+    images: { agent: "registry/agent:1" },
+    start: () => { log.push("start"); },
+    setInactivityTimeout: async () => undefined,
+    interceptOutboundHttps: async (addr, binding) => { log.push(`intercept ${addr} ${JSON.stringify(binding)}`); },
+    interceptAllOutboundHttp: async () => undefined,
+    exec: async (argv, options) => {
+      if (options?.user === "root") {log.push(`root ${argv.join(" ")}`);}
+      return { stdout: null, exitCode: Promise.resolve(options?.user === "root" ? caExit : 0), kill: () => undefined };
+    },
+  };
+  return { container, log };
+}
+const egressStub = (key: string) => ({ key, fetch: async () => new Response() });
+
+test("sandbox with the key proxy: intercept with an empty key before start, then trust the CA as root", async () => {
+  const { container, log } = proxiedContainer(false, 0);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await sandbox.ready(new AbortController().signal, { sessionId: "s-1", reason: "run" });
+  assert.equal(log[0], 'intercept openrouter.ai {"key":""}');
+  assert.equal(log[1], "start");
+  assert.ok(log[2]?.startsWith("root sh -c ") && log[2].includes("update-ca-certificates"));
+});
+
+test("sandbox with the key proxy: setKey re-registers with the key and an empty key clears it", async () => {
+  const { container, log } = proxiedContainer(true, 0);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await sandbox.keyProxy?.setKey(OR_KEY);
+  await sandbox.keyProxy?.setKey("");
+  assert.deepEqual(log.filter((item) => item.startsWith("intercept")), [`intercept openrouter.ai {"key":"${OR_KEY}"}`, 'intercept openrouter.ai {"key":""}']);
+  assert.equal(log.filter((item) => item.startsWith("root")).length, 1);
+});
+
+test("sandbox with the key proxy: a warm container without the CA is a SandboxError", async () => {
+  const { container } = proxiedContainer(true, 3);
+  const sandbox = containerSandbox(container, "standard-1", Date.now, egressStub);
+  await assert.rejects(() => sandbox.keyProxy?.setKey(OR_KEY) ?? Promise.resolve(), (error: unknown) => error instanceof SandboxError && error.code === "KEY_PROXY_UNAVAILABLE");
+});
+
+test("sandbox without the key proxy: no intercept and no root command", async () => {
+  const { container, log } = proxiedContainer(false, 0);
+  const sandbox = containerSandbox(container);
+  await sandbox.ready(new AbortController().signal, { sessionId: "s-1", reason: "run" });
+  assert.equal(sandbox.keyProxy, undefined);
+  assert.deepEqual(log, ["start"]);
+});
+
+test("allowlist on: the agent and the clone get the CA env for every tool", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  sandbox.allowlist = true;
+  await run(sandbox, new FakeCore());
+  for (const env of [sandbox.envOf("opencode"), sandbox.envOf("bash")]) {
+    assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
+    for (const name of ["SSL_CERT_FILE", "GIT_SSL_CAINFO", "CURL_CA_BUNDLE", "PIP_CERT", "REQUESTS_CA_BUNDLE", "CARGO_HTTP_CAINFO"]) {
+      assert.equal(env[name], "/etc/ssl/certs/ca-certificates.crt", name);
+    }
+  }
+});
+
+test("allowlist off: no CA env on the clone", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  await run(sandbox, new FakeCore());
+  assert.equal(sandbox.envOf("bash").GIT_SSL_CAINFO, undefined);
+  assert.equal(sandbox.envOf("opencode").PIP_CERT, undefined);
+});
+
+test("networkBlocked: one network_blocked status per distinct host per run, none between runs", async () => {
+  const events: Array<RunnerEvent> = [];
+  const made: Array<ContainerRunner> = [];
+  const sandbox = new FakeSandbox(async function* () {
+    await made[0]?.networkBlocked("evil.example");
+    await made[0]?.networkBlocked("evil.example");
+    await made[0]?.networkBlocked("other.example");
+    await made[0]?.networkBlocked("bad host/../x");
+    yield* [text("Done."), step(1, 1)];
+  });
+  const runner = new ContainerRunner({ sandbox, core: () => new FakeCore() });
+  made.push(runner);
+  await runner.run(input({ savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal);
+  const blocked = events.filter((event) => event.payload.phase === "network_blocked");
+  assert.deepEqual(blocked.map((event) => event.payload), [
+    { phase: "network_blocked", host: "evil.example", message: "evil.example에 접속하지 못했어요. 허용된 주소가 아니에요." },
+    { phase: "network_blocked", host: "other.example", message: "other.example에 접속하지 못했어요. 허용된 주소가 아니에요." },
+  ]);
+  assert.ok(blocked.every((event) => event.kind === "status"));
+  await runner.networkBlocked("late.example");
+  assert.equal(events.filter((event) => event.payload.phase === "network_blocked").length, 2);
 });

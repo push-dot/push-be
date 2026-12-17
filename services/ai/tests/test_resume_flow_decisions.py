@@ -117,7 +117,11 @@ async def test_fit_report_continues_into_boost(monkeypatch):
     graph = _graph(_Approvals(), model=_PhaseModel({"analyze": {"scenario": "E"}}))
     config = _config()
     events = await _events(graph, _base(
-        phase="analyze", scenario="E", inputs={"document": "선택한 서류 본문"},
+        phase="analyze", scenario="E",
+        inputs={
+            "document": "선택한 서류 본문",
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        },
     ), config)
     assert not any(event.get("gate") == "analyze" for event in events)
     snap = await graph.aget_state(config)
@@ -145,7 +149,10 @@ async def test_boost_uses_the_chosen_document_body(monkeypatch):
     config = _config()
     await _run(graph, _base(
         phase="analyze", scenario="E", user_id=user_id,
-        inputs={"documentId": _DOC},
+        inputs={
+            "documentId": _DOC,
+            "posting": {"company": "모아페이", "title": "백엔드", "requirements": ["Python"]},
+        },
     ), config)
     await _events(graph, {}, config)
     assert seen[0] == "문서 본문"
@@ -389,7 +396,7 @@ async def test_fit_quick_start_copies_context_document_id(monkeypatch):
         saved = json.loads(saved)
     assert saved["inputs"]["documentId"] == _DOC
     assert saved["scenario"] == "E"
-    assert saved["phase"] == "craft"
+    assert saved["phase"] == "present"
     assert UUID(saved["inputs"]["documentId"])
 
 

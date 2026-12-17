@@ -26,7 +26,9 @@ def _slugs(text: str) -> set[str]:
 def _used_models() -> set[str]:
     used = {m.model for m in OPENAI_MODELS}
     cfg = Config()
-    used |= {getattr(cfg, f.name) for f in fields(Config) if f.name.startswith("model_")}
+    # An empty fallback means the retry reuses the turn's model, so it names no new model.
+    used |= {getattr(cfg, f.name) for f in fields(Config)
+             if f.name.startswith("model_") and getattr(cfg, f.name)}
     used |= {name for name, _ in _US_PROVIDERS if not name.endswith("/")}
     for path in (AI_ROOT / "src").rglob("*.py"):
         used |= _slugs(path.read_text())

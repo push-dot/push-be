@@ -223,3 +223,57 @@ test("publish read, approve and discard reach the code worker; approve keeps its
     }
   }
 });
+
+test("POST /api/v1/code/sessions/<id>/viewing is denied like any unknown path", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const session = "5f0b1c3d-0000-4000-8000-000000000004";
+  const res = await handle(new Request(`https://push-be.example/api/v1/code/sessions/${session}/viewing`, {
+    method: "POST", headers: { authorization: "Bearer dev-token" },
+  }), env, deps);
+  assert.equal(res.status, 404);
+  assert.equal(seen.length, 0);
+});
+
+test("action list, approve and discard reach the code worker; approve keeps its Idempotency-Key and the status filter is signed", async () => {
+  const session = "0f3c2a1b-1111-4222-8333-444455556666";
+  const action = "9b2f1c3d-0000-4000-8000-000000000003";
+  const cases: Array<[string, string, number]> = [
+    ["GET", `/api/v1/code/sessions/${session}/actions?status=PENDING`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/actions/${action}/approve`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/actions/${action}/discard`, 1],
+    ["POST", `/api/v1/code/sessions/${session}/actions`, 0],
+    ["GET", `/api/v1/code/sessions/${session}/actions/${action}`, 0],
+    ["GET", `/api/v1/code/sessions/${session}/actions/${action}/approve`, 0],
+    ["POST", `/api/v1/code/sessions/${session}/actions/${action}/merge`, 0],
+  ];
+  for (const [method, path, forwards] of cases) {
+    resetLimits();
+    const { env, deps, seen } = harness("PRO");
+    const headers = { authorization: "Bearer dev-token", "content-type": "application/json", "idempotency-key": "approve-1" };
+    await handle(new Request(`https://push-be.example${path}`, { method, headers, body: method === "POST" ? "{}" : undefined }), env, deps);
+    assert.equal(seen.length, forwards, `${method} ${path}`);
+    const forwarded = seen[0];
+    if (!forwarded) {continue;}
+    const verified = await verifyCodeRequest(forwarded, SECRET, NOW.getTime());
+    assert.ok(!(verified instanceof Response));
+    if (verified instanceof Response) {continue;}
+    if (path.endsWith("/approve")) {assert.equal(verified.idempotencyKey, "approve-1");}
+    if (method === "GET") {assert.equal(new URL(forwarded.url).search, "?status=PENDING");}
+  }
+});
+
+test("a client that hangs up aborts the request to the code worker", async () => {
+  resetLimits();
+  const { env, deps, seen } = harness("PRO");
+  const client = new AbortController();
+  await handle(new Request("https://push-be.example/api/v1/code/sessions", {
+    headers: { authorization: "Bearer dev-token" },
+    signal: client.signal,
+  }), env, deps);
+  const forwarded = seen[0];
+  if (!forwarded) {throw new Error("missing forward");}
+  assert.equal(forwarded.signal.aborted, false);
+  client.abort();
+  assert.equal(forwarded.signal.aborted, true);
+});

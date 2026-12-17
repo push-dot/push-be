@@ -51,6 +51,7 @@ class Config:
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
     experiments: list[Any] = field(default_factory=list)
     model_free: str = "deepseek/deepseek-v4.1-flash-1017"
+    model_fallback: str = ""
     model_pro: str = "anthropic/claude-sonnet-5-5"
     model_ultra: str = "anthropic/claude-opus-5-5"
     model_employer_ultra: str = "anthropic/claude-fable-5-1"
@@ -83,6 +84,7 @@ def load_config() -> Config:
         job_site_adapters={},
         experiments=env_json("EXPERIMENTS"),
         model_free=env("MODEL_FREE", "deepseek/deepseek-v4.1-flash-1017"),
+        model_fallback=env("MODEL_FALLBACK", ""),
         model_pro=env("MODEL_PRO", "anthropic/claude-sonnet-5-5"),
         model_ultra=env("MODEL_ULTRA", "anthropic/claude-opus-5-5"),
         model_employer_ultra=env("MODEL_EMPLOYER_ULTRA", "anthropic/claude-fable-5-1"),

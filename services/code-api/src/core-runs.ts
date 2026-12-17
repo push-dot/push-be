@@ -7,13 +7,15 @@
 import { HttpError, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
+import type { Instance } from "./sandbox.ts";
 import type { ToolEnv } from "./session.ts";
 
+/** A run's credit reservation. Its model key comes after, from CoreRuns.key. */
 export interface RunGrant {
-  /** OpenRouter key capped at the run's credit reservation. Revoked when the run settles. */
-  openrouterKey: string;
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
+  /** How long each step of core's start took, in ms (core-api code-runs.ts timingMs). Null when core sent none. */
+  timing?: JsonObject | null;
 }
 
 export interface RunUsage {
@@ -40,8 +42,15 @@ export interface PullRequestDraft {
 }
 
 export interface CoreRuns {
+  /** Reserves the run's credits (and mints the repository token). A refusal throws before any container work. */
   start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
-  settle(runId: string, usage: RunUsage): Promise<void>;
+  /**
+   * The run's OpenRouter key, capped at its reservation. Revoked when the run settles. Core issues one per
+   * run and answers 409 to a second call. A failure has already released the reservation.
+   */
+  key(runId: string): Promise<string>;
+  /** `instance` is the container size the run used; core prices its time by it. */
+  settle(runId: string, usage: RunUsage, instance: Instance): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -53,30 +62,72 @@ function stringOf(value: Json | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
-export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
+/** The numbers of core's step timing, nothing else from it. */
+function stepsOf(value: Json | undefined): JsonObject | null {
+  if (!isJsonObject(value)) {return null;}
+  return Object.fromEntries(Object.entries(value).filter(([, ms]) => typeof ms === "number" && Number.isFinite(ms)));
+}
+
+async function postCore(tools: ToolEnv, userId: string, path: string, body: JsonObject): Promise<JsonObject> {
   const secret = tools.secret.trim();
   const binding = tools.binding;
-  const post = async (path: string, body: JsonObject): Promise<JsonObject> => {
-    if (!secret || !binding) {throw new HttpError(503, "NOT_CONFIGURED", "code runs need the CORE binding");}
-    const answer = await sendCore(
-      { secret, binding, nowMs: tools.nowMs(), userId },
-      { method: "POST", path, query: "", body: new TextEncoder().encode(JSON.stringify(body)), idempotencyKey: "" },
-    );
-    return isJsonObject(answer) ? answer : {};
-  };
+  if (!secret || !binding) {throw new HttpError(503, "NOT_CONFIGURED", "code runs need the CORE binding");}
+  const answer = await sendCore(
+    { secret, binding, nowMs: tools.nowMs(), userId },
+    { method: "POST", path, query: "", body: new TextEncoder().encode(JSON.stringify(body)), idempotencyKey: "" },
+  );
+  return isJsonObject(answer) ? answer : {};
+}
+
+/** What a push is about: how a run ended, or an action waiting for approval. */
+export interface CodePush {
+  sessionId: string;
+  runId: string;
+  outcome: "done" | "failed" | "stopped" | "action";
+  actionId?: string;
+  actionType?: string;
+}
+
+/** Asks core to push the session owner's phone (core decides the copy, the setting and the devices). */
+export async function notifyCode(tools: ToolEnv, userId: string, push: CodePush): Promise<void> {
+  await postCore(tools, userId, "/api/v1/internal/notifications/code", { userId, ...push });
+}
+
+/** The published project core files as a career evidence draft and, in a bot thread, a card. */
+export interface PublishedProject {
+  sessionId: string;
+  publishId: string;
+  repo: string;
+  prUrl: string | null;
+  title: string;
+  summary: string;
+  files: Array<string>;
+}
+
+/** Tells core a publish is live. Fire and forget: a failure never fails the approve. */
+export async function notifyPublished(tools: ToolEnv, userId: string, project: PublishedProject): Promise<void> {
+  await postCore(tools, userId, `/api/v1/internal/code-sessions/${project.sessionId}/published`, { userId, ...project });
+}
+
+export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
+  const post = (path: string, body: JsonObject): Promise<JsonObject> => postCore(tools, userId, path, body);
   return {
     async start(input) {
       const answer = await post(BASE, {
         runId: input.runId, sessionId: input.sessionId, model: input.model, repoFullName: input.repoFullName,
       });
-      const openrouterKey = stringOf(answer.openrouterKey);
-      if (!openrouterKey) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       const githubToken = stringOf(answer.githubToken) || null;
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
-      return { openrouterKey, githubToken };
+      return { githubToken, timing: stepsOf(answer.timingMs) };
     },
-    async settle(runId, usage) {
-      await post(`${BASE}/${runId}/settle`, { usage: { ...usage } });
+    async key(runId) {
+      const answer = await post(`${BASE}/${runId}/key`, {});
+      const key = stringOf(answer.openrouterKey);
+      if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
+      return key;
+    },
+    async settle(runId, usage, instance) {
+      await post(`${BASE}/${runId}/settle`, { usage: { ...usage }, instance });
     },
     async openPullRequest(runId, draft) {
       const answer = await post(`${BASE}/${runId}/pull-request`, { ...draft });

@@ -61,6 +61,7 @@ from app.harness.personal.resume.progress import (
     github_line,
     intake_panel,
     paper_event,
+    paper_kind,
     posting_line,
     quality_diff,
     quality_line,
@@ -73,9 +74,9 @@ from app.harness.personal.resume.progress import (
     todo_event,
     verify_items,
     verify_text,
-    without_materials,
 )
 from app.harness.personal.resume.prompts import phase_prompt_for_harness
+from app.harness.personal.resume.saved_posting import save_posting
 from app.harness.personal.resume.source_agents import fact_check_agent, stage_one
 from app.harness.personal.resume.state import ResumeState
 from app.harness.personal.resume.subagent import light_model
@@ -514,6 +515,17 @@ def _fit_posting(state) -> dict:
     }
 
 
+def _has_posting(state) -> bool:
+    """A job posting is attached: a bookmark, a pasted/read posting, or frozen fit terms."""
+    inputs = state.get("inputs") if isinstance(state.get("inputs"), dict) else {}
+    if any(inputs.get(key) for key in ("postingId", "posting", "requirements")):
+        return True
+    pages = inputs.get("pages") if isinstance(inputs.get("pages"), dict) else {}
+    if any("github.com" not in str(url).lower() for url in pages):
+        return True
+    return any(_fit_posting(state).values())
+
+
 def _boost_detail(step: dict) -> str:
     gain = step["gain"]
     signed = f"+{gain:.1f}" if gain >= 0 else f"{gain:.1f}"
@@ -937,6 +949,7 @@ _READ_FAILED_ASK = (
     "공고 내용을 읽지 못했어요. 주요 업무와 자격 요건을 복사해 "
     "여기에 붙여 넣어 주세요."
 )
+_NO_POSTING_ASK = "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
 _PASTED_POSTING = "붙여넣은 공고"
 # A reply shorter than this is not a posting; the same request goes out again.
 _POSTING_MIN_CHARS = 20
@@ -1021,8 +1034,9 @@ def _choice(
     if phase == "strategy" and _strategy_ask(state):
         detail = detail or ask_title(_strategy_ask(state))
     if phase == "output_targets":
-        event["sections"] = intake_panel(state.get("inputs") or {}, state.get("analysis"))
-        event["submit"] = {"label": "이 말투로 쓰기"}
+        # One question per card: tone is the next card (g_tone), materials keep their default.
+        event["multiple"] = True
+        event["submit"] = {"label": "다음"}
     elif phase == "projects":
         event["submit"] = {"label": "만들기"}
     elif phase == "review":
@@ -1259,30 +1273,11 @@ def _apply_answer(state: dict, phase: str, answer: dict) -> dict:
             update["template"] = option_id
         update["profile_photo"] = True
     if phase == "output_targets":
-        buckets = _section_answer(
-            intake_panel(state.get("inputs") or {}, state.get("analysis")),
-            answer,
-        )
-        picked = list(buckets.get("targets") or [])
-        if not picked:
-            picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
-            if not picked and option_id in _TARGET_IDS:
-                picked = [str(option_id)]
+        picked = [item for item in _option_ids(answer) if item in _TARGET_IDS]
+        if not picked and option_id in _TARGET_IDS:
+            picked = [str(option_id)]
         if picked:
             update["output_targets"] = picked
-        tone_ids = buckets.get("tone") or []
-        if tone_ids:
-            update["tone"] = str(tone_ids[0])
-        if "materials" in buckets:
-            offered = [
-                option["id"]
-                for section in intake_panel(state.get("inputs") or {}, state.get("analysis"))
-                if section["id"] == "materials"
-                for option in section["options"]
-            ]
-            update["inputs"] = without_materials(
-                state.get("inputs") or {}, [m for m in offered if m not in buckets["materials"]]
-            )
     if phase == "tone" and option_id and option_id != "submit":
         update["tone"] = str(option_id)
     if phase == "projects" and option_id:
@@ -1786,6 +1781,8 @@ def phase_instructions(phase: str, state: dict) -> str:
         targets = _targets(state)
         if targets != ["resume"]:
             text = f"{text}\n{_targets_note(targets)}"
+    if phase in {"mode_select", "intake"}:
+        text = f"{text}\n{_ONE_QUESTION_NOTE}"
     return text
 
 
@@ -1794,6 +1791,12 @@ _TARGET_FORMS = {
     "portfolio": "포트폴리오. 프로젝트마다 문제, 접근, 결과, 기술 선택 이유를 풀어 쓴다",
     "cover_letter": "자기소개서. 지원 동기와 경험을 문단 글로 쓰고 이력서 항목을 나열하지 않는다",
 }
+_ONE_QUESTION_NOTE = (
+    "선택지는 카드가 보여 준다. 말풍선에는 지금 카드의 질문으로 이어지는 짧은 문장 하나만 쓴다. "
+    "산출물, 말투, 자료 같은 다른 질문이나 선택지를 말풍선에 늘어놓지 않는다. "
+    "빠진 자료가 있으면 카드에 답한 뒤 따로 묻는다. "
+    "카드가 말풍선의 위인지 아래인지 말하지 않는다. "
+)
 
 
 def _targets_note(targets: list[str]) -> str:
@@ -1938,6 +1941,28 @@ def _quality_pending(state: dict) -> bool:
     )
 
 
+async def _remember_pasted_posting(db, user_id, state, text) -> str | None:
+    """The stage-one reader saves URL pages; this saves a posting the user pasted as text."""
+    pasted = str(text or "").strip()
+    bag = state if isinstance(state, dict) else {}
+    inputs = bag.get("inputs") if isinstance(bag.get("inputs"), dict) else {}
+    if not pasted or inputs.get("postingId"):
+        return None
+    analysis = bag.get("analysis") if isinstance(bag.get("analysis"), dict) else {}
+    jobs = analysis.get("jobs") if isinstance(analysis.get("jobs"), dict) else {}
+    title = str(jobs.get("title") or "").strip()
+    if not title:
+        title = next((line.strip() for line in pasted.splitlines() if line.strip()), "")
+    body = {
+        "company": str(jobs.get("company") or "").strip() or title,
+        "title": title,
+        "required": jobs.get("required") or [],
+        "preferred": jobs.get("preferred") or [],
+        "keywords": jobs.get("keywords") or [],
+    }
+    return await save_posting(db, str(user_id or ""), {_PASTED_POSTING: pasted}, body)
+
+
 def build_resume_graph(checkpointer, *, model=None, db=None):
     def current_of(state: ResumeGraphState) -> dict:
         return ResumeState.model_validate(state).model_dump()
@@ -2019,6 +2044,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                     int(current.get("draft_version") or 1),
                     [str(item) for item in changes] if isinstance(changes, list) else [],
                     str(stored.get("profile_document_id") or current.get("profile_document_id") or ""),
+                    kind=paper_kind(_targets(current)[0]),
                 ) or reply
                 left = verify_text(findings)
                 if left:
@@ -2092,6 +2118,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             async def save(name: str, body: dict) -> None:
                 await save_artifact(ctx, name, json.dumps(body, ensure_ascii=False))
+                posting_id = (current.get("inputs") or {}).get("postingId")
+                if name == "01_agent_posting.json" and not posting_id:
+                    await save_posting(ctx.db, ctx.user_id, pages, body)
 
             return await stage_one(light, pages=pages, documents=documents, search=search, emit=emit, save=save,
                                    only=only)
@@ -2282,6 +2311,14 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             )
             update["blueprint_id"] = str(blueprint_id)
             merged = {**merged, "blueprint_id": str(blueprint_id)}
+        if gate_id == "path" and db is not None and update.get("access_path"):
+            from app.harness.personal.code_session import ask_open_code, blueprint_brief
+
+            project = _chosen_project(merged)
+            if project:
+                await ask_open_code(
+                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
+                )
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):
@@ -2395,7 +2432,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
     async def analyze_fit(state: dict) -> float | None:
         from app.harness.personal.tools import current_ai_gate
 
-        if current_ai_gate() is None:
+        if current_ai_gate() is None or not _has_posting(state):
             return None
         working(SCORE_FIT)
         text = await resume_text(state)
@@ -2429,7 +2466,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         fit_from = None
         for index, (key, _text) in enumerate(steps):
             if key == "fit":
-                if not failed:
+                if not failed and _has_posting(state):
                     fit_from = await analyze_fit(state)
             elif key == "posting" and failed:
                 line = posting_line(analysis, failed=True)
@@ -2441,6 +2478,15 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         return fit_from
 
     async def boost(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            emit({"token": _NO_POSTING_ASK})
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         drafts = dict(state.get("drafts") or {})
         if not draft_text(drafts):
             body = await resume_text_for(db, state)
@@ -2512,6 +2558,14 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         }
 
     async def boost_gate(state: ResumeGraphState) -> dict:
+        if not _has_posting(state):
+            return {
+                "reply": _NO_POSTING_ASK,
+                "reply_job": running_job(),
+                "status": "done",
+                "phase": "present",
+                "goto": "end",
+            }
         outcome = boost_cycle(
             {
                 "scores": state.get("scores") or [],
@@ -2683,6 +2737,9 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         pages[_PASTED_POSTING] = text
         inputs["pages"] = pages
         inputs.pop("read_intent", None)
+        await _remember_pasted_posting(
+            db, current.get("user_id"), {**current, "inputs": inputs}, text
+        )
         return {
             "inputs": inputs,
             "gate_epoch": int(current.get("gate_epoch") or 0) + 1,

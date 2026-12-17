@@ -216,9 +216,10 @@ const chatJob = obj({
   result: obj({ kind: enumOf("CHAT_MESSAGE"), value: obj({ jobId: uuid }) }),
   error: { type: "null" },
   inputRequest: { type: "null" },
+  userMessage: obj({ id: uuid, text: str, masked: bool }),
   createdAt: dateTime,
   updatedAt: dateTime,
-});
+}, ["id", "type", "applicationId", "status", "progress", "result", "error", "inputRequest", "createdAt", "updatedAt"]);
 
 const expectedRevision = closed({ expectedRevision: int });
 

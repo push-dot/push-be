@@ -477,6 +477,15 @@ def test_the_two_button_panels_put_the_way_out_left():
     assert texts == ["지원 단계를 바꿔요", "김푸시 · 서류 → 면접"]
 
 
+def test_value_rows_render_label_and_value():
+    payload = {**_TOOL, "rows": [{"label": "첨부 서류", "value": "백엔드 이력서.pdf"}]}
+    stored = {key: value for key, value in payload.items() if key != "type"}
+    projection = to_a2ui("approval", stored, None)
+    assert projection is not None
+    texts = [c["text"] for c in _components(projection) if c["component"] == "Text"]
+    assert "첨부 서류 · 백엔드 이력서.pdf" in texts
+
+
 def test_the_site_card_asks_by_its_title_and_lists_three_answers():
     projection = _project("approval-site")
     texts = [c["text"] for c in _components(projection) if c["component"] == "Text"]

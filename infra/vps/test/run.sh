@@ -35,6 +35,11 @@ if grep -q TOKEN_ENCRYPTION_KEY compose.yaml compose.staging.yaml; then
   echo "VPS compose passes TOKEN_ENCRYPTION_KEY to a container" >&2
   exit 1
 fi
+# VAULT_MASTER_KEY wraps the users' secure-input keys in core; the VPS never gets it.
+if grep -q VAULT_MASTER_KEY compose.yaml compose.staging.yaml; then
+  echo "VPS compose passes VAULT_MASTER_KEY to a container" >&2
+  exit 1
+fi
 
 # NCP accepts the SENS keys only from the VPS IPv4, so no network may give sms-api an IPv6 route.
 for f in compose.yaml compose.staging.yaml; do

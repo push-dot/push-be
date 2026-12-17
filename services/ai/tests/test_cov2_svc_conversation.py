@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.errors import feature_disabled
+from app.domain.errors import FAILED_REPLY, feature_disabled
 from app.domain.services import conversation as conv_mod
 from app.domain.services.conversation import ConversationService, _wait
 from app.infrastructure.store_chat_jobs import user_message_id
@@ -338,6 +338,24 @@ async def test_run_job_crash_on_last_attempt_fails_without_leaking_the_cause():
     # The client sees a generic error; the job row keeps the truncated cause.
     assert ev["payload"]["error"] == {"code": "INTERNAL", "message": "internal error"}
     assert jobs.finished == [("FAILED", "x" * 500)] and jobs.delays == []
+
+
+async def test_run_job_failure_stores_one_fallback_reply():
+    jobs = _RunJobs()
+    svc = _run_svc(jobs, _Graph(err=RuntimeError("x" * 900)))
+    job = _job(jobs, attempt=3)
+    await svc._run_job(job)
+    await svc._run_job(job)
+    assert [(m.role, m.text) for m in svc.conversations.messages] == [
+        ("ASSISTANT", FAILED_REPLY)]
+
+
+async def test_run_job_failure_after_a_token_keeps_the_partial_reply_only():
+    jobs = _RunJobs()
+    svc = _run_svc(jobs, _Graph([("custom", {"token": "반쯤"})], err=RuntimeError("x")))
+    await svc._run_job(_job(jobs, attempt=3))
+    assert [event["type"] for event in jobs.events] == ["token", "error"]
+    assert svc.conversations.messages == []
 
 
 async def test_worker_loop_claims_only_when_a_run_slot_is_free(monkeypatch):

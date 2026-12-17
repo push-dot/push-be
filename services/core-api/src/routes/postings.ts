@@ -37,6 +37,7 @@ import {
   postingDto,
   POSTING_COLS,
   openClause,
+  liveClause,
   withPublicStatus,
   countWhere,
   relevance,
@@ -201,7 +202,7 @@ async function listPostings(ctx: Ctx): Promise<Response> {
   const loaded = await withPublicStatus(async (withStatus) => {
     const page = pageOf(ctx.url);
     const params: Array<unknown> = [ctx.user.id];
-    let where = ` FROM job_postings p WHERE ${openClause(withStatus)}`;
+    let where = ` FROM job_postings p WHERE ${liveClause(withStatus)}`;
     where = appendPostingFilters(where, params, ctx.url, true);
     where = deadlineWindow(ctx, params, where);
     // $1 (the user) is only used by the row flags; Postgres rejects a bind with unused parameters, so reference it.
@@ -234,7 +235,7 @@ async function listPostingLocations(ctx: Ctx): Promise<Response> {
   const rows = await withPublicStatus(async (withStatus) => {
     const params: Array<unknown> = [ctx.user.id];
     const place = level === "city" ? String.raw`(regexp_split_to_array(btrim(p.location), '\s+'))[1]` : "p.location";
-    let sql = `SELECT ${place} AS location, count(*)::int AS count FROM job_postings p WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+    let sql = `SELECT ${place} AS location, count(*)::int AS count FROM job_postings p WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
     sql = appendPostingFilters(sql, params, ctx.url, false);
     sql += level === "city" ? " GROUP BY 1 ORDER BY 2 DESC, 1 ASC" : " GROUP BY p.location ORDER BY count DESC, p.location ASC";
     return query(ctx.deps.query, sql, params);
@@ -243,7 +244,7 @@ async function listPostingLocations(ctx: Ctx): Promise<Response> {
 }
 
 const facetWhere = (withStatus: boolean): string =>
-  ` FROM job_postings p WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+  ` FROM job_postings p WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
 
 const careerFacet = async (ctx: Ctx): Promise<Array<{ id: string; count: number }>> => {
   const row = await withPublicStatus(async (withStatus) => {
@@ -296,7 +297,7 @@ const locationFacet = async (ctx: Ctx): Promise<Array<{ id: string; count: numbe
 export const skillRows = async (ctx: Ctx, filtered: boolean): Promise<Array<{ id: string; count: number }>> => {
   const rows = await withPublicStatus(async (withStatus) => {
     const params: Array<unknown> = [ctx.user.id];
-    let sql = `SELECT sk AS id, count(*)::int AS count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL`;
+    let sql = `SELECT sk AS id, count(*)::int AS count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL`;
     if (filtered) {sql = appendPostingFilters(sql, params, ctx.url, true, { skills: true });}
     sql += " GROUP BY sk ORDER BY count DESC, sk ASC";
     return sharedRows(ctx, sql, params);
@@ -322,7 +323,7 @@ const listSkills = async (ctx: Ctx): Promise<Response> => {
   const limit = skillLimit(ctx.url);
   const rows = await withPublicStatus((withStatus) => query(ctx.deps.query,
     `SELECT sk AS name, count(*)::int AS posting_count FROM job_postings p, jsonb_array_elements_text(COALESCE(p.skills, '[]'::jsonb)) sk
-     WHERE ${openClause(withStatus)} AND $1::uuid IS NOT NULL AND ($2::text = '' OR strpos(lower(sk), lower($2::text)) > 0)
+     WHERE ${liveClause(withStatus)} AND $1::uuid IS NOT NULL AND ($2::text = '' OR strpos(lower(sk), lower($2::text)) > 0)
      GROUP BY sk ORDER BY (strpos(lower(sk), lower($2::text)) = 1) DESC, posting_count DESC, sk ASC LIMIT $3::int`,
     [ctx.user.id, needle, limit]));
   return data(200, rows.rows.map((row) => ({ name: String(row.name ?? ""), postingCount: Number(row.posting_count ?? 0) })), ctx.rid);
@@ -1191,7 +1192,7 @@ export async function searchPostings(ctx: Ctx, q: string): Promise<Response> {
     const forms = queryForms(q);
     const params: Array<unknown> = [ctx.user.id, forms.raw, forms.choseong, forms.jamo, forms.hangul, forms.hangulJamo];
     const cols = withStatus ? `${POSTING_COLS}, p.status` : POSTING_COLS;
-    let sql = `SELECT ${cols}, ${postingFlags("$1")} FROM job_postings p WHERE ${openClause(withStatus)} AND (
+    let sql = `SELECT ${cols}, ${postingFlags("$1")} FROM job_postings p WHERE ${liveClause(withStatus)} AND (
         p.title ILIKE '%' || $2 || '%' ESCAPE '\\' OR p.company ILIKE '%' || $2 || '%' ESCAPE '\\'
         OR ($3 <> '' AND p.search_choseong LIKE '%' || $3 || '%' ESCAPE '\\')
         OR ($4 <> '' AND p.search_jamo LIKE $4 || '%' ESCAPE '\\')

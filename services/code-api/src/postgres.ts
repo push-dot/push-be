@@ -7,6 +7,8 @@
 
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
+import { mergeableOf } from "./actions.ts";
+import type { Action, ActionTarget } from "./actions.ts";
 import type { Publish, PublishFile, PublishStatus } from "./publish.ts";
 import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
@@ -76,7 +78,7 @@ function roleOf(value: Json): MessageRole {
 }
 
 function kindOf(value: Json): EventKind {
-  if (value === "token" || value === "status" || value === "tool" || value === "diff" || value === "done" || value === "error" || value === "cancelled" || value === "publish_pending") {return value;}
+  if (value === "token" || value === "status" || value === "tool" || value === "diff" || value === "done" || value === "error" || value === "cancelled" || value === "publish_pending" || value === "action_pending") {return value;}
   return "error";
 }
 
@@ -160,6 +162,50 @@ function publishOf(row: JsonObject): Publish {
     publishedAt: strOrNull(row, "published_at") ? time(row, "published_at") : null,
   };
 }
+
+const int = (value: Json | undefined): number | null => (typeof value === "number" && Number.isSafeInteger(value) ? value : null);
+
+function actionOf(row: JsonObject): Action {
+  const type = row.type === "merge" || row.type === "issue" ? row.type : "comment";
+  const status = row.status === "PENDING" || row.status === "DONE" || row.status === "DISCARDED" ? row.status : "FAILED";
+  const target = objectOf(row.target);
+  const kind: ActionTarget["kind"] = target.kind === "pull_request" || target.kind === "issue" ? target.kind : "repo";
+  const merge = row.merge === null || row.merge === undefined ? null : objectOf(row.merge);
+  const result = row.result === null || row.result === undefined ? null : objectOf(row.result);
+  const error = row.error === null || row.error === undefined ? null : objectOf(row.error);
+  const pr = merge ? objectOf(merge.pr) : {};
+  const checks = merge ? objectOf(merge.checks) : {};
+  return {
+    id: str(row, "id"),
+    sessionId: str(row, "session_id"),
+    type,
+    status,
+    repo: str(row, "repo_full_name"),
+    target: { kind, number: int(target.number), url: typeof target.url === "string" ? target.url : null },
+    title: strOrNull(row, "title"),
+    body: typeof row.body === "string" ? row.body : null,
+    merge: merge ? {
+      pr: { number: int(pr.number) ?? 0, url: typeof pr.url === "string" ? pr.url : "" },
+      method: "squash",
+      mergeable: mergeableOf(merge.mergeable),
+      checks: {
+        state: checks.state === "success" || checks.state === "failure" || checks.state === "pending" ? checks.state : "none",
+        passed: int(checks.passed) ?? 0, failed: int(checks.failed) ?? 0, pending: int(checks.pending) ?? 0,
+      },
+    } : null,
+    result: result ? {
+      url: typeof result.url === "string" ? result.url : "",
+      number: int(result.number), sha: typeof result.sha === "string" ? result.sha : null, commentId: int(result.commentId),
+    } : null,
+    actedAs: row.acted_as === "user" || row.acted_as === "app" ? row.acted_as : null,
+    error: error ? { code: String(error.code ?? ""), message: String(error.message ?? "") } : null,
+    idempotencyKey: strOrNull(row, "idempotency_key"),
+    createdAt: time(row, "created_at"),
+    decidedAt: strOrNull(row, "decided_at") ? time(row, "decided_at") : null,
+  };
+}
+
+const jsonOrNull = (value: unknown): string | null => (value === null ? null : JSON.stringify(value));
 
 function installOf(row: JsonObject): PluginInstall {
   return {
@@ -439,6 +485,33 @@ export function postgresStore(sql: Sql): SessionStore {
         `UPDATE code.code_publishes SET status = $2, object_key = $3, pr_url = $4, error = $5::jsonb, idempotency_key = $6, published_at = $7, published_as = $9
           WHERE id = $1 AND status = ANY($8::text[]) RETURNING id`,
         [next.id, next.status, next.objectKey, next.prUrl, next.error ? JSON.stringify(next.error) : null, next.idempotencyKey, next.publishedAt, from, next.publishedAs],
+      );
+      return rows.length > 0;
+    },
+    async listActions(sessionId, status): Promise<Array<Action>> {
+      const rows = status
+        ? await q(`SELECT * FROM code.code_actions WHERE session_id = $1 AND status = $2 ORDER BY created_at DESC, id DESC`, [sessionId, status])
+        : await q(`SELECT * FROM code.code_actions WHERE session_id = $1 ORDER BY created_at DESC, id DESC`, [sessionId]);
+      return rows.map(actionOf);
+    },
+    async getAction(sessionId, id): Promise<Action | null> {
+      const rows = await q(`SELECT * FROM code.code_actions WHERE session_id = $1 AND id = $2`, [sessionId, id]);
+      return rows[0] ? actionOf(rows[0]) : null;
+    },
+    async insertAction(row): Promise<void> {
+      await q(
+        `INSERT INTO code.code_actions (id, session_id, type, status, repo_full_name, target, title, body, merge, result, acted_as, error,
+           idempotency_key, created_at, decided_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9::jsonb, $10::jsonb, $11, $12::jsonb, $13, $14, $15)`,
+        [row.id, row.sessionId, row.type, row.status, row.repo, JSON.stringify(row.target), row.title, row.body, jsonOrNull(row.merge),
+          jsonOrNull(row.result), row.actedAs, jsonOrNull(row.error), row.idempotencyKey, row.createdAt, row.decidedAt],
+      );
+    },
+    async updateAction(next, from): Promise<boolean> {
+      const rows = await q(
+        `UPDATE code.code_actions SET status = $2, result = $3::jsonb, acted_as = $4, error = $5::jsonb, idempotency_key = $6, decided_at = $7
+          WHERE id = $1 AND status = ANY($8::text[]) RETURNING id`,
+        [next.id, next.status, jsonOrNull(next.result), next.actedAs, jsonOrNull(next.error), next.idempotencyKey, next.decidedAt, from],
       );
       return rows.length > 0;
     },

@@ -24,6 +24,9 @@ NOT_CONFIGURED = "NOT_CONFIGURED"
 TEMPORARILY_UNAVAILABLE = "TEMPORARILY_UNAVAILABLE"
 INTERNAL = "INTERNAL"
 
+# The reply a failed turn leaves when it streamed nothing of its own.
+FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요."
+
 
 class DomainError(Exception):
     def __init__(self, status: int, code: str, message: str, details: dict | None = None):

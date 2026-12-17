@@ -79,6 +79,8 @@ export function isCodeRoute(method: string, path: string): boolean {
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/stream\/cancel$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/publish$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/code\/sessions\/[^/]+\/publish\/(approve|discard)$/.test(path)) {return method === "POST";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/actions$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/code\/sessions\/[^/]+\/actions\/[^/]+\/(approve|discard)$/.test(path)) {return method === "POST";}
   return method === "POST" && /^\/api\/v1\/code\/plugins\/[^/]+\/(install|uninstall|enable|disable)$/.test(path);
 }
 
@@ -133,7 +135,7 @@ export async function proxyCode(
   if (lastEvent) {headers.set("last-event-id", lastEvent);}
   headers.set("x-request-id", rid);
   applyCodeHeaders(headers, input, signed);
-  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual" };
+  const init: RequestInit & { duplex?: "half" } = { method: request.method, headers, redirect: "manual", signal: request.signal };
   if (raw.byteLength) {init.body = raw;}
   const target = origin ? origin + url.pathname + url.search : request.url;
   let res: Response;

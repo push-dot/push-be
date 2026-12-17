@@ -13,6 +13,7 @@ import { routes as botChatRoutes, schemas as botChatSchemas } from "./bot-chat.t
 import { routes as botTranscriptRoutes, schemas as botTranscriptSchemas } from "./bot-transcript.ts";
 import { routes as materialsRoutes, schemas as materialsSchemas } from "./materials.ts";
 import { routes as memoriesRoutes, schemas as memoriesSchemas } from "./memories.ts";
+import { routes as vaultRoutes, schemas as vaultSchemas } from "./vault.ts";
 
 const areas = [
   { routes: accountRoutes, schemas: accountSchemas },
@@ -28,6 +29,7 @@ const areas = [
   { routes: memoriesRoutes, schemas: memoriesSchemas },
   { routes: postingsRoutes, schemas: postingsSchemas },
   { routes: socialRoutes, schemas: socialSchemas },
+  { routes: vaultRoutes, schemas: vaultSchemas },
 ];
 
 export const routes: Array<Route> = areas.flatMap((area) => area.routes);

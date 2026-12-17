@@ -107,6 +107,79 @@ def plan_title(plan: str) -> str:
     return ""
 
 
+_WEB_PLAN = re.compile(r"웹|사이트|website|web|page|homepage", re.I)
+_CODE_QUESTION = re.compile(r"Code|코드|세션|만들까|열까")
+_PREFACE_END = re.compile(r"(?:했어요|었어요)\.$")
+_H1 = re.compile(r"^#\s+(.+?)\s*#*\s*$")
+
+
+def plan_fallback_title(user_text: str) -> str:
+    """The title for a plan whose model reply has no `# ` heading of its own."""
+    return "웹사이트 기획서" if _WEB_PLAN.search(user_text or "") else "앱 기획서"
+
+
+def _asks_code_question(line: str) -> bool:
+    said = line.strip()
+    if not said:
+        return False
+    if not (said.endswith("?") or said.endswith("까요?") or said.endswith("할까요")):
+        return False
+    return bool(_CODE_QUESTION.search(said))
+
+
+def plan_reply(text: str, fallback_title: str) -> tuple[str, str]:
+    """A build reply as (title, plan): an H1 gives the title and drops the preface; without one
+    the fallback titles it. A trailing "open Code?" question is not part of the plan."""
+    lines = (text or "").strip().splitlines()
+    title = ""
+    for index, line in enumerate(lines):
+        found = _H1.match(line.strip())
+        if found:
+            title = found.group(1).strip()[:200]
+            lines = lines[index + 1:]
+            break
+    if not title:
+        title = fallback_title
+        if len(lines) > 1 and _PREFACE_END.search(lines[0].strip()):
+            lines = lines[1:]
+    end = len(lines)
+    while end and (not lines[end - 1].strip() or _asks_code_question(lines[end - 1])):
+        end -= 1
+    return title, titled_brief(title, "\n".join(lines[:end]))
+
+
+def titled_brief(title: str, plan: str) -> str:
+    """The plan as the Code session's first message: "# <title>", a blank line, then the body."""
+    lines = (plan or "").strip().splitlines()
+    heading = rf"^#\s+{re.escape(title)}\s*#*\s*$"
+    body = [line for line in lines if not re.match(heading, line.strip())]
+    return f"# {title}\n\n" + "\n".join(body).strip()
+
+
+def blueprint_brief(project: dict) -> str:
+    """A chosen project blueprint as the plan text a Code card carries."""
+    title = str(project.get("title") or project.get("name") or "").strip() or "프로젝트 기획서"
+    lines = [f"# {title}"]
+    for key, value in project.items():
+        if key in {"id", "title", "name"}:
+            continue
+        if value is None or value == "" or value == [] or value == {}:
+            continue
+        lines.append(f"## {key}")
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    lines.append("- " + ", ".join(f"{k}: {v}" for k, v in item.items()))
+                else:
+                    lines.append(f"- {item}")
+        elif isinstance(value, dict):
+            for item_key, item_value in value.items():
+                lines.append(f"- {item_key}: {item_value}")
+        else:
+            lines.append(str(value))
+    return "\n".join(lines)[:6000]
+
+
 def _section(plan: str, word: str) -> list[str]:
     lines: list[str] = []
     inside = False

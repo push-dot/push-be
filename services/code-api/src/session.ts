@@ -5,8 +5,12 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
+import { RunOutputCap } from "./output-caps.ts";
+import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUrl } from "./actions.ts";
+import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
 import { attachmentIds, readAttachments, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
 import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
 import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
@@ -14,7 +18,9 @@ import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
-import type { AgentRunner, PublishResult, RunInput, RunOutcome } from "./runner.ts";
+import type { AgentRunner, Proposal, PublishResult, RunInput, RunOutcome } from "./runner.ts";
+import { notifyCode, notifyPublished } from "./core-runs.ts";
+import type { CodePush } from "./core-runs.ts";
 import type { CodeEvent, EventKind, Session, SessionStore } from "./types.ts";
 
 export interface ToolEnv {
@@ -53,6 +59,12 @@ export interface SessionHost {
 }
 
 const encoder = new TextEncoder();
+/** The comment line the keepalive writes. Clients ignore it; a write to a gone client fails. */
+const PING = ": ping\n\n";
+/** A quiet run emits nothing for minutes, so the open stream is pinged this often to see whether its reader still pulls. */
+const KEEPALIVE_MS = 5000;
+/** A stream whose reader has not pulled for this long counts as gone: the client hung up without a cancel reaching us. */
+const STALL_MS = 15_000;
 
 function noop(): void {}
 
@@ -76,12 +88,13 @@ function frame(event: CodeEvent): string {
 }
 
 class Hub {
-  private readonly listeners = new Map<string, Set<(event: CodeEvent) => void>>();
+  /** Each listener comes with a probe: false once its client is gone. */
+  private readonly listeners = new Map<string, Map<(event: CodeEvent) => void, () => boolean>>();
   private readonly idle = new Map<string, Set<() => void>>();
 
-  subscribe(id: string, fn: (event: CodeEvent) => void): () => void {
-    const set = this.listeners.get(id) ?? new Set();
-    set.add(fn);
+  subscribe(id: string, fn: (event: CodeEvent) => void, probe: () => boolean = () => true): () => void {
+    const set = this.listeners.get(id) ?? new Map<(event: CodeEvent) => void, () => boolean>();
+    set.set(fn, probe);
     this.listeners.set(id, set);
     return () => { set.delete(fn); };
   }
@@ -94,7 +107,7 @@ class Hub {
   }
 
   publish(id: string, event: CodeEvent): void {
-    for (const fn of this.listeners.get(id) ?? []) {fn(event);}
+    for (const fn of this.listeners.get(id)?.keys() ?? []) {fn(event);}
   }
 
   markIdle(id: string): void {
@@ -110,6 +123,8 @@ export class SessionRuntime {
   /** Set under the session lock. `cancelled` blocks later events; the others block cancel. */
   private readonly ended = new Map<string, RunEnd>();
   private readonly gates = new Map<string, Promise<void>>();
+  /** The id of each live run, the push dedupe key. */
+  private readonly runs = new Map<string, string>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
   private readonly runner: AgentRunner;
@@ -158,12 +173,12 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/message") {
       const body: unknown = await request.json().catch(() => null);
-      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid);
+      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
       const after = /^\d+$/.test(header) ? Number(header) : 0;
-      return this.active(sessionId, userId, after, rid);
+      return this.active(sessionId, userId, after, rid, request.signal);
     }
     if (request.method === "POST" && url.pathname === "/cancel") {
       return this.cancel(sessionId, userId, rid);
@@ -175,6 +190,13 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/publish/discard") {
       return this.discard(sessionId, userId, rid);
+    }
+    if (request.method === "POST" && (url.pathname === "/actions/approve" || url.pathname === "/actions/discard")) {
+      const body: unknown = await request.json().catch(() => null);
+      const actionId = parseUuid(isJsonObject(body) && typeof body.actionId === "string" ? body.actionId : "") || "";
+      if (url.pathname === "/actions/discard") {return this.discardAction(sessionId, userId, actionId, rid);}
+      const key = isJsonObject(body) && typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
+      return this.approveAction(sessionId, userId, actionId, key, rid);
     }
     return errorResponse(404, "NOT_FOUND", "resource not found", rid);
   }
@@ -201,11 +223,11 @@ export class SessionRuntime {
   }
 
   private async begin(
-    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "",
+    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal,
   ): Promise<Response> {
     const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model, attachments));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
-    return this.sse(sessionId, startSeq, rid);
+    return this.sse(sessionId, startSeq, rid, signal);
   }
 
   /** `model` was checked against the plan by the handler. Null keeps the session's model. */
@@ -222,6 +244,7 @@ export class SessionRuntime {
     const at = this.now().toISOString();
     const ac = new AbortController();
     this.aborts.set(sessionId, ac);
+    this.runs.set(sessionId, crypto.randomUUID());
     try {
       if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
       const messageId = crypto.randomUUID();
@@ -232,6 +255,7 @@ export class SessionRuntime {
       await this.store.setStatus(sessionId, "running", at);
     } catch (error) {
       this.aborts.delete(sessionId);
+      this.runs.delete(sessionId);
       throw error;
     }
     const task = this.execute(session, prompt, model ?? session.model, attachments, ac);
@@ -260,15 +284,19 @@ export class SessionRuntime {
         }
         input.attachments = files;
       }
+      const cap = new RunOutputCap();
       const outcome = await this.runner.run(input, async (event) => {
-        const kept = await this.record(sessionId, event.kind, event.payload);
-        if (kept && event.kind === "token" && typeof event.payload.text === "string") {tokens.push(event.payload.text);}
+        for (const out of cap.admit(event.kind, event.payload)) {
+          const kept = await this.record(sessionId, out.kind, out.payload);
+          if (kept && out.kind === "token" && typeof out.payload.text === "string") {tokens.push(out.payload.text);}
+        }
       }, ac.signal);
       await this.finish(sessionId, ac, outcome, tokens);
     } catch (error) {
       await this.fail(sessionId, ac, error);
     } finally {
       this.aborts.delete(sessionId);
+      this.runs.delete(sessionId);
       this.finished.delete(sessionId);
       this.ended.delete(sessionId);
       this.hub.markIdle(sessionId);
@@ -354,6 +382,8 @@ export class SessionRuntime {
     };
     const bucket = this.bucket;
     if (bucket) {input.savePublish = (draft) => this.savePublish(bucket, session, draft);}
+    if (bucket && session.repoFullName) {input.checkpoint = bucketCheckpoint(bucket, sessionId, this.now);}
+    if (session.repoFullName) {input.proposeAction = (draft) => this.propose(sessionId, draft);}
     const pushApp = plugins.some((plugin) => plugin.id === "push-app");
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
@@ -426,9 +456,31 @@ export class SessionRuntime {
       const { prUrl, publishedAs } = result;
       const done: Publish = { ...publish, status: "PUBLISHED", objectKey: null, prUrl, publishedAs, error: null, idempotencyKey: key || null, publishedAt: at };
       await this.store.updatePublish(done, ["PENDING", "FAILED"]);
+      await this.dropCheckpoint(sessionId);
       if (prUrl && prUrl !== session.prUrl) {await this.store.setPrUrl(sessionId, prUrl, at);}
+      const project = {
+        sessionId,
+        publishId: done.id,
+        repo: done.repo,
+        prUrl: done.prUrl,
+        title: done.title,
+        summary: done.summary,
+        files: done.files.map((file) => file.path).slice(0, 20),
+      };
+      const task = notifyPublished(this.tools, session.ownerUserId, project)
+        .then(() => console.info(JSON.stringify({ event: "code_evidence_draft", sessionId, publishId: done.id, result: "sent" })))
+        .catch((error: unknown) => {
+          console.error(`code evidence draft failed: ${error instanceof HttpError ? error.code : "error"}`);
+        });
+      this.waitUntil?.(task);
       return data(200, presentPublish(done), rid);
     });
+  }
+
+  /** A decided publish must not come back from the session's checkpoint. Best effort: a failure only logs. */
+  private async dropCheckpoint(sessionId: string): Promise<void> {
+    if (!this.bucket) {return;}
+    await bucketCheckpoint(this.bucket, sessionId, this.now).clear().catch(() => { console.error(`code session ${sessionId} checkpoint clear failed`); });
   }
 
   private async discard(sessionId: string, userId: string, rid: string): Promise<Response> {
@@ -442,20 +494,140 @@ export class SessionRuntime {
       if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
       const discarded: Publish = { ...publish, status: "DISCARDED", objectKey: null };
       await this.store.updatePublish(discarded, open);
+      await this.dropCheckpoint(sessionId);
       return data(200, presentPublish(discarded), rid);
+    });
+  }
+
+  /**
+   * Stores what a run proposed as a pending action, or names why it cannot be one. A proposal that
+   * repeats a pending action is that action (created false). Reads GitHub (through core) only for a
+   * merge, to show its state; writes nothing there.
+   */
+  private async propose(sessionId: string, draft: ActionDraft): Promise<Proposal> {
+    const session = await this.store.getSession(sessionId);
+    const repo = session?.repoFullName;
+    if (!session || !repo) {return { refused: "REPO_REQUIRED" };}
+    const title = draft.title?.trim() ? draft.title.trim().slice(0, MAX_TITLE) : null;
+    const body = draft.body?.trim() ? draft.body.slice(0, MAX_BODY) : null;
+    const prNumber = Number(/\/pull\/(\d+)/.exec(session.prUrl ?? "")?.[1]) || null;
+    let target: ActionTarget;
+    if (draft.type === "issue") {
+      if (!title) {return { refused: "TITLE_REQUIRED" };}
+      target = { kind: "repo", number: null, url: null };
+    } else if (draft.type === "comment") {
+      if (!body) {return { refused: "BODY_REQUIRED" };}
+      const to = draft.target ?? (prNumber ? { kind: "pull_request" as const, number: prNumber } : null);
+      if (!to) {return { refused: "TARGET_REQUIRED" };}
+      target = { kind: to.kind, number: to.number, url: targetUrl(repo, to.kind, to.number) };
+    } else {
+      if (!prNumber || (draft.target && draft.target.number !== prNumber)) {return { refused: "PR_NOT_FROM_SESSION" };}
+      target = { kind: "pull_request", number: prNumber, url: targetUrl(repo, "pull_request", prNumber) };
+    }
+    const pending = await this.store.listActions(sessionId, "PENDING");
+    const repeated = pending.find((action) => sameProposal(action, draft.type, target, title, body));
+    if (repeated) {return { action: repeated, created: false };}
+    let merge: MergeDetails | null = null;
+    if (draft.type === "merge" && target.number) {
+      try {
+        const state = await coreActions(this.tools, session.ownerUserId).pullState(sessionId, target.number);
+        merge = { pr: { number: target.number, url: state.url || (target.url ?? "") }, method: "squash", mergeable: state.mergeable, checks: state.checks };
+      } catch (error) {
+        return { refused: error instanceof HttpError ? error.code : "GITHUB_CALL_FAILED" };
+      }
+    }
+    const action: Action = {
+      id: crypto.randomUUID(), sessionId, type: draft.type, status: "PENDING", repo, target, title: draft.type === "comment" ? null : title, body, merge,
+      result: null, actedAs: null, error: null, idempotencyKey: null, createdAt: this.now().toISOString(), decidedAt: null,
+    };
+    await this.store.insertAction(action);
+    return { action, created: true };
+  }
+
+  /**
+   * Runs an approved action once, under the session lock. A replay of the approve that ran it answers the
+   * stored action. A refusal before GitHub acted (not connected, not mergeable, checks, protection, a missing
+   * permission) leaves it PENDING; a failed GitHub call marks it FAILED.
+   */
+  private async approveAction(sessionId: string, userId: string, actionId: string, key: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      await this.owned(sessionId, userId);
+      const action = actionId ? await this.store.getAction(sessionId, actionId) : null;
+      if (!action) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+      if (action.status === "DONE" && key && action.idempotencyKey === key) {return data(200, presentAction(action), rid);}
+      if (action.status !== "PENDING") {throw new HttpError(409, "ACTION_NOT_PENDING", "this action was already decided");}
+      let done;
+      try {
+        done = await coreActions(this.tools, userId).run(action);
+      } catch (error) {
+        if (error instanceof HttpError && (error.status < 500 || error.code === "NOT_CONFIGURED")) {throw error;}
+        const failure = { code: "GITHUB_CALL_FAILED", message: error instanceof HttpError ? error.message.slice(0, 500) : "the GitHub call failed" };
+        await this.store.updateAction({ ...action, status: "FAILED", error: failure, idempotencyKey: key || null, decidedAt: this.now().toISOString() }, ["PENDING"]);
+        throw new HttpError(502, "GITHUB_CALL_FAILED", failure.message);
+      }
+      const next: Action = {
+        ...action, status: "DONE", result: done.result, actedAs: done.as, error: null, idempotencyKey: key || null, decidedAt: this.now().toISOString(),
+      };
+      await this.store.updateAction(next, ["PENDING"]);
+      return data(200, presentAction(next), rid);
+    });
+  }
+
+  private async discardAction(sessionId: string, userId: string, actionId: string, rid: string): Promise<Response> {
+    return this.withLock(sessionId, async () => {
+      await this.owned(sessionId, userId);
+      const action = actionId ? await this.store.getAction(sessionId, actionId) : null;
+      if (!action) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+      const next: Action = { ...action, status: "DISCARDED", decidedAt: this.now().toISOString() };
+      if (action.status !== "PENDING" || !await this.store.updateAction(next, ["PENDING"])) {
+        throw new HttpError(409, "ACTION_NOT_PENDING", "this action was already decided");
+      }
+      return data(200, presentAction(next), rid);
     });
   }
 
   private async persist(sessionId: string, kind: EventKind, payload: JsonObject): Promise<void> {
     const event = await this.store.addEvent({ sessionId, kind, payload, at: this.now().toISOString() });
     this.hub.publish(sessionId, event);
+    this.pushFor(sessionId, kind, payload);
+  }
+
+  /** The phone push for an event, or null: only a finished change, a stop, a failure and a waiting action are news. */
+  private pushOf(sessionId: string, kind: EventKind, payload: JsonObject): CodePush | null {
+    const base = { sessionId, runId: this.runs.get(sessionId) ?? crypto.randomUUID() };
+    if (kind === "done") {return typeof payload.publishId === "string" && payload.publishId ? { ...base, outcome: "done" } : null;}
+    if (kind === "error") {return { ...base, outcome: "failed" };}
+    if (kind === "cancelled") {return { ...base, outcome: "stopped" };}
+    if (kind === "action_pending" && typeof payload.actionId === "string" && typeof payload.actionType === "string") {
+      return { ...base, outcome: "action", actionId: payload.actionId, actionType: payload.actionType };
+    }
+    return null;
+  }
+
+  /** Fire and forget: never delays or fails the run. The app hides a push itself while it shows the session. */
+  private pushFor(sessionId: string, kind: EventKind, payload: JsonObject): void {
+    const push = this.pushOf(sessionId, kind, payload);
+    if (!push) {return;}
+    const task = (async (): Promise<void> => {
+      const session = await this.store.getSession(sessionId);
+      if (!session) {
+        console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "no_session" }));
+        return;
+      }
+      await notifyCode(this.tools, session.ownerUserId, push);
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "sent" }));
+    })().catch((error: unknown) => {
+      console.error(`code push failed: ${error instanceof HttpError ? error.code : "error"}`);
+      console.info(JSON.stringify({ event: "code_push_decision", sessionId, outcome: push.outcome, result: "failed", error: error instanceof HttpError ? error.code : "error" }));
+    });
+    this.waitUntil?.(task);
   }
 
   private async settleLost(sessionId: string): Promise<void> {
     await this.markCancelled(sessionId, "lost");
   }
 
-  private async active(sessionId: string, userId: string, after: number, rid: string): Promise<Response> {
+  private async active(sessionId: string, userId: string, after: number, rid: string, signal?: AbortSignal): Promise<Response> {
     await this.withLock(sessionId, async () => {
       const session = await this.owned(sessionId, userId);
       if (session.status !== "running") {throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");}
@@ -464,7 +636,7 @@ export class SessionRuntime {
         throw new HttpError(409, "NO_ACTIVE_STREAM", "no active stream");
       }
     });
-    return this.sse(sessionId, after, rid);
+    return this.sse(sessionId, after, rid, signal);
   }
 
   private async cancel(sessionId: string, userId: string, rid: string): Promise<Response> {
@@ -491,12 +663,16 @@ export class SessionRuntime {
     return data(200, { id: sessionId, status: fresh?.status ?? "idle" }, rid);
   }
 
-  private sse(sessionId: string, afterSeq: number, rid: string): Response {
+  private sse(sessionId: string, afterSeq: number, rid: string, signal?: AbortSignal): Response {
     let cursor = afterSeq;
     let unsub: () => void = noop;
     let offIdle: () => void = noop;
     let closed = false;
+    let drained: () => void = noop;
+    let keepalive: ReturnType<typeof setInterval> | null = null;
     const stream = new ReadableStream<Uint8Array>({
+      // The reader took a chunk: it is alive, so any earlier full queue no longer counts.
+      pull: () => { drained(); },
       start: (controller) => {
         const buffered: Array<CodeEvent> = [];
         let replaying = true;
@@ -504,23 +680,63 @@ export class SessionRuntime {
         const stop = (): void => {
           if (closed) {return;}
           closed = true;
+          if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
           unsub();
           offIdle();
+          signal?.removeEventListener("abort", stop);
           try { controller.close(); } catch { /* the client already hung up */ }
         };
+        let stalledAt: number | null = null;
+        drained = () => { stalledAt = null; };
         const send = (event: CodeEvent): void => {
           if (closed || event.seq <= cursor) {return;}
           cursor = event.seq;
           try {
             controller.enqueue(encoder.encode(frame(event)));
+            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= this.now().getTime();}
           } catch {
             stop();
           }
         };
+        const probe = (): boolean => {
+          if (closed) {return false;}
+          // enqueue never throws for a reader that stopped pulling; a full queue (desiredSize <= 0) that stays full is the signal.
+          if (controller.desiredSize === null) {
+            stop();
+            return false;
+          }
+          if (controller.desiredSize <= 0) {
+            const at = this.now().getTime();
+            stalledAt ??= at;
+            if (at - stalledAt > STALL_MS) {
+              stop();
+              return false;
+            }
+            return true;
+          }
+          stalledAt = null;
+          return true;
+        };
+        // A quiet run emits nothing for minutes. Ping so a reader that left fills the queue
+        // within one interval, instead of only being noticed when the run ends.
+        keepalive = setInterval(() => {
+          if (closed) {return;}
+          try {
+            const at = this.now().getTime();
+            controller.enqueue(encoder.encode(PING));
+            if ((controller.desiredSize ?? 0) <= 0) {stalledAt ??= at;}
+            // A run can end with no push, so nothing would probe this listener: close it here.
+            if (stalledAt !== null && at - stalledAt > STALL_MS) {stop();}
+          } catch {
+            stop();
+          }
+        }, KEEPALIVE_MS);
         unsub = this.hub.subscribe(sessionId, (event) => {
           if (replaying) {buffered.push(event);}
           else {send(event);}
-        });
+        }, probe);
+        if (signal?.aborted) {stop();}
+        else {signal?.addEventListener("abort", stop, { once: true });}
         offIdle = this.hub.onIdle(sessionId, () => {
           idle = true;
           if (!replaying) {stop();}
@@ -538,10 +754,16 @@ export class SessionRuntime {
           if (!session || session.status !== "running") {stop();}
         }).catch((error: unknown) => {
           if (!closed) {controller.error(error);}
+          stop();
         });
       },
-      cancel: () => { unsub(); offIdle(); closed = true; },
-    });
+      cancel: () => {
+        if (keepalive !== null) {clearInterval(keepalive); keepalive = null;}
+        unsub();
+        offIdle();
+        closed = true;
+      },
+    }, { highWaterMark: 1 });
     return new Response(stream, {
       status: 200,
       headers: {

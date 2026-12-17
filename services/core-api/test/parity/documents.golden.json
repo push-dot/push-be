@@ -16,7 +16,10 @@
      "latestVersionId": null,
      "finalizedVersionId": null,
      "createdAt": "2026-10-16T00:00:00.500000Z",
-     "updatedAt": "2026-10-16T00:00:00.500000Z"
+     "updatedAt": "2026-10-16T00:00:00.500000Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000006",
@@ -30,7 +33,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000006",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-15T00:00:00Z"
+     "updatedAt": "2026-10-15T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000004",
@@ -44,7 +50,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000005",
      "finalizedVersionId": "d3000000-0000-4000-8000-000000000005",
      "createdAt": "2026-10-13T00:00:00Z",
-     "updatedAt": "2026-10-13T00:00:00Z"
+     "updatedAt": "2026-10-13T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000003",
@@ -58,7 +67,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000004",
      "finalizedVersionId": null,
      "createdAt": "2026-10-12T00:00:00Z",
-     "updatedAt": "2026-10-12T00:00:00Z"
+     "updatedAt": "2026-10-12T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000002",
@@ -72,7 +84,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000003",
      "finalizedVersionId": null,
      "createdAt": "2026-10-11T00:00:00Z",
-     "updatedAt": "2026-10-11T00:00:00Z"
+     "updatedAt": "2026-10-11T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000001",
@@ -86,7 +101,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000002",
      "finalizedVersionId": null,
      "createdAt": "2026-10-10T00:00:00Z",
-     "updatedAt": "2026-10-10T00:00:00Z"
+     "updatedAt": "2026-10-10T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d0000000-0000-4000-8000-000000000002",
@@ -100,7 +118,10 @@
      "latestVersionId": "d1000000-0000-4000-8000-000000000003",
      "finalizedVersionId": null,
      "createdAt": "2026-10-02T00:00:00Z",
-     "updatedAt": "2026-10-02T00:00:00Z"
+     "updatedAt": "2026-10-02T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d0000000-0000-4000-8000-000000000001",
@@ -114,7 +135,10 @@
      "latestVersionId": "d1000000-0000-4000-8000-000000000002",
      "finalizedVersionId": "d1000000-0000-4000-8000-000000000001",
      "createdAt": "2026-10-02T00:00:00Z",
-     "updatedAt": "2026-10-02T00:00:00Z"
+     "updatedAt": "2026-10-02T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     }
    ],
    "page": {
@@ -140,7 +164,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000005",
      "finalizedVersionId": "d3000000-0000-4000-8000-000000000005",
      "createdAt": "2026-10-13T00:00:00Z",
-     "updatedAt": "2026-10-13T00:00:00Z"
+     "updatedAt": "2026-10-13T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000003",
@@ -154,7 +181,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000004",
      "finalizedVersionId": null,
      "createdAt": "2026-10-12T00:00:00Z",
-     "updatedAt": "2026-10-12T00:00:00Z"
+     "updatedAt": "2026-10-12T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000002",
@@ -168,7 +198,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000003",
      "finalizedVersionId": null,
      "createdAt": "2026-10-11T00:00:00Z",
-     "updatedAt": "2026-10-11T00:00:00Z"
+     "updatedAt": "2026-10-11T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000001",
@@ -182,7 +215,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000002",
      "finalizedVersionId": null,
      "createdAt": "2026-10-10T00:00:00Z",
-     "updatedAt": "2026-10-10T00:00:00Z"
+     "updatedAt": "2026-10-10T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d0000000-0000-4000-8000-000000000001",
@@ -196,7 +232,10 @@
      "latestVersionId": "d1000000-0000-4000-8000-000000000002",
      "finalizedVersionId": "d1000000-0000-4000-8000-000000000001",
      "createdAt": "2026-10-02T00:00:00Z",
-     "updatedAt": "2026-10-02T00:00:00Z"
+     "updatedAt": "2026-10-02T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     }
    ],
    "page": {
@@ -222,7 +261,10 @@
      "latestVersionId": null,
      "finalizedVersionId": null,
      "createdAt": "2026-10-16T00:00:00.500000Z",
-     "updatedAt": "2026-10-16T00:00:00.500000Z"
+     "updatedAt": "2026-10-16T00:00:00.500000Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     }
    ],
    "page": {
@@ -276,7 +318,10 @@
      "latestVersionId": null,
      "finalizedVersionId": null,
      "createdAt": "2026-10-16T00:00:00.500000Z",
-     "updatedAt": "2026-10-16T00:00:00.500000Z"
+     "updatedAt": "2026-10-16T00:00:00.500000Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000006",
@@ -290,7 +335,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000006",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-15T00:00:00Z"
+     "updatedAt": "2026-10-15T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     }
    ],
    "page": {
@@ -315,7 +363,10 @@
     "latestVersionId": "d3000000-0000-4000-8000-000000000002",
     "finalizedVersionId": null,
     "createdAt": "2026-10-10T00:00:00Z",
-    "updatedAt": "2026-10-10T00:00:00Z"
+    "updatedAt": "2026-10-10T00:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -361,7 +412,10 @@
     "latestVersionId": null,
     "finalizedVersionId": null,
     "createdAt": "2026-10-22T12:00:00Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -1011,7 +1065,10 @@
     "latestVersionId": "d3000000-0000-4000-8000-000000000005",
     "finalizedVersionId": "d3000000-0000-4000-8000-000000000005",
     "createdAt": "2026-10-13T00:00:00Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -1031,7 +1088,10 @@
     "latestVersionId": "d3000000-0000-4000-8000-000000000005",
     "finalizedVersionId": "d3000000-0000-4000-8000-000000000005",
     "createdAt": "2026-10-13T00:00:00Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -1052,7 +1112,10 @@
      "latestVersionId": "59441042-c11f-439c-b114-8cdaebfdcd7b",
      "finalizedVersionId": null,
      "createdAt": "2026-10-10T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     "version": {
      "id": "59441042-c11f-439c-b114-8cdaebfdcd7b",
@@ -1426,7 +1489,10 @@
      "latestVersionId": "8b968557-1592-4c6d-bbd7-872292b538b6",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     "version": {
      "id": "8b968557-1592-4c6d-bbd7-872292b538b6",
@@ -1562,7 +1628,10 @@
      "latestVersionId": "f82d9c71-0bdc-4655-9758-5bcea022bac9",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     "version": {
      "id": "f82d9c71-0bdc-4655-9758-5bcea022bac9",
@@ -1656,7 +1725,10 @@
      "latestVersionId": "5be175a4-6451-4d92-9508-29554723f295",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     "version": {
      "id": "5be175a4-6451-4d92-9508-29554723f295",
@@ -1821,7 +1893,10 @@
     "latestVersionId": "d3000000-0000-4000-8000-000000000003",
     "finalizedVersionId": "d3000000-0000-4000-8000-000000000003",
     "createdAt": "2026-10-11T00:00:00Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -2232,7 +2307,10 @@
     "latestVersionId": null,
     "finalizedVersionId": null,
     "createdAt": "2026-10-16T00:00:00.500000Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -2252,7 +2330,10 @@
     "latestVersionId": null,
     "finalizedVersionId": null,
     "createdAt": "2026-10-16T00:00:00.500000Z",
-    "updatedAt": "2026-10-22T12:00:00Z"
+    "updatedAt": "2026-10-22T12:00:00Z",
+    "baseDocumentId": null,
+    "postingId": null,
+    "jobId": null
    }
   }
  },
@@ -2287,7 +2368,10 @@
      "latestVersionId": null,
      "finalizedVersionId": null,
      "createdAt": "2026-10-22T12:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000006",
@@ -2301,7 +2385,10 @@
      "latestVersionId": "5be175a4-6451-4d92-9508-29554723f295",
      "finalizedVersionId": null,
      "createdAt": "2026-10-15T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000004",
@@ -2315,7 +2402,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000005",
      "finalizedVersionId": "d3000000-0000-4000-8000-000000000005",
      "createdAt": "2026-10-13T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000003",
@@ -2329,7 +2419,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000004",
      "finalizedVersionId": null,
      "createdAt": "2026-10-12T00:00:00Z",
-     "updatedAt": "2026-10-12T00:00:00Z"
+     "updatedAt": "2026-10-12T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000002",
@@ -2343,7 +2436,10 @@
      "latestVersionId": "d3000000-0000-4000-8000-000000000003",
      "finalizedVersionId": "d3000000-0000-4000-8000-000000000003",
      "createdAt": "2026-10-11T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d2000000-0000-4000-8000-000000000001",
@@ -2357,7 +2453,10 @@
      "latestVersionId": "59441042-c11f-439c-b114-8cdaebfdcd7b",
      "finalizedVersionId": null,
      "createdAt": "2026-10-10T00:00:00Z",
-     "updatedAt": "2026-10-22T12:00:00Z"
+     "updatedAt": "2026-10-22T12:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d0000000-0000-4000-8000-000000000002",
@@ -2371,7 +2470,10 @@
      "latestVersionId": "d1000000-0000-4000-8000-000000000003",
      "finalizedVersionId": null,
      "createdAt": "2026-10-02T00:00:00Z",
-     "updatedAt": "2026-10-02T00:00:00Z"
+     "updatedAt": "2026-10-02T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     },
     {
      "id": "d0000000-0000-4000-8000-000000000001",
@@ -2385,7 +2487,10 @@
      "latestVersionId": "d1000000-0000-4000-8000-000000000002",
      "finalizedVersionId": "d1000000-0000-4000-8000-000000000001",
      "createdAt": "2026-10-02T00:00:00Z",
-     "updatedAt": "2026-10-02T00:00:00Z"
+     "updatedAt": "2026-10-02T00:00:00Z",
+     "baseDocumentId": null,
+     "postingId": null,
+     "jobId": null
     }
    ],
    "page": {

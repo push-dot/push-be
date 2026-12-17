@@ -67,6 +67,73 @@ async def _to_first_cycle(graph, config, **extra):
     return await _pull(graph, state, config)
 
 
+async def test_cover_letter_without_a_posting_skips_the_fit_card_and_boost(monkeypatch):
+    seen, token = _script(monkeypatch, [1.0, 2.0], object())
+    graph = _graph(
+        _Approvals(),
+        model=_PhaseModel(
+            {"craft": {"markdown": "# 자기소개서\n본문", "changes": ["지원 동기를 앞에 뒀어요"]}}
+        ),
+    )
+    config = _config()
+    try:
+        snap, events = await _pull(
+            graph,
+            _base(
+                phase="craft",
+                user_id=str(_USER),
+                output_targets=["cover_letter"],
+                drafts={"text": "자기소개서"},
+                inputs={},
+            ),
+            config,
+        )
+        tokens = [event.get("token") for event in events if event.get("token")]
+        asks = [text for text in tokens if "공고 링크" in text]
+        assert asks == [
+            "공고 링크와 이력서를 보내 주시면 이 초안을 공고에 맞춰 더 다듬어 드릴게요."
+        ]
+        assert not any("적합도" in str(event) for event in events)
+        assert not any(
+            event.get("type") == "paper" and str(event.get("id")).endswith("v2") for event in events
+        )
+        assert seen == []
+        assert snap.values["goto"] == "end"
+        assert snap.values["phase"] == "present"
+        assert snap.values["status"] == "done"
+        assert snap.next == ()
+    finally:
+        bound_services.reset(token)
+
+
+async def test_boost_runs_when_fit_posting_has_terms(monkeypatch):
+    _seen, token = _script(monkeypatch, [1.0, 2.0, 9.0], SimpleNamespace(_reserve=object()))
+    graph = _graph(_Approvals(), model=_PhaseModel())
+    config = _config()
+    try:
+        snap, _events = await _pull(
+            graph,
+            _base(
+                phase="craft",
+                user_id=str(_USER),
+                drafts={"text": "이력서"},
+                inputs={"fit_posting": {"required": ["Python"], "preferred": [], "keywords": []}},
+            ),
+            config,
+        )
+        assert _score(_cycle(snap)) == {"cycle": 1, "before": 1.0, "after": 2.0, "gain": 1.0}
+    finally:
+        bound_services.reset(token)
+
+
+def test_craft_text_uses_the_document_kind():
+    from app.harness.personal.resume.progress import craft_text
+
+    text = craft_text(1, ["x"], "doc1", kind="자기소개서")
+    assert "자기소개서 초안 v1" in text
+    assert "이력서 초안" not in text
+
+
 async def test_next_score_is_computed_between_cycles(monkeypatch):
     gate = SimpleNamespace(_reserve=object())
     seen, token = _script(monkeypatch, [1.0, 2.0, 3.0, 9.0], gate)
@@ -247,6 +314,7 @@ async def test_bypass_auto_continues_without_a_boost_interrupt(monkeypatch):
             access_mode="BYPASS",
             user_id=str(_USER),
             drafts={"text": "이력서"},
+            inputs={"fit_posting": {"required": ["Python"], "preferred": [], "keywords": []}},
         ), config)
         boosts = [event for event in events if event.get("gate") == "boost"]
         assert [event.get("auto") for event in boosts] == [True]

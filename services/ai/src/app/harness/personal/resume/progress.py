@@ -408,7 +408,9 @@ def draft_link(document_id: str, label: str) -> str:
     return f"[{label}](/docs/push/{document_id})"
 
 
-def craft_text(version: int, changes: list[str], document_id: str = "") -> str | None:
+def craft_text(
+    version: int, changes: list[str], document_id: str = "", kind: str = "이력서"
+) -> str | None:
     if not changes:
         return None
     head = f"초안(v{version})을 다시 만들었어요."
@@ -416,7 +418,7 @@ def craft_text(version: int, changes: list[str], document_id: str = "") -> str |
         head = "첫 번째 초안(v1)을 만들었어요."
     text = marked_text(head, changes[:4])
     if document_id:
-        text += "\n" + draft_link(document_id, f"이력서 초안 v{version}") + " · 미리보기"
+        text += "\n" + draft_link(document_id, f"{kind} 초안 v{version}") + " · 미리보기"
     return text
 
 
@@ -559,6 +561,10 @@ _PAPER_KIND = {
 }
 
 
+def paper_kind(target: str) -> str:
+    return _PAPER_KIND.get(target, target)
+
+
 def _strip_md(text: str) -> str:
     return text.replace("#", "").replace("*", "").replace("_", "").replace("`", "")
 
@@ -596,7 +602,7 @@ def paper_event(
         cleaned = _body_line(stripped)
         if cleaned:
             lines.append(cleaned[:120])
-    kind = _PAPER_KIND.get(target, target)
+    kind = paper_kind(target)
     number = int(version)
     return {
         "type": "paper",

@@ -17,6 +17,8 @@ const ATTACHMENTS_RULE = "attachments: optional list of up to 10 ids from POST /
 
 const attachmentIds = { ...arr(uuid), maxItems: 10 };
 
+const ACTION_STATUSES = ["PENDING", "DONE", "DISCARDED", "FAILED"];
+
 export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/attachments", {
     tag: "code",
@@ -62,6 +64,27 @@ export const routes: Array<Route> = [
     params: [pathParam("id"), query("query", str, "Part of a path, at most 200 characters")],
     responses: { 200: ok(arr(ref("RepoFile"))) },
   }),
+  get("gateway", "/api/v1/code/sessions/{id}/actions", {
+    tag: "code",
+    summary: "List the GitHub actions a run proposed",
+    description: "Merges of the session's pull request, new issues and comments the agent proposed (stream event action_pending {actionId, actionType, repo, target, title}). Nothing reaches GitHub until one is approved. Newest first; none is [] (200). A PENDING merge shows mergeable and checks as they are now; the stored proposal keeps the state it was made with. A later run never changes an action; a proposal repeating a PENDING one (merge of the same pull request, comment on the same target with the same body, issue with the same title) is that action, with no new event. 400 VALIDATION_ERROR for an unknown status.",
+    params: [pathParam("id"), query("status", enumOf(...ACTION_STATUSES), "Only actions with this status")],
+    responses: { 200: okList(ref("CodeAction")) },
+  }),
+  post("gateway", "/api/v1/code/sessions/{id}/actions/{actionId}/approve", {
+    tag: "code",
+    summary: "Approve a proposed GitHub action",
+    description: "Needs an Idempotency-Key (400 without one). Runs the action once, as the user when they authorized the GitHub App (actedAs user) or else with an installation token scoped to the session's repository and to what the action needs (actedAs app). The same Idempotency-Key again returns the stored action. Conditions are checked again now. These leave the action PENDING, to approve again once the cause is fixed: 409 GITHUB_NOT_CONNECTED, 409 PR_NOT_FROM_SESSION, 409 PR_NOT_MERGEABLE (dirty, behind, draft, unknown, closed or merged; or the head moved), 409 CHECKS_FAILING (a check failed or is pending, or GitHub refused for a required check), 409 BRANCH_PROTECTED (protection or a required review), 403 GITHUB_PERMISSION_REQUIRED (the GitHub App lacks a permission the action needs; details.permissions names the scope asked for), 403 GITHUB_REPO_NOT_ALLOWED. Any other GitHub error is 502 GITHUB_CALL_FAILED with GitHub's message, scrubbed, and marks the action FAILED. 409 ACTION_NOT_PENDING when it is already DONE (with another key), DISCARDED or FAILED. 404 NOT_FOUND for an unknown action.",
+    params: [pathParam("id"), pathParam("actionId")],
+    responses: { 200: ok(ref("CodeAction")) },
+  }),
+  post("gateway", "/api/v1/code/sessions/{id}/actions/{actionId}/discard", {
+    tag: "code",
+    summary: "Discard a proposed GitHub action",
+    description: "Marks a PENDING action DISCARDED without reaching GitHub. 409 ACTION_NOT_PENDING when it was already decided. 404 NOT_FOUND for an unknown action.",
+    params: [pathParam("id"), pathParam("actionId")],
+    responses: { 200: ok(ref("CodeAction")) },
+  }),
 ];
 
 const sessionFields = {
@@ -98,4 +121,30 @@ export const schemas = {
     createdAt: dateTime,
   }),
   CodeSessionDetail: obj({ ...sessionFields, messages: arr(ref("CodeMessage")), events: arr(any) }),
+  CodeAction: obj({
+    id: uuid,
+    type: enumOf("merge", "issue", "comment"),
+    status: enumOf(...ACTION_STATUSES),
+    repo: { ...str, description: "owner/name, the session's repository" },
+    target: {
+      ...obj({ kind: enumOf("pull_request", "issue", "repo"), number: nullable(int), url: nullable(str) }),
+      description: "merge: the session's pull request. issue: {kind: repo, number: null, url: null}. comment: the pull request or issue commented on.",
+    },
+    title: { ...nullable(str), description: "merge: the squash commit title (null: GitHub's default). issue: the issue title. comment: null." },
+    body: { ...nullable(str), description: "merge: the commit message. issue: the issue body. comment: the comment." },
+    merge: nullable(obj({
+      pr: obj({ number: int, url: str }),
+      method: enumOf("squash"),
+      mergeable: enumOf("clean", "blocked", "dirty", "unstable", "behind", "draft", "unknown"),
+      checks: obj({ state: enumOf("success", "failure", "pending", "none"), passed: int, failed: int, pending: int }),
+    })),
+    result: {
+      ...nullable(obj({ url: str, number: nullable(int), sha: nullable(str), commentId: nullable(int) })),
+      description: "Set once DONE. merge: the pull request url and number and the merge commit sha. issue: the new issue url and number. comment: the comment url, the target number and commentId.",
+    },
+    actedAs: nullable(enumOf("user", "app")),
+    error: nullable(obj({ code: str, message: str })),
+    createdAt: dateTime,
+    decidedAt: nullable(dateTime),
+  }),
 };

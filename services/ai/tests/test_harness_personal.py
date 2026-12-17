@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
@@ -11,10 +13,11 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
+from app.harness.personal.tools import calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
-from app.harness.tools import HarnessSpec, ToolContext
+from app.harness.tools import HarnessSpec, ToolContext, to_structured_tool
 from tests.fakes import ScriptedChat
 from tests.stubs import FakeDB
 
@@ -37,10 +40,21 @@ _TIERS = {
     "open_code_session": Tier.READ,
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
+    "request_secure_input": Tier.READ,
+    "request_secret_use": Tier.READ,
+    "site_open": Tier.SAFE_WRITE,
+    "site_click": Tier.SAFE_WRITE,
+    "site_type": Tier.SAFE_WRITE,
+    "site_select": Tier.SAFE_WRITE,
+    "site_upload": Tier.SAFE_WRITE,
+    "site_submit": Tier.RISKY_WRITE,
+    "site_fill_secret": Tier.SAFE_WRITE,
+    "site_close": Tier.SAFE_WRITE,
     "bookmark_posting": Tier.SAFE_WRITE,
     "unbookmark_posting": Tier.SAFE_WRITE,
     "create_calendar_event": Tier.SAFE_WRITE,
     "update_calendar_event": Tier.SAFE_WRITE,
+    "update_application_stage": Tier.SAFE_WRITE,
     "edit_document": Tier.SAFE_WRITE,
     "start_document": Tier.SAFE_WRITE,
     "prepare_interview": Tier.SAFE_WRITE,
@@ -58,19 +72,31 @@ _TIERS = {
 }
 
 _PYTHON = {
+    "request_secure_input",
+    "request_secret_use",
     "read_sources",
     "read_page",
     "list_documents",
     "get_document",
     "edit_document",
     "list_applications",
+    "update_application_stage",
     "get_fit_score",
     "prepare_interview",
     "remember",
     "search_career_context",
     "start_document",
     "find_matching_postings",
+    "search_postings",
     "open_code_session",
+    "site_open",
+    "site_click",
+    "site_type",
+    "site_select",
+    "site_upload",
+    "site_submit",
+    "site_fill_secret",
+    "site_close",
 }
 
 P = "11111111-1111-4111-8111-111111111111"
@@ -80,7 +106,6 @@ T = "66666666-6666-4666-8666-666666666666"
 U = "33333333-3333-4333-8333-333333333333"
 
 _CORE = {
-    "search_postings": ({}, ("GET", "/api/v1/postings")),
     "get_posting": ({"posting_id": P}, ("GET", f"/api/v1/postings/{P}")),
     "list_bookmarks": ({}, ("GET", "/api/v1/me/bookmarks")),
     "bookmark_posting": ({"posting_id": P}, ("POST", f"/api/v1/postings/{P}/bookmark")),
@@ -92,7 +117,7 @@ _CORE = {
     "decline_offer": ({"offer_id": O}, ("POST", f"/api/v1/me/offers/{O}/decline")),
     "send_offer_message": ({"offer_id": O, "body": "hi"}, ("POST", f"/api/v1/me/offers/{O}/messages")),
     "send_offer": ({"profile_id": U, "message": "커피챗 하실래요?"}, ("POST", f"/api/v1/profiles/{U}/offer")),
-    "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events")),
+    "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events?from=")),
     "create_calendar_event": ({"type": "INTERVIEW", "title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"}, ("POST", "/api/v1/calendar/events")),
     "update_calendar_event": ({"event_id": E, "title": "면접"}, ("PATCH", f"/api/v1/calendar/events/{E}")),
     "delete_calendar_event": ({"event_id": E}, ("DELETE", f"/api/v1/calendar/events/{E}")),
@@ -121,6 +146,13 @@ def test_personal_tool_tiers():
     assert tools == _TIERS
 
 
+def test_apply_tool_description_names_the_attachment_args():
+    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "apply_to_posting")
+    description = to_structured_tool(tool).description
+    assert "document_ids" in description
+    assert "source_ids" in description
+
+
 @pytest.mark.parametrize("name", sorted(_CORE))
 async def test_core_tool_paths(name):
     args, expected = _CORE[name]
@@ -142,7 +174,11 @@ async def test_core_tool_paths(name):
         core=core,
     )
     await tool.run(ctx, tool.args_model.model_validate(args))
-    assert (seen[0].method, seen[0].url.path) == expected
+    if name == "list_calendar_events":
+        assert seen[0].method == expected[0]
+        assert str(seen[0].url).startswith(f"http://core.test{expected[1]}")
+    else:
+        assert (seen[0].method, seen[0].url.path) == expected
     assert seen[0].headers.get("x-push-approval") == (
         approval_id_for("job-1", "call-1") if name in ALWAYS_ASK_TOOLS else None)
     if expected[0] in _WRITES:
@@ -151,8 +187,116 @@ async def test_core_tool_paths(name):
         assert set(json.loads(seen[0].content)) <= _CORE_FIELDS
 
 
+def test_now_note_gives_kst_date_weekday_and_time():
+    now = datetime(2026, 12, 17, 6, 15, tzinfo=UTC)
+    assert now_note(now) == (
+        "지금은 2026년 12월 17일 목요일 15:15, 한국 시간(Asia/Seoul)이에요. "
+        "오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. 이번 주는 2026-12-14(월)부터예요.")
+
+
+def test_now_note_rolls_the_date_over_at_kst_midnight():
+    now = datetime(2026, 12, 17, 15, 30, tzinfo=UTC)
+    assert "12월 18일 금요일" in now_note(now)
+
+
+def test_calendar_window_starts_on_the_same_monday_as_the_note():
+    now = datetime(2026, 12, 17, 6, 15, tzinfo=UTC)
+    assert calendar_window(None, None, now)[0] == "2026-12-14T00:00:00+09:00"
+
+
+def test_calendar_window_defaults_to_this_week_monday_kst():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window(None, None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
+
+
+def test_calendar_window_uses_given_start_and_end():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00", now) == (
+        "2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00")
+
+
+def test_calendar_window_end_before_start_moves_to_next_day():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-20T09:00:00+09:00", "2026-12-19T09:00:00+09:00", now) == (
+        "2026-12-20T09:00:00+09:00", "2026-12-21T09:00:00+09:00")
+
+
+def test_calendar_window_bad_start_falls_back_to_default():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("abc", None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
+
+
+def test_calendar_window_naive_start_reads_as_kst():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-14", None, now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-28T00:00:00+09:00")
+
+
+def test_calendar_window_naive_start_mixes_with_aware_end():
+    now = datetime(2026, 12, 17, 4, 0, tzinfo=UTC)
+    assert calendar_window("2026-12-14T00:00:00", "2026-12-20T00:00:00+09:00", now) == (
+        "2026-12-14T00:00:00+09:00", "2026-12-20T00:00:00+09:00")
+
+
+def _search_postings_tool(handler):
+    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == "search_postings")
+    core = CoreClient("http://core.test", "secret", httpx.MockTransport(handler))
+    ctx = ToolContext(user_id="user-1", company_id=None, conversation_id="conv-1",
+                      job_id="job-1", tool_call_id="call-1", db=None, core=core)
+    return tool, ctx
+
+
+async def test_search_postings_retries_word_by_word_when_the_phrase_finds_nothing():
+    a = {"id": "a", "title": "백엔드 엔지니어 (Kotlin)"}
+    b = {"id": "b", "title": "프론트엔드 개발자"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        q = request.url.params.get("q")
+        seen.append(q)
+        found = {"백엔드 개발자": [], "백엔드": [a], "개발자": [b, a]}[q]
+        return httpx.Response(200, json={"data": found})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드 개발자"}))
+    assert result["data"] == [a, b]
+    assert result["note"] == "'백엔드 개발자' 전체로는 없어서 단어마다 찾았어요."
+    assert seen == ["백엔드 개발자", "백엔드", "개발자"]
+
+
+async def test_search_postings_single_word_returns_the_first_result_unchanged():
+    a = {"id": "a", "title": "백엔드 엔지니어 (Kotlin)"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("q"))
+        return httpx.Response(200, json={"data": [a]})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드"}))
+    assert result == {"data": [a]}
+    assert seen == ["백엔드"]
+
+
+async def test_search_postings_phrase_hit_uses_one_call():
+    a = {"id": "a", "title": "백엔드 개발자"}
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.params.get("q"))
+        return httpx.Response(200, json={"data": [a]})
+
+    tool, ctx = _search_postings_tool(handler)
+    result = await tool.run(ctx, tool.args_model.model_validate({"q": "백엔드 개발자"}))
+    assert result == {"data": [a]}
+    assert seen == ["백엔드 개발자"]
+
+
 _CORE_FIELDS = {
-    "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline", "message"}
+    "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline",
+    "message", "documentIds", "sourceIds"}
 
 
 async def test_calendar_and_profile_bodies_use_core_names():
@@ -311,20 +455,25 @@ async def test_edit_document_without_a_change_shows_no_card():
 
 EDIT_USER = "99999999-9999-4999-8999-999999999999"
 DOC_ID = "12121212-1212-4212-8212-121212121212"
+COPY_ID = "78787878-7878-4787-8787-787878787878"
+POSTING_ID = "34343434-3434-4343-8343-343434343434"
+JOB_ID = "56565656-5656-4565-8565-565656565656"
 
 
 class _CoreEdits:
     """Stands in for core's POST /documents/{id}/edits."""
 
-    def __init__(self, error: str | None = None):
+    def __init__(self, error: str | None = None, document_id: str = DOC_ID):
         self.requests = []
         self.error = error
+        self.document_id = document_id
 
     def handler(self, request):
         self.requests.append(request)
         if self.error:
             return httpx.Response(409, json={"error": {"code": self.error, "message": "resource was modified"}})
-        return httpx.Response(200, json={"data": {"document": {"id": DOC_ID}, "version": {"id": "v2"}}})
+        return httpx.Response(
+            200, json={"data": {"document": {"id": self.document_id}, "version": {"id": "v2"}}})
 
     def client(self):
         return CoreClient("http://core.test", "secret", httpx.MockTransport(self.handler))
@@ -343,6 +492,66 @@ async def test_edit_document_auto_applies_the_edit_through_core():
     assert json.loads(request.content)["hunks"] == [
         {"line": None, "sign": "-", "text": "이전"}, {"line": None, "sign": "+", "text": "이후"}]
     assert not any(event.get("type") == "approval" for event in events)
+
+
+async def test_edit_document_for_a_posting_edits_the_copy():
+    core = _CoreEdits(document_id=COPY_ID)
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client(), args={
+        "document_id": DOC_ID, "before": "이전", "after": "이후", "posting_id": POSTING_ID,
+    }), "AUTO")
+    body = json.loads(core.requests[0].content)
+    assert body["postingId"] == POSTING_ID
+    assert "jobId" not in body
+    assert body["hunks"] == [
+        {"line": None, "sign": "-", "text": "이전"}, {"line": None, "sign": "+", "text": "이후"}]
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"]["documentId"] == COPY_ID
+    assert tool["result"]["note"] == (
+        "공고용 사본을 고쳤어요. 원본은 그대로예요. 다음 수정과 지원에는 이 documentId를 써요.")
+
+
+async def test_edit_document_without_a_posting_keeps_the_core_body_unchanged():
+    core = _CoreEdits()
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client()), "AUTO")
+    body = json.loads(core.requests[0].content)
+    assert "postingId" not in body
+    assert "jobId" not in body
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"]["documentId"] == DOC_ID
+    assert "note" not in tool["result"]
+
+
+async def test_edit_document_with_both_posting_and_job_is_rejected():
+    core = _CoreEdits()
+    events = await _events(_edit_graph("AUTO", _Approvals(), core.client(), args={
+        "document_id": DOC_ID, "before": "이전", "after": "이후",
+        "posting_id": POSTING_ID, "job_id": JOB_ID,
+    }), "AUTO")
+    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
+    assert tool["result"] == {"error": "ONE_POSTING_ONLY"}
+    assert core.requests == []
+
+
+def test_prompt_sends_posting_edits_to_the_copy():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "공고용 사본을 document_ids로 넣어요" in prompt
+
+
+def test_prompt_says_card_failed_only_when_the_tool_failed():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "도구를 부르지 않았으면 카드가 열리지 않았다고 말하지 않아요" in prompt
+
+
+def test_prompt_forbids_repeats_and_self_apology():
+    prompt = (
+        Path(__file__).resolve().parents[1] / "src/app/harness/personal/prompt.md"
+    ).read_text()
+    assert "같은 뜻을 두 문장으로 되풀이하지 않아요" in prompt
+    assert "바로잡을 때 사과하거나" in prompt
 
 
 async def test_edit_document_conflict_is_a_tool_error():

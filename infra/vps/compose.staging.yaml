@@ -85,6 +85,7 @@ x-ai-env: &ai-env
   R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
   CHAT_MAX_OUTPUT_TOKENS: "4096"
   MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
+  MODEL_FALLBACK: anthropic/claude-haiku-5-5
   MODEL_PRO: deepseek/deepseek-v4.1-flash-1017
   MODEL_ULTRA: deepseek/deepseek-v4.1-flash-1017
   MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
