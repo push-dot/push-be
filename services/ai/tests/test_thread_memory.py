@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from itertools import pairwise
 from typing import ClassVar
@@ -7,12 +8,14 @@ from typing import ClassVar
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.framework.untrusted import as_data
+from app.harness import memory
 from app.harness.memory import (
     COMPACT_ABOVE,
     KEEP_RECENT,
     SUMMARY_MAX,
     compact,
     estimate_tokens,
+    memory_update,
     message_text,
     plan_compaction,
 )
@@ -183,6 +186,60 @@ async def test_compact_skips_messages_without_ids():
     assert await compact(messages, "", _SummaryModel()) is None
 
 
+class _CountingBoom:
+    def __init__(self):
+        self.calls = 0
+
+    async def ainvoke(self, messages, **kwargs):
+        self.calls += 1
+        raise RuntimeError("down")
+
+
+class _CountingEmpty:
+    def __init__(self):
+        self.calls = 0
+
+    async def ainvoke(self, messages, **kwargs):
+        self.calls += 1
+        return AIMessage(content="")
+
+
+class _Slow:
+    async def ainvoke(self, messages, **kwargs):
+        await asyncio.sleep(1)
+        return AIMessage(content="늦은 요약")
+
+
+async def test_failed_summary_is_not_retried_for_a_while():
+    memory._failed_at.clear()
+    llm = _CountingBoom()
+    assert await memory_update(_over_budget(), "", llm, thread="t1") is None
+    assert await memory_update(_over_budget(), "", llm, thread="t1") is None
+    assert llm.calls == 1
+
+
+async def test_empty_summary_counts_as_failed():
+    memory._failed_at.clear()
+    llm = _CountingEmpty()
+    assert await memory_update(_over_budget(), "", llm, thread="t2") is None
+    assert await memory_update(_over_budget(), "", llm, thread="t2") is None
+    assert llm.calls == 1
+
+
+async def test_slow_summary_is_cut_at_the_timeout(monkeypatch):
+    memory._failed_at.clear()
+    monkeypatch.setattr(memory, "SUMMARY_TIMEOUT_SECONDS", 0.05)
+    result = await asyncio.wait_for(memory_update(_over_budget(), "", _Slow(), thread="t3"), 0.5)
+    assert result is None
+
+
+async def test_without_thread_there_is_no_backoff():
+    llm = _CountingBoom()
+    assert await memory_update(_over_budget(), "", llm) is None
+    assert await memory_update(_over_budget(), "", llm) is None
+    assert llm.calls == 2
+
+
 async def test_two_hundred_turns_stay_within_one_turn_of_the_budget():
     model = _SummaryModel()
     messages: list = []
@@ -261,7 +318,7 @@ async def _series(off: bool, monkeypatch):
     UsageLC.seen = []
     if off:
 
-        async def _off(messages, summary, llm):
+        async def _off(messages, summary, llm, thread=None):
             return None
 
         monkeypatch.setattr("app.harness.memory.compact", _off)
