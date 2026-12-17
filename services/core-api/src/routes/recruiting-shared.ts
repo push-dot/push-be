@@ -188,6 +188,9 @@ export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_k
 export const openClause = (withStatus: boolean): string =>
   withStatus ? "p.status = 'OPEN' AND p.closed_at IS NULL" : "p.closed_at IS NULL";
 
+export const liveClause = (withStatus: boolean): string =>
+  `${openClause(withStatus)} AND (p.deadline IS NULL OR p.deadline >= (now() AT TIME ZONE 'Asia/Seoul')::date)`;
+
 export const withPublicStatus = async <T>(run: (withStatus: boolean) => Promise<T>): Promise<T> => {
   try {
     return await run(true);
