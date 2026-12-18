@@ -16840,6 +16840,286 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/bots/{id}/routines": {
+      "get": {
+        "operationId": "getBotsByIdRoutines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "routines": {
+                          "items": {
+                            "properties": {
+                              "botId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "consecutiveFailures": {
+                                "type": "integer"
+                              },
+                              "disabledReason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "id": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "intervalMinutes": {
+                                "enum": [
+                                  240,
+                                  720,
+                                  1440
+                                ],
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "look_around",
+                                  "check"
+                                ],
+                                "type": "string"
+                              },
+                              "lastRunAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "nextRunAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "botId",
+                              "kind",
+                              "intervalMinutes",
+                              "enabled",
+                              "consecutiveFailures",
+                              "disabledReason",
+                              "lastRunAt",
+                              "nextRunAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "routines"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's scheduled routines",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "operationId": "postBotsByIdRoutines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "intervalMinutes": {
+                    "enum": [
+                      240,
+                      720,
+                      1440
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "look_around",
+                      "check"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "intervalMinutes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "botId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        },
+                        "disabledReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "intervalMinutes": {
+                          "enum": [
+                            240,
+                            720,
+                            1440
+                          ],
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "look_around",
+                            "check"
+                          ],
+                          "type": "string"
+                        },
+                        "lastRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "botId",
+                        "kind",
+                        "intervalMinutes",
+                        "enabled",
+                        "consecutiveFailures",
+                        "disabledReason",
+                        "lastRunAt",
+                        "nextRunAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Create or re-enable one routine for a Bot",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/bots/{id}/services": {
       "get": {
         "description": "F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.",
@@ -18117,6 +18397,142 @@
           }
         },
         "summary": "Find text in a bot's chat",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/bots/{id}/wakeups": {
+      "get": {
+        "operationId": "getBotsByIdWakeups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "wakeups": {
+                          "items": {
+                            "properties": {
+                              "createdAt": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "id": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "jobId": {
+                                "anyOf": [
+                                  {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "modelCalled": {
+                                "type": "boolean"
+                              },
+                              "reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "routineId": {
+                                "anyOf": [
+                                  {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "scheduledFor": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "slotKey": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "enum": [
+                                  "routine",
+                                  "event"
+                                ],
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "QUEUED",
+                                  "RUNNING",
+                                  "DONE",
+                                  "SKIPPED",
+                                  "FAILED"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "routineId",
+                              "source",
+                              "slotKey",
+                              "scheduledFor",
+                              "status",
+                              "reason",
+                              "modelCalled",
+                              "jobId",
+                              "createdAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "wakeups"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's recent routine and event wakeups",
         "tags": [
           "bots"
         ],
@@ -36488,6 +36904,202 @@
         "summary": "Select a project blueprint",
         "tags": [
           "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/routines/{id}": {
+      "delete": {
+        "operationId": "deleteRoutinesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete a routine",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      },
+      "patch": {
+        "operationId": "patchRoutinesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "intervalMinutes": {
+                    "enum": [
+                      240,
+                      720,
+                      1440
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "intervalMinutes",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "botId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        },
+                        "disabledReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "intervalMinutes": {
+                          "enum": [
+                            240,
+                            720,
+                            1440
+                          ],
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "look_around",
+                            "check"
+                          ],
+                          "type": "string"
+                        },
+                        "lastRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "botId",
+                        "kind",
+                        "intervalMinutes",
+                        "enabled",
+                        "consecutiveFailures",
+                        "disabledReason",
+                        "lastRunAt",
+                        "nextRunAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change a routine interval or turn it on/off",
+        "tags": [
+          "bots"
         ],
         "x-owner": "core"
       }

@@ -68,6 +68,8 @@ export interface CoreEnv {
   TOSS_SECRET_KEY?: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
+  /** O-149: provider/routine failures go here, never to the user's thread. */
+  ALERT_EMAIL_TO?: string;
   EXPO_ACCESS_TOKEN?: string;
   INTERNAL_JOB_TOKEN?: string;
   INTERNAL_API_SECRET?: string;

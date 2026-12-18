@@ -6,6 +6,7 @@ import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
+import { runRoutines } from "./routines.ts";
 import { isJsonObject, readObject } from "./recruiting-shared.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -433,8 +434,15 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
     // Before migration 0130 the table is absent; the rest of the hourly run still counts.
     console.error(JSON.stringify({ taskReminderError: String(error instanceof Error ? error.message : error) }));
   }
+  let routines = 0;
+  try {
+    routines = await runRoutines(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
+  }
   const counts = { briefings, deadlines, reminders, watched };
   if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
+  if (routines > 0) {Object.assign(counts, { routines });}
   return data(200, counts, ctx.rid);
 };
 

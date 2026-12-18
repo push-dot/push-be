@@ -50,6 +50,7 @@ import { dispatchProfiles } from "./routes/profiles.ts";
 import { dispatchSearch } from "./routes/search.ts";
 import { dispatchBotApprovals } from "./routes/bot-approvals.ts";
 import { dispatchBotChat } from "./routes/bot-chat.ts";
+import { dispatchRoutines } from "./routes/routines.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
@@ -368,7 +369,10 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (botApprovals) {return botApprovals;}
   const botChat = await dispatchBotChat(ctx, path);
   if (botChat) {return botChat;}
+  const routines = await dispatchRoutines(ctx, path);
+  if (routines) {return routines;}
   const bots = await dispatchBots(ctx, path);
+  if (bots) {return bots;}
   if (bots) {return bots;}
   const materials = await dispatchMaterials(ctx, path);
   if (materials) {return materials;}

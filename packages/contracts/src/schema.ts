@@ -1019,6 +1019,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a Bot's scheduled routines */
+        get: operations["getBotsByIdRoutines"];
+        put?: never;
+        /** Create or re-enable one routine for a Bot */
+        post: operations["postBotsByIdRoutines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/services": {
         parameters: {
             query?: never;
@@ -1156,6 +1174,23 @@ export interface paths {
          * @description Messages of the thread that contain q, case-insensitive, newest first. total counts every match; items holds at most 200. A bot with no thread has none.
          */
         get: operations["getBotsByIdTranscriptMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/wakeups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a Bot's recent routine and event wakeups */
+        get: operations["getBotsByIdWakeups"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4940,6 +4975,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a routine */
+        delete: operations["deleteRoutinesById"];
+        options?: never;
+        head?: never;
+        /** Change a routine interval or turn it on/off */
+        patch: operations["patchRoutinesById"];
         trace?: never;
     };
     "/api/v1/search": {
@@ -10230,6 +10283,98 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBotsByIdRoutines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            routines: {
+                                /** Format: uuid */
+                                botId: string;
+                                consecutiveFailures: number;
+                                disabledReason: string | null;
+                                enabled: boolean;
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                intervalMinutes: 240 | 720 | 1440;
+                                /** @enum {string} */
+                                kind: "look_around" | "check";
+                                lastRunAt: string | null;
+                                nextRunAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postBotsByIdRoutines: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    intervalMinutes: 240 | 720 | 1440;
+                    /** @enum {string} */
+                    kind: "look_around" | "check";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            botId: string;
+                            consecutiveFailures: number;
+                            disabledReason: string | null;
+                            enabled: boolean;
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            intervalMinutes: 240 | 720 | 1440;
+                            /** @enum {string} */
+                            kind: "look_around" | "check";
+                            lastRunAt: string | null;
+                            nextRunAt: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getBotsByIdServices: {
         parameters: {
             query?: never;
@@ -10492,6 +10637,49 @@ export interface operations {
                         data: {
                             items: components["schemas"]["TranscriptMatch"][];
                             total: number;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotsByIdWakeups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            wakeups: {
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: uuid */
+                                id: string;
+                                jobId: string | null;
+                                modelCalled: boolean;
+                                reason: string | null;
+                                routineId: string | null;
+                                /** Format: date-time */
+                                scheduledFor: string;
+                                slotKey: string;
+                                /** @enum {string} */
+                                source: "routine" | "event";
+                                /** @enum {string} */
+                                status: "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
+                            }[];
                         };
                     };
                 };
@@ -18106,6 +18294,80 @@ export interface operations {
                         data: {
                             blueprint: components["schemas"]["Project"];
                             manifest: components["schemas"]["CareerProjectManifest"];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteRoutinesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: boolean;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchRoutinesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @enum {string} */
+                    intervalMinutes: 240 | 720 | 1440;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            botId: string;
+                            consecutiveFailures: number;
+                            disabledReason: string | null;
+                            enabled: boolean;
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            intervalMinutes: 240 | 720 | 1440;
+                            /** @enum {string} */
+                            kind: "look_around" | "check";
+                            lastRunAt: string | null;
+                            nextRunAt: string | null;
                         };
                     };
                 };
