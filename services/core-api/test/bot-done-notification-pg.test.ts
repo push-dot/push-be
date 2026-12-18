@@ -75,6 +75,8 @@ async def main():
             return await conn.fetchval(sql, *args)
         async def fetch(self, sql, *args):
             return [dict(row) for row in await conn.fetch(sql, *args)]
+        async def execute(self, sql, *args):
+            return await conn.execute(sql, *args)
     payload = json.loads(os.environ["PAYLOAD"])
     await make_notify(lambda: Q(), lambda messages: asyncio.sleep(0, result=0))(type("C", (), {"job": {"payload": payload}})())
     await conn.close()
