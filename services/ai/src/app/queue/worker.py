@@ -100,10 +100,6 @@ class JobCancelled(Exception):
     pass
 
 
-class LeaseLost(Exception):
-    """The job row or the conversation lock is no longer ours."""
-
-
 class JobFailed(Exception):
     def __init__(self, error: dict):
         super().__init__(error.get("message", ""))
