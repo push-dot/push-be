@@ -169,3 +169,27 @@ jobs:
           fi
           echo "ok: received done without credit/provider failure"
           tail -8 "$OUT"
+
+      - name: R-05 smoke account response and cancel
+        if: steps.gate.outputs.run_bot == 'true'
+        env:
+          DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+          STAGING_GATEWAY_ORIGIN: https://push-be-staging.youngjoon568.workers.dev
+        run: |
+          set -euo pipefail
+          node --experimental-strip-types services/gateway/scripts/staging-bot-smoke.ts
+
+      - name: Alert operators when the smoke fails
+        if: failure() && steps.gate.outputs.run_bot == 'true'
+        env:
+          DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DISCORD_ALERT_WEBHOOK_URL:-}" ]; then
+            echo "DISCORD_ALERT_WEBHOOK_URL is not set; no alert sent"
+            exit 0
+          fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          PAYLOAD="$(node -e 'console.log(JSON.stringify({content: process.argv[1]}))' \
+            "staging bot smoke failed: ${GITHUB_SHA} ${RUN_URL}")"
+          curl -fsS -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_ALERT_WEBHOOK_URL"
