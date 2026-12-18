@@ -4,6 +4,8 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID, uuid4
 
+from app.framework.log_event import APPROVAL_CONSUMED, log_event
+
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import (
@@ -218,6 +220,13 @@ class ApprovalService:
             except Exception as err:
                 raise map_revision_err(err)
             a.revision += 1
+            log_event(
+                APPROVAL_CONSUMED,
+                approval_id=str(approval_id),
+                user_id=str(user_id),
+                decision=ent.APPROVAL_CONSUMED,
+                kind=kind,
+            )
         return a
 
     async def denied_evidence(self, user_id: UUID, application_id: UUID) -> set[UUID]:

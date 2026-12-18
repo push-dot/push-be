@@ -13,6 +13,7 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import BaseModel, BeforeValidator
 
 from app.domain.errors import DomainError
+from app.framework.log_event import TOOL_RETRIED, log_event
 from app.harness.core_client import CoreError
 from app.harness.policy import Exposure, Tier
 
@@ -155,5 +156,13 @@ async def call_retrying(
     result, ok = await call_structured(spec, args, ctx)
     if ok or spec.tier is not Tier.READ or result.get("error") != "TOOL_FAILED":
         return result, ok, False
+    log_event(
+        TOOL_RETRIED,
+        tool=spec.name,
+        user_id=str(ctx.user_id or ""),
+        conversation_id=str(ctx.conversation_id or ""),
+        attempt=2,
+        reason="TOOL_FAILED",
+    )
     result, ok = await call_structured(spec, args, ctx)
     return result, ok, True

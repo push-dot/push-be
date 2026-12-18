@@ -4,6 +4,7 @@ import re
 import unicodedata
 from uuid import UUID, uuid4
 
+from app.framework.log_event import MEMORY_SAVED, log_event
 from app.harness.memory import SUMMARY_MAX, estimate_tokens
 
 # What every personal turn reads, newest change first. The app shows up to 200 (core GET /me/memories).
@@ -126,4 +127,5 @@ async def remember(db, user_id, text: str) -> dict:
     if _RRN.search(fact):
         return {"saved": False, "reason": "SENSITIVE"}
     await db.do(lambda: _save(db, uid, fact))
+    log_event(MEMORY_SAVED, user_id=str(uid), count=1)
     return {"saved": True, "text": fact}

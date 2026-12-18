@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 from typing import Any
 from datetime import UTC, datetime, timezone
@@ -16,6 +17,7 @@ from app.domain import entities as ent
 from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import INTERNAL, DomainError
+from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.untrusted import strip_exfil
 from app.harness.document_edits import env_core
@@ -527,6 +529,7 @@ class HarnessRuntime:
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False
+        began = time.perf_counter()
         try:
             first = run.status("thinking", THINKING)
             if first is not None:
@@ -537,6 +540,20 @@ class HarnessRuntime:
             ok = True
         finally:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
+            bot = conversation.get("bot")
+            log_event(
+                TURN_DONE,
+                job_id=str(payload.get("job_id") or ""),
+                user_id=str(payload.get("user_id") or ""),
+                conversation_id=str(payload.get("conversation_id") or ""),
+                bot=str(bot.get("kind") or "") if isinstance(bot, dict) else "",
+                ms=int((time.perf_counter() - began) * 1000),
+                model_calls=sum(
+                    int(row.get("calls") or 0)
+                    for row in (turn.get("tiers") or {}).values()),
+                stages=len(turn.get("stages") or []),
+                ok=ok,
+            )
             gate = getattr(self.svc, "ai", None)
             if gate is not None:
                 await _shield_settle_turn(settle_turn(gate, turn, ok))

@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
+from app.framework.log_event import TOOL_HELD, log_event
 from app.framework.models import _content
 from app.framework.untrusted import as_data
 from app.harness.approval import (
@@ -776,6 +777,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         quick = state.get("quick_start")
         asks = write_needs_approval(
             mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated)
+        if asks:
+            log_event(
+                TOOL_HELD,
+                tool=tool.name,
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(state.get("conversation_id") or ""),
+                tier=tier,
+                exposure=str(exposure),
+            )
         if asks and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page):
             logging.getLogger(__name__).warning(
                 "tool %s held for the user: untrusted text in the thread (%s)", tool.name, exposure)
