@@ -12,7 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from langgraph.types import interrupt
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.domain.access_mode import AccessMode
@@ -309,6 +309,43 @@ class WriteMemoryTopicArgs(BaseModel):
 
 class RecentOutcomesArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
+
+
+TaskStatus = Literal["open", "waiting", "done", "canceled"]
+
+
+class ListTasksArgs(BaseModel):
+    status: TaskStatus | None = None
+    include_done: bool = False
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class UpsertTaskArgs(_Camel):
+    task_id: OptionalId = None
+    title: str | None = Field(default=None, max_length=500)
+    status: TaskStatus | None = None
+    due_at: datetime | None = None
+    expected_revision: int | None = Field(default=None, ge=1)
+    application_id: OptionalId = None
+    calendar_event_id: OptionalId = None
+
+    @model_validator(mode="after")
+    def _rules(self) -> UpsertTaskArgs:
+        if self.title is not None and not self.title.strip():
+            raise ValueError("title must not be blank")
+        if self.due_at is not None and self.due_at.tzinfo is None:
+            raise ValueError("due_at must include a timezone")
+        if self.task_id is None:
+            if self.title is None:
+                raise ValueError("title is required for a new task")
+            if self.expected_revision is not None:
+                raise ValueError("expected_revision is only for an existing task")
+        else:
+            if self.expected_revision is None:
+                raise ValueError("expected_revision is required to update a task")
+            if self.title is None and self.status is None and self.due_at is None:
+                raise ValueError("nothing to update")
+        return self
 
 
 class PageArgs(BaseModel):
@@ -950,6 +987,29 @@ async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict
         ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
 
 
+async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
+    from app.harness.personal.tasks import list_tasks
+    return {"items": await list_tasks(
+        ctx.db, ctx.user_id, _memory_scope(ctx),
+        status=args.status, include_done=args.include_done, limit=args.limit)}
+
+
+async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:
+    from app.harness.personal.tasks import upsert_task
+    return await upsert_task(
+        ctx.db, ctx.user_id, _memory_scope(ctx),
+        task_id=args.task_id,
+        title=args.title,
+        status=args.status,
+        due_at=args.due_at,
+        expected_revision=args.expected_revision,
+        conversation_id=ctx.conversation_id,
+        application_id=args.application_id,
+        calendar_event_id=args.calendar_event_id,
+        source_job_id=ctx.job_id,
+    )
+
+
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     gate = current_ai_gate()
     job_id = ctx.usage_job_id or None
@@ -1255,6 +1315,7 @@ CARD_LABEL = {
     "remember": "기억하기",
     "forget_memory": "기억 지우기",
     "write_memory_topic": "주제 메모 저장",
+    "upsert_task": "할 일 저장",
     "apply_to_posting": "지원하기",
     "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
@@ -1335,6 +1396,8 @@ PERSONAL_TOOLS = [
           "최근 지원 결과를 봐요"),
     _spec("list_worker_notes", Tier.READ, RecentOutcomesArgs, _list_worker_notes,
           "워커 노트를 봐요"),
+    _spec("list_tasks", Tier.READ, ListTasksArgs, _list_tasks, "할 일을 봐요"),
+    _spec("upsert_task", Tier.SAFE_WRITE, UpsertTaskArgs, _upsert_task, "할 일을 저장해요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,
