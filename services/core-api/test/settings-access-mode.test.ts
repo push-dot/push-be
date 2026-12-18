@@ -89,6 +89,11 @@ test("settings round-trip aiAccessMode and reject an unknown mode", async () => 
   assert.equal(update?.params[Number(mode[1]) - 1], "BYPASS");
 
   resetLimits();
+  const readOnly = await handle(patch("/api/v1/me/settings", { aiAccessMode: "READ_ONLY" }), env(), deps(query));
+  assert.equal(readOnly.status, 200);
+  assert.equal((await jsonOf<{ data: { aiAccessMode: string } }>(readOnly)).data.aiAccessMode, "READ_ONLY");
+
+  resetLimits();
   const bad = await handle(patch("/api/v1/me/settings", { aiAccessMode: "YOLO" }), env(), deps(authed([], async (sql) => {
     if (sql.includes("INSERT INTO user_settings")) {return empty;}
     if (sql.includes("user_settings")) {return { rows: [settingsRow("AUTO")], rowCount: 1 };}

@@ -2370,7 +2370,8 @@
             "enum": [
               "ALWAYS_ASK",
               "AUTO",
-              "BYPASS"
+              "BYPASS",
+              "READ_ONLY"
             ],
             "type": "string"
           },
@@ -11655,7 +11656,8 @@
             "enum": [
               "ALWAYS_ASK",
               "AUTO",
-              "BYPASS"
+              "BYPASS",
+              "READ_ONLY"
             ],
             "type": "string"
           },
@@ -20817,6 +20819,7 @@
                       "ALWAYS_ASK",
                       "AUTO",
                       "BYPASS",
+                      "READ_ONLY",
                       "SUGGEST",
                       "CONFIRM_ACTIONS"
                     ],
@@ -21127,6 +21130,7 @@
                       "ALWAYS_ASK",
                       "AUTO",
                       "BYPASS",
+                      "READ_ONLY",
                       "SUGGEST",
                       "CONFIRM_ACTIONS"
                     ],
@@ -31480,7 +31484,8 @@
                     "enum": [
                       "ALWAYS_ASK",
                       "AUTO",
-                      "BYPASS"
+                      "BYPASS",
+                      "READ_ONLY"
                     ],
                     "type": "string"
                   },

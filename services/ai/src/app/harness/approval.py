@@ -260,6 +260,7 @@ def _shown(url: str) -> str:
 
 async def create_tool_approval(
     db, *, user_id, conversation_id, job_id, tool, args, tool_call_id,
+    allow_always: bool = True,
 ) -> tuple[dict, bool]:
     approval_id = approval_id_for(str(job_id), str(tool_call_id))
     if isinstance(args, dict):
@@ -298,6 +299,8 @@ async def create_tool_approval(
             UUID(str(conversation_id)))
         if not in_bot:
             options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
+    if not allow_always:
+        options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
     event = tool_action_event(
         approval_id, summary, tool.name, payload, rows or None,
         title=title, options=options)

@@ -337,7 +337,7 @@ export const routes: Array<Route> = [
       contactVisibility: enumOf("accepted", "followers", "everyone", "private"),
       defaultTone: enumOf("as_is", "professional", "confident", "concise", "technical", "friendly"),
       locale: enumOf("ko", "en"),
-      aiAccessMode: enumOf("ALWAYS_ASK", "AUTO", "BYPASS"),
+      aiAccessMode: enumOf("ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"),
     }, [])),
     responses: { 200: ok(ref("UserSettings")) },
   }),
@@ -602,7 +602,7 @@ export const schemas = {
     contactVisibility: enumOf("accepted", "followers", "everyone", "private"),
     defaultTone: enumOf("as_is", "professional", "confident", "concise", "technical", "friendly"),
     allowAiReadMyFiles: bool,
-    aiAccessMode: enumOf("ALWAYS_ASK", "AUTO", "BYPASS"),
+    aiAccessMode: enumOf("ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"),
   }),
   Post: obj({
     id: uuid,

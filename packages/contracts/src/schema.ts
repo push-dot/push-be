@@ -5736,7 +5736,7 @@ export interface components {
              * @description Defaults to the saved user setting
              * @enum {string}
              */
-            accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+            accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
             ai?: {
                 /**
                  * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -8035,7 +8035,7 @@ export interface components {
         };
         UserSettings: {
             /** @enum {string} */
-            aiAccessMode: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+            aiAccessMode: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
             allowAiReadMyFiles: boolean;
             /** @enum {string} */
             careerStatusVisibility: "everyone" | "followers" | "private";
@@ -11598,7 +11598,7 @@ export interface operations {
                      * @description SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting
                      * @enum {string}
                      */
-                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "SUGGEST" | "CONFIRM_ACTIONS";
+                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY" | "SUGGEST" | "CONFIRM_ACTIONS";
                     ai?: {
                         /**
                          * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -11694,7 +11694,7 @@ export interface operations {
                      * @description SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting
                      * @enum {string}
                      */
-                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "SUGGEST" | "CONFIRM_ACTIONS";
+                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY" | "SUGGEST" | "CONFIRM_ACTIONS";
                     ai?: {
                         /**
                          * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -15826,7 +15826,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    aiAccessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+                    aiAccessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
                     allowAiReadMyFiles?: boolean;
                     /** @enum {string} */
                     careerStatusVisibility?: "everyone" | "followers" | "private";

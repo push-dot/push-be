@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from app.domain.access_mode import AccessMode
+from app.harness.outbound_guard import outbound_guard as outbound_guard
 
 
 class Tier(StrEnum):
@@ -17,6 +19,18 @@ class Tier(StrEnum):
 class Decision(StrEnum):
     EXECUTE = "EXECUTE"
     ASK = "ASK"
+
+
+class Origin(StrEnum):
+    """Who started the run. A check, briefing or routine acts without the user watching it."""
+
+    USER_TURN = "user_turn"
+    CHECK = "check"
+    BRIEFING = "briefing"
+    ROUTINE = "routine"
+
+
+RunOrigin = Origin
 
 
 class Exposure(StrEnum):
@@ -45,6 +59,11 @@ _DECISIONS = {
     (AccessMode.BYPASS, Tier.EXTERNAL_READ): Decision.EXECUTE,
     (AccessMode.BYPASS, Tier.SAFE_WRITE): Decision.EXECUTE,
     (AccessMode.BYPASS, Tier.RISKY_WRITE): Decision.EXECUTE,
+    # Read-only still reads (an outside page included); every write stops here.
+    (AccessMode.READ_ONLY, Tier.READ): Decision.EXECUTE,
+    (AccessMode.READ_ONLY, Tier.EXTERNAL_READ): Decision.EXECUTE,
+    (AccessMode.READ_ONLY, Tier.SAFE_WRITE): Decision.ASK,
+    (AccessMode.READ_ONLY, Tier.RISKY_WRITE): Decision.ASK,
 }
 
 
@@ -60,6 +79,36 @@ ASK_UNLESS_BYPASS = frozenset({"update_application_stage"})
 
 
 _WRITES = frozenset({Tier.SAFE_WRITE, Tier.RISKY_WRITE})
+
+# A write that leaves Push: a standing approval is never offered for it, even in a user turn.
+EXTERNAL_SEND_TOOLS = frozenset({
+    "apply_to_posting", "accept_offer", "change_applicant_stage", "update_application_stage",
+    "send_offer", "create_company_post", "update_published_posting", "publish_posting",
+    "close_posting", "site_submit", "site_upload", "site_type", "site_click", "site_select",
+})
+
+
+def standing_options(
+    tool: str | None = None, *,
+    tier: Tier | None = None,
+    mode: AccessMode | None = None,
+    origin: Origin | str = Origin.USER_TURN,
+    exposure: Exposure | str = Exposure.NONE,
+    external: bool = False,
+) -> bool:
+    """Whether a card may offer 'always allow' for this call (H-13).
+
+    A standing approval needs a user who is watching, a tool that does not always ask, a call
+    that does not send anything outside Push, and no untrusted text in view.
+    """
+    del mode
+    origin_ = origin if isinstance(origin, Origin) else Origin(origin)
+    exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
+    if origin_ is not Origin.USER_TURN or exposure_ is not Exposure.NONE or external:
+        return False
+    if tool in ALWAYS_ASK_TOOLS or tool in ASK_UNLESS_BYPASS or tool in EXTERNAL_SEND_TOOLS:
+        return False
+    return tier not in _WRITES
 
 # Applied at once; the app shows what changed and lets the person 되돌리기 (rule 39). Nothing leaves
 # Push and the change can be put back, so no card asks first.
@@ -89,20 +138,26 @@ def _held(tier: Tier, tool: str | None, exposure: Exposure) -> bool:
 
 
 def decide(
-    mode: AccessMode, tier: Tier, tool: str | None = None, *,
+    mode: AccessMode, tier: Any, tool: str | None = None, *,
     quick_start: bool = False, supplied: bool = False, granted: bool = False,
-    exposure: Exposure = Exposure.NONE, dictated: bool = False,
+    exposure: Exposure | str = Exposure.NONE, dictated: bool = False,
+    origin: Origin | str = Origin.USER_TURN,
 ) -> Decision:
     """supplied: the user gave this URL in the thread. granted: the bot holds a grant for its
     host. dictated: untrusted text in view could have built this URL, so it may carry the user's
-    data out, and only the user may open it."""
+    data out, and only the user may open it. origin: a check, briefing or routine never writes
+    on its own, whatever the access mode says (F-40)."""
+    origin_ = origin if isinstance(origin, Origin) else Origin(origin)
+    exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
     if tool in ALWAYS_ASK_TOOLS:
         return Decision.ASK
     if tool in ASK_UNLESS_BYPASS and mode is not AccessMode.BYPASS:
         return Decision.ASK
     if not isinstance(tier, Tier):
         tier = tier.metadata["tier"]
-    if _held(tier, tool, exposure):
+    if tier in _WRITES and origin_ is not Origin.USER_TURN:
+        return Decision.ASK
+    if _held(tier, tool, exposure_):
         return Decision.ASK
     if tier is Tier.EXTERNAL_READ and supplied:
         return Decision.EXECUTE

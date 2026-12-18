@@ -14,7 +14,7 @@ export type ResumeJob = {
   idempotencyKey?: string;
 };
 
-const CARRIED = ["ai", "access_mode", "accessMode", "intent"] as const;
+const CARRIED = ["ai", "access_mode", "accessMode", "intent", "origin"] as const;
 
 const CONVERSATION = `SELECT c.company_id, co.plan AS company_plan, u.plan AS user_plan,
     (SELECT payload FROM ai_jobs WHERE conversation_id = c.id AND type IN ('chat', 'employer_ai') ORDER BY created_at DESC LIMIT 1) AS last

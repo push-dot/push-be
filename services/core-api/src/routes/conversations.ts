@@ -53,6 +53,7 @@ export const CANONICAL_ACCESS: AccessModes = {
   ALWAYS_ASK: "ALWAYS_ASK",
   AUTO: "AUTO",
   BYPASS: "BYPASS",
+  READ_ONLY: "READ_ONLY",
   SUGGEST: "AUTO",
   CONFIRM_ACTIONS: "ALWAYS_ASK",
 };
@@ -415,7 +416,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const access = typeof body.accessMode === "string" ? body.accessMode : "";
   if (access && !CANONICAL_ACCESS[access]) {
-    throw new HttpError(400, "VALIDATION_ERROR", "must be ALWAYS_ASK, AUTO, BYPASS, SUGGEST, or CONFIRM_ACTIONS", { field: "accessMode" });
+    throw new HttpError(400, "VALIDATION_ERROR", "must be ALWAYS_ASK, AUTO, BYPASS, READ_ONLY, SUGGEST, or CONFIRM_ACTIONS", { field: "accessMode" });
   }
   let context: JsonObject = {};
   const rawContext = body.context;

@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
@@ -52,8 +53,11 @@ from app.harness.policy import (
     WAITING_TOOLS,
     Decision,
     Exposure,
+    Origin,
     Tier,
     decide,
+    outbound_guard,
+    standing_options,
 )
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
@@ -110,6 +114,8 @@ class HarnessState(TypedDict, total=False):
     conversation_id: str
     job_id: str
     access_mode: str
+    # user_turn / check / briefing / routine: background runs never write on their own (F-40).
+    origin: str
     tool_calls_used: int
     # Approval cards the user declined this turn; see harness/rejection.py.
     declines: int
@@ -222,11 +228,58 @@ def quick_start_resume(intent: object, current: dict | None = None) -> dict | No
 
 def write_needs_approval(mode, tier, quick_start, tool: str | None = None, *,
                          supplied: bool = False, granted: bool = False,
-                         exposure: Exposure = Exposure.NONE, dictated: bool = False) -> bool:
+                         exposure: Exposure = Exposure.NONE, dictated: bool = False,
+                         origin: Origin = Origin.USER_TURN) -> bool:
     resolved = tier if isinstance(tier, Tier) or hasattr(tier, "metadata") else Tier(str(tier))
     return decide(mode, resolved, tool, quick_start=isinstance(quick_start, dict),
                   supplied=supplied, granted=granted, exposure=exposure,
-                  dictated=dictated) is Decision.ASK
+                  dictated=dictated, origin=origin) is Decision.ASK
+
+
+def _origin(state: Mapping[str, Any]) -> Origin:
+    raw = state.get("origin") or Origin.USER_TURN
+    try:
+        return raw if isinstance(raw, Origin) else Origin(str(raw))
+    except ValueError:
+        return Origin.USER_TURN
+
+
+def _blocked_write(state: HarnessState, tool_name: str, summary: str, tier: str,
+                   call_id: str, used: int, result: dict[str, Any]) -> Command[Any]:
+    emit(_tool_event(tool_name, "err", summary, tier, result))
+    return _tool_command(
+        state,
+        [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
+        {call_id},
+        tool_calls_used=used + 1,
+    )
+
+
+async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any,
+                         reason: str) -> None:
+    """Best effort: a refusal is still enforced when the audit row cannot be written."""
+    try:
+        from app.audit import AuditActor, record_audit_event
+        origin = _origin(state)
+        background = origin is not Origin.USER_TURN
+        payload: dict[str, Any] = (
+            args if isinstance(args, dict) else args.model_dump(mode="json"))
+        await record_audit_event(
+            db,
+            event_code="tool.refused",
+            trigger="check" if background else "bot_turn",
+            step=("policy.outbound_guard" if reason == "SENSITIVE_VALUE_BLOCKED"
+                  else "policy.read_only"),
+            actor=AuditActor(
+                kind="check" if background else "bot_turn",
+                user_id=state.get("user_id"),
+            ),
+            target_id=tool_name,
+            args=payload,
+            refusal_reason=reason,
+        )
+    except Exception:
+        return
 
 
 def _exposure(state: dict, tools_by_name: dict) -> Exposure:
@@ -1032,6 +1085,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             db=db,
             core=core,
             access_mode=mode.value,
+            origin=_origin(state).value,
             supplied=supplied,
             exposure=exposure,
             user_text=_seen_text(state),
@@ -1059,7 +1113,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             tool = _callable(state, name)
             if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS or name in WAITING_TOOLS
                     or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
-                                            exposure=exposure)):
+                                            exposure=exposure, origin=_origin(state))):
                 break
             try:
                 args = tool.args_model.model_validate(raw_args)
@@ -1204,6 +1258,17 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     {call_id},
                     tool_calls_used=used + 1,
                 )
+        origin = _origin(state)
+        if mode is AccessMode.READ_ONLY and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            blocked = {"error": "READ_ONLY", "message": "읽기 전용 모드라 실행하지 않았어요."}
+            await _audit_refusal(db, state, tool.name, args, "READ_ONLY")
+            return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
+        if tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            sensitive = outbound_guard(tool.name, args)
+            if sensitive:
+                blocked = {"error": "SENSITIVE_VALUE_BLOCKED", "kinds": sensitive}
+                await _audit_refusal(db, state, tool.name, args, "SENSITIVE_VALUE_BLOCKED")
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
         exposure = _exposure(state, tools_by_name)
         read_key = (
             _call_key(tool.name, args)
@@ -1254,7 +1319,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             args.url, exposure, _seen_text(state), page["granted"])
         quick = state.get("quick_start")
         asks = write_needs_approval(
-            mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated)
+            mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated,
+            origin=origin)
         ungrounded = _ungrounded_write(state, tool, args)
         if ungrounded:
             asks = True
@@ -1271,7 +1337,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if (
             asks
             and not ungrounded
-            and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page)
+            and not write_needs_approval(
+                mode, meta["tier"], quick, tool.name, **page, origin=origin)
         ):
             logging.getLogger(__name__).warning(
                 "tool %s held for the user: untrusted text in the thread (%s)",
@@ -1289,6 +1356,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 tool=tool,
                 args=args,
                 tool_call_id=call_id,
+                allow_always=standing_options(
+                    tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
             )
             if created:
                 emit(_tool_event(tool.name, "wait", summary, tier))

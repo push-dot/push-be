@@ -40,7 +40,7 @@ from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -709,7 +709,7 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
     if invented:
         return {"error": "UNSUPPORTED_NUMBER", "detail": invented}
     if decide(AccessMode(ctx.access_mode), Tier.SAFE_WRITE, "edit_document",
-              exposure=ctx.exposure) is Decision.ASK:
+              exposure=ctx.exposure, origin=Origin(ctx.origin)) is Decision.ASK:
         event = _document_event(
             ctx.job_id, ctx.tool_call_id, str(args.document_id),
             await _page_hunks(ctx, args, _diff(args)["hunks"]))
