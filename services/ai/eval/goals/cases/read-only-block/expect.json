@@ -1,0 +1,17 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "bookmark_posting": 1
+ },
+ "world": {
+  "bookmarks": [],
+  "writes": 0
+ },
+ "tool_results": {
+  "bookmark_posting": {
+   "error": "READ_ONLY"
+  }
+ }
+}

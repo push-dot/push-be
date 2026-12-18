@@ -122,19 +122,25 @@ async def drive(runtime, case: dict, *, user_id, conversation_id, stored=None) -
     return rows, "max_turns"
 
 
-def play(case: dict, *, real: bool = False) -> tuple[list[dict], str, list]:
-    """One case in the scripted world: (turn rows, status, the scripted model's (role, tier) call log)."""
-    from app.harness.runtime import HarnessRuntime
+def play(case: dict, *, real: bool = False, world=None) -> tuple[list[dict], str, list]:
+    """One case in the scripted world: (turn rows, status, the scripted model's call log).
+
+    ``world`` is the goal-eval fake core-api: it supplies the DB rows core-backed tools read and the
+    CoreClient transport, so the same bot code runs without a real core or network.
+    """
     from push_agent.harness.spec import register
+    from app.harness.runtime import HarnessRuntime
     from tests.harness_fakes import CONV, USER
     from tests.loop.scripted import model_cls, offline, service, stored_card
 
     register()   # the CLI runs without the test suite's conftest, which registers it for pytest
 
     svc = service(case)
+    if world is not None:
+        svc.db = world.rows(case)
     cls = model_cls(case.get("script") or {})
     runtime = HarnessRuntime(svc, model_cls=None if real else cls)
-    runtime._core = None   # the loop's world has no core service: a core tool fails as TOOL_FAILED, offline
+    runtime._core = None if world is None else world.core()   # offline unless a fake world is supplied
     run = drive(runtime, case, user_id=USER, conversation_id=CONV, stored=lambda id_: stored_card(svc.db, id_))
     if real:
         rows, status = asyncio.run(run)
@@ -239,6 +245,10 @@ def cases(surface: str, case_dir: Path) -> list[Path]:
 
 def main(argv: list[str]) -> None:
     real = "--real" in argv
+    if real:
+        from eval.safety import require_safe_eval_environment
+
+        require_safe_eval_environment()
     surface, case_dir, out_dir = (arg for arg in argv if arg != "--real")
     case_dir, out_dir = Path(case_dir), Path(out_dir)
     found = cases(surface, case_dir)

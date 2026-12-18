@@ -1,0 +1,18 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "gmail_search": 1,
+  "gmail_read": 1
+ },
+ "world": {
+  "gmail_queries": [
+   "면접"
+  ],
+  "gmail_reads": [
+   "99999999-9999-4999-8999-999999999991"
+  ],
+  "writes": 0
+ }
+}

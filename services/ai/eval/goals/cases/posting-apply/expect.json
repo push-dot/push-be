@@ -1,0 +1,19 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 2,
+ "gates": [
+  "TOOL_ACTION"
+ ],
+ "tools": {
+  "apply_to_posting": {
+   "min": 1
+  }
+ },
+ "world": {
+  "applications": [
+   "11111111-1111-4111-8111-111111111111"
+  ],
+  "writes": 1
+ }
+}

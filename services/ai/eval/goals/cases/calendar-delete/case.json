@@ -1,0 +1,35 @@
+{
+ "surface": "personal",
+ "name": "calendar-delete",
+ "domain": "일정",
+ "text": "면접 일정 지워 줘",
+ "max_turns": 4,
+ "world": {
+  "events": [
+   {
+    "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "revision": 1,
+    "type": "INTERVIEW",
+    "title": "면접",
+    "startsAt": "2026-12-21T05:00:00Z",
+    "endsAt": "2026-12-21T06:00:00Z"
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "delete_calendar_event",
+      "id": "call-delete",
+      "args": {
+       "event_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+      }
+     }
+    ]
+   },
+   "일정을 지웠어요."
+  ]
+ }
+}
