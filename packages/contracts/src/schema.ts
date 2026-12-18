@@ -3091,6 +3091,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/check-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide a check suggestion for 30 days
+         * @description action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.
+         */
+        post: operations["postMeCheckFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/commented-posts": {
         parameters: {
             query?: never;
@@ -6251,6 +6271,18 @@ export interface components {
             mode: "MANUAL_RECORD" | "ADAPTER";
             payloadHash: string;
         };
+        CheckFeedback: {
+            /** @enum {string} */
+            action: "hide" | "not_useful";
+            /** Format: date-time */
+            expiresAt: string;
+            itemKey: string;
+        };
+        CheckFeedbackBody: {
+            /** @enum {string} */
+            action: "hide" | "not_useful";
+            itemKey: string;
+        };
         CodeAction: {
             actedAs: ("user" | "app") | null;
             /** @description merge: the commit message. issue: the issue body. comment: the comment. */
@@ -7964,6 +7996,8 @@ export interface components {
             notificationsMuted?: boolean;
         };
         UpdateUserMemoryBody: {
+            /** Format: date-time */
+            expectedUpdatedAt?: string;
             /** @description One fact the bots keep about the user, in Korean. Outer spaces are dropped. */
             text: string;
         };
@@ -14255,6 +14289,36 @@ export interface operations {
                                 title: string;
                             }[];
                         };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeCheckFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CheckFeedback"];
                     };
                 };
             };

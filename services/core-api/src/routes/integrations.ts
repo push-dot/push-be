@@ -393,7 +393,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
     }
   }
   await query(ctx.deps.query,
-    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE') DELETE FROM google_integrations WHERE user_id = $1",
+    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
     [ctx.user.id]);
   return noContent(ctx.rid);
 };

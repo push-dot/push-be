@@ -22,22 +22,28 @@ test("a stale memory edit answers 409 with the current server row and writes one
     [id, user.id, "원격 근무를 원해요", "2026-11-20T01:00:00Z"]);
 
   const listed = await db.call(user, "GET", "/me/memories");
-  const row = (listed.body.data as Array<{ id: string; updatedAt: string }>).find((item) => item.id === id);
-  assert.ok(row);
+  const rows = Array.isArray(listed.body.data) ? listed.body.data : [];
+  const row = rows.find((item) => typeof item === "object" && item !== null && "id" in item && item.id === id);
+  assert.ok(row && typeof row === "object" && "updatedAt" in row && typeof row.updatedAt === "string");
+  const expectedUpdatedAt = row.updatedAt;
   const first = await db.call(user, "PATCH", `/me/memories/${id}`, {
-    text: "주 2일 재택이면 괜찮아요", expectedUpdatedAt: row.updatedAt,
+    text: "주 2일 재택이면 괜찮아요", expectedUpdatedAt,
   });
   assert.equal(first.status, 200);
   assert.equal(first.data.text, "주 2일 재택이면 괜찮아요");
 
   const stale = await db.call(user, "PATCH", `/me/memories/${id}`, {
-    text: "다시 원격 근무", expectedUpdatedAt: row.updatedAt,
+    text: "다시 원격 근무", expectedUpdatedAt,
   });
   assert.equal(stale.status, 409);
   assert.equal(stale.error?.code, "CONFLICT");
-  const current = stale.error?.details.current as { id?: string; text?: string } | undefined;
-  assert.equal(current?.id, id);
-  assert.equal(current?.text, "주 2일 재택이면 괜찮아요");
+  const details = stale.error?.details;
+  const current = typeof details === "object" && details !== null && "current" in details
+    ? details.current
+    : undefined;
+  assert.ok(typeof current === "object" && current !== null);
+  assert.ok("id" in current && current.id === id);
+  assert.ok("text" in current && current.text === "주 2일 재택이면 괜찮아요");
 
   const events = await db.pg.query(
     "SELECT kind, text FROM user_memory_events WHERE memory_id = $1", [id]);

@@ -37,6 +37,7 @@ import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
+import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
 import { dispatchOffers } from "./routes/offers.ts";
 import { dispatchPostings } from "./routes/postings.ts";
@@ -360,6 +361,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (posts) {return posts;}
   const memories = await dispatchMemories(ctx, path);
   if (memories) {return memories;}
+  const feedback = await dispatchCheckFeedback(ctx, path);
+  if (feedback) {return feedback;}
   const mine = await dispatchMe(ctx, path);
   if (mine) {return mine;}
   const companies = await dispatchCompanies(ctx, path);
