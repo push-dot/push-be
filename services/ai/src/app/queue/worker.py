@@ -100,6 +100,10 @@ class JobCancelled(Exception):
     pass
 
 
+class LeaseLost(Exception):
+    """The job row or the conversation lock is no longer ours."""
+
+
 class JobFailed(Exception):
     def __init__(self, error: dict):
         super().__init__(error.get("message", ""))
@@ -304,10 +308,19 @@ class Worker:
                 await self.db.emit(job["id"], kind, payload)
 
             deadlines = job_deadlines()
-            beat = asyncio.create_task(self._beat(job, renew_lock, slots, member))
+            lost = asyncio.Event()
+            runner = asyncio.current_task()
+            assert runner is not None  # _run always runs inside a task
+            beat = asyncio.create_task(self._beat(job, renew_lock, slots, member, lost, runner))
             try:
                 async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
                     result = await self.handlers[job["type"]](JobContext(job, heartbeat, emit, log))
+            except asyncio.CancelledError:
+                if not lost.is_set():
+                    raise
+                runner.uncancel()
+                await self.queue.ack(msg.queue, self.group, msg.id)
+                return "lost"
             except JobCancelled:
                 await self.db.cancel(job["id"], self.now())
                 await self.release(self.db, job["id"])
@@ -408,18 +421,38 @@ class Worker:
             scopes.append((f"slots:company:{job['company_id']}", self.company_slots))
         return scopes
 
-    async def _beat(self, job, renew_lock: Renew, slots: list[str], member: str) -> None:
-        """Keep the job, its conversation lock and its fairness slots alive while it runs."""
+    async def _beat(
+        self,
+        job,
+        renew_lock: Renew,
+        slots: list[str],
+        member: str,
+        lost: asyncio.Event,
+        runner: asyncio.Task[Any],
+    ) -> None:
+        """Keep the job, its conversation lock and its fairness slots alive while it runs.
+
+        Stops the turn when the job row or the lock is gone, or after two failed beats in a row.
+        """
+        errors = 0
         while True:
             await asyncio.sleep(self.beat_s)
             try:
                 now = self.now()
-                await self.db.touch(job["id"], now)
-                await renew_lock()
+                owned = await self.db.touch(job["id"], now) is not False
+                owned = owned and await renew_lock() is not False
                 for scope in slots:
                     await refresh_slot(self.queue.redis, scope, member, now.timestamp())
+                errors = 0
             except Exception:
+                errors += 1
                 logger.warning("heartbeat failed for job %s", job["id"], exc_info=True)
+                owned = errors < 2
+            if not owned:
+                logger.warning("job %s lost its lease; stopping the turn", job["id"])
+                lost.set()
+                runner.cancel()
+                return
 
     async def _delay(self, job, msg: Message, now) -> None:
         await self.db.release_claim(job["id"], now)
