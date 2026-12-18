@@ -66,7 +66,7 @@ class GateModel:
     tier: str = "main"
 
     def __init__(self, gate, user_id, ai: ent.AiOptions, job_id, turn: dict,
-                 tools=(), cls=None):
+                 tools=(), cls=None, http_async_client=None):
         self.gate = gate
         self.user_id = user_id
         self.ai = ai
@@ -74,10 +74,11 @@ class GateModel:
         self.turn = turn
         self.tools = list(tools)
         self.cls = cls
+        self.http_async_client = http_async_client
 
     def bind_tools(self, tools, **kwargs):
         return GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
-                         tools, self.cls)
+                         tools, self.cls, self.http_async_client)
 
     async def _hold(self, messages, ai: ent.AiOptions) -> None:
         """The turn's one plan check and one reservation, both under the turn's main model `ai`,
@@ -113,7 +114,8 @@ class GateModel:
         web = bool(self.ai.web_search)
         lc = chat_model_for(
             PlanLevers(model, self.ai.effort, "", "", "", 0),
-            web_search=web, streaming=True, config=config, cls=self.cls)
+            web_search=web, streaming=True, config=config, cls=self.cls,
+            http_async_client=self.http_async_client)
         store = getattr(self.gate, "usage", None)
         callback = None
         if store is not None and self.turn.get("usage_id") is not None:

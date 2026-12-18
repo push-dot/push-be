@@ -368,11 +368,12 @@ def _flow_reply(snapshot) -> tuple[str, str]:
 
 
 class HarnessRuntime:
-    def __init__(self, svc, model_cls=None):
+    def __init__(self, svc, model_cls=None, http_async_client=None):
         self.svc = svc
         self._core = env_core()
         self._compiled: dict = {}
         self._model_cls = model_cls
+        self._http_async_client = http_async_client
 
     def _graph(self, spec):
         cached = self._compiled.get(spec.id)
@@ -507,7 +508,7 @@ class HarnessRuntime:
         if ai is None or gate is None:
             return StubModel(payload.get("text") or "")
         return GateModel(gate, payload.get("user_id"), ai, payload.get("job_id"), turn,
-                         cls=self._model_cls)
+                         cls=self._model_cls, http_async_client=self._http_async_client)
 
     async def astream(self, payload, config=None, stream_mode=None, **kwargs):
         conversation, spec, graph, plan = await self._open(payload)
