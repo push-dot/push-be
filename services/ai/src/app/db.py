@@ -208,31 +208,32 @@ async def pending_migration_names(pool, dir_: str) -> list[str]:
 
 
 async def run_migrations(pool, dir_: str) -> None:
-    async with pool.acquire() as lock_conn:
+    async with pool.acquire() as lock_conn, lock_conn.transaction():
         await lock_conn.execute(
-            "SELECT pg_advisory_lock($1)", _MIGRATION_LOCK_KEY)
-        try:
+            "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK_KEY)
+        await lock_conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
+        names = migration_file_names(dir_)
+        rows = await lock_conn.fetch("SELECT name FROM schema_migrations")
+        applied = {row["name"] for row in rows}
+        pending = [name for name in names if name not in applied]
+        if applied:
+            last_applied = max(applied)
+            out_of_order = [name for name in pending if name < last_applied]
+            if out_of_order:
+                raise RuntimeError(
+                    "out-of-order migration files: "
+                    f"{', '.join(out_of_order)} "
+                    f"(applied migrations already reach {last_applied})")
+        script = getattr(lock_conn, "simple", None)
+        for name in pending:
+            sql = (Path(dir_) / name).read_text()
+            if script is not None:
+                await lock_conn.simple(sql)
+            else:
+                await lock_conn.execute(sql)
             await lock_conn.execute(
-                "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
-            names = migration_file_names(dir_)
-            for name in names:
-                applied = await lock_conn.fetchval(
-                    "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE name=$1)",
-                    name)
-                if applied:
-                    continue
-                sql = (Path(dir_) / name).read_text()
-                script = getattr(lock_conn, "simple", None)
-                async with lock_conn.transaction():
-                    if script is not None:
-                        await lock_conn.simple(sql)
-                    else:
-                        await lock_conn.execute(sql)
-                    await lock_conn.execute(
-                        "INSERT INTO schema_migrations (name) VALUES ($1)", name)
-        finally:
-            await lock_conn.execute(
-                "SELECT pg_advisory_unlock($1)", _MIGRATION_LOCK_KEY)
+                "INSERT INTO schema_migrations (name) VALUES ($1)", name)
 
 
 def migrations_dir() -> Path:

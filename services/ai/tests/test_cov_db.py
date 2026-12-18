@@ -171,7 +171,9 @@ class _MigConn(FakeConn):
         self.scripts.append(("simple", sql))
 
     async def execute(self, sql, *args):
-        if not sql.startswith(("SELECT pg_advisory", "CREATE TABLE IF NOT", "INSERT INTO schema")):
+        if sql.startswith("INSERT INTO schema_migrations"):
+            self.applied.add(args[0])
+        elif not sql.startswith(("SELECT pg_advisory", "CREATE TABLE IF NOT")):
             self.scripts.append(("execute", sql))
         return await super().execute(sql, *args)
 
@@ -198,8 +200,8 @@ async def test_run_migrations_applies_pending_in_order_under_lock(tmp_path, simp
     kind = "simple" if simple else "execute"
     assert conn.scripts == [(kind, "B;"), (kind, "C;")]
     sqls = [c[1] for c in conn.calls]
-    assert sqls[0] == "SELECT pg_advisory_lock($1)"
-    assert sqls[-1] == "SELECT pg_advisory_unlock($1)"
+    assert sqls[0] == "SELECT pg_advisory_xact_lock($1)"
+    assert not any("pg_advisory_unlock" in sql for sql in sqls)
     inserted = [c[2] for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
     assert inserted == [("0002_b.sql",), ("0003_c.sql",)]
 
@@ -224,7 +226,7 @@ def test_migration_file_names_sorted(tmp_path):
     assert migration_file_names(str(tmp_path)) == ["0001_a.sql", "0002_b.sql"]
 
 
-async def test_run_migrations_unlocks_on_failure(tmp_path):
+async def test_run_migrations_failure_takes_no_session_lock(tmp_path):
     (tmp_path / "0001_a.sql").write_text("A;")
     conn = _MigConn(set())
 
@@ -233,7 +235,35 @@ async def test_run_migrations_unlocks_on_failure(tmp_path):
     conn.simple = boom
     with pytest.raises(RuntimeError):
         await run_migrations(conn, str(tmp_path))
-    assert conn.calls[-1][1] == "SELECT pg_advisory_unlock($1)"
+    assert not any("pg_advisory_unlock" in c[1] for c in conn.calls)
+    assert conn.applied == set()
+
+
+async def test_run_migrations_rejects_out_of_order_pending_file(tmp_path):
+    (tmp_path / "0100.sql").write_text("SELECT 100;")
+    (tmp_path / "0098b.sql").write_text("SELECT 98;")
+    conn = _MigConn({"0100.sql"})
+    with pytest.raises(RuntimeError, match="0098b"):
+        await run_migrations(conn, str(tmp_path))
+    assert conn.applied == {"0100.sql"}
+    assert conn.scripts == []
+    assert not [c for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
+
+
+async def test_run_migrations_xact_lock_applies_new_file_once(tmp_path):
+    (tmp_path / "0100.sql").write_text("SELECT 100;")
+    (tmp_path / "0101.sql").write_text("SELECT 101;")
+    conn = _MigConn({"0100.sql"})
+    await run_migrations(conn, str(tmp_path))
+    sqls = [c[1] for c in conn.calls]
+    assert "SELECT pg_advisory_xact_lock($1)" in sqls
+    assert conn.scripts == [("simple", "SELECT 101;")]
+    inserted = [c[2] for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
+    assert inserted == [("0101.sql",)]
+    await run_migrations(conn, str(tmp_path))
+    assert conn.scripts == [("simple", "SELECT 101;")]
+    inserted = [c[2] for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
+    assert inserted == [("0101.sql",)]
 
 
 def test_migrations_dir_finds_repo_migrations():
