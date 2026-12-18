@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import logging
@@ -22,7 +23,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
-from app.framework.log_event import MODEL_REFUSED, TOOL_HELD, log_event
+from app.framework.log_event import MODEL_REFUSED, STREAM_STALLED, TOOL_HELD, log_event
 from app.framework.models import _content
 from app.framework.untrusted import as_data
 from app.harness.approval import (
@@ -451,9 +452,21 @@ def _tool_chunk(chunk) -> bool:
 
 REFUSAL_NOTICE = "이 요청은 AI 제공사가 답하지 않았어요"
 LENGTH_NOTICE = "답변이 길어 일부가 잘렸어요."
+STALL_NOTICE = "응답이 멈춰 잠시 중단됐어요. 다시 시도해 주세요."
 CONTINUATION_NOTE = (
     "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
 )
+FIRST_CHUNK_TIMEOUT_S = 60.0
+CHUNK_IDLE_TIMEOUT_S = 45.0
+
+
+class StreamStalled(RuntimeError):
+    def __init__(self, phase: str, *, attempt: int, emitted: str, generated: str):
+        super().__init__(f"stream stalled during {phase} (attempt {attempt})")
+        self.phase = phase
+        self.attempt = attempt
+        self.emitted = emitted
+        self.generated = generated
 
 
 def _finish_reason(message) -> str:
@@ -474,30 +487,117 @@ def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str
 
 
 async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False,
-                    user_id: str = "", conversation_id: str = ""):
+                    user_id: str = "", conversation_id: str = "",
+                    first_chunk_timeout: float | None = None,
+                    idle_chunk_timeout: float | None = None):
     stream = getattr(chat, "astream", None)
     job_id = str(getattr(chat, "job_id", "") or "")
+    first_limit = FIRST_CHUNK_TIMEOUT_S if first_chunk_timeout is None else first_chunk_timeout
+    idle_limit = CHUNK_IDLE_TIMEOUT_S if idle_chunk_timeout is None else idle_chunk_timeout
 
-    async def run(run_messages):
+    async def run_once(run_messages, *, attempt: int, already_emitted: str):
         finish = ""
         if stream is None:
             reply = await chat.ainvoke(run_messages)
-            return reply, _finish_reason(reply)
+            return reply, _finish_reason(reply), _content(reply), ""
         reply = None
         saw_tool = False
-        async for chunk in stream(run_messages):
+        generated = ""
+        emitted = ""
+        received = False
+        iterator = stream(run_messages).__aiter__()
+        while True:
+            limit = idle_limit if received else first_limit
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=limit)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                aclose = getattr(iterator, "aclose", None)
+                if aclose is not None:
+                    with contextlib.suppress(Exception):
+                        await aclose()
+                phase = "mid_stream" if received else "first_chunk"
+                log_event(
+                    STREAM_STALLED,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    job_id=job_id,
+                    phase=phase,
+                    attempt=attempt,
+                    emitted_chars=len(already_emitted) + len(emitted),
+                )
+                raise StreamStalled(
+                    phase,
+                    attempt=attempt,
+                    emitted=already_emitted + emitted,
+                    generated=generated,
+                ) from None
+            received = True
             reason = _finish_reason(chunk)
             if reason:
                 finish = reason
+            piece = _content(chunk)
+            generated += piece
             if not text_only:
                 if _tool_chunk(chunk):
                     saw_tool = True
-                elif not quiet and not saw_tool and _content(chunk):
-                    emit({"token": _content(chunk)})
+                elif not quiet and not saw_tool and piece:
+                    candidate = generated
+                    if already_emitted:
+                        if already_emitted.startswith(candidate):
+                            candidate = ""
+                        elif candidate.startswith(already_emitted):
+                            candidate = candidate[len(already_emitted):]
+                    delta = candidate[len(emitted):] if candidate.startswith(emitted) else candidate
+                    if delta:
+                        emit({"token": delta})
+                        emitted += delta
             reply = chunk if reply is None else reply + chunk
-        return reply, finish
+        if already_emitted:
+            if already_emitted.startswith(generated):
+                generated_new = ""
+            elif generated.startswith(already_emitted):
+                generated_new = generated[len(already_emitted):]
+            else:
+                generated_new = generated
+        else:
+            generated_new = generated
+        return reply, finish, generated_new, emitted
 
-    reply, finish = await run(messages)
+    async def run(run_messages):
+        try:
+            return await run_once(run_messages, attempt=1, already_emitted="")
+        except StreamStalled as first:
+            if first.emitted:
+                retry_messages = [
+                    *run_messages,
+                    AIMessage(content=first.emitted),
+                    SystemMessage(content=CONTINUATION_NOTE),
+                ]
+                already = first.emitted
+            else:
+                retry_messages = run_messages
+                already = ""
+            try:
+                reply, finish, generated_new, emitted_now = await run_once(
+                    retry_messages, attempt=2, already_emitted=already)
+            except StreamStalled:
+                emit({"type": "notice", "text": STALL_NOTICE})
+                raise
+            if not already:
+                return reply, finish, generated_new, emitted_now
+            combined = already + generated_new
+            if reply is not None and getattr(reply, "tool_calls", None):
+                return (
+                    AIMessage(content=combined, tool_calls=reply.tool_calls),
+                    finish,
+                    combined,
+                    already + emitted_now,
+                )
+            return AIMessage(content=combined), finish, combined, already + emitted_now
+
+    reply, finish, _generated, _emitted = await run(messages)
     if text_only and reply is not None:
         reply = AIMessage(content=_content(reply))
     one_shot = stream is None or text_only
@@ -516,7 +616,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             _content(reply), user_id=user_id, conversation_id=conversation_id, job_id=job_id)
     if finish == "length" and not getattr(reply, "tool_calls", None):
         first = _content(reply)
-        extra, extra_finish = await run([
+        extra, extra_finish, _extra_generated, _extra_emitted = await run([
             *messages,
             AIMessage(content=first),
             SystemMessage(content=CONTINUATION_NOTE),
