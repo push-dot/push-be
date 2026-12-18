@@ -88,6 +88,10 @@ _TIERS = {
     "follow_user": Tier.RISKY_WRITE,
     "update_my_profile": Tier.RISKY_WRITE,
     "delete_calendar_event": Tier.RISKY_WRITE,
+    "fill_form": Tier.SAFE_WRITE,
+    "submit_form": Tier.RISKY_WRITE,
+    "view_page": Tier.READ,
+    "request_live_view": Tier.READ,
 }
 
 _PYTHON = {
@@ -126,6 +130,10 @@ _PYTHON = {
     "site_submit",
     "site_fill_secret",
     "site_close",
+    "fill_form",
+    "submit_form",
+    "view_page",
+    "request_live_view",
 }
 
 P = "11111111-1111-4111-8111-111111111111"

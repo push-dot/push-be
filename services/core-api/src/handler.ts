@@ -54,6 +54,7 @@ import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
+import { dispatchBrowserInternal, dispatchBrowserPublic, isBrowserInternal, isBrowserViewer } from "./routes/browser.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
@@ -194,6 +195,16 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       }
       return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
+    // Browser worker: the action log and the live-view token are act-as only, like the vault.
+    if (isBrowserInternal(path)) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const user = await userForActAs(deps.query, runner);
+      if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
+        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      }
+      return (await dispatchBrowserInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
       // A card goes back only when the write it approved surely did not happen: a refusal before the
@@ -273,6 +284,8 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
   if (isCalendarWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
+  // J-31: the viewer URL is a one-time token, so it authenticates itself.
+  if (isBrowserViewer(method, path)) {return true;}
   return authorization === "" && isGuestRead(method, path);
 }
 
@@ -411,6 +424,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (notion) {return notion;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
+  const browser = await dispatchBrowserPublic(ctx, path);
+  if (browser) {return browser;}
   const vault = await dispatchVault(ctx, path);
   if (vault) {return vault;}
   const documents = await dispatchDocuments(ctx, path);

@@ -1695,6 +1695,8 @@ CARD_LABEL = {
     "site_submit": "사이트에서 제출",
     "site_fill_secret": "저장한 정보 넣기",
     "site_close": "사이트 닫기",
+    "fill_form": "사이트 양식 채우기",
+    "submit_form": "사이트에서 제출",
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",

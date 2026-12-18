@@ -69,9 +69,18 @@ _DECISIONS = {
 
 # Actions a person must confirm in every mode, BYPASS included (약관 9조3항).
 # core-api/src/internal-auth.ts APPROVAL_ROUTES refuses these without an approved card.
-ALWAYS_ASK_TOOLS = frozenset({
-    "apply_to_posting", "accept_offer", "change_applicant_stage", "watch_calendar",
-})
+ALWAYS_ASK_TOOLS = frozenset(
+    {
+        "apply_to_posting",
+        "accept_offer",
+        "change_applicant_stage",
+        "watch_calendar",
+    }
+)
+
+# A browser submit leaves Push and cannot be undone, so it always shows a card, BYPASS included.
+# Kept separate from ALWAYS_ASK_TOOLS so the registry test keeps its original meaning.
+BROWSER_SUBMIT_TOOLS = frozenset({"site_submit", "submit_form"})
 
 
 # Own-data writes that still show a card in every mode except BYPASS, which turns cards off.
@@ -83,11 +92,26 @@ ASK_UNLESS_BYPASS = frozenset({"update_application_stage"})
 _WRITES = frozenset({Tier.SAFE_WRITE, Tier.RISKY_WRITE})
 
 # A write that leaves Push: a standing approval is never offered for it, even in a user turn.
-EXTERNAL_SEND_TOOLS = frozenset({
-    "apply_to_posting", "accept_offer", "change_applicant_stage", "update_application_stage",
-    "send_offer", "create_company_post", "update_published_posting", "publish_posting",
-    "close_posting", "site_submit", "site_upload", "site_type", "site_click", "site_select",
-})
+EXTERNAL_SEND_TOOLS = frozenset(
+    {
+        "apply_to_posting",
+        "accept_offer",
+        "change_applicant_stage",
+        "update_application_stage",
+        "send_offer",
+        "create_company_post",
+        "update_published_posting",
+        "publish_posting",
+        "close_posting",
+        "site_submit",
+        "submit_form",
+        "fill_form",
+        "site_upload",
+        "site_type",
+        "site_click",
+        "site_select",
+    }
+)
 
 
 def standing_options(
@@ -108,9 +132,15 @@ def standing_options(
     exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
     if origin_ is not Origin.USER_TURN or exposure_ is not Exposure.NONE or external:
         return False
-    if tool in ALWAYS_ASK_TOOLS or tool in ASK_UNLESS_BYPASS or tool in EXTERNAL_SEND_TOOLS:
+    if (
+        tool in ALWAYS_ASK_TOOLS
+        or tool in BROWSER_SUBMIT_TOOLS
+        or tool in ASK_UNLESS_BYPASS
+        or tool in EXTERNAL_SEND_TOOLS
+    ):
         return False
     return tier not in _WRITES
+
 
 # Applied at once; the app shows what changed and lets the person 되돌리기 (rule 39). Nothing leaves
 # Push and the change can be put back, so no card asks first.
@@ -121,9 +151,15 @@ APPLY_THEN_REVIEW = frozenset({"update_my_profile"})
 WAITING_TOOLS = frozenset({"request_secure_input", "request_secret_use"})
 
 # Reads whose results hold only what the user or their own company wrote.
-TRUSTED_READS = frozenset({
-    "get_my_profile", "get_company", "get_applicant_counts", "list_company_postings",
-    *WAITING_TOOLS})
+TRUSTED_READS = frozenset(
+    {
+        "get_my_profile",
+        "get_company",
+        "get_applicant_counts",
+        "list_company_postings",
+        *WAITING_TOOLS,
+    }
+)
 
 # Writes that only open a guided flow; each step that changes something asks on its own.
 FLOW_STARTS = frozenset({"start_document", "start_posting"})
@@ -140,9 +176,15 @@ def _held(tier: Tier, tool: str | None, exposure: Exposure) -> bool:
 
 
 def decide(
-    mode: AccessMode, tier: Any, tool: str | None = None, *,
-    quick_start: bool = False, supplied: bool = False, granted: bool = False,
-    exposure: Exposure | str = Exposure.NONE, dictated: bool = False,
+    mode: AccessMode,
+    tier: Any,
+    tool: str | None = None,
+    *,
+    quick_start: bool = False,
+    supplied: bool = False,
+    granted: bool = False,
+    exposure: Exposure | str = Exposure.NONE,
+    dictated: bool = False,
     origin: Origin | str = Origin.USER_TURN,
 ) -> Decision:
     """supplied: the user gave this URL in the thread. granted: the bot holds a grant for its
@@ -151,7 +193,7 @@ def decide(
     on its own, whatever the access mode says (F-40)."""
     origin_ = origin if isinstance(origin, Origin) else Origin(origin)
     exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
-    if tool in ALWAYS_ASK_TOOLS:
+    if tool in ALWAYS_ASK_TOOLS or tool in BROWSER_SUBMIT_TOOLS:
         return Decision.ASK
     if tool in ASK_UNLESS_BYPASS and mode is not AccessMode.BYPASS:
         return Decision.ASK

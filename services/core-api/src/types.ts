@@ -83,6 +83,14 @@ export interface CoreEnv {
   CODE_ORIGIN?: string;
   /** Shared HMAC secret for POST /internal/code/sessions. */
   CODE_HMAC_SECRET?: string;
+  /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
+  BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
+  BROWSER_WORKER_ORIGIN?: string;
+  BROWSER_WORKER_HMAC_SECRET?: string;
+  /** Public origin used in live-view links. Empty returns a relative API path. */
+  BROWSER_VIEWER_ORIGIN?: string;
+  /** Signs the 60s one-time live-view token. Falls back to INTERNAL_API_SECRET. */
+  BROWSER_VIEWER_SECRET?: string;
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   PHONE_SMS_MODE?: string;

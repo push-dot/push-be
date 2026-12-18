@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import re
 import time
@@ -35,11 +36,93 @@ _MASK_SELECTORS = (
 _CAPTCHA_FRAMES = ("recaptcha", "hcaptcha", "challenges.cloudflare.com")
 _CAPTCHA_TEXT = ("보안문자", "자동입력 방지", "i'm not a robot")
 _EXTRA_AUTH_TEXT = ("2단계 인증", "추가 인증", "본인 확인")
+_TYPE_REFUSED = frozenset({"file", "checkbox", "radio", "hidden", "submit", "image"})
+_CHECKED_LABEL = "선택함"
+_UNCHECKED_LABEL = "선택 " + "안 함"
 _ELEMENT_SELECTOR = "a, button, input, textarea, select, [role=button]"
 _MAX_ELEMENTS = 60
 _MAX_LABEL = 80
 _MAX_TEXT = 4000
+_SENSITIVE_LABELS = (
+    "주민등록",
+    "주민번호",
+    "계좌",
+    "카드번호",
+    "비밀번호",
+    "인증번호",
+    "password",
+    "one-time-code",
+    "account number",
+    "routing number",
+    "cvv",
+    "cvc",
+)
 _ELEMENT_TAG = "el => el.tagName.toLowerCase()"
+_FIELD_INFO = """el => ({
+  tag: el.tagName.toLowerCase(),
+  type: (el.getAttribute('type') || '').toLowerCase(),
+  label: el.getAttribute('aria-label') || el.getAttribute('placeholder')
+    || el.getAttribute('name') || '',
+  inForm: !!el.form,
+})"""
+_MASK_LABELS = r"""() => {
+  const words = __WORDS__;
+  let count = 0;
+  for (const el of document.querySelectorAll('input, textarea')) {
+    const label = ((el.getAttribute('aria-label') || '') + ' '
+      + (el.getAttribute('placeholder') || '') + ' ' + (el.getAttribute('name') || '')
+      + ' ' + (el.id || '')).toLowerCase();
+    if (words.some(word => label.includes(word))) {
+      el.setAttribute('data-push-mask', '1');
+      count += 1;
+    }
+  }
+  return count;
+}""".replace("__WORDS__", json.dumps(_SENSITIVE_LABELS))
+# Form values for the approval hash. Secret values stay in the page: only presence and length
+# come back, so a changed password is caught without reading it.
+_FORM_STATE = r"""() => {
+  const pick = value => typeof value === 'string' && value.trim() ? value : '';
+  const labelOf = el => {
+    const tag = el.tagName.toLowerCase();
+    const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
+      || pick(el.getAttribute('name'));
+    if (tag === 'input' || tag === 'textarea' || tag === 'select') return named;
+    return pick(el.getAttribute('aria-label')) || pick(el.innerText)
+      || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
+  };
+  const words = __WORDS__;
+  const isSecret = (el, label) => {
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (type === 'password' || ac.includes('one-time-code') || ac.startsWith('cc-')) return true;
+    const low = (label + ' ' + (el.getAttribute('name') || '') + ' ' + (el.id || '')).toLowerCase();
+    return words.some(word => low.includes(word));
+  };
+  const fields = [];
+  for (const el of document.querySelectorAll('input, textarea, select')) {
+    if (fields.length >= 40) break;
+    if (el.disabled) continue;
+    const tag = el.tagName.toLowerCase();
+    const type = (el.getAttribute('type') || '').toLowerCase();
+    if (['hidden', 'submit', 'button', 'image', 'file', 'reset'].includes(type)) continue;
+    const label = labelOf(el).replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!label) continue;
+    const secret = isSecret(el, label);
+    let value = '';
+    if (tag === 'select') value = el.options[el.selectedIndex]
+      ? el.options[el.selectedIndex].label : '';
+    else if (type === 'checkbox' || type === 'radio') value = el.checked ? 'checked' : 'unchecked';
+    else value = el.value || '';
+    const kind = secret ? 'secret' : tag === 'select' ? 'select'
+      : (type === 'checkbox' || type === 'radio') ? 'check' : 'text';
+    const entry = { label, kind,
+      value: secret ? (value ? '••••' : '') : String(value).slice(0, 500) };
+    if (secret) { entry.present = !!value; entry.length = String(value).length; }
+    fields.push(entry);
+  }
+  return { url: location.href, fields };
+}""".replace("__WORDS__", json.dumps(_SENSITIVE_LABELS))
 _ELEMENT_LABEL = """el => {
   const pick = value => typeof value === 'string' && value.trim() ? value : '';
   const tag = el.tagName.toLowerCase();
@@ -143,6 +226,10 @@ class SiteSession:
         self.closed = False
         self._closing = False
         self._elements: list[Any] = []
+        # The element entries of the latest snapshot, aligned with _elements.
+        self._snapshot_elements: list[dict[str, Any]] = []
+        # Gateway snapshot generation: a submit must name the latest one.
+        self._snapshot_id: str | None = None
         # Ids of forms site_fill_secret filled, so their login submit stays a free click.
         self._login_forms: set[str] = set()
         # What site_type/site_select/site_upload/site_fill_secret put into this page's form.
@@ -184,6 +271,8 @@ class SiteSession:
         for frame in self._page.frames:
             try:
                 locators.extend(frame.locator(selector) for selector in _MASK_SELECTORS)
+                await frame.evaluate(_MASK_LABELS)
+                locators.append(frame.locator('[data-push-mask="1"]'))
                 inputs = frame.locator("input")
                 for index in range(await inputs.count()):
                     field = inputs.nth(index)
@@ -258,12 +347,93 @@ class SiteSession:
             if len(elements) >= _MAX_ELEMENTS:
                 break
         self._elements = locators
+        self._snapshot_elements = elements
         return {
             "url": self._page.url,
             "title": await self._page.title(),
             "text": (await self._page_text())[:_MAX_TEXT],
             "elements": elements,
         }
+
+    async def form_state(self) -> dict[str, Any]:
+        """The form as the approval card sees it: secrets keep presence/length only."""
+        self._touch()
+        try:
+            raw = await self._page.evaluate(_FORM_STATE)
+        except Exception:
+            return {"url": self._page.url, "fields": []}
+        return raw if isinstance(raw, dict) else {"url": self._page.url, "fields": []}
+
+    def element_entry(self, i: int) -> dict[str, Any] | None:
+        """The snapshot entry for index `i`, or None when the latest snapshot has none."""
+        if 0 <= i < len(self._snapshot_elements):
+            return self._snapshot_elements[i]
+        return None
+
+    def find_label(self, label: str) -> int | None:
+        """The index of the first snapshot element with this exact label."""
+        for entry in self._snapshot_elements:
+            if entry.get("label") == label:
+                return int(entry["i"])
+        return None
+
+    async def fill_label(self, label: str, value: str) -> dict[str, Any]:
+        """Fill one non-secret field by its snapshot label. The model never picks the element."""
+        index = self.find_label(label)
+        if index is None:
+            return {"ok": False, "reason": "bad_element"}
+        entry = self.element_entry(index) or {}
+        if entry.get("role") != "input":
+            return {"ok": False, "reason": "bad_element"}
+        if entry.get("field") in ("password", "otp"):
+            return {"ok": False, "reason": "secret_field"}
+        locator = self.element(index)
+        if locator is None:
+            return {"ok": False, "reason": "bad_element"}
+        try:
+            props = await locator.evaluate(_PROPS)
+            info = await locator.evaluate(_FIELD_INFO)
+        except Exception:
+            return {"ok": False, "reason": "bad_element"}
+        if not isinstance(props, dict) or not isinstance(info, dict):
+            return {"ok": False, "reason": "bad_element"}
+        if _field_ok("password", props) or _field_ok("otp", props):
+            return {"ok": False, "reason": "secret_field"}
+        tag = str(info.get("tag") or "")
+        kind = str(info.get("type") or "")
+        try:
+            if tag == "select":
+                try:
+                    await locator.select_option(label=value, timeout=2000)
+                except Exception:
+                    await locator.select_option(value=value, timeout=5000)
+                chosen = value
+                field_kind = "select"
+            elif tag == "input" and kind in ("checkbox", "radio"):
+                if value == "true":
+                    await locator.check(timeout=5000)
+                elif value == "false":
+                    await locator.uncheck(timeout=5000)
+                else:
+                    return {"ok": False, "reason": "bad_element"}
+                chosen = _CHECKED_LABEL if value == "true" else _UNCHECKED_LABEL
+                field_kind = "select"
+            elif tag == "input" and kind == "date":
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) is None:
+                    return {"ok": False, "reason": "bad_element"}
+                await locator.fill(value, timeout=5000)
+                chosen = value
+                field_kind = "text"
+            elif tag in ("input", "textarea") and kind not in _TYPE_REFUSED:
+                await locator.fill(value, timeout=5000)
+                chosen = value
+                field_kind = "text"
+            else:
+                return {"ok": False, "reason": "bad_element"}
+        except Exception:
+            return {"ok": False, "reason": "bad_element"}
+        self._filled[index] = {"label": label, "value": chosen, "kind": field_kind}
+        return {"ok": True, "i": index}
 
     def element(self, i: int) -> Any | None:
         """The locator snapshot stored for index `i`, or None when there is none."""
