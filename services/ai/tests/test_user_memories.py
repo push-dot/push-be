@@ -121,3 +121,30 @@ def test_forget_memory_is_a_risky_write_after_untrusted_text():
     assert decide(
         AccessMode.BYPASS, Tier.RISKY_WRITE, "forget_memory", exposure=Exposure.RUN
     ) is Decision.ASK
+
+
+@pytest.mark.asyncio
+async def test_prompt_lists_topic_titles_but_never_their_bodies(monkeypatch):
+    from app.harness.personal import memory_topics
+    from app.harness.runtime import HarnessRuntime
+    from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
+    from tests.test_thread_memory import UsageLC
+
+    async def titles(_db, _user_id, _bot_id=None):
+        return [{"slug": "career", "title": "이직 조건"}]
+
+    async def kept(_db, _user_id, _bot_id=None):
+        return []
+
+    monkeypatch.setattr(memory_topics, "topic_titles", titles)
+    monkeypatch.setattr(memories, "memory_lines", kept)
+    UsageLC.calls, UsageLC.models, UsageLC.seen = [], [], []
+    runtime = HarnessRuntime(service(), model_cls=UsageLC)
+    await run(runtime, {
+        "text": "새 공고 찾아 줘", "user_id": FAKE_USER, "conversation_id": CONV,
+        "job_id": "00000001-0000-4000-8000-000000000000", "access_mode": "AUTO",
+        "ai": managed_ai(), "context": {},
+    })
+    sent = "\n".join(str(message.content) for message in UsageLC.seen[-1])
+    assert "career: 이직 조건" in sent
+    assert "본문은 길고 자세해요" not in sent

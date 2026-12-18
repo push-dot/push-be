@@ -881,6 +881,29 @@ async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
 
 
+async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
+    from app.harness.personal.memory_topics import read_topic
+    topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
+    return topic if topic is not None else {"error": "NOT_FOUND"}
+
+
+async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
+    from app.harness.personal.memory_topics import upsert_topic
+    return await upsert_topic(
+        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx))
+
+
+async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
+    from app.harness.personal.memory_topics import recent_outcomes
+    return {"items": await recent_outcomes(ctx.db, ctx.user_id, args.limit)}
+
+
+async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
+    from app.harness.personal.worker_notes import list_worker_notes
+    return {"items": await list_worker_notes(
+        ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
+
+
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     gate = current_ai_gate()
     job_id = ctx.usage_job_id or None
@@ -1125,6 +1148,7 @@ CARD_LABEL = {
     "prepare_interview": "면접 준비",
     "remember": "기억하기",
     "forget_memory": "기억 지우기",
+    "write_memory_topic": "주제 메모 저장",
     "apply_to_posting": "지원하기",
     "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
@@ -1189,6 +1213,14 @@ PERSONAL_TOOLS = [
           "기억을 찾아요"),
     _spec("forget_memory", Tier.RISKY_WRITE, ForgetMemoryArgs, _forget_memory,
           "이 기억을 지워요"),
+    _spec("read_memory_topic", Tier.READ, ReadMemoryTopicArgs, _read_memory_topic,
+          "주제 메모를 읽어요"),
+    _spec("write_memory_topic", Tier.SAFE_WRITE, WriteMemoryTopicArgs, _write_memory_topic,
+          "주제 메모를 저장해요"),
+    _spec("list_recent_outcomes", Tier.READ, RecentOutcomesArgs, _list_recent_outcomes,
+          "최근 지원 결과를 봐요"),
+    _spec("list_worker_notes", Tier.READ, RecentOutcomesArgs, _list_worker_notes,
+          "워커 노트를 봐요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,

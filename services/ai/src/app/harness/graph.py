@@ -728,6 +728,20 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 # After the fixed system prompt, so its cached prefix stays the same across turns.
                 facts = SystemMessage(content=as_data("\n".join(kept), "user_memories", None))
                 messages = [messages[0], facts, *messages[1:]]
+            from app.harness.personal.memory_topics import topic_titles
+            try:
+                titles = await topic_titles(
+                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
+            except Exception:
+                titles = []
+            if titles:
+                # Titles only: the body is read on demand, so it never grows the fixed prompt.
+                listed = "\n".join(f"{t['slug']}: {t['title']}" for t in titles)
+                messages = [
+                    messages[0],
+                    SystemMessage(content=as_data(listed, "memory_topics", None)),
+                    *messages[1:],
+                ]
             from app.harness.personal.conversation_memory import PAST_NOTE, recall_lines
             recalled = await recall_lines(db, state)
             if recalled:

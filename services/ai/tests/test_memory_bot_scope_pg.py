@@ -231,9 +231,110 @@ async def test_remember_reports_added_refreshed_truncated_and_schedule_status(db
     assert truncated["status"] == "truncated"
     assert len(truncated["text"]) == memories.TEXT_MAX
 
-    before = await db.q().fetchval(
-        "SELECT count(*) FROM user_memories WHERE user_id = $1", user)
+    before = await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
     rejected = await memories.remember(db, user, "내일 2시 1차 면접이 있어요", bot_id=bot)
     assert rejected["status"] == "rejected_schedule"
-    assert await db.q().fetchval(
-        "SELECT count(*) FROM user_memories WHERE user_id = $1", user) == before
+    assert (
+        await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
+        == before
+    )
+
+
+async def test_topic_titles_omit_the_body_and_are_scoped_like_memory(db):
+    from app.harness.personal import memory_topics
+
+    db, made = db
+    user = await person(db, made)
+    bot_a = await company_bot(db, user, "A")
+    bot_b = await company_bot(db, user, "B")
+    saved = await memory_topics.upsert_topic(
+        db, user, "career", "이직 조건", "본문은 길고 자세해요", bot_id=bot_a
+    )
+    assert saved["saved"] is True
+
+    assert await memory_topics.topic_titles(db, user, bot_a) == [
+        {"slug": "career", "title": "이직 조건"}
+    ]
+    assert await memory_topics.topic_titles(db, user, bot_b) == []
+    assert await memory_topics.read_topic(db, user, "career", bot_b) is None
+    assert await memory_topics.read_topic(db, user, "career", bot_a) == {
+        "slug": "career",
+        "title": "이직 조건",
+        "body": "본문은 길고 자세해요",
+    }
+    # Same slug in another Bot scope is a different row, and an edit stays in its scope.
+    await memory_topics.upsert_topic(db, user, "career", "B 조건", "B 본문", bot_id=bot_b)
+    assert await memory_topics.read_topic(db, user, "career", bot_a) == {
+        "slug": "career",
+        "title": "이직 조건",
+        "body": "본문은 길고 자세해요",
+    }
+    assert await memory_topics.read_topic(db, user, "career", bot_b) == {
+        "slug": "career",
+        "title": "B 조건",
+        "body": "B 본문",
+    }
+
+
+async def test_recent_outcomes_reads_the_application_timeline_directly(db):
+    from app.harness.personal.memory_topics import recent_outcomes
+
+    db, made = db
+    user = await person(db, made)
+    job = uuid4()
+    application = uuid4()
+    await db.q().execute(
+        "INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) "
+        "VALUES ($1, $2, '토스', '백엔드', 'MANUAL', '')",
+        job,
+        user,
+    )
+    await db.q().execute(
+        "INSERT INTO applications (id, user_id, job_id, company, title, stage) "
+        "VALUES ($1, $2, $3, '토스', '백엔드', 'APPLIED')",
+        application,
+        user,
+        job,
+    )
+    await db.q().execute(
+        "INSERT INTO application_events (id, user_id, application_id, type, payload, created_at) "
+        "VALUES ($1, $2, $3, 'STAGE_CHANGED', $4, '2026-11-20T01:00:00Z')",
+        uuid4(),
+        user,
+        application,
+        {"to": "APPLIED"},
+    )
+    first = await recent_outcomes(db, user)
+    assert [item["type"] for item in first] == ["STAGE_CHANGED"]
+    assert first[0]["company"] == "토스" and first[0]["stage"] == "APPLIED"
+
+    await db.q().execute(
+        "UPDATE applications SET stage = 'INTERVIEW', updated_at = now() WHERE id = $1", application
+    )
+    await db.q().execute(
+        "INSERT INTO application_events (id, user_id, application_id, type, payload, created_at) "
+        "VALUES ($1, $2, $3, 'STAGE_CHANGED', $4, '2026-11-21T01:00:00Z')",
+        uuid4(),
+        user,
+        application,
+        {"to": "INTERVIEW"},
+    )
+    second = await recent_outcomes(db, user)
+    assert len(second) == 2
+    assert second[0]["stage"] == "INTERVIEW"
+    assert second[0]["payload"] == {"to": "INTERVIEW"}
+
+
+async def test_worker_notes_append_instead_of_overwriting(db):
+    from app.harness.personal import worker_notes
+
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    first = await worker_notes.append_worker_note(db, user, "첫 메모", bot_id=bot)
+    second = await worker_notes.append_worker_note(db, user, "둘째 메모", bot_id=bot)
+    assert first and second and first != second
+    notes = await worker_notes.list_worker_notes(db, user, bot_id=bot)
+    assert len(notes) == 2
+    assert {note["note"] for note in notes} == {"첫 메모", "둘째 메모"}
+    assert not hasattr(worker_notes, "update_worker_note")
