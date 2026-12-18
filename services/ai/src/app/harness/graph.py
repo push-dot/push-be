@@ -755,10 +755,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))
             messages = [messages[0], folded, *messages[1:]]
-        shortened = shorten_tool_results(messages)
-        if shortened:
-            by_id = {m.id: m for m in shortened}
-            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         chat = turn_model.get() or model
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
@@ -770,6 +766,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
+        shortened = shorten_tool_results(messages)
+        if shortened:
+            by_id = {m.id: m for m in shortened}
+            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         target = chat if over else chat.bind_tools(offered)
         thinking()
         reply = await _complete(
