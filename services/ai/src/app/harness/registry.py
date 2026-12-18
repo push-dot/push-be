@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from app.framework.untrusted import DATA_RULE
-from app.harness.personal.prompt import personal_prompt
+from app.harness.personal.prompt import fixed_prompt, identity_prompt
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.tools import HarnessSpec
 
 REGISTRY: dict[str, HarnessSpec] = {
     "personal": HarnessSpec(
         id="personal",
-        prompt=personal_prompt() + "\n" + DATA_RULE + "\n",
+        prompt=fixed_prompt(),
         tools=PERSONAL_TOOLS,
+        identity=identity_prompt,
     ),
 }
 

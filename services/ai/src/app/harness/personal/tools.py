@@ -4,6 +4,7 @@ import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -20,26 +21,32 @@ from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
 from app.framework.untrusted import as_data
 from app.harness.approval import (
-    approval_conversation_id, approval_id_for, site_granted, site_host, user_supplied)
+    approval_conversation_id,
+    approval_id_for,
+    site_granted,
+    site_host,
+    user_supplied,
+)
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_services, current_ai_gate
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
-from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
-from app.harness.source_text import read_source_text
-from app.harness.status import waiting
+from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
+from app.harness.source_text import read_source_text
+from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
 from app.jsonutil import to_jsonable
+
 
 class EmptyArgs(BaseModel):
     pass
@@ -271,6 +278,10 @@ class RecallMemoriesArgs(BaseModel):
     query: str = Field(default="", max_length=100)
     scope: Literal["current", "all_bots", "bot"] = "current"
     target_bot_id: OptionalId = None
+
+
+class ReadGuideArgs(BaseModel):
+    name: Literal["site_apply", "documents", "job_search"]
 
 
 class ForgetMemoryArgs(BaseModel):
@@ -979,6 +990,28 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
     return {"text": text or ""}
 
 
+_GUIDES = Path(__file__).resolve().parents[1] / "guides"
+
+
+async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict:
+    """A-29: long procedures live in guides/.
+
+    A second read in one thread is a one-line reference.
+    """
+    if args.name in ctx.read_guides:
+        return {
+            "name": args.name,
+            "reference": (
+                f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
+            ),
+        }
+    try:
+        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "NOT_FOUND"}
+    return {"name": args.name, "text": text}
+
+
 async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
     """A URL the user gave is followed wherever it leads, a short link included. A page read on
     an approval or a site grant stays on that host: a redirect elsewhere is a new decision for the
@@ -1193,6 +1226,7 @@ PERSONAL_TOOLS = [
     ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
+    _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
     _core("bookmark_posting", Tier.SAFE_WRITE, PostingId, "공고를 저장해요", "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/bookmark",
           write=True, drop=("posting_id",)),

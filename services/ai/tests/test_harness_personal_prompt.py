@@ -186,8 +186,8 @@ async def test_personal_agent_adds_reference_lines_to_the_system_message():
         "access_mode": "AUTO",
     }, {"configurable": {"thread_id": "conv-1"}}):
         pass
-    content = chat.seen[0][0].content
-    assert content.startswith("help")
+    content = "\n".join(str(message.content) for message in chat.seen[0])
+    assert chat.seen[0][0].content == "help"
     assert "dev 5년 80점대 30건" in content
     assert _TEMPLATE in content
     assert _RAW not in content

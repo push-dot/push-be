@@ -43,6 +43,8 @@ class ToolContext:
     # The conversation's Bot. Memory writes use a company Bot's id; the Push Bot writes public memory.
     bot_id: str | None = None
     bot_kind: str | None = None
+    # Guides this thread already read.
+    read_guides: frozenset[str] = frozenset()
 
     @property
     def usage_job_id(self) -> str:
@@ -68,6 +70,9 @@ class HarnessSpec:
     start_flow: Callable[[dict, dict], dict | None] | None = None
     # context(state) -> a system line about this conversation, placed after the fixed prompt.
     context: Callable[[dict], str | None] | None = None
+    # identity(bot) -> the variable identity/plan block of a personal thread,
+    # placed after the fixed prompt.
+    identity: Callable[[dict[str, Any] | None], str | None] | None = None
 
 
 @dataclass(frozen=True)

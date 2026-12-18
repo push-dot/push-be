@@ -87,6 +87,7 @@ TOOL_STATUS = {
     "search_career_context": "경력 자료를 찾는 중",
     "read_page": "페이지를 읽는 중",
     "read_sources": "자료를 함께 읽는 중",
+    "read_guide": "안내서를 읽는 중",
     "open_code_session": "코드 세션을 여는 중",
     "bookmark_posting": "공고를 저장하는 중",
     "unbookmark_posting": "저장한 공고에서 빼는 중",
