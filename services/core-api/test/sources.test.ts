@@ -361,6 +361,44 @@ test("a raw body upload stores the same row and answers the same shape as multip
   assert.equal(rowA.params[10], "RESUME");
 });
 
+test("a CP949 text upload is normalized to UTF-8 before storage", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const cp949 = new Uint8Array([0xc0, 0xcc, 0xb7, 0xc2, 0xbc, 0xad, 0x20, 0xc5, 0xd7, 0xbd, 0xba, 0xc6, 0xae]);
+  const expected = new TextEncoder().encode("이력서 테스트");
+  const seen: Array<Call> = [];
+  const res = await handle(
+    upload(new File([cp949], "이력서.txt", { type: "text/plain" })),
+    { ...env, FILES: bucket },
+    deps(seen),
+  );
+  assert.equal(res.status, 201);
+  const body = await readJson<{ data: JsonObject }>(res);
+  assert.equal(body.data.mimeType, "text/plain");
+  assert.equal(body.data.size, expected.length);
+  assert.equal(body.data.sha256, createHash("sha256").update(expected).digest("hex"));
+  const insert = stored(seen);
+  assert.ok(insert);
+  assert.equal(insert.params[4], expected.length);
+  const object = bucket.objects.get(String(insert.params[9]));
+  assert.ok(object);
+  assert.deepEqual(object.bytes, expected);
+});
+
+test("an HTML file spoofing a .pdf name is rejected, and NUL binary is not text", async () => {
+  const cases: Array<[string, string, Uint8Array<ArrayBuffer>]> = [
+    ["fake.pdf", "application/octet-stream", new TextEncoder().encode("<!DOCTYPE html><html><body>fake</body></html>")],
+    ["fake.txt", "text/plain", new Uint8Array([0x68, 0x69, 0x00, 0x21])],
+  ];
+  for (const [name, type, bytes] of cases) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(upload(new File([bytes], name, { type })), env, deps(seen));
+    assert.equal(res.status, 400, name);
+    assert.equal(stored(seen), undefined, name);
+  }
+});
+
 test("a raw upload decodes a percent-encoded NFC Korean file name, with or without the UTF-8'' prefix", async () => {
   const name = "이력서 최종.pdf".normalize("NFC");
   for (const header of [encodeURIComponent(name), "UTF-8''" + encodeURIComponent(name)]) {

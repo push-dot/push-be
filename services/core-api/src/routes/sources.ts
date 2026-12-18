@@ -6,7 +6,7 @@ import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, sniffDocument } from "../upload-rules.ts";
+import { DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, normalizeText, sniffDocument } from "../upload-rules.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
@@ -41,14 +41,16 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   const { kind, fileName, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
   const mime = sniffDocument(bytes, declared);
   if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, bytes.length);
-  const sha = hex(await crypto.subtle.digest("SHA-256", bytes));
+  const payload = mime === "text/plain" || mime === "text/markdown" ? normalizeText(bytes) : bytes;
+  if (payload === null) {throw fieldError("file", "unsupported file type " + declared);}
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, payload.length);
+  const sha = hex(await crypto.subtle.digest("SHA-256", payload));
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;
   const bucket = requireFilesBucket(ctx.env.FILES);
   const objectKey = sourceKey(ctx.user.id, id);
-  await bucket.put(objectKey, bytes, { httpMetadata: { contentType: mime } });
-  const stored = [id, ctx.user.id, fileName, mime, bytes.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
+  await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
+  const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
   try {
     try {
       await query(ctx.deps.query,
@@ -73,7 +75,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   });
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"));
   return data(201, {
-    id, fileName, mimeType: mime, size: bytes.length, sha256: sha, status: "STORED",
+    id, fileName, mimeType: mime, size: payload.length, sha256: sha, status: "STORED",
     textQuality: "UNKNOWN", jobId,
   }, ctx.rid);
 };

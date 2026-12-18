@@ -50,15 +50,49 @@ const contains = (hay: Uint8Array, needle: Array<number>): boolean => {
 };
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
+const EUCKR = new TextDecoder("euc-kr", { fatal: true });
+const UTF8_ENCODER = new TextEncoder();
+
+// A document that opens as HTML/XML, or active markup anywhere in the text. Inline tags such as
+// <div>, <br>, <a>, <img> are ordinary markdown/text and stay allowed.
+const HTML_DOCUMENT = /^(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<\?xml\b|<svg\b)/i;
+const ACTIVE_HTML = /<\s*(?:script|iframe|object|embed)\b/i;
+const isHtml = (text: string): boolean => HTML_DOCUMENT.test(text.trimStart()) || ACTIVE_HTML.test(text);
+
+const hasBinaryControls = (b: Uint8Array): boolean => {
+  for (const byte of b) {
+    if (byte === 0x09 || byte === 0x0a || byte === 0x0c || byte === 0x0d) {continue;}
+    if (byte < 0x20 || byte === 0x7f) {return true;}
+  }
+  return false;
+};
+
+type DecodedText = { text: string; utf8: boolean };
+
+const decodeText = (b: Uint8Array): DecodedText | null => {
+  if (b.includes(0) || hasBinaryControls(b)) {return null;}
+  try {
+    return { text: UTF8.decode(b), utf8: true };
+  } catch {
+    // WHATWG euc-kr is Windows-949, so it covers CP949/UHC as well.
+  }
+  try {
+    return { text: EUCKR.decode(b), utf8: false };
+  } catch {
+    return null;
+  }
+};
 
 const isText = (b: Uint8Array): boolean => {
-  if (b.includes(0)) {return false;}
-  try {
-    UTF8.decode(b);
-    return true;
-  } catch {
-    return false;
-  }
+  const decoded = decodeText(b);
+  return decoded !== null && !isHtml(decoded.text);
+};
+
+/** UTF-8 bytes for a text upload: the original bytes when already UTF-8, otherwise CP949/EUC-KR decoded and re-encoded. */
+export const normalizeText = (b: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> | null => {
+  const decoded = decodeText(b);
+  if (decoded === null || isHtml(decoded.text)) {return null;}
+  return decoded.utf8 ? b : UTF8_ENCODER.encode(decoded.text);
 };
 
 /**
