@@ -3,12 +3,14 @@ import { test } from "node:test";
 
 import type { DbValue, QueryResult, Row } from "../src/db.ts";
 import { asJsonObject, isJsonObject } from "../src/json.ts";
+import { runEventTriggers } from "../src/routes/event-wakeups.ts";
 import { routineJobOutcome } from "../src/routes/routine-outcomes.ts";
 import {
   consumeCheckBudget,
   routineSlot,
   runRoutines,
 } from "../src/routes/routines.ts";
+import { listEventTriggers } from "../src/routes/event-triggers.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -152,6 +154,44 @@ test("the daily model budget is FREE 2, PRO 6 and ULTRA 24", async () => {
   }
 });
 
+test("F-10 registers internal, Gmail, Calendar, Drive and email triggers; a dark flag stays inactive", async () => {
+  const rows = [
+    { service: "INTERNAL", event_type: "DEADLINE", enabled: true, last_checked_at: null },
+    { service: "INTERNAL", event_type: "INTERVIEW", enabled: true, last_checked_at: null },
+    { service: "INTERNAL", event_type: "APPLICATION_CHANGE", enabled: true, last_checked_at: null },
+    { service: "GMAIL", event_type: "MESSAGE", enabled: true, last_checked_at: null },
+    { service: "GOOGLE_CALENDAR", event_type: "CHANGE", enabled: true, last_checked_at: null },
+    { service: "GOOGLE_DRIVE", event_type: "FILE_CHANGE", enabled: true, last_checked_at: null },
+    { service: "EMAIL", event_type: "RECEIVED", enabled: true, last_checked_at: null },
+  ];
+  const query: Ctx["deps"]["query"] = async (sql) => {
+    if (sql.includes("FROM bots WHERE id")) {return result([{ id: BOT }]);}
+    if (sql.includes("FROM bot_event_triggers")) {return result(rows);}
+    if (sql.includes("FROM google_integrations")) {
+      return result([{ scopes: ["https://www.googleapis.com/auth/gmail.readonly"] }]);
+    }
+    if (sql.includes("FROM user_email_aliases")) {return result([]);}
+    return result([]);
+  };
+  const res = await listEventTriggers(ctxFor(query, {
+    GOOGLE_GMAIL_BETA_ENABLED: "true",
+    GOOGLE_CALENDAR_ENABLED: "false",
+    GOOGLE_DRIVE_ENABLED: "false",
+    EMAIL_INBOUND_ENABLED: "false",
+  }), "push");
+  const body = asJsonObject(await res.json());
+  const data = asJsonObject(body.data);
+  const triggers = (Array.isArray(data.triggers) ? data.triggers : []).filter(isJsonObject);
+  assert.equal(triggers.length, 7);
+  const gmail = triggers.find((t) => t.service === "GMAIL");
+  const calendar = triggers.find((t) => t.service === "GOOGLE_CALENDAR");
+  const drive = triggers.find((t) => t.service === "GOOGLE_DRIVE");
+  assert.equal(gmail?.active, true);
+  assert.equal(calendar?.featureEnabled, false);
+  assert.equal(calendar?.active, false, "registered but not running while the flag is off");
+  assert.equal(drive?.active, false);
+});
+
 type FailureWorld = {
   updates: Array<{ sql: string; params: Array<unknown> }>;
   notifications: Array<Array<unknown>>;
@@ -224,4 +264,100 @@ test("O-149 sends provider failures to ops only and O-148 credit failures do not
   await runFailure(credit);
   assert.equal(credit.updates.length, 0, "credit shortage is not a consecutive failure");
   assert.equal(credit.notifications.length, 0);
+});
+test("an external Gmail event wakes the bot after the rule filter and light-model decision", async () => {
+  const calls: Array<string> = [];
+  const wakeups: Array<Array<unknown>> = [];
+  const jobs: Array<Array<unknown>> = [];
+  const query: Ctx["deps"]["query"] = async (sql, params = []) => {
+    if (sql.includes("FROM bots b") && sql.includes("NOT EXISTS")) {return result([]);}
+    if (sql.includes("FROM bot_event_triggers t")) {
+      return result([{
+        bot_id: BOT, service: "GMAIL", event_type: "MESSAGE", enabled: true,
+        last_checked_at: null, user_id: USER, bot_kind: "push", plan: "FREE",
+        conversation_id: THREAD,
+      }]);
+    }
+    if (sql.includes("FROM google_integrations")) {
+      return result([{ scopes: ["https://www.googleapis.com/auth/gmail.readonly"] }]);
+    }
+    if (sql.includes("FROM user_email_aliases")) {return result([]);}
+    if (sql.includes("FROM bot_service_connections")) {return result([]);}
+    if (sql.includes("FROM google_messages")) {
+      return result([{
+        id: "m1", external_id: "m1", sender: "hr@acme.com", subject: "면접 안내",
+        snippet: "내일 면접이 있어요", received_at: NOW.toISOString(),
+      }]);
+    }
+    if (sql.includes("INSERT INTO bot_check_usage")) {return result([{ model_calls: 1 }]);}
+    if (sql.includes("INSERT INTO bot_event_receipts")) {return result([{ event_key: "gmail:m1" }]);}
+    if (sql.includes("UPDATE bot_event_triggers")) {return result([]);}
+    if (sql.includes("INSERT INTO bot_wakeups")) {wakeups.push(params); return result([{ id: "w1" }]);}
+    if (sql.includes("SELECT c.company_id")) {
+      return result([{ company_id: null, company_plan: null, user_plan: "FREE", last: null }]);
+    }
+    if (sql.includes("INSERT INTO chat_jobs")) {jobs.push(params); return result([{ job_id: String(params[0]) }]);}
+    return result([]);
+  };
+  const ctx = ctxFor(query, {
+    AI_ORIGIN: "https://ai.example",
+    GOOGLE_GMAIL_BETA_ENABLED: "true",
+  });
+  ctx.deps.fetch = async (input) => {
+    const url = String(input);
+    calls.push(url);
+    if (url.endsWith("/internal/events/classify")) {
+      return new Response(JSON.stringify({
+        data: { decisions: { "gmail:m1": { wake: true, title: "면접 안내", reason: "내일 면접" } } },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 200 });
+  };
+  assert.equal(await runEventTriggers(ctx), 1);
+  assert.equal(wakeups.length, 1);
+  assert.equal(wakeups[0][9], "event");
+  const payload = JSON.parse(String(jobs[0][3]));
+  assert.equal(payload.origin, "routine");
+  assert.deepEqual(payload.eventTrigger, { service: "GMAIL", eventType: "MESSAGE" });
+  assert.equal(calls.some((url) => url.endsWith("/internal/events/classify")), true);
+});
+
+test("a dark Calendar/Drive flag registers the trigger but never runs it", async () => {
+  const calls: Array<string> = [];
+  const ctx = ctxFor(calendarTriggerQuery, { GOOGLE_CALENDAR_ENABLED: "false" });
+  ctx.deps.fetch = async (input) => {
+    calls.push(String(input));
+    return new Response("{}", { status: 200 });
+  };
+  assert.equal(await runEventTriggers(ctx), 0);
+  assert.deepEqual(calls, []);
+});
+
+test("an internal deadline event wakes without calling a model", async () => {
+  const wakeups: Array<Array<unknown>> = [];
+  const jobs: Array<Array<unknown>> = [];
+  const query: Ctx["deps"]["query"] = async (sql, params = []) => {
+    if (sql.includes("FROM bots b") && sql.includes("NOT EXISTS")) {return result([]);}
+    if (sql.includes("FROM bot_event_triggers t")) {
+      return result([{
+        bot_id: BOT, service: "INTERNAL", event_type: "DEADLINE", enabled: true,
+        last_checked_at: null, user_id: USER, bot_kind: "push", plan: "FREE",
+        conversation_id: THREAD,
+      }]);
+    }
+    if (sql.includes("FROM job_postings p")) {
+      return result([{ id: "p1", title: "백엔드 개발자" }]);
+    }
+    if (sql.includes("INSERT INTO bot_event_receipts")) {return result([{ event_key: "deadline:p1:2026-12-22" }]);}
+    if (sql.includes("INSERT INTO bot_wakeups")) {wakeups.push(params); return result([{ id: "w1" }]);}
+    if (sql.includes("SELECT c.company_id")) {
+      return result([{ company_id: null, company_plan: null, user_plan: "FREE", last: null }]);
+    }
+    if (sql.includes("INSERT INTO chat_jobs")) {jobs.push(params); return result([{ job_id: String(params[0]) }]);}
+    return result([]);
+  };
+  const ctx = ctxFor(query, { AI_ORIGIN: "https://ai.example" });
+  assert.equal(await runEventTriggers(ctx), 1);
+  assert.equal(wakeups[0][9], "event");
+  assert.equal(jobs.length, 1);
 });

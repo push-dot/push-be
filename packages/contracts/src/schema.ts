@@ -982,6 +982,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/event-triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Bot's event wake targets
+         * @description F-10 registers INTERNAL, Gmail, Google Calendar, Google Drive and inbound email. A target whose feature flag is off stays registered and reports active=false.
+         */
+        get: operations["getBotsByIdEventTriggers"];
+        /** Turn one event wake target on or off */
+        put: operations["putBotsByIdEventTriggers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/messages/stream": {
         parameters: {
             query?: never;
@@ -10216,6 +10237,81 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["CardRetry"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotsByIdEventTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            triggers: {
+                                active: boolean;
+                                connected: boolean;
+                                enabled: boolean;
+                                eventType: string;
+                                featureEnabled: boolean;
+                                lastCheckedAt: string | null;
+                                /** @enum {string} */
+                                service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotsByIdEventTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    eventType: string;
+                    /** @enum {string} */
+                    service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            enabled: boolean;
+                            eventType: string;
+                            /** @enum {string} */
+                            service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                        };
                     };
                 };
             };

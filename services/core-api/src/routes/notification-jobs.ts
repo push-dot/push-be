@@ -6,6 +6,7 @@ import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
+import { runEventTriggers } from "./event-wakeups.ts";
 import { runRoutines } from "./routines.ts";
 import { isJsonObject, readObject } from "./recruiting-shared.ts";
 
@@ -440,9 +441,16 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
   }
+  let eventWakes = 0;
+  try {
+    eventWakes = await runEventTriggers(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ eventTriggerError: String(error instanceof Error ? error.message : error) }));
+  }
   const counts = { briefings, deadlines, reminders, watched };
   if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
   if (routines > 0) {Object.assign(counts, { routines });}
+  if (eventWakes > 0) {Object.assign(counts, { eventWakes });}
   return data(200, counts, ctx.rid);
 };
 

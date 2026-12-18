@@ -482,6 +482,36 @@ export const routes: Array<Route> = [
       enabled: bool,
     })) },
   }),
+  get("core", "/api/v1/bots/{id}/event-triggers", {
+    tag: "integrations",
+    summary: "List a Bot's event wake targets",
+    description: "F-10 registers INTERNAL, Gmail, Google Calendar, Google Drive and inbound email. A target whose feature flag is off stays registered and reports active=false.",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ triggers: arr(obj({
+      service: enumOf("INTERNAL", "GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      eventType: str,
+      enabled: bool,
+      featureEnabled: bool,
+      connected: bool,
+      active: bool,
+      lastCheckedAt: nullable(dateTime),
+    })) })) },
+  }),
+  put("core", "/api/v1/bots/{id}/event-triggers", {
+    tag: "integrations",
+    summary: "Turn one event wake target on or off",
+    params: [pathParam("id")],
+    body: body(closed({
+      service: enumOf("INTERNAL", "GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      eventType: str,
+      enabled: bool,
+    })),
+    responses: { 200: ok(obj({
+      service: enumOf("INTERNAL", "GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      eventType: str,
+      enabled: bool,
+    })) },
+  }),
   get("core", "/api/v1/bots/{id}/routines", {
     tag: "bots",
     summary: "List a Bot's scheduled routines",

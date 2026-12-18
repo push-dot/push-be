@@ -37,6 +37,20 @@ class MailClassifyReq(BaseModel):
     messages: list[MailMessageReq] = Field(default_factory=list, max_length=50)
 
 
+class EventReq(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    service: str = Field(default="", max_length=40)
+    event_type: str = Field(default="", max_length=40, alias="eventType")
+    title: str = Field(default="", max_length=300)
+    snippet: str = Field(default="", max_length=500)
+    sender: str = Field(default="", max_length=320)
+
+
+class EventClassifyReq(BaseModel):
+    user_id: UUID = Field(alias="userId")
+    events: list[EventReq] = Field(default_factory=list, max_length=50)
+
+
 @router.post("/internal/chat/schedule")
 async def schedule_chat(request: Request) -> JSONResponse:
     rid = request_id_of(request)
@@ -95,3 +109,29 @@ async def classify_mail(request: Request) -> JSONResponse:
             content=error_body("NOT_CONFIGURED", "mail classification is not configured",
                                request_id_of(request)))
     return data(200, {"categories": categories})
+
+
+@router.post("/internal/events/classify")
+async def classify_external_events(request: Request) -> JSONResponse:
+    """F-10: light-model wake decisions for external events that passed the first filter."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    try:
+        req = EventClassifyReq.model_validate_json(await request.body())
+    except ValidationError:
+        return JSONResponse(
+            status_code=400,
+            content=error_body("VALIDATION_ERROR", "invalid request body", request_id_of(request)))
+    from app.harness.personal.event_classify import classify_events
+
+    deps = request.app.state.deps
+    events = [event.model_dump(by_alias=True) for event in req.events]
+    decisions = await classify_events(deps, str(req.user_id), events)
+    if decisions is None:
+        return JSONResponse(
+            status_code=503,
+            content=error_body("NOT_CONFIGURED", "event classification is not configured",
+                               request_id_of(request)))
+    return data(200, {"decisions": decisions})

@@ -16004,6 +16004,208 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/bots/{id}/event-triggers": {
+      "get": {
+        "description": "F-10 registers INTERNAL, Gmail, Google Calendar, Google Drive and inbound email. A target whose feature flag is off stays registered and reports active=false.",
+        "operationId": "getBotsByIdEventTriggers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "triggers": {
+                          "items": {
+                            "properties": {
+                              "active": {
+                                "type": "boolean"
+                              },
+                              "connected": {
+                                "type": "boolean"
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "featureEnabled": {
+                                "type": "boolean"
+                              },
+                              "lastCheckedAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "service": {
+                                "enum": [
+                                  "INTERNAL",
+                                  "GMAIL",
+                                  "GOOGLE_CALENDAR",
+                                  "GOOGLE_DRIVE",
+                                  "EMAIL"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "service",
+                              "eventType",
+                              "enabled",
+                              "featureEnabled",
+                              "connected",
+                              "active",
+                              "lastCheckedAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "triggers"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's event wake targets",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "put": {
+        "operationId": "putBotsByIdEventTriggers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "eventType": {
+                    "type": "string"
+                  },
+                  "service": {
+                    "enum": [
+                      "INTERNAL",
+                      "GMAIL",
+                      "GOOGLE_CALENDAR",
+                      "GOOGLE_DRIVE",
+                      "EMAIL"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service",
+                  "eventType",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "eventType": {
+                          "type": "string"
+                        },
+                        "service": {
+                          "enum": [
+                            "INTERNAL",
+                            "GMAIL",
+                            "GOOGLE_CALENDAR",
+                            "GOOGLE_DRIVE",
+                            "EMAIL"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "eventType",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Turn one event wake target on or off",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/bots/{id}/messages/stream": {
       "post": {
         "description": "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. The frames of the conversation stream (POST /conversations/{id}/messages/stream), addressed by bot. No frame holds the id of the conversation that stores the thread. turn equals the id of the turn in GET /bots/{id}/transcript. Every status has a phase: a stored status row without one, from before phases or from a run of the AI service that does not write them yet, is not sent here. The conversation stream sends that row with text only. The newest status is the run's phase. done, error, and cancelled end every phase but waiting, which ends when its card is answered or expires. The stream closes after done, error, or cancelled, and every run ends with one of them. If the connection drops first, follow GET /bots/{id}/stream with ?after=<last seq>.",
