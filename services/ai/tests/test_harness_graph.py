@@ -6,6 +6,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.harness import rejection
 from app.harness.core_client import CoreError
 from app.harness.graph import _child_resume, astream_harness, build_harness_graph
 from app.harness.policy import Tier
@@ -163,7 +164,47 @@ async def test_resume_reject_skips():
         message for message in model.seen[-1]
         if isinstance(message, ToolMessage)
     ]
-    assert data_json(tool_messages[-1].content) == {"rejected": True}
+    assert data_json(tool_messages[-1].content) == rejection.declined()
+
+
+async def test_same_action_after_decline_gets_no_second_card():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("apply_to_posting", "c2")]},
+        {"tool_calls": [_call("apply_to_posting", "c3")]},
+        {"content": "알겠어요"},
+    ])
+    graph, db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    await _events(graph, Command(resume={"option_id": "reject"}))
+    assert runs == []
+    assert len(db.rows) == 1
+    tool_messages = [
+        message for message in model.seen[-1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "c3"
+    ]
+    assert len(tool_messages) == 1
+    decoded = data_json(tool_messages[0].content)
+    assert decoded["rejected"] is True
+    assert decoded["reason"] == "USER_DECLINED"
+
+
+async def test_two_declines_end_tool_use_for_the_turn():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("apply_to_posting", "c2")]},
+        {"tool_calls": [_call("apply_to_posting", "c3")]},
+        {"content": "알겠어요"},
+    ])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    await _events(graph, Command(resume={"option_id": "reject"}))
+    assert any(
+        isinstance(message, SystemMessage) and message.content == rejection.STOP_NOTE
+        for message in model.seen[-1]
+    )
+    assert model.bound_calls[-1] is False
+    assert True in model.bound_calls[:-1]
 
 
 async def test_bypass_runs_writes_but_asks_before_applying():

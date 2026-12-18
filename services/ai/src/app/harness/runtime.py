@@ -213,6 +213,8 @@ def _state(payload: dict, conversation: dict) -> dict:
         "job_id": str(payload.get("job_id") or ""),
         "access_mode": mode.value,
         "tool_calls_used": 0,
+        "declines": 0,
+        "declined_tools": [],
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }
