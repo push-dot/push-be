@@ -91,8 +91,11 @@ test("settings omit retired effort and retention fields", async () => {
   assert.equal(patched.status, 200);
   const update = patchedSeen.find((call) => call.sql.includes("UPDATE user_settings"));
   assert.doesNotMatch(update?.sql ?? "", /default_effort|confirm_before_edit|chat_retention_days/);
-  assert.match(update?.sql ?? "", /ai_access_mode = \$14/);
-  assert.equal(update?.params[13], "BYPASS");
+  assert.doesNotMatch(update?.sql ?? "", /notify_deadline|notify_offer|notify_comment|notify_ai_done|profile_public|career_status_visibility|hide_from_current_company|contact_visibility|default_tone|allow_ai_read_my_files|notify_application_stage/);
+  assert.match(update?.sql ?? "", /ai_access_mode = \$\d+/);
+  const mode = /ai_access_mode = \$(\d+)/.exec(update?.sql ?? "");
+  assert.ok(mode);
+  assert.equal(update?.params[Number(mode[1]) - 1], "BYPASS");
 });
 
 test("profile returns followingCount and postCount from the follow and post tables", async () => {

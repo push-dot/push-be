@@ -246,18 +246,34 @@ const SETTINGS_SELECT = `SELECT s.notify_deadline, s.notify_offer, s.notify_comm
             s.allow_ai_read_my_files, to_jsonb(s) ->> 'ai_access_mode' AS ai_access_mode
      FROM user_settings s JOIN users u ON u.id = s.user_id WHERE s.user_id = $1`;
 
-const SETTINGS_UPDATE = `UPDATE user_settings SET notify_deadline = $2, notify_offer = $3, notify_comment = $4, notify_ai_done = $5,
-      profile_public = $6, career_status_visibility = $7, hide_from_current_company = $8, contact_visibility = $9,
-      default_tone = $10, allow_ai_read_my_files = $11, notify_application_stage = $12, updated_at = $13 WHERE user_id = $1`;
+const SETTINGS_WRITE_KEYS = [
+  ["notifyDeadline", "notify_deadline"],
+  ["notifyOffer", "notify_offer"],
+  ["notifyComment", "notify_comment"],
+  ["notifyAiDone", "notify_ai_done"],
+  ["notifyApplicationStage", "notify_application_stage"],
+  ["profilePublic", "profile_public"],
+  ["careerStatusVisibility", "career_status_visibility"],
+  ["hideFromCurrentCompany", "hide_from_current_company"],
+  ["contactVisibility", "contact_visibility"],
+  ["defaultTone", "default_tone"],
+  ["allowAiReadMyFiles", "allow_ai_read_my_files"],
+  ["aiAccessMode", "ai_access_mode"],
+] as const;
 
-const SETTINGS_UPDATE_MODE = `UPDATE user_settings SET notify_deadline = $2, notify_offer = $3, notify_comment = $4, notify_ai_done = $5,
-      profile_public = $6, career_status_visibility = $7, hide_from_current_company = $8, contact_visibility = $9,
-      default_tone = $10, allow_ai_read_my_files = $11, notify_application_stage = $12, updated_at = $13,
-      ai_access_mode = $14 WHERE user_id = $1`;
+const LEGACY_SETTINGS_COLUMNS = ["ai_access_mode", "notify_application_stage"];
 
-const SETTINGS_UPDATE_LEGACY = `UPDATE user_settings SET notify_deadline = $2, notify_offer = $3, notify_comment = $4, notify_ai_done = $5,
-      profile_public = $6, career_status_visibility = $7, hide_from_current_company = $8, contact_visibility = $9,
-      default_tone = $10, allow_ai_read_my_files = $11, updated_at = $12 WHERE user_id = $1`;
+async function updateSettings(ctx: Ctx, changes: ReadonlyArray<readonly [string, unknown]>): Promise<void> {
+  const params: Array<unknown> = [ctx.user.id];
+  const sets: Array<string> = [];
+  for (const [column, value] of changes) {
+    params.push(value);
+    sets.push(`${column} = $${params.length}`);
+  }
+  params.push(ctx.now.toISOString());
+  sets.push(`updated_at = $${params.length}`);
+  await query(ctx.deps.query, `UPDATE user_settings SET ${sets.join(", ")} WHERE user_id = $1`, params);
+}
 
 async function loadSettings(ctx: Ctx): Promise<Row> {
   await query(ctx.deps.query, "INSERT INTO user_settings (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING", [ctx.user.id]);
@@ -316,20 +332,23 @@ async function patchSettings(ctx: Ctx): Promise<Response> {
     }
     next.ai_access_mode = body.aiAccessMode;
   }
-  const accessMode = (next.ai_access_mode === null || next.ai_access_mode === undefined) || next.ai_access_mode === "" ? "AUTO" : String(next.ai_access_mode);
-  const params = [ctx.user.id, next.notify_deadline, next.notify_offer, next.notify_comment, next.notify_ai_done, next.profile_public,
-    next.career_status_visibility, next.hide_from_current_company, next.contact_visibility, next.default_tone,
-    next.allow_ai_read_my_files, next.notify_application_stage, ctx.now.toISOString(), accessMode];
-  try {
-    await query(ctx.deps.query, SETTINGS_UPDATE_MODE, params);
-  } catch (error) {
-    if (!isUndefinedColumn(error)) {throw error;}
-    const message = `${errorInfo(error).message || ""} ${String(error)}`;
-    if (message.includes("ai_access_mode")) {
-      await query(ctx.deps.query, SETTINGS_UPDATE, params.slice(0, 13));
-      return data(200, settingsDto(await loadSettings(ctx)), ctx.rid);
+  const changes: Array<readonly [string, unknown]> = [];
+  for (const [key, column] of SETTINGS_WRITE_KEYS) {
+    if (key in body) {changes.push([column, next[column]]);}
+  }
+  let pending = changes;
+  while (pending.length > 0) {
+    try {
+      await updateSettings(ctx, pending);
+      break;
+    } catch (error) {
+      if (!isUndefinedColumn(error)) {throw error;}
+      const message = `${errorInfo(error).message || ""} ${String(error)}`;
+      const missing = LEGACY_SETTINGS_COLUMNS.find((column) =>
+        message.includes(column) && pending.some(([name]) => name === column));
+      if (missing === undefined) {throw error;}
+      pending = pending.filter(([column]) => column !== missing);
     }
-    await query(ctx.deps.query, SETTINGS_UPDATE_LEGACY, params.filter((_, index) => index !== 11 && index !== 13));
   }
   return data(200, settingsDto(await loadSettings(ctx)), ctx.rid);
 }

@@ -558,8 +558,7 @@ test("settings store notifyApplicationStage and ignore retired retention", async
   assert.equal("chatRetentionDays" in daysBody.data, false);
   assert.equal(stored, 7);
   const daysUpdate = daysSeen.find((call) => call.sql.includes("UPDATE user_settings"));
-  assert.ok(daysUpdate);
-  assert.doesNotMatch(daysUpdate.sql, /chat_retention_days/);
+  assert.equal(daysUpdate, undefined, "a retired-only body leaves user_settings untouched");
 });
 
 test("a post author includes employer and company name", async () => {
