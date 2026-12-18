@@ -651,6 +651,7 @@ class HarnessRuntime:
                         *state["messages"][1:],
                     ]
             if waiting is not None:
+                await self._supersede_choices(payload["conversation_id"])
                 await self._reject_waiting(payload["conversation_id"])
             if closing:
                 await self._close_card(
@@ -859,15 +860,20 @@ class HarnessRuntime:
     async def _close_code_cards(self, conversation_id) -> None:
         """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
         await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
-            "WHERE conversation_id = $1 AND status = 'PENDING' AND tool_args->>'gate' = $2",
-            UUID(str(conversation_id)), OPEN_CODE_GATE)
+            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
+            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
+            "AND tool_args->>'gate' = $2",
+            UUID(str(conversation_id)),
+            OPEN_CODE_GATE,
+        )
 
     async def _close_card(self, approval_id, conversation_id) -> None:
         """The card the user left unanswered, and the flow it belonged to, end here."""
         if approval_id:
             await self.svc.db.q().execute(
-                "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+                "UPDATE approvals SET status = CASE WHEN kind IN ('RESUME_GATE', 'EMPLOYER_GATE') "
+                "THEN 'SUPERSEDED' ELSE 'REJECTED' END, "
+                "updated_at = now(), revision = revision + 1 "
                 "WHERE id = $1 AND status = 'PENDING'",
                 UUID(str(approval_id)),
             )
@@ -875,6 +881,15 @@ class HarnessRuntime:
             "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
             conversation_id,
             json.dumps(_CLOSED, ensure_ascii=False),
+        )
+
+    async def _supersede_choices(self, conversation_id: Any) -> None:
+        """O-60: a new message passes by open choice cards. They are not refusals."""
+        await self.svc.db.q().execute(
+            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
+            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
+            "AND kind IN ('RESUME_GATE', 'EMPLOYER_GATE')",
+            conversation_id,
         )
 
     async def _reject_waiting(self, conversation_id) -> None:

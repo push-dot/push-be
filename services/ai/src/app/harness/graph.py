@@ -829,7 +829,26 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                         content=as_data("\n".join(lines), "reference_samples")
                     )
                 )
-            messages = [fixed, *extras, *rest]
+            from app.harness.personal.upcoming import (
+                active_work_lines,
+                company_bot_lines,
+            )
+
+            work = await active_work_lines(db, state.get("user_id"))
+            if work:
+                extras.append(SystemMessage(content=work))
+            bot_raw: Any = state.get("bot")
+            bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}
+            if bot.get("kind") == "push":
+                digest = await company_bot_lines(db, state.get("user_id"))
+                if digest:
+                    extras.append(SystemMessage(content=digest))
+            from app.harness.personal.open_questions import open_questions
+
+            asked = await open_questions(db, state.get("conversation_id"))
+            if asked:
+                extras.append(SystemMessage(content=asked))
+        messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
         if over:

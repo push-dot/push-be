@@ -949,7 +949,12 @@ async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
     if args.document_id is not None:
         conditions["documentId"] = str(args.document_id)
     result = await run_quick_match(ctx.db, ctx.user_id, conditions, job_id=ctx.usage_job_id) or {}
-    return {"items": result.get("items") or [], "text": result.get("text") or ""}
+    from app.harness.personal.upcoming import with_days_left
+
+    return {
+        "items": with_days_left(list(result.get("items") or [])),
+        "text": result.get("text") or "",
+    }
 
 
 async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
@@ -966,7 +971,7 @@ async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
     found = list(result.get("data") or [])
     words = [w for w in q.split() if len(w) >= 2]
     if found or len(words) < 2:
-        return result
+        return _with_days_left(result)
     seen, merged = set(), []
     for word in words:
         for item in (await search(word)).get("data") or []:
@@ -974,7 +979,17 @@ async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
             if key not in seen:
                 seen.add(key)
                 merged.append(item)
-    return {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
+    return _with_days_left(
+        {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
+    )
+
+
+def _with_days_left(result: dict) -> dict:
+    from app.harness.personal.upcoming import with_days_left
+
+    if isinstance(result.get("data"), list):
+        return {**result, "data": with_days_left(result["data"])}
+    return result
 
 
 async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
