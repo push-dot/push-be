@@ -6,7 +6,7 @@ import type { JsonObject } from "../json.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { queryForms, searchFields } from "../hangul.ts";
 import {
-  HttpError, asBool, codePoints, data, fieldError, jsonList, noContent, pageBody, requireUuid,
+  HttpError, asBool, codePoints, data, downloadHeaders, fieldError, jsonList, noContent, pageBody, requireUuid,
 } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
@@ -1097,14 +1097,6 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
   }, ctx.rid);
 };
 
-/** RFC 6266: an ASCII fallback plus the UTF-8 name, so non-Latin-1 names do not break the header. */
-
-const attachment = (fileName: string): string => {
-  const fallback = fileName.replaceAll(/[^\u0020-\u007e]|["\\]/g, "_") || "file";
-  const encoded = encodeURIComponent(fileName).replaceAll(/['()*]/g, (ch) => "%" + ch.charCodeAt(0).toString(16).toUpperCase());
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-};
-
 const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRaw: string, fileRaw: string): Promise<Response> => {
   const postingId = requireUuid(postingRaw, "id");
   const applicationId = requireUuid(applicationRaw, "applicationId");
@@ -1124,10 +1116,8 @@ const streamApplicationFile = async (ctx: Ctx, postingRaw: string, applicationRa
   return new Response(bytes, {
     status: 200,
     headers: {
-      "content-type": String(row.mime_type ?? "application/octet-stream"),
-      "content-disposition": attachment(String(row.file_name ?? "file")),
+      ...downloadHeaders(String(row.file_name ?? "file")),
       "content-length": String(bytes.byteLength),
-      "x-content-type-options": "nosniff",
       "x-request-id": ctx.rid,
     },
   });

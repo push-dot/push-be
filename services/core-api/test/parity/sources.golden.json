@@ -288,13 +288,13 @@
  {
   "name": "source content text",
   "status": 200,
-  "contentType": "text/plain; charset=utf-8",
+  "contentType": "application/octet-stream",
   "base64": "aGVsbG8g7J2066Cl7ISc"
  },
  {
   "name": "source content pdf",
   "status": 200,
-  "contentType": "application/pdf",
+  "contentType": "application/octet-stream",
   "base64": "JVBERi0xLjQK"
  },
  {

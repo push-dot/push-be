@@ -1508,6 +1508,8 @@ test("an applicant file with a Korean name downloads with an RFC 5987 filename",
     headers: { authorization: "Bearer t" },
   }), { ...ENV, FILES: files }, { query, now: () => NOW });
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/octet-stream");
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
   const disposition = res.headers.get("content-disposition") ?? "";
   assert.match(disposition, /^attachment; filename="[\u0020-\u007e]*"; filename\*=UTF-8''/);
   assert.ok(disposition.includes(encodeURIComponent("이력서")));

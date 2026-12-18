@@ -1,6 +1,6 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
 import { objectKeyOf, readFile, requireFilesBucket, sourceKey } from "../files.ts";
-import { HttpError, data, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
+import { HttpError, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
@@ -172,19 +172,14 @@ export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> =
 export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const row = await one(ctx.deps.query,
-    "SELECT mime_type, object_key FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT file_name, object_key FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
-  const mime = String(row.mime_type);
   const key = objectKeyOf(row.object_key);
   const body = key ? await readFile(ctx.env.FILES, key) : null;
   if (!body) {throw notFound();}
   return new Response(body, {
     status: 200,
-    headers: {
-      "content-type": mime.startsWith("text/") ? mime + "; charset=utf-8" : mime,
-      "x-content-type-options": "nosniff",
-      "x-request-id": ctx.rid,
-    },
+    headers: { ...downloadHeaders(String(row.file_name ?? "source")), "x-request-id": ctx.rid },
   });
 };
 

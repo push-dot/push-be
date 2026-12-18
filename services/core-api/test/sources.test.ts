@@ -310,19 +310,23 @@ test("renaming rejects a missing, blank, non-string or over-200-character name a
 });
 }
 
-test("source content is served with nosniff so the browser keeps the stored type", async () => {
+test("source content downloads as an attachment with nosniff and no-store", async () => {
   resetLimits();
   const base = deps([]);
   const bucket = new MemoryBucket();
   await bucket.put("sources/u/html", new TextEncoder().encode("<script>1</script>"));
   const query: Deps["query"] = async (sql, params) => sql.includes("FROM sources WHERE id")
-    ? { rows: [{ mime_type: "text/html", object_key: "sources/u/html" }], rowCount: 1 }
+    ? { rows: [{ file_name: "page.html", object_key: "sources/u/html" }], rowCount: 1 }
     : base.query(sql, params);
   const res = await handle(new Request("https://core.example/api/v1/sources/f1000000-0000-4000-8000-000000000001/content", {
     headers: { authorization: "Bearer t" },
   }), { ...env, FILES: bucket }, { ...base, query });
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/octet-stream");
+  assert.equal(res.headers.get("content-disposition"),
+    "attachment; filename=\"page.html\"; filename*=UTF-8''page.html");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
 });
 
 const KIND_URL = "https://core.example/api/v1/sources?kind=RESUME";
@@ -545,7 +549,7 @@ const contentRequest = (id: string): Request => new Request(`https://core.exampl
 
 const contentDeps = (row: Row): Deps => {
   const base = deps([]);
-  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT mime_type, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
+  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT file_name, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
 };
 
 test("source content reads an R2 object when the row has a key", async () => {
