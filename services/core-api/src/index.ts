@@ -73,6 +73,18 @@ const worker = {
       ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
         console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
       }));
+      const request = new Request("https://core.internal/api/v1/internal/memory-tidy/run", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.INTERNAL_JOB_TOKEN ?? ""}` },
+      });
+      ctx.waitUntil(handle(request, env, deps).then(
+        (res) => {
+          if (!res.ok) {console.error(`scheduled job memory-tidy/run failed with status ${res.status}`);}
+        },
+        (error: unknown) => {
+          console.error(`scheduled job memory-tidy/run threw: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      ));
       return;
     }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}

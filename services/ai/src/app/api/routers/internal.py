@@ -40,3 +40,20 @@ async def schedule_chat(request: Request) -> JSONResponse:
             content=error_body("VALIDATION_ERROR", "invalid request body", rid))
     await schedule_chat_job(str(req.job_id))
     return data(200, {"scheduled": True})
+
+
+@router.post("/internal/memory/tidy")
+async def memory_tidy(request: Request) -> JSONResponse:
+    """Nightly memory tidy for due users. Core's daily cron calls this with the gateway secret."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    from app.harness.personal.memory_tidy import managed_propose_factory, run_due
+
+    deps = request.app.state.deps
+    factory = managed_propose_factory(getattr(deps.ai, "gate", None))
+    if factory is None:
+        return data(200, {"status": "unavailable", "users": 0})
+    result = await run_due(request.app.state.db, propose_factory=factory)
+    return data(200, result)

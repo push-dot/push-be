@@ -34,6 +34,7 @@ import { dispatchCompanies } from "./routes/companies.ts";
 import { dispatchConsents } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
+import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
@@ -137,6 +138,10 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       const ctx = base(request, env, deps, rid, url, now, anonymous());
       const job = await dispatchNotificationJobs(ctx, path);
       if (job) {return job;}
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/memory-tidy/run") {
+      const tidy = await dispatchMemoryJobs(base(request, env, deps, rid, url, now, anonymous()), path);
+      if (tidy) {return tidy;}
     }
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
