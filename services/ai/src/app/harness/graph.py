@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
-from app.framework.log_event import TOOL_HELD, log_event
+from app.framework.log_event import MODEL_REFUSED, TOOL_HELD, log_event
 from app.framework.models import _content
 from app.framework.untrusted import as_data
 from app.harness.approval import (
@@ -449,20 +449,55 @@ def _tool_chunk(chunk) -> bool:
     return bool(getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None))
 
 
-async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False):
+REFUSAL_NOTICE = "이 요청은 AI 제공사가 답하지 않았어요"
+LENGTH_NOTICE = "답변이 길어 일부가 잘렸어요."
+CONTINUATION_NOTE = (
+    "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
+)
+
+
+def _finish_reason(message) -> str:
+    meta = getattr(message, "response_metadata", None) or {}
+    return str(meta.get("finish_reason") or "").strip().lower()
+
+
+def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str):
+    emit({"type": "notice", "text": REFUSAL_NOTICE})
+    log_event(
+        MODEL_REFUSED,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        job_id=job_id,
+        reason="content_filter",
+    )
+    return AIMessage(content=f"{text}\n\n{REFUSAL_NOTICE}" if text else REFUSAL_NOTICE)
+
+
+async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False,
+                    user_id: str = "", conversation_id: str = ""):
     stream = getattr(chat, "astream", None)
-    if stream is None:
-        reply = await chat.ainvoke(messages)
-    else:
+    job_id = str(getattr(chat, "job_id", "") or "")
+
+    async def run(run_messages):
+        finish = ""
+        if stream is None:
+            reply = await chat.ainvoke(run_messages)
+            return reply, _finish_reason(reply)
         reply = None
         saw_tool = False
-        async for chunk in stream(messages):
+        async for chunk in stream(run_messages):
+            reason = _finish_reason(chunk)
+            if reason:
+                finish = reason
             if not text_only:
                 if _tool_chunk(chunk):
                     saw_tool = True
                 elif not quiet and not saw_tool and _content(chunk):
                     emit({"token": _content(chunk)})
             reply = chunk if reply is None else reply + chunk
+        return reply, finish
+
+    reply, finish = await run(messages)
     if text_only and reply is not None:
         reply = AIMessage(content=_content(reply))
     one_shot = stream is None or text_only
@@ -474,6 +509,38 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
         and _content(reply)
     ):
         emit({"token": _content(reply)})
+    if reply is None:
+        return reply
+    if finish == "content_filter":
+        return _refused_reply(
+            _content(reply), user_id=user_id, conversation_id=conversation_id, job_id=job_id)
+    if finish == "length" and not getattr(reply, "tool_calls", None):
+        first = _content(reply)
+        extra, extra_finish = await run([
+            *messages,
+            AIMessage(content=first),
+            SystemMessage(content=CONTINUATION_NOTE),
+        ])
+        extra_text = _content(extra) if extra is not None else ""
+        if (
+            not quiet
+            and one_shot
+            and extra is not None
+            and not getattr(extra, "tool_calls", None)
+            and extra_text
+        ):
+            emit({"token": extra_text})
+        combined = first + extra_text
+        if extra_finish == "content_filter":
+            return _refused_reply(
+                combined, user_id=user_id, conversation_id=conversation_id, job_id=job_id)
+        if extra_finish == "length":
+            emit({"type": "notice", "text": LENGTH_NOTICE})
+            return AIMessage(
+                content=f"{combined}\n\n{LENGTH_NOTICE}" if combined else LENGTH_NOTICE)
+        if extra is not None and getattr(extra, "tool_calls", None):
+            return AIMessage(content=combined, tool_calls=extra.tool_calls)
+        return AIMessage(content=combined)
     return reply
 
 
@@ -605,7 +672,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
         target = chat if over else chat.bind_tools(offered)
         thinking()
-        reply = await _complete(target, messages, text_only=over, quiet=plan_only)
+        reply = await _complete(
+            target,
+            messages,
+            text_only=over,
+            quiet=plan_only,
+            user_id=str(state.get("user_id") or ""),
+            conversation_id=str(state.get("conversation_id") or ""),
+        )
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
