@@ -16,7 +16,7 @@ from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
 from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
 from app.observability import get_datadog_trace_context, trace_span
-from app.queue.backoff import backoff_seconds
+from app.queue.backoff import backoff_seconds, retry_delay
 from app.queue.config import TURN_QUEUES, job_deadlines
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.locks import LockBusy, job_lock
@@ -290,6 +290,7 @@ class Worker:
     async def _run(self, job, msg: Message, log: dict, renew_lock: Renew) -> str:
         slots: list[str] = []
         member = str(job["id"])
+        streamed = False  # set before the generic except reads it, even if no emit ran
         try:
             for scope, limit in self._slot_scopes(job):
                 if not await try_slot(self.queue.redis, scope, limit, member, self.now().timestamp()):
@@ -301,6 +302,9 @@ class Worker:
                 await self.db.touch(job["id"], self.now())
 
             async def emit(kind, payload):
+                nonlocal streamed
+                if kind == "token":
+                    streamed = True
                 await self.db.emit(job["id"], kind, payload)
 
             deadlines = job_deadlines()
@@ -363,26 +367,29 @@ class Worker:
                 dom = provider_failure(
                     err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
                 error = {"code": dom.code, "message": dom.message, "details": dom.details}
-                with contextlib.suppress(Exception):
-                    await self.db.emit(job["id"], "error", {"error": error})
-                await self.db.fail_final(job["id"], error, self.now())
-                await self.release(self.db, job["id"])
-                await notify_turn_done(self._core(), job, None, "failed")
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "failed"
+                return await self._fail_now(job, msg, error)
             if missing_provider_key(err):
                 error = {
                     "code": "NOT_CONFIGURED",
                     "message": "managed AI is not configured",
                     "details": None,
                 }
-                with contextlib.suppress(Exception):
-                    await self.db.emit(job["id"], "error", {"error": error})
-                await self.db.fail_final(job["id"], error, self.now())
-                await self.release(self.db, job["id"])
-                await notify_turn_done(self._core(), job, None, "failed")
-                await self.queue.ack(msg.queue, self.group, msg.id)
-                return "failed"
+                return await self._fail_now(job, msg, error)
+            if streamed:
+                # Reply text already reached the user; running the turn again would repeat it.
+                return await self._fail_now(job, msg, {
+                    "code": "TURN_INTERRUPTED",
+                    "message": "the reply stopped partway; send the message again",
+                    "details": None,
+                })
+            delay = retry_delay(
+                err, int(job.get("attempts") or 0) + 1, str(job.get("type") or "chat"))
+            if delay is None:
+                return await self._fail_now(job, msg, {
+                    "code": "RATE_LIMITED",
+                    "message": "the AI provider is busy; try again in a few minutes",
+                    "details": None,
+                })
             try:
                 info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
             except Exception as fail_err:
@@ -403,7 +410,7 @@ class Worker:
                 await self.release(self.db, job["id"])
                 await notify_turn_done(self._core(), job, None, "failed")
             else:
-                when = self.now() + timedelta(seconds=backoff_seconds(info["attempts"]))
+                when = self.now() + timedelta(seconds=delay)
                 await self.queue.delay(job["queue"], job["id"], when)
             await self.queue.ack(msg.queue, self.group, msg.id)
             return "failed"
@@ -455,6 +462,15 @@ class Worker:
         when = now + timedelta(seconds=backoff_seconds(1))
         await self.queue.delay(job["queue"], job["id"], when)
         await self.queue.ack(msg.queue, self.group, msg.id)
+
+    async def _fail_now(self, job, msg: Message, error: dict) -> str:
+        with contextlib.suppress(Exception):
+            await self.db.emit(job["id"], "error", {"error": error})
+        await self.db.fail_final(job["id"], error, self.now())
+        await self.release(self.db, job["id"])
+        await notify_turn_done(self._core(), job, None, "failed")
+        await self.queue.ack(msg.queue, self.group, msg.id)
+        return "failed"
 
     @asynccontextmanager
     async def _lock(self, job) -> AsyncIterator[Renew]:

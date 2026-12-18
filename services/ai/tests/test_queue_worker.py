@@ -609,3 +609,61 @@ async def test_without_a_fair_queue_reads_stay_strictly_ordered():
     await _backlog(queue, db, "q:document", 2)
     box = worker(redis, db, {"chat": handler}, block_ms=0)
     assert await _picks(box, 10) == ["q:chat"] * 8 + ["q:document"] * 2
+
+
+class _Err(Exception):
+    def __init__(self, status, headers=None):
+        super().__init__(f"Error code: {status}")
+        self.status_code = status
+        self.response = type("Resp", (), {"status_code": status, "headers": headers or {}})()
+
+
+@pytest.mark.asyncio
+async def test_402_fails_on_first_attempt_without_delay():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def no_credit(_ctx):
+        raise _Err(402)
+
+    box = worker(redis, db, {"chat": no_credit})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "FAILED"
+    assert await redis.zcard("q:delayed") == 0
+
+
+@pytest.mark.asyncio
+async def test_429_is_delayed_by_retry_after():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def busy(_ctx):
+        raise _Err(429, {"retry-after": "7"})
+
+    box = worker(redis, db, {"chat": busy})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "RETRY"
+    score = await redis.zscore("q:delayed", f"q:chat|{FIRST}")
+    assert score is not None
+    assert abs(score - (NOW + timedelta(seconds=7)).timestamp()) <= 1
+
+
+@pytest.mark.asyncio
+async def test_turn_that_streamed_text_is_not_rerun():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def streamed_then_broke(ctx):
+        await ctx.emit("token", {"text": "hi"})
+        raise _Err(503)
+
+    box = worker(redis, db, {"chat": streamed_then_broke})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "FAILED"
+    assert await redis.zcard("q:delayed") == 0
+    kind, payload = db.events[FIRST][-1]
+    assert kind == "error"
+    assert payload["error"]["code"] == "TURN_INTERRUPTED"
