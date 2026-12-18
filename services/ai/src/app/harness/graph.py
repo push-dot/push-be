@@ -892,9 +892,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.tools import now_note
 
         messages = list(state.get("messages") or [])
+        # O-143: a routine/check/briefing run sees only its own SQL candidates and
+        # recent decisions, not the user's memories, open questions or active work.
+        background = _origin(state) is not Origin.USER_TURN
         lines: list[str] = []
         quick_block: SystemMessage | None = None
-        if spec.id == "personal":
+        if spec.id == "personal" and not background:
             from app.harness.personal.reference import reference_lines
 
             try:
@@ -918,7 +921,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             else messages
         )
         facts_block = topics_block = past_block = attached_block = None
-        if spec.id == "personal":
+        if spec.id == "personal" and not background:
             from app.harness.personal.memories import memory_bot_id, memory_lines
 
             try:
@@ -952,8 +955,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
                 attached_block = SystemMessage(
                     content=as_data(attached, "attached_sources", None))
-        about = spec.context(state) if spec.context is not None else None
-        remembered = (state.get("summary") or "").strip()
+        about = None if background else (spec.context(state) if spec.context is not None else None)
+        remembered = "" if background else (state.get("summary") or "").strip()
         extras: list[SystemMessage] = []
         if remembered:
             extras.append(SystemMessage(content=as_data(remembered, "summary", None)))
@@ -969,7 +972,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             extras.append(topics_block)
         if facts_block is not None:
             extras.append(facts_block)
-        if spec.id == "personal":
+        if spec.id == "personal" and not background:
             # A-28: identity, quick start, reference samples and live context are variable blocks
             # after the fixed prompt, never part of messages[0].
             identity = spec.identity(state.get("bot")) if spec.identity is not None else None

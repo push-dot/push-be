@@ -110,6 +110,8 @@ TOOL_STATUS = {
     "list_worker_notes": "워커 노트를 보는 중",
     "list_tasks": "할 일을 보는 중",
     "upsert_task": "할 일을 저장하는 중",
+    "suggest": "챙겨볼 제안을 남기는 중",
+    "offer_check": "확인 카드를 준비하는 중",
     "apply_to_posting": "공고에 지원하는 중",
     "update_application_stage": "지원 단계를 바꾸는 중",
     "accept_offer": "제안을 수락하는 중",

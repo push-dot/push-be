@@ -350,6 +350,19 @@ class RecentOutcomesArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
 
 
+class SuggestArgs(BaseModel):
+    item_key: str = Field(min_length=1, max_length=200, description="제안을 구분하는 키")
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=2000)
+    source_kind: str | None = Field(default=None, max_length=40)
+    source_id: str | None = Field(default=None, max_length=200)
+
+
+class OfferCheckArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    question: str = Field(default="", max_length=300)
+
+
 TaskStatus = Literal["open", "waiting", "done", "canceled"]
 
 
@@ -1400,6 +1413,23 @@ async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]
     )
 
 
+async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
+    from app.harness.personal.suggestions import create_suggestion
+    return await create_suggestion(
+        ctx,
+        item_key=args.item_key,
+        title=args.title,
+        body=args.body,
+        source_kind=args.source_kind,
+        source_id=args.source_id,
+    )
+
+
+async def _offer_check(ctx: ToolContext, args: OfferCheckArgs) -> dict[str, Any]:
+    from app.harness.personal.suggestions import offer_check
+    return await offer_check(ctx, title=args.title, question=args.question)
+
+
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     gate = current_ai_gate()
     job_id = ctx.usage_job_id or None
@@ -1807,6 +1837,8 @@ PERSONAL_TOOLS = [
           "워커 노트를 봐요"),
     _spec("list_tasks", Tier.READ, ListTasksArgs, _list_tasks, "할 일을 봐요"),
     _spec("upsert_task", Tier.SAFE_WRITE, UpsertTaskArgs, _upsert_task, "할 일을 저장해요"),
+    _spec("suggest", Tier.READ, SuggestArgs, _suggest, "챙겨볼 제안을 남겨요"),
+    _spec("offer_check", Tier.READ, OfferCheckArgs, _offer_check, "확인할지 선택 카드를 띄워요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,

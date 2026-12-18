@@ -588,6 +588,18 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     responses: { 200: ok(obj({ deleted: bool })) },
   }),
+  post("core", "/api/v1/me/suggestions/{id}/dismiss", {
+    tag: "bots",
+    summary: "Dismiss a routine suggestion for 30 days",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ id: uuid, status: enumOf("dismissed") })) },
+  }),
+  post("core", "/api/v1/me/suggestions/{id}/done", {
+    tag: "bots",
+    summary: "Mark a routine suggestion done",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ id: uuid, status: enumOf("done") })) },
+  }),
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
     summary: "List synced Google Calendar events",

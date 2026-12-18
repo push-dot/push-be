@@ -642,7 +642,8 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
-            if spec.id == "personal" and state["messages"]:
+            if (spec.id == "personal" and state["messages"]
+                        and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(
                     self.svc.db,
                     payload.get("user_id"),

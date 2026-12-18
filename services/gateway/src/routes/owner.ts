@@ -176,6 +176,7 @@ function isCore(method: string, path: string): boolean {
     return method === "PUT" || method === "GET" || method === "DELETE";
   }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
+  if (/^\/api\/v1\/routines\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
   if (isRecruiting(path)) {return true;}
   return false;
 }
