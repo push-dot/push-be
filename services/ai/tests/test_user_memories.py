@@ -107,3 +107,17 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
     sent = UsageLC.seen[-1]
     assert isinstance(sent[0], SystemMessage) and "원격 근무" not in str(sent[0].content)
     assert sent[2] == SystemMessage(content=as_data("원격 근무를 원해요\n연봉은 6천 이상", "user_memories", None))
+
+
+def test_forget_memory_is_a_risky_write_after_untrusted_text():
+    from app.harness.personal.tools import PERSONAL_TOOLS
+
+    tool = next(tool for tool in PERSONAL_TOOLS if tool.name == "forget_memory")
+    assert tool.tier is Tier.RISKY_WRITE
+    assert decide(AccessMode.AUTO, Tier.RISKY_WRITE, "forget_memory") is Decision.ASK
+    assert decide(
+        AccessMode.AUTO, Tier.RISKY_WRITE, "forget_memory", exposure=Exposure.THREAD
+    ) is Decision.ASK
+    assert decide(
+        AccessMode.BYPASS, Tier.RISKY_WRITE, "forget_memory", exposure=Exposure.RUN
+    ) is Decision.ASK
