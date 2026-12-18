@@ -89,7 +89,7 @@ EXTERNAL_SEND_TOOLS = frozenset({
 
 
 def standing_options(
-    tool: str | None = None, *,
+    tool: str | None = None,
     tier: Tier | None = None,
     mode: AccessMode | None = None,
     origin: Origin | str = Origin.USER_TURN,

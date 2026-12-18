@@ -10,6 +10,7 @@
 import { Pool, neonConfig } from "@neondatabase/serverless";
 import WebSocket from "ws";
 
+import { recordAuditEvent } from "../src/audit.ts";
 import type { Query, Row } from "../src/db.ts";
 import { ringFromEnv, rotateKek } from "../src/vault/crypto.ts";
 
@@ -29,6 +30,13 @@ try {
     return { rows: result.rows, rowCount: result.rowCount ?? result.rows.length };
   };
   const rotated = await rotateKek(query, ring, target);
+  await recordAuditEvent(query, {
+    eventCode: "vault.kek_rotated",
+    trigger: "check",
+    step: "vault.rotate",
+    actor: { kind: "check" },
+    args: { targetVersion: String(target), rotated: String(rotated) },
+  });
   console.log(`rotated ${rotated} vault data keys to KEK v${target}`);
 } finally {
   await pool.end();
