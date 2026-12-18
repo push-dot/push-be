@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { recordAuditEvent } from "../audit.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, randomToken, sha256Hex } from "../http.ts";
+import { asJsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { googleAccessToken } from "./integrations.ts";
 
@@ -47,7 +48,7 @@ export const registerCalendarWatch = async (ctx: Ctx): Promise<Response> => {
     },
   );
   if (!res.ok) {throw new HttpError(502, "PROVIDER_ERROR", "calendar watch registration failed");}
-  const body = await res.json().catch(() => ({})) as { resourceId?: unknown; expiration?: unknown };
+  const body = asJsonObject(await res.json().catch(() => ({})));
   const resourceId = typeof body.resourceId === "string" ? body.resourceId : "";
   const expiresMs = Number(body.expiration);
   const expiresAt = Number.isFinite(expiresMs) && expiresMs > 0

@@ -135,6 +135,23 @@ class FreeSlotsArgs(CalendarRange):
     include_weekends: bool = False
 
 
+class DriveImportArgs(_Camel):
+    file_id: str = Field(min_length=5, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class NotionImportArgs(_Camel):
+    page_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+class GitHubFilesArgs(BaseModel):
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    query: str = Field(default="", max_length=200)
+
+
+class GitHubReadArgs(GitHubFilesArgs):
+    path: str = Field(min_length=1, max_length=500)
+
+
 KST = ZoneInfo("Asia/Seoul")
 _WEEKDAYS = "월화수목금토일"
 
@@ -691,6 +708,90 @@ async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
         idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
     )
+
+
+async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/drive/import",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={"fileId": args.file_id},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+    return {
+        "text": as_data(str(result.get("text") or ""), "google_drive"),
+        "sourceId": result.get("sourceId"),
+        "title": result.get("title"),
+    }
+
+
+async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
+    if not _flag_on("NOTION_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/notion/import",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={"pageId": args.page_id},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+    return {
+        "text": as_data(str(result.get("text") or ""), "notion"),
+        "sourceId": result.get("sourceId"),
+        "title": result.get("title"),
+    }
+
+
+def _items(result: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[str, Any]:
+    if not _flag_on("GITHUB_READ_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/github/repo-files?"
+        + urlencode({"repo": args.repo, "query": args.query}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    files = _items(result)
+    text = "\n".join(
+        f"- [{item.get('kind') or ''}] {item.get('path') or ''}" for item in files
+    ) or "파일이 없어요."
+    await _audit_read(ctx, "github.files", "github_list_files", None,
+                      {"repo": args.repo, "query": args.query})
+    return {"text": as_data(text, "github"), "count": len(files)}
+
+
+async def _github_read_file(ctx: ToolContext, args: GitHubReadArgs) -> dict[str, Any]:
+    if not _flag_on("GITHUB_READ_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/github/contents?"
+        + urlencode({"repo": args.repo, "path": args.path}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    if result.get("kind") == "dir":
+        raw_entries = result.get("entries")
+        entries: list[Any] = raw_entries if isinstance(raw_entries, list) else []
+        body = "\n".join(f"- {name}" for name in entries if isinstance(name, str))
+    else:
+        body = str(result.get("text") or "")
+    await _audit_read(ctx, "github.read", "github_read_file", None,
+                      {"repo": args.repo, "path": args.path})
+    return {
+        "text": as_data(f"{args.repo}/{args.path}\n\n{body}", "github"),
+        "path": args.path,
+    }
 
 
 _PROFILE_NOW = (
@@ -1617,6 +1718,8 @@ CARD_LABEL = {
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "캘린더 변경 알림",
+    "drive_import_file": "Drive 파일 가져오기",
+    "notion_import_page": "Notion 페이지 가져오기",
 }
 
 PERSONAL_TOOLS = [
@@ -1657,6 +1760,14 @@ PERSONAL_TOOLS = [
           _search_calendar_events, "Google 캘린더 일정을 찾아요"),
     _spec("find_free_slots", Tier.READ, FreeSlotsArgs, _find_free_slots,
           "캘린더에서 빈 시간을 찾아요"),
+    _spec("drive_import_file", Tier.RISKY_WRITE, DriveImportArgs, _drive_import_file,
+          "Drive 파일을 자료로 가져와요"),
+    _spec("notion_import_page", Tier.RISKY_WRITE, NotionImportArgs, _notion_import_page,
+          "Notion 페이지를 자료로 가져와요"),
+    _spec("github_list_files", Tier.READ, GitHubFilesArgs, _github_list_files,
+          "GitHub 저장소 파일을 찾아요"),
+    _spec("github_read_file", Tier.READ, GitHubReadArgs, _github_read_file,
+          "GitHub 파일을 읽어요"),
     _spec(
         "recall_result",
         Tier.READ,
@@ -1740,6 +1851,10 @@ FLAG_TOOL_ENV = {
     "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
     "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
     "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
+    "drive_import_file": "GOOGLE_DRIVE_ENABLED",
+    "notion_import_page": "NOTION_ENABLED",
+    "github_list_files": "GITHUB_READ_ENABLED",
+    "github_read_file": "GITHUB_READ_ENABLED",
 }
 
 

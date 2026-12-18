@@ -37,6 +37,8 @@ import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
 import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
+import { dispatchDrive } from "./routes/drive.ts";
+import { dispatchNotion } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
@@ -403,6 +405,10 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (emailAliases) {return emailAliases;}
   const calendar = await dispatchCalendarWebhook(ctx, path);
   if (calendar) {return calendar;}
+  const drive = await dispatchDrive(ctx, path);
+  if (drive) {return drive;}
+  const notion = await dispatchNotion(ctx, path);
+  if (notion) {return notion;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
   const vault = await dispatchVault(ctx, path);

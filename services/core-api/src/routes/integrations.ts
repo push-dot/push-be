@@ -3,7 +3,6 @@ import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verify
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
-import type { JsonObject } from "../json.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
@@ -12,6 +11,7 @@ import type { Ctx } from "../types.ts";
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const SCOPE_DRIVE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -121,21 +121,37 @@ const statusOf = (ctx: Ctx, gi: Integration | null) => {
   };
 };
 
-const messageDto = (row: Row) => ({
-  id: String(row.id),
-  threadId: String(row.thread_id ?? ""),
-  applicationId: (row.application_id === null || row.application_id === undefined) ? null : String(row.application_id),
-  sender: String(row.sender ?? ""),
-  subject: String(row.subject ?? ""),
-  snippet: String(row.snippet ?? ""),
-  receivedAt: ts(row.received_at),
+type MessageDto = {
+  id: string;
+  threadId: string;
+  applicationId: string | null;
+  sender: string;
+  subject: string;
+  snippet: string;
+  receivedAt: string | null;
+  createdAt: string | null;
+  mailCategory?: string | null;
+  classifiedAt?: string | null;
+};
+
+const messageDto = (row: Row): MessageDto => {
+  const dto: MessageDto = {
+    id: String(row.id),
+    threadId: String(row.thread_id ?? ""),
+    applicationId: (row.application_id === null || row.application_id === undefined) ? null : String(row.application_id),
+    sender: String(row.sender ?? ""),
+    subject: String(row.subject ?? ""),
+    snippet: String(row.snippet ?? ""),
+    receivedAt: ts(row.received_at),
+    createdAt: ts(row.created_at),
+  };
   // Only search reads select these columns; the old list/link shape stays unchanged.
-  ...("mail_category" in row
-    ? { mailCategory: (row.mail_category === null || row.mail_category === undefined) ? null : String(row.mail_category) }
-    : {}),
-  ...("classified_at" in row ? { classifiedAt: ts(row.classified_at) } : {}),
-  createdAt: ts(row.created_at),
-});
+  if ("mail_category" in row) {
+    dto.mailCategory = (row.mail_category === null || row.mail_category === undefined) ? null : String(row.mail_category);
+  }
+  if ("classified_at" in row) {dto.classifiedAt = ts(row.classified_at);}
+  return dto;
+};
 
 const eventDto = (row: Row) => ({
   id: String(row.id),
@@ -208,6 +224,16 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
 export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
   routerCheck(ctx);
   const gi = await requireConnection(ctx);
+  return (await accessTokenFor(ctx, gi)).token;
+};
+
+/** Drive imports only work after the user granted drive.file for files they picked. */
+export const googleDriveToken = async (ctx: Ctx): Promise<string> => {
+  routerCheck(ctx);
+  const gi = await requireConnection(ctx);
+  if (!gi.scopes.includes(SCOPE_DRIVE)) {
+    throw new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
+  }
   return (await accessTokenFor(ctx, gi)).token;
 };
 
@@ -512,7 +538,19 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       gmailPageToken = listed.next;
     } while (gmailPageToken && SYNC_SUBREQUEST_BUDGET - spent >= 2);
   }
-  let result: { kind: string; value: JsonObject } = { kind: "GOOGLE_SYNC", value: {} };
+  type SyncValue = {
+    messages: number;
+    events: number;
+    lastSyncedAt: string | null;
+    classified?: number;
+    hasMore?: boolean;
+    gmailPageToken?: string;
+  };
+  type SyncResult = { kind: string; value: SyncValue };
+  let result: SyncResult = {
+    kind: "GOOGLE_SYNC",
+    value: { messages: 0, events: 0, lastSyncedAt: now },
+  };
   try {
     await persistSync(ctx, messages, events, now);
     let classified = 0;
@@ -525,7 +563,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
         // Classification is best effort: the next sync retries only rows still unclassified.
       }
     }
-    const value: JsonObject = { messages: messages.length, events: events.length, lastSyncedAt: now };
+    const value: SyncValue = { messages: messages.length, events: events.length, lastSyncedAt: now };
     if (classified > 0) {value.classified = classified;}
     if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
     result = { kind: "GOOGLE_SYNC", value };
@@ -570,7 +608,7 @@ export const googleMessages = async (ctx: Ctx): Promise<Response> => {
     where.push(`application_id = $${params.length}`);
   }
   if (q) {
-    params.push("%" + q.replaceAll(/[\%_]/g, (ch) => `\\${ch}`) + "%");
+    params.push("%" + q.replaceAll(/[%_]/g, (ch) => `\\${ch}`) + "%");
     where.push(`(sender ILIKE $${params.length} OR subject ILIKE $${params.length} OR snippet ILIKE $${params.length})`);
   }
   if (category) {
@@ -652,7 +690,7 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
     where.push(`${clause} $${params.length}`);
   }
   if (q) {
-    params.push("%" + q.replaceAll(/[\%_]/g, (ch) => `\\${ch}`) + "%");
+    params.push("%" + q.replaceAll(/[%_]/g, (ch) => `\\${ch}`) + "%");
     where.push(`title ILIKE $${params.length}`);
   }
   params.push("GOOGLE");

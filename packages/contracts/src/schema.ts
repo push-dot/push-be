@@ -2442,6 +2442,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/drive/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a user-picked Drive file into RAG
+         * @description K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.
+         */
+        post: operations["postIntegrationsDriveImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/email/alias": {
         parameters: {
             query?: never;
@@ -2522,6 +2542,26 @@ export interface paths {
          * @description For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.
          */
         post: operations["postIntegrationsGithubAuthorize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one file from a connected GitHub repository
+         * @description O-191: read-only contents API. 403 FEATURE_DISABLED unless GitHub read tools are enabled.
+         */
+        get: operations["getIntegrationsGithubContents"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2820,6 +2860,43 @@ export interface paths {
         get: operations["getIntegrationsJobSites"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect Notion and delete its imported sources */
+        delete: operations["deleteIntegrationsNotion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a user-picked Notion page into RAG
+         * @description K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.
+         */
+        post: operations["postIntegrationsNotionImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -13211,6 +13288,43 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postIntegrationsDriveImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    fileId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            sourceId: string;
+                            text: string;
+                            title: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getIntegrationsEmailAlias: {
         parameters: {
             query?: never;
@@ -13380,6 +13494,40 @@ export interface operations {
                             /** Format: date-time */
                             expiresAt: string;
                             state: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithubContents: {
+        parameters: {
+            query?: {
+                /** @description owner/name */
+                repo?: string;
+                /** @description File path inside the repository */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            kind: "file" | "dir";
+                            path: string;
+                            size: number;
+                            text: string;
                         };
                     };
                 };
@@ -13850,6 +13998,62 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsNotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsNotionImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    pageId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            sourceId: string;
+                            text: string;
+                            title: string;
+                        };
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };

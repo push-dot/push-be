@@ -526,6 +526,32 @@ export const routes: Array<Route> = [
     description: "For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.",
     responses: { 200: ok(obj({ authorizeUrl: str, state: str, expiresAt: dateTime })) },
   }),
+  post("core", "/api/v1/integrations/drive/import", {
+    tag: "integrations",
+    summary: "Import a user-picked Drive file into RAG",
+    description: "K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.",
+    body: body(closed({ fileId: str })),
+    responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
+  }),
+  post("core", "/api/v1/integrations/notion/import", {
+    tag: "integrations",
+    summary: "Import a user-picked Notion page into RAG",
+    description: "K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.",
+    body: body(closed({ pageId: str })),
+    responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
+  }),
+  del("core", "/api/v1/integrations/notion", {
+    tag: "integrations",
+    summary: "Disconnect Notion and delete its imported sources",
+    responses: { 204: noContent },
+  }),
+  get("core", "/api/v1/integrations/github/contents", {
+    tag: "integrations",
+    summary: "Read one file from a connected GitHub repository",
+    description: "O-191: read-only contents API. 403 FEATURE_DISABLED unless GitHub read tools are enabled.",
+    params: [query("repo", str, "owner/name"), query("path", str, "File path inside the repository")],
+    responses: { 200: ok(obj({ path: str, kind: enumOf("file", "dir"), text: str, size: int })) },
+  }),
   get("core", "/api/v1/integrations/github/repos", {
     tag: "integrations",
     summary: "List repositories the GitHub App installation can access",

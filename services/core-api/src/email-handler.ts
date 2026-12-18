@@ -18,7 +18,7 @@ type Part = { headers: HeaderMap; body: string };
 const MAX_RAW_BYTES = 2_000_000;
 const MAX_BODY_CHARS = 200_000;
 
-const parseHeaders = (block: string): HeaderMap => {
+const parseHeaders = (block: string) => {
   const headers: HeaderMap = {};
   let last = "";
   for (const line of block.split("\n")) {
@@ -44,7 +44,7 @@ const splitPart = (raw: string): Part => {
 const decodeBytes = (binary: string, charset: string): string => {
   const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
   try {
-    return new TextDecoder(charset || "utf-8").decode(bytes);
+    return new TextDecoder(charset || "utf8").decode(bytes);
   } catch {
     return new TextDecoder("utf-8").decode(bytes);
   }
@@ -62,7 +62,7 @@ const decodeBody = (body: string, encoding: string, charset: string): string => 
   if (kind === "quoted-printable") {
     const bytes = body
       .replaceAll(/=\r?\n/g, "")
-      .replaceAll(/=([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+      .replaceAll(/=([0-9a-fA-F]{2})/g, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
     return decodeBytes(bytes, charset);
   }
   return body;
@@ -70,7 +70,7 @@ const decodeBody = (body: string, encoding: string, charset: string): string => 
 
 const charsetOf = (contentType: string): string => {
   const match = /charset="?([^";\s]+)"?/i.exec(contentType);
-  return match ? match[1] : "utf-8";
+  return match ? match[1] : "utf8";
 };
 
 const stripHtml = (html: string): string =>

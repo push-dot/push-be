@@ -26078,6 +26078,81 @@
         "x-owner": "gateway"
       }
     },
+    "/api/v1/integrations/drive/import": {
+      "post": {
+        "description": "K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.",
+        "operationId": "postIntegrationsDriveImport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "sourceId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sourceId",
+                        "title",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Import a user-picked Drive file into RAG",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/integrations/email/alias": {
       "delete": {
         "operationId": "deleteIntegrationsEmailAlias",
@@ -26393,6 +26468,84 @@
           }
         },
         "summary": "Start GitHub App user authorization",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/contents": {
+      "get": {
+        "description": "O-191: read-only contents API. 403 FEATURE_DISABLED unless GitHub read tools are enabled.",
+        "operationId": "getIntegrationsGithubContents",
+        "parameters": [
+          {
+            "description": "owner/name",
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "File path inside the repository",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "file",
+                            "dir"
+                          ],
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "kind",
+                        "text",
+                        "size"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read one file from a connected GitHub repository",
         "tags": [
           "integrations"
         ],
@@ -27296,6 +27449,99 @@
           "ai"
         ],
         "x-owner": "gateway"
+      }
+    },
+    "/api/v1/integrations/notion": {
+      "delete": {
+        "operationId": "deleteIntegrationsNotion",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Disconnect Notion and delete its imported sources",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/notion/import": {
+      "post": {
+        "description": "K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.",
+        "operationId": "postIntegrationsNotionImport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "pageId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pageId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "sourceId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sourceId",
+                        "title",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Import a user-picked Notion page into RAG",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/interviews": {
