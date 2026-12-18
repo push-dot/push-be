@@ -988,7 +988,9 @@ async def test_eight_long_tool_results_stay_inside_the_turn_budget():
         prompt="help",
         tools=[ToolSpec("read_big_doc", Tier.READ, ReadArgs, read, lambda args: args.id)],
     )
-    replies = [{"tool_calls": [_call("read_big_doc", f"r{i}", "d1")]} for i in range(1, 9)]
+    replies = [
+        {"tool_calls": [_call("read_big_doc", f"r{i}", f"d{i}")]} for i in range(1, 9)
+    ]
     replies.append({"content": "끝"})
     model = ScriptedChat(replies)
     graph = build_harness_graph(spec, MemorySaver(), model=model, db=MemApprovals(), core=object())

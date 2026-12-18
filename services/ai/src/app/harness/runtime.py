@@ -220,6 +220,9 @@ def _state(payload: dict, conversation: dict) -> dict:
         "tool_calls_used": 0,
         "declines": 0,
         "declined_tools": [],
+        "tool_seen": {},
+        "tool_cache": {},
+        "force_text": False,
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }

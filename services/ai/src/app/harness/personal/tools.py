@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
@@ -19,7 +20,7 @@ from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
-from app.framework.untrusted import as_data
+from app.framework.untrusted import as_data, page_text
 from app.harness.approval import (
     approval_conversation_id,
     approval_id_for,
@@ -218,6 +219,8 @@ class ProfilePatch(_Camel):
 
 class DocumentId(BaseModel):
     document_id: UUID
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=6_000, ge=1, le=20_000)
 
 
 class EditDocumentArgs(BaseModel):
@@ -278,6 +281,12 @@ class RecallMemoriesArgs(BaseModel):
     query: str = Field(default="", max_length=100)
     scope: Literal["current", "all_bots", "bot"] = "current"
     target_bot_id: OptionalId = None
+
+
+class RecallResultArgs(BaseModel):
+    call_id: str = Field(min_length=1)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=6_000, ge=1, le=20_000)
 
 
 class ReadGuideArgs(BaseModel):
@@ -518,13 +527,35 @@ async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return {"items": [item for item in items if not _markdown_library_item(item)]}
 
 
+def _paged_document(
+    result: dict[str, Any], offset: int, limit: int
+) -> dict[str, Any]:
+    """B-30: a long document pages on paragraph/sentence boundaries with next_offset."""
+    text = result.get("text")
+    if not isinstance(text, str) or (offset == 0 and len(text) <= limit):
+        return result
+    page = page_text(text, offset, limit)
+    return {
+        **result,
+        "text": page["text"],
+        "offset": page["offset"],
+        "next_offset": page["next_offset"],
+        "total": page["total"],
+    }
+
+
 async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
     failure = None
     if document_svc is not None:
         try:
-            return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+            found = to_jsonable(
+                await document_svc.get(UUID(ctx.user_id), args.document_id)
+            )
+            if isinstance(found, dict):
+                return _paged_document(found, args.offset, args.limit)
+            return cast(dict[str, Any], found)
         except DomainError as err:
             failure = err
     found = await read_source_text(ctx.db, ctx.user_id, args.document_id)
@@ -536,11 +567,15 @@ async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
         raise unreadable_source()
     if found.get("error"):
         return {"error": found["error"]}
-    return {
-        "id": str(args.document_id),
-        "title": found.get("title") or "",
-        "text": found.get("text") or "",
-    }
+    return _paged_document(
+        {
+            "id": str(args.document_id),
+            "title": found.get("title") or "",
+            "text": found.get("text") or "",
+        },
+        args.offset,
+        args.limit,
+    )
 
 
 def _diff(args: EditDocumentArgs) -> dict:
@@ -984,7 +1019,7 @@ async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
     )
 
 
-def _with_days_left(result: dict) -> dict:
+def _with_days_left(result: dict[str, Any]) -> dict[str, Any]:
     from app.harness.personal.upcoming import with_days_left
 
     if isinstance(result.get("data"), list):
@@ -1008,7 +1043,7 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 
 
-async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict:
+async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
     """A-29: long procedures live in guides/.
 
     A second read in one thread is a one-line reference.
@@ -1025,6 +1060,22 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict:
     except OSError:
         return {"error": "NOT_FOUND"}
     return {"name": args.name, "text": text}
+
+
+async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:
+    """B-36: page the full result that shorten_tool_results replaced."""
+    from app.harness.memory import recall_tool_result
+
+    text = ctx.original_results.get(args.call_id)
+    if text is not None:
+        return {"call_id": args.call_id, **page_text(text, args.offset, args.limit)}
+    found = recall_tool_result(args.call_id, args.offset, args.limit)
+    if found is None:
+        return {
+            "error": "NOT_FOUND",
+            "note": "줄이기 전 원문이 이 대화에 없어요. 읽기 도구를 다시 불러 주세요.",
+        }
+    return found
 
 
 async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
@@ -1172,7 +1223,14 @@ def _apply_summary(args: ApplyArgs | None) -> str:
     return "이 공고에 지원해요"
 
 
-def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
+def _spec(
+    name: str,
+    tier: Tier,
+    model: type[BaseModel],
+    run: Callable[..., Awaitable[dict[str, Any]]],
+    summary: str,
+    approval_kind: str = "TOOL_ACTION",
+) -> ToolSpec:
     return ToolSpec(name, tier, model, run, lambda _args: summary, approval_kind)
 
 
@@ -1242,6 +1300,13 @@ PERSONAL_TOOLS = [
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
+    _spec(
+        "recall_result",
+        Tier.READ,
+        RecallResultArgs,
+        _recall_result,
+        "줄어든 도구 결과를 다시 읽어요",
+    ),
     _core("bookmark_posting", Tier.SAFE_WRITE, PostingId, "공고를 저장해요", "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/bookmark",
           write=True, drop=("posting_id",)),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import hashlib
 import json
 import logging
 import re
@@ -23,9 +24,11 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
+from app.domain.errors import DomainError
 from app.framework.log_event import MODEL_REFUSED, STREAM_STALLED, TOOL_HELD, log_event
 from app.framework.models import _content
-from app.framework.untrusted import as_data
+from app.framework.provider_failure import is_context_overflow
+from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness import rejection
 from app.harness.approval import (
     APPROVE_ALWAYS,
@@ -35,7 +38,13 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
-from app.harness.memory import memory_update, merge_memory, shorten_tool_results
+from app.harness.memory import (
+    memory_update,
+    merge_memory,
+    message_text,
+    recovery_messages,
+    shorten_tool_results,
+)
 from app.harness.personal.prompt import fixed_system_message
 from app.harness.policy import (
     FLOW_STARTS,
@@ -72,6 +81,10 @@ _OVER_NOTE = (
     "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
     "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
 )
+_REPEAT_NOTE = (
+    "같은 읽기 도구를 세 번 불렀어요. 이번에는 실행하지 않았어요. "
+    "도구를 더 부르지 말고 지금 가진 자료로 답해요."
+)
 _PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|(?<![\w])(?:OOO|TODO)(?![\w])")
 # Under ALWAYS_ASK the app asks with a card that shows the change, so a reply that asks "넣을까요?" in plain
 # text makes the user answer twice. Such a reply gets one more, silent try to call the tool instead.
@@ -106,6 +119,11 @@ class HarnessState(TypedDict, total=False):
     own_posting: dict[str, Any] | None
     # The system prompt of the last model call held other users' text (reference templates).
     others_in_prompt: bool
+    # B-23: (tool, args hash) -> calls this turn, and the result the first call returned.
+    tool_seen: dict[str, int]
+    tool_cache: dict[str, str]
+    # B-23: a third identical read forces a text-only answer.
+    force_text: bool
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -286,6 +304,90 @@ def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[str]:
             if isinstance(name, str):
                 names.add(name)
     return frozenset(names)
+
+
+def _original_results(messages: list[Any]) -> dict[str, str]:
+    """B-36: full tool results that shorten_tool_results replaced, kept on the stored message."""
+    found: dict[str, str] = {}
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        original = (getattr(message, "additional_kwargs", None) or {}).get("original_tool_result")
+        if isinstance(original, str):
+            found[str(message.tool_call_id)] = original
+    return found
+
+
+def _call_key(name: str, args: Any) -> str:
+    payload = args.model_dump(mode="json") if hasattr(args, "model_dump") else args
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
+
+
+def tool_bundle(state: dict[str, Any], names: Any) -> set[str]:
+    """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
+
+    No tool search: the server picks the bundle. Plan turns and quick starts have their own fixed
+    sets; a caller may narrow further with `connected_tools`.
+    """
+    from app.harness.personal.code_session import PLAN_READ_TOOLS
+
+    available = {str(name) for name in names}
+    connected = state.get("connected_tools")
+    if isinstance(connected, (list, tuple, set, frozenset)):
+        available &= {str(name) for name in connected}
+    if state.get("plan_write"):
+        return available & set(PLAN_READ_TOOLS)
+    quick = state.get("quick_start")
+    if isinstance(quick, dict):
+        picked = {str(name) for name in (quick.get("read_tools") or ())}
+        picked |= {str(name) for name in (quick.get("write_tools") or ())}
+        if picked:
+            return available & picked
+    return available
+
+
+def _grounding_text(state: dict[str, Any]) -> str:
+    """What the user and the evidence actually said; model output is not grounding."""
+    parts = [_seen_text(state)]
+    for message in state.get("messages") or []:
+        if isinstance(message, ToolMessage):
+            parts.append(message_text(message))
+    context = state.get("context")
+    if isinstance(context, dict):
+        parts.append(str(context.get("evidenceText") or ""))
+    return "\n".join(part for part in parts if part)
+
+
+def _arg_strings(value: Any, key: str = "") -> list[str]:
+    if isinstance(key, str) and (
+        key == "id" or key.endswith("_id") or key.endswith("_ids") or key.endswith("Ids")
+    ):
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        found: list[str] = []
+        for child_key, child in value.items():
+            found.extend(_arg_strings(child, str(child_key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for child in value:
+            found.extend(_arg_strings(child, key))
+        return found
+    return []
+
+
+def _ungrounded_write(state: Any, tool: Any, args: Any) -> list[str]:
+    """B-24: a URL, email or amount in a write that the conversation/evidence never held."""
+    if tool.tier in (Tier.READ, Tier.EXTERNAL_READ):
+        return []
+    context = _grounding_text(state)
+    found: list[str] = []
+    for text in _arg_strings(args.model_dump(mode="json")):
+        found.extend(ungrounded_mentions(text, context))
+    return list(dict.fromkeys(found))
 
 
 async def drop_flow_notes(db, conversation_id) -> None:
@@ -850,13 +952,22 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 extras.append(SystemMessage(content=asked))
         messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
-        over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
+        repeated = bool(state.get("force_text"))
+        over = stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
-            messages = [*messages, SystemMessage(content=rejection.STOP_NOTE if stopped else _OVER_NOTE)]
-        from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
+            note = (
+                rejection.STOP_NOTE
+                if stopped
+                else _REPEAT_NOTE
+                if repeated
+                else _OVER_NOTE
+            )
+            messages = [*messages, SystemMessage(content=note)]
+        from app.harness.personal.code_session import PLAN_NOTE
 
         plan_only = bool(state.get("plan_write"))
-        offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
+        offered_names = tool_bundle(state, structured.keys())
+        offered = [tool for name, tool in structured.items() if name in offered_names]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
         shortened = shorten_tool_results(messages)
@@ -865,14 +976,32 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         target = chat if over else chat.bind_tools(offered)
         thinking()
-        reply = await _complete(
-            target,
-            messages,
-            text_only=over,
-            quiet=plan_only,
-            user_id=str(state.get("user_id") or ""),
-            conversation_id=str(state.get("conversation_id") or ""),
-        )
+
+        async def call(run_messages: list[Any]) -> Any:
+            return await _complete(
+                target,
+                run_messages,
+                text_only=over,
+                quiet=plan_only,
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(state.get("conversation_id") or ""),
+            )
+
+        try:
+            reply = await call(messages)
+        except DomainError as err:
+            if not is_context_overflow(err):
+                raise
+            reply = None
+            async for retry_messages in recovery_messages(messages, remembered, chat):
+                try:
+                    reply = await call(retry_messages)
+                    break
+                except DomainError as again:
+                    if not is_context_overflow(again):
+                        raise
+            if reply is None:
+                raise
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
@@ -909,13 +1038,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             bot_id=str(bot_id) if bot_id else None,
             bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
             read_guides=_guides_read(state.get("messages") or [], call_id),
+            original_results=_original_results(state.get("messages") or []),
         )
 
     def _callable(state: dict, name: str):
-        """The tool a call may run: the plan turn offers read tools only, so no other name runs."""
-        from app.harness.personal.code_session import PLAN_READ_TOOLS
-
-        if state.get("plan_write") and name not in PLAN_READ_TOOLS:
+        """The tool a call may run: the bundle the server bound for this intent, nothing else."""
+        if name not in tool_bundle(state, tools_by_name):
             return None
         return tools_by_name.get(name)
 
@@ -924,6 +1052,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         together. An outside read, a write, an unknown tool or bad args ends the run."""
         exposure = _exposure(state, tools_by_name)
         batch = []
+        seen_keys: set[str] = set()
+        already = state.get("tool_seen") or {}
         for call in pending[:room]:
             name, raw_args, call_id = _parts(call)
             tool = _callable(state, name)
@@ -935,6 +1065,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 args = tool.args_model.model_validate(raw_args)
             except ValidationError:
                 break
+            key = _call_key(name, args)
+            if key in already or key in seen_keys:
+                break
+            seen_keys.add(key)
             batch.append((tool, args, call_id))
         return batch
 
@@ -976,11 +1110,29 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             flow = flow or result
             messages.append(ToolMessage(content=json.dumps(answer), tool_call_id=call_id))
         answered = {call_id for _tool, _args, call_id in batch}
+        seen = dict(state.get("tool_seen") or {})
+        cache = dict(state.get("tool_cache") or {})
+        for (tool, args, _call_id), result in zip(batch, results, strict=True):
+            if tool.tier is not Tier.READ:
+                continue
+            key = _call_key(tool.name, args)
+            seen[key] = int(seen.get(key, 0)) + 1
+            if isinstance(result, ToolMessage):
+                cache[key] = result.content
         if flow is None:
-            return _tool_command(state, messages, answered, tool_calls_used=used + len(batch))
+            return _tool_command(
+                state,
+                messages,
+                answered,
+                tool_calls_used=used + len(batch),
+                tool_seen=seen,
+                tool_cache=cache,
+            )
         update = dict(flow.update or {})
         update["messages"] = [*(update.get("messages") or []), *messages]
         update["tool_calls_used"] = used + len(batch)
+        update["tool_seen"] = seen
+        update["tool_cache"] = cache
         return Command(update=update, goto=flow.goto)
 
     def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
@@ -1037,7 +1189,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         # shortcut: an outside read goes out as READ, because the api-client's ToolTier has three
         # values and may not change shape before push-fe F3. Send EXTERNAL_READ once it knows it.
         tier = (Tier.READ if meta["tier"] is Tier.EXTERNAL_READ else meta["tier"]).value
-        if meta["tier"] not in (Tier.READ, Tier.EXTERNAL_READ):
+        tool_tier = (meta or {}).get("tier")
+        if tool_tier not in (Tier.READ, Tier.EXTERNAL_READ):
             placeholders = _placeholders(args)
             if placeholders:
                 blocked = {"error": "PLACEHOLDER_ARGS", "placeholders": placeholders}
@@ -1052,6 +1205,44 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     tool_calls_used=used + 1,
                 )
         exposure = _exposure(state, tools_by_name)
+        read_key = (
+            _call_key(tool.name, args)
+            if tool_tier in (Tier.READ, Tier.EXTERNAL_READ)
+            else None
+        )
+        seen = dict(state.get("tool_seen") or {})
+        cache = dict(state.get("tool_cache") or {})
+        if read_key is not None:
+            count = int(seen.get(read_key, 0))
+            if count >= 2:
+                seen[read_key] = count + 1
+                answer = {"notice": _REPEAT_NOTE}
+                emit(_tool_event(tool.name, "err", summary, tier, answer))
+                return _tool_command(
+                    state,
+                    [
+                        ToolMessage(
+                            content=json.dumps(answer, ensure_ascii=False),
+                            tool_call_id=call_id,
+                        )
+                    ],
+                    {call_id},
+                    tool_calls_used=used + 1,
+                    tool_seen=seen,
+                    tool_cache=cache,
+                    force_text=True,
+                )
+            if count == 1 and read_key in cache:
+                seen[read_key] = count + 1
+                emit(_tool_event(tool.name, "ok", summary, tier, {"cached": True}))
+                return _tool_command(
+                    state,
+                    [ToolMessage(content=cache[read_key], tool_call_id=call_id)],
+                    {call_id},
+                    tool_calls_used=used + 1,
+                    tool_seen=seen,
+                    tool_cache=cache,
+                )
         page = {}
         if meta["tier"] is Tier.EXTERNAL_READ:
             thread = state.get("conversation_id")
@@ -1064,6 +1255,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         quick = state.get("quick_start")
         asks = write_needs_approval(
             mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated)
+        ungrounded = _ungrounded_write(state, tool, args)
+        if ungrounded:
+            asks = True
         if asks:
             log_event(
                 TOOL_HELD,
@@ -1072,10 +1266,18 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 conversation_id=str(state.get("conversation_id") or ""),
                 tier=tier,
                 exposure=str(exposure),
+                ungrounded=len(ungrounded),
             )
-        if asks and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page):
+        if (
+            asks
+            and not ungrounded
+            and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page)
+        ):
             logging.getLogger(__name__).warning(
-                "tool %s held for the user: untrusted text in the thread (%s)", tool.name, exposure)
+                "tool %s held for the user: untrusted text in the thread (%s)",
+                tool.name,
+                exposure,
+            )
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
@@ -1114,19 +1316,26 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 ToolMessage(content=json.dumps(entered), tool_call_id=call_id),
             ]
             update["tool_calls_used"] = used + 1
+            update["tool_seen"] = seen
+            update["tool_cache"] = cache
             return Command(update=update, goto=result.goto)
         tool_state = "ok" if ok else "err"
         emit(_tool_event(tool.name, tool_state, summary, tier, result, retried))
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
+        content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
+        if read_key is not None:
+            seen[read_key] = int(seen.get(read_key, 0)) + 1
+            if ok:
+                cache[read_key] = content
         return _tool_command(
             state,
-            [ToolMessage(
-                content=as_data(json.dumps(result, ensure_ascii=False), tool.name),
-                tool_call_id=call_id)],
+            [ToolMessage(content=content, tool_call_id=call_id)],
             {call_id},
             tool_calls_used=used + 1,
+            tool_seen=seen,
+            tool_cache=cache,
         )
 
     def after_agent(state: HarnessState) -> str:

@@ -39,7 +39,7 @@ async def test_read_guide_returns_the_document_once_then_a_reference():
 
 def test_every_guide_name_has_a_file_and_the_tool_is_registered():
     names = {tool.name for tool in PERSONAL_TOOLS}
-    assert "read_guide" in names
+    assert {"read_guide", "recall_result"} <= names
     for name in ("site_apply", "documents", "job_search"):
         assert (GUIDES / f"{name}.md").is_file()
 

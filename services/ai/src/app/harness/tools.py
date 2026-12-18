@@ -43,8 +43,9 @@ class ToolContext:
     # The conversation's Bot. Memory writes use a company Bot's id; the Push Bot writes public memory.
     bot_id: str | None = None
     bot_kind: str | None = None
-    # Guides this thread already read.
+    # Guides this thread already read, and full tool results replaced by shorten_tool_results.
     read_guides: frozenset[str] = frozenset()
+    original_results: dict[str, str] = field(default_factory=dict)
 
     @property
     def usage_job_id(self) -> str:

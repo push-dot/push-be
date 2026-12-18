@@ -9,8 +9,20 @@ log = logging.getLogger(__name__)
 
 # Safe client-facing categories; the app and smoke tests branch on details.cause.
 AUTH, CREDIT, NOT_FOUND, RATE_LIMIT, UPSTREAM = "auth", "credit", "not_found", "rate_limit", "upstream"
+CONTEXT_OVERFLOW = "context_overflow"
 
 _CREDIT_HINTS = ("can only afford", "insufficient credit", "insufficient credits", "requires more credits")
+_OVERFLOW_HINTS = (
+    "context length",
+    "context_length",
+    "maximum context",
+    "context window",
+    "too many tokens",
+    "reduce the length",
+    "prompt is too long",
+    "input is too long",
+    "requested about",
+)
 
 
 class ProviderHttpError(Exception):
@@ -83,12 +95,32 @@ def _moderated(err: BaseException) -> bool:
     return isinstance(metadata, dict) and ("reasons" in metadata or "flagged_input" in metadata)
 
 
+def _overflow(err: BaseException) -> bool:
+    code = _body_error(err).get("code")
+    if isinstance(code, str) and code in {
+        "context_length_exceeded",
+        "context_overflow",
+    }:
+        return True
+    text = str(err).lower()
+    return any(hint in text for hint in _OVERFLOW_HINTS)
+
+
 def category_of(err: BaseException) -> str:
+    if _overflow(err):
+        return CONTEXT_OVERFLOW
     status = _status_of(err)
     # A moderation refusal is 403 too, but it is about the input, not the key.
     if status == 403 and _moderated(err):
         return UPSTREAM
     return _BY_STATUS.get(status, UPSTREAM)
+
+
+def is_context_overflow(err: BaseException) -> bool:
+    """A provider rejected the request because the input is too long."""
+    if isinstance(err, DomainError):
+        return (err.details or {}).get("cause") == CONTEXT_OVERFLOW
+    return category_of(err) == CONTEXT_OVERFLOW
 
 
 def provider_failure(err: BaseException, provider: str, model: str,
@@ -111,7 +143,7 @@ def provider_error_should_not_retry(err: BaseException) -> bool:
     """Provider auth, credit and model errors fail the job once; queue backoff wastes money."""
     if isinstance(err, DomainError):
         cause = (err.details or {}).get("cause")
-        return cause in {AUTH, CREDIT, NOT_FOUND}
+        return cause in {AUTH, CREDIT, NOT_FOUND, CONTEXT_OVERFLOW}
     status = _status_of(err)
     if status in {401, 402, 403, 404}:
         return True
