@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from uuid import uuid4
 
-import app.harness.kstyle.subagent as subagent
+import app.harness.evidence_loop.subagent as subagent
 import app.harness.personal.interview_prep as interview_prep
 from app.domain import entities as ent
 from app.domain.services.posting_match import find_matching_postings
 from tests import test_cov_svc_fakes as f
-from tests.kstyle_fakes import RoleModel
+from tests.evidence_loop_fakes import RoleModel
 from tests.test_cov_svc_interview import A, _world
 from tests.test_posting_match import PARTS, _conditions, _posting
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from app.harness.kstyle.ledger import Notes, empty_notes
+from app.harness.evidence_loop.ledger import Notes, empty_notes
 from app.harness.tools import ToolContext
 
 NOTES_FILE = "00_notes.json"

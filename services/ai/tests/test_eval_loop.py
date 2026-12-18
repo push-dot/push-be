@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 from urllib.parse import urlparse
 
 import pytest
 
-from scripts.kstyle_loop import KEEP, persona, run_case
-from scripts.kstyle_stats import RATES, build, left_lines
+from scripts.eval_loop import KEEP, grade, main, persona, run_case
+from scripts.eval_stats import RATES, build, left_lines
 
 CASES = Path(__file__).parent / "loop" / "cases"
 ALL = sorted(path.parent for path in CASES.glob("*/*/case.json"))
@@ -88,6 +89,7 @@ def test_every_surface_has_two_cases_from_different_domains_and_levels():
     for path in ALL:
         case = _case(path)
         assert case["surface"] == path.parent.name
+        assert (path / "expect.json").exists(), f"{path}: no expect.json"
         by_surface.setdefault(case["surface"], []).append(case)
     assert set(by_surface) == SURFACES
     for surface, cases in by_surface.items():
@@ -114,6 +116,7 @@ def test_every_case_runs_to_its_end_on_its_script(path, tmp_path):
     stats = json.loads((tmp_path / "stats.json").read_text(encoding="utf-8"))
     rows = [json.loads(line) for line in (tmp_path / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
     assert result["status"] == "done"
+    assert result["passed"] is True, result.get("grade")
     assert set(stats) == FIELDS
     assert stats["turns"] == len(rows) == stats["stops"]["count"] + 1
     assert stats["model_calls"].get("main", {}).get("calls", 0) >= 1
@@ -121,6 +124,81 @@ def test_every_case_runs_to_its_end_on_its_script(path, tmp_path):
     for row in rows[:-1]:
         assert row["stop"]["id"] and (row["answer"].get("resume") or row["answer"] == {"text": KEEP})
     assert rows[-1]["reply"].strip()
+
+
+def _row(reply="", events=(), stop=None):
+    return {"reply": reply, "events": list(events), "stop": stop, "summary": {}}
+
+
+def test_grade_passes_only_when_every_criterion_holds():
+    rows = [
+        _row(events=[{"type": "tool", "name": "read_sources", "state": "run"},
+                     {"type": "tool", "name": "read_sources", "state": "ok"}], stop={"gate": "g1"}),
+        _row(reply="만든 것\n• 초안\n\n확인이 필요한 점\n• 없음",
+             events=[{"type": "tool", "name": "prepare_interview", "state": "ok"}]),
+    ]
+    stats = {"model_calls": {"main": {"calls": 2}, "light": {"calls": 1}},
+             "cost_estimate": {"usd": 0.01}, "wall_seconds": {"total": 1.5}, "left": ["없음"]}
+    expect = {"status": "done", "turns": 2, "gates": ["g1"],
+              "tools": {"read_sources": 1, "prepare_interview": {"min": 1}},
+              "tiers": {"main": {"min": 2}, "light": 1},
+              "reply_contains": ["만든 것"], "reply_not_contains": ["30%"],
+              "max_cost_usd": 0.02, "max_wall_seconds": 2, "max_left": 1}
+    result = grade(expect, rows, "done", stats)
+    assert result["passed"] is True, result
+    assert all(item["passed"] for item in result["checks"])
+
+
+def test_grade_names_each_failed_criterion():
+    rows = [_row(reply="30% 늘었어요")]
+    stats = {"model_calls": {}, "cost_estimate": {"usd": 0.5},
+             "wall_seconds": {"total": 9}, "left": ["a", "b"]}
+    result = grade({"status": "done", "turns": 2, "gates": ["g"],
+                    "tools": {"read_sources": 1}, "reply_contains": ["만든 것"],
+                    "reply_not_contains": ["30%"], "max_cost_usd": 0.1,
+                    "max_wall_seconds": 5, "max_left": 1}, rows, "max_turns", stats)
+    failed = {item["name"] for item in result["checks"] if not item["passed"]}
+    assert result["passed"] is False
+    assert failed == {"status", "turns", "gates", "tool:read_sources", "reply_contains:만든 것",
+                      "reply_not_contains:30%", "max_cost_usd", "max_wall_seconds", "max_left"}
+
+
+def test_run_case_writes_grade_json_from_expect(tmp_path):
+    case_dir = tmp_path / "case"
+    shutil.copytree(CASES / "personal" / "logistics-junior", case_dir)
+    (case_dir / "expect.json").write_text(
+        json.dumps({"status": "done", "turns": 1, "reply_contains": ["자기소개"]}),
+        encoding="utf-8")
+    result = run_case(case_dir, tmp_path / "out")
+    assert result["passed"] is True, result.get("grade")
+    grade_file = json.loads((tmp_path / "out" / "grade.json").read_text(encoding="utf-8"))
+    assert grade_file["passed"] is True
+
+
+def test_a_real_run_is_graded_too(tmp_path, monkeypatch):
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "case.json").write_text(
+        json.dumps({"surface": "personal", "name": "real"}), encoding="utf-8")
+    (case_dir / "expect.json").write_text(
+        json.dumps({"status": "done", "reply_contains": ["만든 것"]}), encoding="utf-8")
+    rows = [_row(reply="만든 것\n• 초안")]
+    monkeypatch.setattr("scripts.eval_loop.play", lambda case, real=False: (rows, "done", []))
+    result = run_case(case_dir, tmp_path / "out", real=True)
+    assert result["passed"] is True, result.get("grade")
+    assert (tmp_path / "out" / "grade.json").exists()
+
+
+def test_main_exits_nonzero_when_a_case_fails_its_expectation(tmp_path, monkeypatch):
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "case.json").write_text(json.dumps({"surface": "personal"}), encoding="utf-8")
+    (case_dir / "expect.json").write_text(json.dumps({"status": "done"}), encoding="utf-8")
+    monkeypatch.setattr("scripts.eval_loop.play",
+                        lambda case, real=False: ([_row(reply="x")], "max_turns", []))
+    with pytest.raises(SystemExit) as stop:
+        main(["personal", str(case_dir), str(tmp_path / "out")])
+    assert stop.value.code == 1
 
 
 def test_a_scripted_run_is_deterministic(tmp_path):

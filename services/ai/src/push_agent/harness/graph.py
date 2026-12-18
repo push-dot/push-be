@@ -60,7 +60,7 @@ def flow_generate(chat):
     """The flows' structured ``generate``: the turn's model, never above HIGH effort. Ultra's MAX
     made one structured call (posting role step, review match) outrun the 180-second call limit
     on staging, where HIGH answered the same call in 12 seconds. Lower plans keep their effort."""
-    from app.harness.kstyle.subagent import capped_model
+    from app.harness.evidence_loop.subagent import capped_model
     from push_agent.harness.llm import gate_generate
 
     return gate_generate(capped_model(chat))

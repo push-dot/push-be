@@ -6,7 +6,7 @@ import pytest
 
 from app.claimctx import LostClaim
 from app.domain.errors import DomainError
-from app.harness.kstyle.stage import Task, run_stage
+from app.harness.evidence_loop.stage import Task, run_stage
 
 
 def _task(name: str, run) -> Task:

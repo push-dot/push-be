@@ -6,8 +6,8 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable
 
-from app.harness.kstyle.ledger import Notes, verified
-from app.harness.kstyle.subagent import Emit, line, single_call, squash
+from app.harness.evidence_loop.ledger import Notes, verified
+from app.harness.evidence_loop.subagent import Emit, line, single_call, squash
 
 # A number and its unit, if any. A Hangul unit must touch the number ("14 배포" is not 14배);
 # % and ms may keep one space.

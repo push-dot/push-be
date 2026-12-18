@@ -1,16 +1,19 @@
 """Drive HarnessRuntime in-process for one loop case, answering every stop with a scripted persona.
 
-python scripts/kstyle_loop.py <surface> <case-dir> <out-dir> [--real]
+python scripts/eval_loop.py <surface> <case-dir> <out-dir> [--real]
 
-<case-dir> holds case.json, or is a surface folder of case folders (each runs into <out-dir>/<case>), so
-two cases from different domains run together and neither is fitted. Per case it writes:
-- transcript.jsonl: one line per turn (events, the turn's stats.summary, the stop, the persona's answer)
-- stats.json: scripts/kstyle_stats.py over the transcript
+<case-dir> holds case.json, or is a surface folder of case folders (each runs into
+<out-dir>/<case>), so two cases from different domains run together and neither is fitted. Per case it
+writes:
+- transcript.jsonl: one line per turn (events, the turn's stats.summary, the stop, the persona's
+  answer)
+- stats.json: scripts/eval_stats.py over the transcript
+- grade.json: the case's expect.json criteria checked against the run, when the case has one
 
 The model is the case's "script" (tests/loop/scripted.py), free and deterministic. --real builds the
 provider model instead (managed key from the environment; paid) while the rest of the world stays in
-memory. The persona mirrors k-style loop/sim_user.md: it answers only what was asked, from the offered
-options, and never adds instructions.
+memory. The persona answers only what was asked, from the offered options, and never adds
+instructions.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from scripts.kstyle_stats import build  # noqa: E402
+from scripts.eval_stats import build  # noqa: E402
 
 KEEP = "그대로"
 MANAGED = {"provider": "OPENAI", "model": "managed", "effort": "LOW"}
@@ -84,7 +87,7 @@ async def drive(runtime, case: dict, *, user_id, conversation_id, stored=None) -
     rows: list[dict] = []
     for n in range(1, int(case.get("max_turns", 8)) + 1):
         payload = {"context": {}, **base, **message,
-                   "job_id": str(uuid5(NAMESPACE_URL, f"kstyle-loop:{case.get('name', '')}:{n}"))}
+                   "job_id": str(uuid5(NAMESPACE_URL, f"eval-loop:{case.get('name', '')}:{n}"))}
         events: list[dict] = []
         waiting: dict = {}
         kept = list(getattr(runtime.svc, "messages", None) or [])
@@ -122,8 +125,11 @@ async def drive(runtime, case: dict, *, user_id, conversation_id, stored=None) -
 def play(case: dict, *, real: bool = False) -> tuple[list[dict], str, list]:
     """One case in the scripted world: (turn rows, status, the scripted model's (role, tier) call log)."""
     from app.harness.runtime import HarnessRuntime
+    from push_agent.harness.spec import register
     from tests.harness_fakes import CONV, USER
     from tests.loop.scripted import model_cls, offline, service, stored_card
+
+    register()   # the CLI runs without the test suite's conftest, which registers it for pytest
 
     svc = service(case)
     cls = model_cls(case.get("script") or {})
@@ -138,6 +144,69 @@ def play(case: dict, *, real: bool = False) -> tuple[list[dict], str, list]:
     return rows, status, cls.log
 
 
+def _tool_calls(rows: list[dict], name: str) -> int:
+    """Completed calls of one tool: the run event opens it, so only the closing event counts."""
+    return sum(1 for row in rows for event in row.get("events") or []
+               if event.get("type") == "tool" and event.get("name") == name
+               and event.get("state") != "run")
+
+
+def _within(got: float, want) -> bool:
+    if isinstance(want, dict):
+        return want.get("min", 0) <= got <= want.get("max", float("inf"))
+    return got == want
+
+
+def grade(expect: dict, rows: list[dict], status: str, stats: dict) -> dict:
+    """Checks one run against a case's expect.json.
+
+    Returns {"passed", "checks": [{name, passed, detail}]}.
+
+    Supported criteria: status, turns (exact or {min, max}), gates (the stop gate sequence), tools
+    ({name: count or {min, max}}), tiers ({tier: calls or {min, max}}), reply_contains,
+    reply_not_contains, max_cost_usd, max_wall_seconds, max_left.
+    """
+    checks: list[dict] = []
+
+    def check(name: str, passed: bool, detail: str = "") -> None:
+        checks.append({"name": name, "passed": bool(passed), "detail": "" if passed else detail})
+
+    if "status" in expect:
+        check("status", status == expect["status"], f"{status!r} != {expect['status']!r}")
+    if "turns" in expect:
+        check("turns", _within(len(rows), expect["turns"]), f"{len(rows)} turns")
+    if "gates" in expect:
+        got = [(row.get("stop") or {}).get("gate") or (row.get("stop") or {}).get("kind")
+               for row in rows if row.get("stop")]
+        check("gates", got == expect["gates"], repr(got))
+    for name, want in (expect.get("tools") or {}).items():
+        got = _tool_calls(rows, name)
+        check(f"tool:{name}", _within(got, want), f"{got} calls")
+    for tier, want in (expect.get("tiers") or {}).items():
+        got = ((stats.get("model_calls") or {}).get(tier) or {}).get("calls", 0)
+        check(f"tier:{tier}", _within(got, want), f"{got} calls")
+    reply = rows[-1].get("reply", "") if rows else ""
+    for text in expect.get("reply_contains") or []:
+        check(f"reply_contains:{text}", text in reply)
+    for text in expect.get("reply_not_contains") or []:
+        check(f"reply_not_contains:{text}", text not in reply)
+    if "max_cost_usd" in expect:
+        usd = (stats.get("cost_estimate") or {}).get("usd", 0.0)
+        check("max_cost_usd", usd <= expect["max_cost_usd"], f"{usd}")
+    if "max_wall_seconds" in expect:
+        seconds = (stats.get("wall_seconds") or {}).get("total", 0.0)
+        check("max_wall_seconds", seconds <= expect["max_wall_seconds"], f"{seconds}")
+    if "max_left" in expect:
+        left = len(stats.get("left") or [])
+        check("max_left", left <= expect["max_left"], f"{left}")
+    return {"passed": all(item["passed"] for item in checks), "checks": checks}
+
+
+def load_expect(case_dir: Path) -> dict | None:
+    path = case_dir / "expect.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
 def run_case(case_dir: Path, out_dir: Path, *, real: bool = False) -> dict:
     case = json.loads((case_dir / "case.json").read_text(encoding="utf-8"))
     case.setdefault("name", case_dir.name)
@@ -147,7 +216,16 @@ def run_case(case_dir: Path, out_dir: Path, *, real: bool = False) -> dict:
     (out_dir / "transcript.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     stats = build(rows)
     (out_dir / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {"case": case["name"], "status": status, **{k: stats[k] for k in ("turns", "stops", "cost_estimate")}}
+    result = {"case": case["name"], "status": status,
+              **{k: stats[k] for k in ("turns", "stops", "cost_estimate")}}
+    expect = load_expect(case_dir)
+    if expect is not None:
+        graded = grade(expect, rows, status, stats)
+        (out_dir / "grade.json").write_text(
+            json.dumps(graded, ensure_ascii=False, indent=1), encoding="utf-8")
+        result["passed"] = graded["passed"]
+        result["grade"] = graded
+    return result
 
 
 def cases(surface: str, case_dir: Path) -> list[Path]:
@@ -164,9 +242,14 @@ def main(argv: list[str]) -> None:
     surface, case_dir, out_dir = (arg for arg in argv if arg != "--real")
     case_dir, out_dir = Path(case_dir), Path(out_dir)
     found = cases(surface, case_dir)
+    failed = False
     for path in found:
         target = out_dir if path == case_dir else out_dir / path.name
-        print(json.dumps(run_case(path, target, real=real), ensure_ascii=False))
+        result = run_case(path, target, real=real)
+        print(json.dumps(result, ensure_ascii=False))
+        failed = failed or result.get("passed") is False
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""The evidence ledger every output cites, and the assumption log. Pure: storage is `kstyle.workspace`
+"""The evidence ledger every output cites, and the assumption log. Pure: storage is `evidence_loop.workspace`
 for conversations and the checkpointed flow dict for employer flows."""
 from __future__ import annotations
 

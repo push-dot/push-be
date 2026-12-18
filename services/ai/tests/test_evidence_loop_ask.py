@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from app.harness.kstyle.ask import ask_once, ask_options, ask_title, needs_ask
-from app.harness.kstyle.ledger import empty_notes
+from app.harness.evidence_loop.ask import ask_once, ask_options, ask_title, needs_ask
+from app.harness.evidence_loop.ledger import empty_notes
 
 
 def test_only_user_sourced_cut_or_lighten_items_and_at_most_three():

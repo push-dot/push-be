@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-from app.harness.kstyle.review import Reviewer, run_reviewers
-from tests.kstyle_fakes import RoleModel
+from app.harness.evidence_loop.review import Reviewer, run_reviewers
+from tests.evidence_loop_fakes import RoleModel
 
 READER = Reviewer("review_reader", "읽는 사람 입장에서 봐요", "너는 시간이 없는 서류 검토자다.\n멈추게 하는 점을 찾는다.")
 EDITOR = Reviewer("review_editor", "편집자 입장에서 봐요", "너는 삼분의 일을 잘라야 하는 편집자다.")

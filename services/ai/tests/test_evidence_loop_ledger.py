@@ -1,8 +1,14 @@
 from __future__ import annotations
 
-from app.harness.kstyle.budget import BUDGETS, budget_for
-from app.harness.kstyle.ledger import add_evidence, assume, empty_notes, ledger_text, verified
-from app.harness.kstyle.workspace import load_json, load_notes, save_json, save_notes
+from app.harness.evidence_loop.budget import BUDGETS, budget_for
+from app.harness.evidence_loop.ledger import (
+    add_evidence,
+    assume,
+    empty_notes,
+    ledger_text,
+    verified,
+)
+from app.harness.evidence_loop.workspace import load_json, load_notes, save_json, save_notes
 from app.harness.tools import ToolContext
 
 

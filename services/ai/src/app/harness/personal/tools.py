@@ -25,10 +25,10 @@ from app.harness.binding import bound_services, current_ai_gate
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
-from app.harness.kstyle.ledger import add_evidence, empty_notes
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import Corpus, light_model, single_call
-from app.harness.kstyle.verify import unsupported_numbers
+from app.harness.evidence_loop.ledger import add_evidence, empty_notes
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
+from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting

@@ -1,4 +1,4 @@
-"""What every subagent shares, the k-style way: a light (or mid) model, its own small tool loop or a single
+"""What every subagent shares, the evidence-loop way: a light (or mid) model, its own small tool loop or a single
 call, a time limit it is not waited past, and findings kept only when their quote is in what was read."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app.claimctx import ends_the_run
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
-from app.harness.kstyle.ledger import quoted_in, squash  # noqa: F401  (squash: re-exported for callers)
+from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401  (squash: re-exported for callers)
 from app.harness.policy import Tier
 from app.harness.tools import ToolSpec, to_structured_tool
 

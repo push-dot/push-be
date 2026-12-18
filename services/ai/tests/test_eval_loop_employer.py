@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.domain.services.conversation import _live_event
-from scripts.kstyle_loop import play
+from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "employer"
 NAMES = ["logistics-saas-junior", "medical-firmware-senior"]

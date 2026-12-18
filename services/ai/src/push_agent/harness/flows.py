@@ -5,8 +5,9 @@ review_flow    read + baseline → match ∥ claims → verify + fact check → 
 interview_flow plan check → inherit review → design → kit tied to flags
 sourcing_flow  search → shortlist (reasons checked) → pick gate → offers ∥ → send gate
 
-The k-style way: code works first, independent model work runs together under a time limit, what a
-model says is checked by code, and each flow ends with the fixed four-part message (``kstyle.final``).
+The evidence-loop way: code works first, independent model work runs together under a time limit,
+what a model says is checked by code, and each flow ends with the fixed four-part message
+(``evidence_loop.final``).
 
 Each flow shares ``EmployerState`` with the parent graph, so interrupts and
 checkpoints live on the conversation thread. Gates are ``EMPLOYER_GATE``
@@ -43,14 +44,14 @@ from push_agent.harness.schemas import (
     PostingDraft,
     RoleSpec,
 )
-from app.harness.kstyle.ask import needs_ask
-from app.harness.kstyle.budget import budget_for
-from app.harness.kstyle.final import Final, late_lines, render
-from app.harness.kstyle.ledger import add_evidence, empty_notes, ledger_text
-from app.harness.kstyle.review import Reviewer, run_reviewers
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import Corpus, light_model, line, mid_model, single_call, squash
-from app.harness.kstyle.verify import fact_check, unsupported_numbers
+from app.harness.evidence_loop.ask import needs_ask
+from app.harness.evidence_loop.budget import budget_for
+from app.harness.evidence_loop.final import Final, late_lines, render
+from app.harness.evidence_loop.ledger import add_evidence, empty_notes, ledger_text
+from app.harness.evidence_loop.review import Reviewer, run_reviewers
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Corpus, light_model, line, mid_model, single_call, squash
+from app.harness.evidence_loop.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
 from app.infrastructure.files import stored_bytes
@@ -1136,7 +1137,7 @@ def _fence(draft: PostingDraft) -> dict:
         "workConditions": {
             "location": draft.location,
             "employmentType": draft.employment_type,
-            "workStyle": draft.work_style,
+            "workMode": draft.work_style,
             "salaryRange": draft.salary_range,
         },
     }

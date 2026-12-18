@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.kstyle_loop import play
+from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "personal"
 

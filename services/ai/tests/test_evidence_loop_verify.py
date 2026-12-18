@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import pytest
 
-from app.harness.kstyle.ledger import add_evidence, empty_notes
-from app.harness.kstyle.verify import (
+from app.harness.evidence_loop.ledger import add_evidence, empty_notes
+from app.harness.evidence_loop.verify import (
     fact_check,
     finding,
     fix_once,
     unknown_ids,
     unsupported_numbers,
 )
-from tests.kstyle_fakes import RoleModel
+from tests.evidence_loop_fakes import RoleModel
 
 _FACT = "너는 완성된 서류를"
 

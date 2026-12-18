@@ -23,12 +23,12 @@ from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_core
 from app.harness.graph import _CAP, turn_model
-from app.harness.kstyle.ask import ask_once, ask_options, ask_title, needs_ask
-from app.harness.kstyle.final import Final, late_lines, render
-from app.harness.kstyle.ledger import assume
-from app.harness.kstyle.review import Reviewer, run_reviewers
-from app.harness.kstyle.subagent import mid_model, squash
-from app.harness.kstyle.verify import finding, fix_once
+from app.harness.evidence_loop.ask import ask_once, ask_options, ask_title, needs_ask
+from app.harness.evidence_loop.final import Final, late_lines, render
+from app.harness.evidence_loop.ledger import assume
+from app.harness.evidence_loop.review import Reviewer, run_reviewers
+from app.harness.evidence_loop.subagent import mid_model, squash
+from app.harness.evidence_loop.verify import finding, fix_once
 from app.harness.personal.resume.booster import boost_cycle
 from app.harness.personal.resume.drafts import chosen_document_text, draft_text, drafts_from_chosen
 from app.harness.personal.resume.explore import budget_for, prefetch, run_explore

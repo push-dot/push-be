@@ -18,6 +18,6 @@ description: RoleSpec과 회사 프로필로 공고 초안을 구조화된 형�
 ## 출력 `PostingDraft`
 ```json
 {"title": "", "jobCategory": "", "careerMin": 0, "careerMax": 0, "location": "", "employmentType": "FULL_TIME",
- "workStyle": "", "salaryRange": null, "description": [], "requirements": [], "preferred": [], "skills": []}
+ "workMode": "", "salaryRange": null, "description": [], "requirements": [], "preferred": [], "skills": []}
 ```
 호환: 같은 내용을 `posting-draft` 펜스(JSON: title, description, requirements, preferred, workConditions)로도 함께 내보낸다.

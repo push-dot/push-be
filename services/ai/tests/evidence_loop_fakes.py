@@ -1,4 +1,4 @@
-"""A role-keyed fake chat model for k-style tests. Parallel subagents and reviewers call in no fixed order,
+"""A role-keyed fake chat model for evidence-loop tests. Parallel subagents and reviewers call in no fixed order,
 so replies are picked by role (a marker in the first line of the system prompt), not by call order."""
 from __future__ import annotations
 

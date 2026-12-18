@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from scripts.kstyle_loop import play
+from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "resume"
 # packages/contracts/spec/conversations.ts: in AUTO the flow stops at these decision gates and at the gates

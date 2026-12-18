@@ -1,0 +1,8 @@
+{
+  "status": "done",
+  "turns": 1,
+  "tools": { "prepare_interview": { "min": 1 } },
+  "tiers": { "main": { "min": 1 }, "light": { "min": 1 } },
+  "reply_contains": ["만든 것", "요구사항별 면접 질문"],
+  "max_cost_usd": 1.0
+}

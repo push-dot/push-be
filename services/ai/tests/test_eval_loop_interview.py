@@ -1,5 +1,5 @@
 """Interview prep end to end on the scripted loop: the chat agent calls prepare_interview and the result keeps
-its shape; with the k-style path every evidence id is the interview's own and an ungrounded STAR field stays
+its shape; with the evidence-loop path every evidence id is the interview's own and an ungrounded STAR field stays
 in needsInput."""
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.kstyle_loop import play
+from scripts.eval_loop import play
 
 CASES = Path(__file__).parent / "loop" / "cases" / "interview"
 KEYS = {"questions", "starAnswers", "research"}

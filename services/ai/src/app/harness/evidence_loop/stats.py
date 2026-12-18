@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 
 # The turn dict HarnessRuntime.astream binds, so a stage marks itself without a handle.
-current: ContextVar[dict | None] = ContextVar("kstyle_turn_stats", default=None)
+current: ContextVar[dict | None] = ContextVar("evidence_loop_turn_stats", default=None)
 
 
 def record(turn: dict, tier: str, input_tokens: int, output_tokens: int) -> None:

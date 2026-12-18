@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.harness.kstyle.final import Final, late_lines, render
+from app.harness.evidence_loop.final import Final, late_lines, render
 
 
 def test_fixed_order_and_caps():

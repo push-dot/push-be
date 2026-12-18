@@ -7,8 +7,8 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from app.harness.kstyle import stats
-from app.harness.kstyle.subagent import timed
+from app.harness.evidence_loop import stats
+from app.harness.evidence_loop.subagent import timed
 
 
 @dataclass(frozen=True)

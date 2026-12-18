@@ -5,8 +5,8 @@ import asyncio
 import pytest
 
 from app.domain.errors import CREDIT_EXHAUSTED, DomainError
-from app.harness.kstyle import subagent
-from app.harness.kstyle.stage import Task, run_stage
+from app.harness.evidence_loop import subagent
+from app.harness.evidence_loop.stage import Task, run_stage
 
 
 async def test_a_late_task_is_dropped_and_keeps_what_it_verified():
@@ -57,7 +57,7 @@ async def test_the_default_limit_is_read_when_the_stage_runs(monkeypatch):
 
 
 async def test_a_stage_marks_itself_on_the_bound_turn():
-    from app.harness.kstyle import stats
+    from app.harness.evidence_loop import stats
 
     async def slow() -> dict:
         await asyncio.sleep(1)

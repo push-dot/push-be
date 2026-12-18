@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
-from app.harness.kstyle import stats
+from app.harness.evidence_loop import stats
 from app.harness.personal.resume.graph import build_resume_graph
 from tests.fakes import data_json
 from tests.r2_fake import object_key

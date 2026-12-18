@@ -253,7 +253,7 @@ def _seen_text(state: dict) -> str:
 async def drop_flow_notes(db, conversation_id) -> None:
     """The notes ledger and stage entries live per conversation, a flow per posting: a flow that
     starts without the last flow's inputs must not read its evidence, ask slot or steer."""
-    from app.harness.kstyle.workspace import NOTES_FILE
+    from app.harness.evidence_loop.workspace import NOTES_FILE
 
     if db is None or not conversation_id:
         return

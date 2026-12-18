@@ -108,7 +108,7 @@ async def test_fact_check_drops_sentences_that_are_not_in_the_draft():
 
 
 async def test_stage_one_runs_together_and_leaves_out_a_late_reader(monkeypatch):
-    monkeypatch.setattr("app.harness.kstyle.subagent.SUB_SECONDS", 0.2)
+    monkeypatch.setattr("app.harness.evidence_loop.subagent.SUB_SECONDS", 0.2)
     started = []
 
     class _Slow(_Once):

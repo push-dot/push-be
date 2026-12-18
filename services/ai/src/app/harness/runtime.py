@@ -26,7 +26,7 @@ from app.harness.graph import (
     RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, drop_flow_notes,
     quick_start_resume, turn_model,
 )
-from app.harness.kstyle import stats
+from app.harness.evidence_loop import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
 from app.harness.personal.code_session import (

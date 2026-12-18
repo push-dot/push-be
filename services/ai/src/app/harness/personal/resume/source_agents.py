@@ -1,5 +1,6 @@
-"""Stage-one subagents, started together before the main model's first call (k-style "1단계 — 동시에
-시작"): one reads the posting, one the user's documents, one researches the company. A fourth checks a
+"""Stage-one subagents, started together before the main model's first call (the evidence loop's
+"1단계 — 동시에 시작"): one reads the posting, one the user's documents, one researches the company. A
+fourth checks a
 finished draft against what was read. All run on the light model, and each claim keeps its verbatim
 quote so code can check it against the source."""
 from __future__ import annotations
@@ -11,8 +12,8 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from app.harness.approval import site_host
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.verify import fact_check
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.verify import fact_check
 from app.harness.personal.resume.subagent import (
     Corpus,
     Emit,

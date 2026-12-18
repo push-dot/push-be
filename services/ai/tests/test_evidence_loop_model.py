@@ -8,9 +8,9 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from app.domain import entities as ent
-from app.harness.kstyle import stats
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import LIGHT_MODEL, light_model, mid_model, single_call
+from app.harness.evidence_loop import stats
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import LIGHT_MODEL, light_model, mid_model, single_call
 from app.harness.model import GateModel, settle_turn
 from tests.harness_fakes import USER, Gate, ScriptedLC, managed_ai
 

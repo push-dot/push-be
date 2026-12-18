@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import Emit, line, single_call
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Emit, line, single_call
 
 _FORMAT = """brief.subject.items의 항목마다 반대할 점만 찾는다. 고쳐 쓰지 않는다.
 JSON 하나로 답한다: {"objections": [{"target": 항목의 id 그대로, "objection": 무엇이 문제인지 한 줄}]}.

@@ -90,7 +90,7 @@ x-ai-env: &ai-env
   R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
   R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
   R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
-  # Empty means the code default (app/config.py, kstyle/subagent.py).
+  # Empty means the code default (app/config.py, evidence_loop/subagent.py).
   MODEL_FREE: ${MODEL_FREE:-}
   MODEL_PRO: ${MODEL_PRO:-}
   MODEL_ULTRA: ${MODEL_ULTRA:-}

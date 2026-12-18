@@ -21,7 +21,7 @@ def test_a_setting_of_only_spaces_keeps_the_default(monkeypatch):
 
 def test_a_structured_flow_call_never_runs_above_high_effort():
     from app.domain.entities import AiOptions
-    from app.harness.kstyle.subagent import capped_model
+    from app.harness.evidence_loop.subagent import capped_model
     from app.harness.model import GateModel
 
     def chat(effort):

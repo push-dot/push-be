@@ -1,6 +1,6 @@
-"""stats.json for one loop run, from the per-turn `stats.summary(turn)` records kstyle_loop.py writes.
+"""stats.json for one loop run, from the per-turn `stats.summary(turn)` records eval_loop.py writes.
 
-python scripts/kstyle_stats.py <run-dir>/transcript.jsonl [--out stats.json]
+python scripts/eval_stats.py <run-dir>/transcript.jsonl [--out stats.json]
 
 Each transcript line is one turn: {"turn", "seconds", "summary", "stop", "reply"}. `summary` is the dict
 `HarnessRuntime.astream` logs as "turn stats"; `stop` is the gate the turn stopped at ({"id", "gate", "kind"})
@@ -16,9 +16,11 @@ from pathlib import Path
 
 # USD per 1M tokens (input, output) by tier. Assumes the PRO row: main and mid are the PRO model
 # (anthropic/claude-sonnet-5-5); light is LIGHT_MODEL (deepseek/deepseek-v4.1-flash-1017). The sonnet figures
-# match k-style loop/stats.py; the light figure is a list-price guess, not checked against a bill.
+# match the reference loop's stats.py; the light figure is a list-price guess, not checked against a
+# bill.
 RATES = {"main": (2.0, 10.0), "mid": (2.0, 10.0), "light": (0.3, 1.2)}
-LEFT_HEAD = "확인이 필요한 점"   # kstyle/final.py's heading for findings left after the retry
+# evidence_loop/final.py's heading for findings left after the retry
+LEFT_HEAD = "확인이 필요한 점"
 
 
 def left_lines(reply: str) -> list[str]:
