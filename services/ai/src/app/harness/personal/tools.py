@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -111,6 +112,16 @@ class CalendarRange(BaseModel):
         default=None,
         description="조회 끝 시각, RFC3339, start보다 뒤. "
                     "없으면 start에서 14일 뒤")
+
+
+class GmailSearchArgs(BaseModel):
+    query: str = Field(default="", max_length=200, description="보낸 사람·제목·미리보기 검색어")
+    category: Literal["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] | None = None
+    limit: int = Field(default=10, ge=1, le=25)
+
+
+class GmailReadArgs(BaseModel):
+    message_id: UUID
 
 
 KST = ZoneInfo("Asia/Seoul")
@@ -402,6 +413,85 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
+
+
+def _flag_on(name: str) -> bool:
+    return os.environ.get(name) == "true"
+
+
+async def _audit_read(ctx: ToolContext, event_code: str, step: str, target_id: str | None,
+                     args: dict[str, Any]) -> None:
+    """Read tools leave an audit row when the run has a database; values never leave args."""
+    if ctx.db is None:
+        return
+    from app.audit import AuditActor, record_audit_event
+
+    try:
+        await record_audit_event(
+            ctx.db,
+            event_code=event_code,
+            trigger="bot_turn",
+            step=step,
+            actor=AuditActor("bot_turn", user_id=ctx.user_id),
+            target_id=target_id,
+            args=args,
+        )
+    except Exception:
+        return
+
+
+def _gmail_message_line(message: dict[str, Any]) -> str:
+    category = str(message.get("mailCategory") or "미분류")
+    sender = str(message.get("sender") or "")
+    subject = str(message.get("subject") or "")
+    received = str(message.get("receivedAt") or "")
+    snippet = str(message.get("snippet") or "")
+    return (
+        f"- id={message.get('id')} [{category}] {sender} · {subject} · {received}\n"
+        f"  {snippet}"
+    )
+
+
+async def _gmail_search(ctx: ToolContext, args: GmailSearchArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_GMAIL_BETA_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    params = {"limit": str(args.limit)}
+    if args.query:
+        params["q"] = args.query
+    if args.category:
+        params["category"] = args.category
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/google/messages?" + urlencode(params),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    messages = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    text = "\n".join(_gmail_message_line(message) for message in messages) or "메일이 없어요."
+    await _audit_read(ctx, "gmail.search", "gmail_search", None,
+                      {"query": args.query, "category": args.category, "limit": args.limit})
+    return {"text": as_data(text, "gmail"), "count": len(messages)}
+
+
+async def _gmail_read(ctx: ToolContext, args: GmailReadArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_GMAIL_BETA_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    message = await ctx.core.call(
+        "GET",
+        f"/api/v1/integrations/google/messages/{args.message_id}",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    header = (
+        f"보낸 사람: {message.get('sender') or ''}\n"
+        f"제목: {message.get('subject') or ''}\n"
+        f"받은 시각: {message.get('receivedAt') or ''}\n\n"
+    )
+    body = str(message.get("body") or message.get("snippet") or "")
+    await _audit_read(ctx, "gmail.read", "gmail_read", str(args.message_id),
+                      {"message_id": str(args.message_id)})
+    return {"text": as_data(header + body, "gmail"), "message_id": str(args.message_id)}
 
 
 _PROFILE_NOW = (
@@ -1361,6 +1451,8 @@ PERSONAL_TOOLS = [
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
+    _spec("gmail_search", Tier.READ, GmailSearchArgs, _gmail_search, "Gmail에서 메일을 찾아요"),
+    _spec("gmail_read", Tier.READ, GmailReadArgs, _gmail_read, "Gmail 메일을 읽어요"),
     _spec(
         "recall_result",
         Tier.READ,
@@ -1432,3 +1524,18 @@ PERSONAL_TOOLS = [
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]
+
+
+# Tools that only exist when their service flag is on. The full interface stays in PERSONAL_TOOLS
+# for tests and callers; the registry a run actually uses filters it.
+FLAG_TOOL_ENV = {
+    "gmail_search": "GOOGLE_GMAIL_BETA_ENABLED",
+    "gmail_read": "GOOGLE_GMAIL_BETA_ENABLED",
+}
+
+
+def enabled_personal_tools() -> list[ToolSpec]:
+    return [
+        tool for tool in PERSONAL_TOOLS
+        if (flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag)
+    ]

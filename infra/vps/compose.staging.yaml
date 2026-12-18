@@ -93,6 +93,8 @@ x-ai-env: &ai-env
   MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
+  # X-01/N-67: Gmail read/sync on for staging; production compose.yaml is separate.
+  GOOGLE_GMAIL_BETA_ENABLED: ${GOOGLE_GMAIL_BETA_ENABLED:-true}
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
   RERANK_PROVIDER: similarity

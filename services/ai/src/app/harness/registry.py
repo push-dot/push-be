@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 from app.harness.personal.prompt import fixed_prompt, identity_prompt
-from app.harness.personal.tools import PERSONAL_TOOLS
+from app.harness.personal.tools import enabled_personal_tools
 from app.harness.tools import HarnessSpec
 
 REGISTRY: dict[str, HarnessSpec] = {
     "personal": HarnessSpec(
         id="personal",
         prompt=fixed_prompt(),
-        tools=PERSONAL_TOOLS,
+        tools=enabled_personal_tools(),
         identity=identity_prompt,
     ),
 }

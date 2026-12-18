@@ -1,5 +1,6 @@
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verifyPkce } from "../crypto.ts";
+import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import type { JsonObject } from "../json.ts";
@@ -22,6 +23,8 @@ const GMAIL_PAGE_SIZE = 25;
 const SYNC_SUBREQUEST_BUDGET = 40;
 const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, needs_reauth, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
+// Search adds the classification columns. Plain list reads keep their old shape and SQL.
+const GM_SEARCH_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, mail_category, classified_at, created_at";
 const EVENT_COLS = "id, user_id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, created_at, updated_at";
 
 type Row = QueryResult["rows"][number];
@@ -126,6 +129,11 @@ const messageDto = (row: Row) => ({
   subject: String(row.subject ?? ""),
   snippet: String(row.snippet ?? ""),
   receivedAt: ts(row.received_at),
+  // Only search reads select these columns; the old list/link shape stays unchanged.
+  ...("mail_category" in row
+    ? { mailCategory: (row.mail_category === null || row.mail_category === undefined) ? null : String(row.mail_category) }
+    : {}),
+  ...("classified_at" in row ? { classifiedAt: ts(row.classified_at) } : {}),
   createdAt: ts(row.created_at),
 });
 
@@ -497,11 +505,23 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       gmailPageToken = listed.next;
     } while (gmailPageToken && SYNC_SUBREQUEST_BUDGET - spent >= 2);
   }
-  const value: JsonObject = { messages: messages.length, events: events.length, lastSyncedAt: now };
-  if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
-  const result = { kind: "GOOGLE_SYNC", value };
+  let result: { kind: string; value: JsonObject } = { kind: "GOOGLE_SYNC", value: {} };
   try {
     await persistSync(ctx, messages, events, now);
+    let classified = 0;
+    if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL) && messages.length > 0
+      && spent < SYNC_SUBREQUEST_BUDGET && (ctx.env.AI_ORIGIN || "").trim()) {
+      spent += 1;
+      try {
+        classified = await classifyNewMessages(ctx, messages.map((m) => m.id));
+      } catch {
+        // Classification is best effort: the next sync retries only rows still unclassified.
+      }
+    }
+    const value: JsonObject = { messages: messages.length, events: events.length, lastSyncedAt: now };
+    if (classified > 0) {value.classified = classified;}
+    if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
+    result = { kind: "GOOGLE_SYNC", value };
     await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });
     await query(ctx.deps.query, "UPDATE operations SET status = 'SUCCEEDED', result = $2::jsonb, updated_at = $3 WHERE id = $1",
       [op.id, JSON.stringify(result), now]);
@@ -528,6 +548,12 @@ export const googleMessages = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
   const applicationId = queryUuid(ctx, "applicationId");
+  const q = (ctx.url.searchParams.get("q") ?? "").trim();
+  if (q.length > 200) {throw fieldError("q", "must be at most 200 characters");}
+  const category = (ctx.url.searchParams.get("category") ?? "").trim().toUpperCase();
+  if (category && !["RECRUITING", "INTERVIEW", "RESULT", "OTHER"].includes(category)) {
+    throw fieldError("category", "must be RECRUITING, INTERVIEW, RESULT or OTHER");
+  }
   const page = pageOf(ctx.url);
   await requireConnection(ctx);
   const where = ["user_id = $1"];
@@ -536,7 +562,71 @@ export const googleMessages = async (ctx: Ctx): Promise<Response> => {
     params.push(applicationId);
     where.push(`application_id = $${params.length}`);
   }
-  return listPage(ctx.deps.query, ctx.rid, GM_COLS, "google_messages", where, params, page, messageDto);
+  if (q) {
+    params.push("%" + q.replaceAll(/[\%_]/g, (ch) => `\\${ch}`) + "%");
+    where.push(`(sender ILIKE $${params.length} OR subject ILIKE $${params.length} OR snippet ILIKE $${params.length})`);
+  }
+  if (category) {
+    params.push(category);
+    where.push(`mail_category = $${params.length}`);
+  }
+  return listPage(ctx.deps.query, ctx.rid, (q || category) ? GM_SEARCH_COLS : GM_COLS,
+    "google_messages", where, params, page, messageDto);
+};
+
+const decodeBase64Url = (value: string): string => {
+  const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
+  const binary = atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4));
+  return new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
+};
+
+const stripHtml = (html: string): string =>
+  html.replaceAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replaceAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+/** First text/plain part, else the first text/html part, of a Gmail payload. */
+const messageText = (payload: Row): string => {
+  const mime = String(payload.mimeType ?? "");
+  const body = objectOf(payload.body);
+  if (mime === "text/plain" && typeof body.data === "string") {
+    return decodeBase64Url(body.data);
+  }
+  for (const part of rowList(payload.parts)) {
+    const text = messageText(part);
+    if (text) {return text;}
+  }
+  if (mime === "text/html" && typeof body.data === "string") {
+    return stripHtml(decodeBase64Url(body.data));
+  }
+  return "";
+};
+
+const fetchMessageText = async (ctx: Ctx, token: string, externalId: string): Promise<string> => {
+  const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(externalId) + "?format=full";
+  const { status, body } = await getJson(ctx, token, url);
+  if (status !== 200) {return "";}
+  return messageText(objectOf(body.payload)).slice(0, 100_000);
+};
+
+export const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  routerCheck(ctx);
+  if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
+  const id = parseUuid(idRaw);
+  if (!id) {throw fieldError("id", "must be a UUID");}
+  const gi = await requireConnection(ctx);
+  const message = await one(ctx.deps.query, `SELECT ${GM_SEARCH_COLS} FROM google_messages WHERE id = $1 AND user_id = $2`, [id, ctx.user.id]);
+  if (!message) {throw notFound();}
+  let body = "";
+  try {
+    const access = await accessTokenFor(ctx, gi);
+    body = await fetchMessageText(ctx, access.token, String(message.external_id));
+  } catch {
+    // The stored metadata still reads; a provider failure is not a reason to fail the tool.
+  }
+  return data(200, { ...messageDto(message), body, bodyAvailable: body !== "" }, ctx.rid);
 };
 
 export const googleEvents = async (ctx: Ctx): Promise<Response> => {
@@ -586,6 +676,8 @@ export const dispatchIntegrations = async (ctx: Ctx, path: string): Promise<Resp
   if (path === base + "/sync" && method === "POST") {return googleSync(ctx);}
   if (path === base + "/messages" && method === "GET") {return googleMessages(ctx);}
   if (path === base + "/events" && method === "GET") {return googleEvents(ctx);}
+  const message = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)$/);
+  if (message && method === "GET") {return googleMessage(ctx, message[1]);}
   const link = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)\/link$/);
   if (link && method === "POST") {return googleLinkMessage(ctx, link[1]);}
   return null;

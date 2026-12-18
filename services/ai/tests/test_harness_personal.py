@@ -13,7 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import calendar_window, now_note
+from app.harness.personal.tools import PERSONAL_TOOLS, calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -42,6 +42,8 @@ _TIERS = {
     "read_sources": Tier.READ,
     "read_guide": Tier.READ,
     "recall_result": Tier.READ,
+    "gmail_search": Tier.READ,
+    "gmail_read": Tier.READ,
     "request_secure_input": Tier.READ,
     "request_secret_use": Tier.READ,
     "site_open": Tier.SAFE_WRITE,
@@ -162,7 +164,7 @@ class _RevisionDb:
 
 
 def test_personal_tool_tiers():
-    tools = {tool.name: tool.tier for tool in REGISTRY["personal"].tools}
+    tools = {tool.name: tool.tier for tool in PERSONAL_TOOLS}
     assert tools == _TIERS
 
 

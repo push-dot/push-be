@@ -3790,6 +3790,17 @@
               }
             ]
           },
+          "classifiedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3797,6 +3808,22 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "mailCategory": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RECRUITING",
+                  "INTERVIEW",
+                  "RESULT",
+                  "OTHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "receivedAt": {
             "anyOf": [
@@ -3830,7 +3857,103 @@
           "subject",
           "snippet",
           "receivedAt",
+          "mailCategory",
+          "classifiedAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "CareerGoogleMessageBody": {
+        "properties": {
+          "applicationId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "bodyAvailable": {
+            "type": "boolean"
+          },
+          "classifiedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailCategory": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RECRUITING",
+                  "INTERVIEW",
+                  "RESULT",
+                  "OTHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receivedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sender": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "applicationId",
+          "sender",
+          "subject",
+          "snippet",
+          "receivedAt",
+          "mailCategory",
+          "classifiedAt",
+          "createdAt",
+          "body",
+          "bodyAvailable"
         ],
         "type": "object"
       },
@@ -26440,7 +26563,7 @@
     },
     "/api/v1/integrations/google/messages": {
       "get": {
-        "description": "503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.",
+        "description": "q searches sender, subject and snippet; category filters the recruiting classification. 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.",
         "operationId": "getIntegrationsGoogleMessages",
         "parameters": [
           {
@@ -26470,6 +26593,29 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search sender, subject and snippet",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "enum": [
+                "RECRUITING",
+                "INTERVIEW",
+                "RESULT",
+                "OTHER"
+              ],
               "type": "string"
             }
           }
@@ -26505,6 +26651,51 @@
           }
         },
         "summary": "List synced Gmail messages",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/google/messages/{id}": {
+      "get": {
+        "description": "Returns the stored metadata and the plain-text body fetched from Gmail. 403 FEATURE_DISABLED unless Gmail beta is enabled. 404 when the message is not the caller's.",
+        "operationId": "getIntegrationsGoogleMessagesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CareerGoogleMessageBody"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read one synced Gmail message",
         "tags": [
           "integrations"
         ],

@@ -25,6 +25,18 @@ class ScheduleReq(BaseModel):
     job_id: UUID = Field(alias="jobId")
 
 
+class MailMessageReq(BaseModel):
+    id: str = Field(min_length=1, max_length=200)
+    sender: str = Field(default="", max_length=320)
+    subject: str = Field(default="", max_length=500)
+    snippet: str = Field(default="", max_length=1000)
+
+
+class MailClassifyReq(BaseModel):
+    user_id: UUID = Field(alias="userId")
+    messages: list[MailMessageReq] = Field(default_factory=list, max_length=50)
+
+
 @router.post("/internal/chat/schedule")
 async def schedule_chat(request: Request) -> JSONResponse:
     rid = request_id_of(request)
@@ -57,3 +69,29 @@ async def memory_tidy(request: Request) -> JSONResponse:
         return data(200, {"status": "unavailable", "users": 0})
     result = await run_due(request.app.state.db, propose_factory=factory)
     return data(200, result)
+
+
+@router.post("/internal/mail/classify")
+async def classify_mail(request: Request) -> JSONResponse:
+    """Light-model classification for the ambiguous Gmail messages of one sync (X-01)."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    try:
+        req = MailClassifyReq.model_validate_json(await request.body())
+    except ValidationError:
+        return JSONResponse(
+            status_code=400,
+            content=error_body("VALIDATION_ERROR", "invalid request body", request_id_of(request)))
+    from app.harness.personal.mail_classify import classify_messages
+
+    deps = request.app.state.deps
+    messages = [message.model_dump() for message in req.messages]
+    categories = await classify_messages(deps, str(req.user_id), messages)
+    if categories is None:
+        return JSONResponse(
+            status_code=503,
+            content=error_body("NOT_CONFIGURED", "mail classification is not configured",
+                               request_id_of(request)))
+    return data(200, {"categories": categories})

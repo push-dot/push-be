@@ -2652,9 +2652,29 @@ export interface paths {
         };
         /**
          * List synced Gmail messages
-         * @description 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.
+         * @description q searches sender, subject and snippet; category filters the recruiting classification. 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.
          */
         get: operations["getIntegrationsGoogleMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/google/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one synced Gmail message
+         * @description Returns the stored metadata and the plain-text body fetched from Gmail. 403 FEATURE_DISABLED unless Gmail beta is enabled. 404 when the message is not the caller's.
+         */
+        get: operations["getIntegrationsGoogleMessagesById"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6179,10 +6199,28 @@ export interface components {
         };
         CareerGoogleMessage: {
             applicationId: string | null;
+            classifiedAt: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
             id: string;
+            mailCategory: ("RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER") | null;
+            receivedAt: string | null;
+            sender: string;
+            snippet: string;
+            subject: string;
+            threadId: string;
+        };
+        CareerGoogleMessageBody: {
+            applicationId: string | null;
+            body: string;
+            bodyAvailable: boolean;
+            classifiedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            mailCategory: ("RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER") | null;
             receivedAt: string | null;
             sender: string;
             snippet: string;
@@ -13378,6 +13416,9 @@ export interface operations {
                 /** @description Opaque cursor from page.nextCursor */
                 cursor?: string;
                 applicationId?: string;
+                /** @description Search sender, subject and snippet */
+                q?: string;
+                category?: "RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER";
             };
             header?: never;
             path?: never;
@@ -13394,6 +13435,31 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["CareerGoogleMessage"][];
                         page: components["schemas"]["Page"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGoogleMessagesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CareerGoogleMessageBody"];
                     };
                 };
             };

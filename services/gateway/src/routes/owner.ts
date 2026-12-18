@@ -136,6 +136,7 @@ function isCore(method: string, path: string): boolean {
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+\/link$/.test(path)) {return method === "POST";}
   if (path === "/api/v1/integrations/github") {return method === "GET" || method === "DELETE";}
   if (path === "/api/v1/integrations/github/install" || path === "/api/v1/integrations/github/authorize") {return method === "POST";}
