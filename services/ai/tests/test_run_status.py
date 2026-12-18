@@ -13,7 +13,7 @@ from app.harness.approval import CARDS
 from app.harness.core_client import CoreClient
 from app.harness.graph import bot_prompt
 from app.harness.personal.resume.graph import build_resume_graph
-from app.harness.personal.tools import CARD_LABEL
+from app.harness.personal.tools import CARD_LABEL, PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
@@ -252,7 +252,7 @@ def test_a_tool_with_no_line_says_the_generic_one_and_never_its_name():
 def test_every_personal_write_names_its_card():
     """A page-read card waits on its board's own line (ChatBotStatusApprove)."""
     write_tiers = {Tier.SAFE_WRITE, Tier.RISKY_WRITE}
-    writes = {tool.name for tool in REGISTRY["personal"].tools if tool.tier in write_tiers}
+    writes = {tool.name for tool in PERSONAL_TOOLS if tool.tier in write_tiers}
 
     assert set(CARD_LABEL) == writes, "a quick start asks before every write"
 

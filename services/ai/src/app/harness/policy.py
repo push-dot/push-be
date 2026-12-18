@@ -69,7 +69,9 @@ _DECISIONS = {
 
 # Actions a person must confirm in every mode, BYPASS included (약관 9조3항).
 # core-api/src/internal-auth.ts APPROVAL_ROUTES refuses these without an approved card.
-ALWAYS_ASK_TOOLS = frozenset({"apply_to_posting", "accept_offer", "change_applicant_stage"})
+ALWAYS_ASK_TOOLS = frozenset({
+    "apply_to_posting", "accept_offer", "change_applicant_stage", "watch_calendar",
+})
 
 
 # Own-data writes that still show a card in every mode except BYPASS, which turns cards off.

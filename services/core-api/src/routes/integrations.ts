@@ -204,6 +204,13 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
   return { token: fresh.accessToken, refreshed: true };
 };
 
+/** Calendar webhook/watch setup needs the same user token the sync uses. */
+export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
+  routerCheck(ctx);
+  const gi = await requireConnection(ctx);
+  return (await accessTokenFor(ctx, gi)).token;
+};
+
 const getJson = async (ctx: Ctx, token: string, url: string): Promise<{ status: number; body: Row }> => {
   const res = await http(ctx)(url, { headers: { authorization: "Bearer " + token } });
   return { status: res.status, body: objectOf(await res.json().catch(() => ({}))) };
@@ -633,6 +640,8 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   const from = queryTime(ctx, "from");
   const to = queryTime(ctx, "to");
+  const q = (ctx.url.searchParams.get("q") ?? "").trim();
+  if (q.length > 200) {throw fieldError("q", "must be at most 200 characters");}
   const page = pageOf(ctx.url);
   await requireConnection(ctx);
   const where = ["user_id = $1"];
@@ -641,6 +650,10 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
     if (value === null) {continue;}
     params.push(value);
     where.push(`${clause} $${params.length}`);
+  }
+  if (q) {
+    params.push("%" + q.replaceAll(/[\%_]/g, (ch) => `\\${ch}`) + "%");
+    where.push(`title ILIKE $${params.length}`);
   }
   params.push("GOOGLE");
   where.push(`source = $${params.length}`);

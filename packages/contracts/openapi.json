@@ -26599,6 +26599,112 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/integrations/google/calendar/watch": {
+      "post": {
+        "description": "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.",
+        "operationId": "postIntegrationsGoogleCalendarWatch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "channelId": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resourceId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "channelId",
+                        "resourceId",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Register a Google Calendar webhook channel",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/google/calendar/webhook": {
+      "post": {
+        "description": "Google calls this with X-Goog-Channel-Id/Token. Verified changes are stored for the P9 event triggers.",
+        "operationId": "postIntegrationsGoogleCalendarWebhook",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "received": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "received"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Receive Google Calendar push notifications",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/integrations/google/callback": {
       "get": {
         "description": "Google redirects here. Redirects to the client redirectUri with ?code=<integrationCode> (valid 60 seconds). 503 NOT_CONFIGURED when Google is not configured. Token exchange failure is 502 PROVIDER_ERROR.",
@@ -26837,6 +26943,15 @@
             "required": false,
             "schema": {
               "description": "RFC3339 timestamp; naive values are treated as UTC",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Case-insensitive title filter",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
               "type": "string"
             }
           }

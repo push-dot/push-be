@@ -10,6 +10,7 @@ from app.harness.policy import (
     decide,
     standing_options,
 )
+from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.registry import REGISTRY
 
 _ASK = {
@@ -37,8 +38,11 @@ def test_apply_accept_and_stage_change_ask_in_every_mode(mode, tool):
 
 
 def test_always_ask_names_real_tools():
-    names = {tool.name for spec in REGISTRY.values() for tool in spec.tools}
-    assert {"apply_to_posting", "accept_offer", "change_applicant_stage"} == ALWAYS_ASK_TOOLS
+    names = {tool.name for tool in PERSONAL_TOOLS}
+    names |= {tool.name for spec in REGISTRY.values() for tool in spec.tools}
+    assert {
+        "apply_to_posting", "accept_offer", "change_applicant_stage", "watch_calendar",
+    } == ALWAYS_ASK_TOOLS
     assert names >= ALWAYS_ASK_TOOLS
 
 

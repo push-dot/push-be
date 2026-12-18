@@ -36,6 +36,7 @@ import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
+import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
@@ -268,6 +269,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
   if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
+  if (isCalendarWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
   return authorization === "" && isGuestRead(method, path);
 }
@@ -399,6 +401,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (github) {return github;}
   const emailAliases = await dispatchEmailAliases(ctx, path);
   if (emailAliases) {return emailAliases;}
+  const calendar = await dispatchCalendarWebhook(ctx, path);
+  if (calendar) {return calendar;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
   const vault = await dispatchVault(ctx, path);

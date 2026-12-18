@@ -32,6 +32,7 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/integrations\/google\/sync$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/messages(\/[^/]+)?$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/google\/calendar\/watch$/, new Set(["POST"])],
   // F-10 service-connection registry and the user's inbound alias status.
   [/^\/api\/v1\/bots\/[^/]+\/services$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/email\/alias$/, new Set(["GET"])],
@@ -146,6 +147,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/close$/, need: close },
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
+  { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
 ];
 
 // Cards stored before the AI service wrote tool_args as an object hold a JSON string; unwrap it.

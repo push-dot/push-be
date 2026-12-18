@@ -5,7 +5,7 @@ import json
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlencode
@@ -122,6 +122,17 @@ class GmailSearchArgs(BaseModel):
 
 class GmailReadArgs(BaseModel):
     message_id: UUID
+
+
+class CalendarSearchArgs(CalendarRange):
+    query: str = Field(default="", max_length=200, description="일정 제목 검색어")
+
+
+class FreeSlotsArgs(CalendarRange):
+    duration_minutes: int = Field(default=30, ge=15, le=480)
+    day_start: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    day_end: str = Field(default="18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    include_weekends: bool = False
 
 
 KST = ZoneInfo("Asia/Seoul")
@@ -492,6 +503,194 @@ async def _gmail_read(ctx: ToolContext, args: GmailReadArgs) -> dict[str, Any]:
     await _audit_read(ctx, "gmail.read", "gmail_read", str(args.message_id),
                       {"message_id": str(args.message_id)})
     return {"text": as_data(header + body, "gmail"), "message_id": str(args.message_id)}
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+async def _ensure_calendar_sync(ctx: ToolContext) -> bool:
+    """N-69: a calendar read refreshes a stale sync first, so free slots see recent changes."""
+    status = await ctx.core.call(
+        "GET", "/api/v1/integrations/google",
+        user_id=ctx.user_id, company_id=ctx.company_id,
+    )
+    if not status.get("connected"):
+        return False
+    calendar_status = status.get("calendarStatus")
+    if calendar_status is not None and calendar_status != "CONNECTED":
+        return False
+    last = _parse_iso(status.get("lastSyncedAt"))
+    stale = last is None or datetime.now(UTC) - last > timedelta(minutes=15)
+    if stale:
+        await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/google/sync",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id + ":calendar-sync"),
+        )
+    return True
+
+
+async def _calendar_events(ctx: ToolContext, start: str, end: str) -> list[dict[str, Any]]:
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/google/events?"
+        + urlencode({"from": start, "to": end, "limit": "100"}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def _subtract_busy(
+    busy: list[tuple[datetime, datetime]], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    free = [(start, end)]
+    for busy_start, busy_end in sorted(busy):
+        if busy_end <= busy_start:
+            continue
+        nxt: list[tuple[datetime, datetime]] = []
+        for slot_start, slot_end in free:
+            if busy_end <= slot_start or busy_start >= slot_end:
+                nxt.append((slot_start, slot_end))
+                continue
+            if slot_start < busy_start:
+                nxt.append((slot_start, min(busy_start, slot_end)))
+            if busy_end < slot_end:
+                nxt.append((max(busy_end, slot_start), slot_end))
+        free = nxt
+    return free
+
+
+def free_slots(
+    events: list[dict[str, Any]],
+    start: datetime,
+    end: datetime,
+    *,
+    duration_minutes: int = 30,
+    day_start: str = "09:00",
+    day_end: str = "18:00",
+    include_weekends: bool = False,
+    limit: int = 20,
+) -> list[dict[str, str]]:
+    """Working-hour gaps between busy events, in KST, at most `limit` slots."""
+    start = start.astimezone(UTC)
+    end = end.astimezone(UTC)
+    if end <= start:
+        return []
+    duration = timedelta(minutes=duration_minutes)
+    busy: list[tuple[datetime, datetime]] = []
+    for event in events:
+        starts = _parse_iso(event.get("startsAt"))
+        ends = _parse_iso(event.get("endsAt"))
+        if starts is None or ends is None or ends <= starts:
+            continue
+        busy.append((starts.astimezone(KST), ends.astimezone(KST)))
+    start_local = start.astimezone(KST)
+    end_local = end.astimezone(KST)
+    day = start_local.date()
+    start_hour, start_minute = (int(part) for part in day_start.split(":"))
+    end_hour, end_minute = (int(part) for part in day_end.split(":"))
+    slots: list[dict[str, str]] = []
+    while day <= end_local.date() and len(slots) < limit:
+        if include_weekends or day.weekday() < 5:
+            work_start = datetime.combine(day, time(start_hour, start_minute), tzinfo=KST)
+            work_end = datetime.combine(day, time(end_hour, end_minute), tzinfo=KST)
+            window_start = max(work_start, start_local)
+            window_end = min(work_end, end_local)
+            if window_start < window_end:
+                todays = [
+                    (max(busy_start, window_start), min(busy_end, window_end))
+                    for busy_start, busy_end in busy
+                    if busy_end > window_start and busy_start < window_end
+                ]
+                for free_start, free_end in _subtract_busy(todays, window_start, window_end):
+                    cursor = free_start
+                    while cursor + duration <= free_end and len(slots) < limit:
+                        slots.append({
+                            "startsAt": cursor.isoformat(),
+                            "endsAt": (cursor + duration).isoformat(),
+                        })
+                        cursor += duration
+        day += timedelta(days=1)
+    return slots
+
+
+def _calendar_event_line(event: dict[str, Any]) -> str:
+    return (
+        f"- id={event.get('id')} {event.get('startsAt') or ''} ~ {event.get('endsAt') or ''} "
+        f"{event.get('title') or ''}"
+    )
+
+
+async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    if not await _ensure_calendar_sync(ctx):
+        return {"error": "INTEGRATION_REQUIRED"}
+    start, end = calendar_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start, end)
+    query = args.query.strip().casefold()
+    if query:
+        events = [event for event in events if query in str(event.get("title") or "").casefold()]
+    text = "\n".join(_calendar_event_line(event) for event in events) or "일정이 없어요."
+    await _audit_read(ctx, "calendar.search", "search_calendar_events", None,
+                      {"start": args.start, "end": args.end, "query": args.query})
+    return {"text": as_data(text, "google_calendar"), "count": len(events)}
+
+
+async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    if not await _ensure_calendar_sync(ctx):
+        return {"error": "INTEGRATION_REQUIRED"}
+    start_text, end_text = calendar_window(args.start, args.end, datetime.now(UTC))
+    start = _parse_iso(start_text)
+    end = _parse_iso(end_text)
+    if start is None or end is None:
+        return {"error": "INVALID_ARGS"}
+    events = await _calendar_events(ctx, start_text, end_text)
+    slots = free_slots(
+        events,
+        start,
+        end,
+        duration_minutes=args.duration_minutes,
+        day_start=args.day_start,
+        day_end=args.day_end,
+        include_weekends=args.include_weekends,
+    )
+    text = "\n".join(
+        f"- {slot['startsAt']} ~ {slot['endsAt']}" for slot in slots
+    ) or "빈 시간이 없어요."
+    await _audit_read(ctx, "calendar.free_slots", "find_free_slots", None, {
+        "start": args.start, "end": args.end,
+        "duration_minutes": args.duration_minutes,
+    })
+    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots)}
+
+
+async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    return await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/google/calendar/watch",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+    )
 
 
 _PROFILE_NOW = (
@@ -1417,6 +1616,7 @@ CARD_LABEL = {
     "follow_user": "팔로우하기",
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
+    "watch_calendar": "캘린더 변경 알림",
 }
 
 PERSONAL_TOOLS = [
@@ -1453,6 +1653,10 @@ PERSONAL_TOOLS = [
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
     _spec("gmail_search", Tier.READ, GmailSearchArgs, _gmail_search, "Gmail에서 메일을 찾아요"),
     _spec("gmail_read", Tier.READ, GmailReadArgs, _gmail_read, "Gmail 메일을 읽어요"),
+    _spec("search_calendar_events", Tier.READ, CalendarSearchArgs,
+          _search_calendar_events, "Google 캘린더 일정을 찾아요"),
+    _spec("find_free_slots", Tier.READ, FreeSlotsArgs, _find_free_slots,
+          "캘린더에서 빈 시간을 찾아요"),
     _spec(
         "recall_result",
         Tier.READ,
@@ -1521,6 +1725,8 @@ PERSONAL_TOOLS = [
     _core("delete_calendar_event", Tier.RISKY_WRITE, EventId, "일정을 삭제해요", "DELETE",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
+    _spec("watch_calendar", Tier.RISKY_WRITE, EmptyArgs, _watch_calendar,
+          "캘린더 변경 알림을 켜요"),
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]
@@ -1531,6 +1737,9 @@ PERSONAL_TOOLS = [
 FLAG_TOOL_ENV = {
     "gmail_search": "GOOGLE_GMAIL_BETA_ENABLED",
     "gmail_read": "GOOGLE_GMAIL_BETA_ENABLED",
+    "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
+    "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
+    "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
 }
 
 

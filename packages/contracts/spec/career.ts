@@ -486,8 +486,21 @@ export const routes: Array<Route> = [
     tag: "integrations",
     summary: "List synced Google Calendar events",
     description: "503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected.",
-    params: [...pageParams, query("from", rfc3339, "startsAt lower bound"), query("to", rfc3339, "startsAt upper bound")],
+    params: [...pageParams, query("from", rfc3339, "startsAt lower bound"), query("to", rfc3339, "startsAt upper bound"), query("q", str, "Case-insensitive title filter")],
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
+  }),
+  post("core", "/api/v1/integrations/google/calendar/watch", {
+    tag: "integrations",
+    summary: "Register a Google Calendar webhook channel",
+    description: "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.",
+    responses: { 200: ok(obj({ channelId: str, resourceId: str, expiresAt: nullable(dateTime) })) },
+  }),
+  post("core", "/api/v1/integrations/google/calendar/webhook", {
+    tag: "integrations",
+    summary: "Receive Google Calendar push notifications",
+    description: "Google calls this with X-Goog-Channel-Id/Token. Verified changes are stored for the P9 event triggers.",
+    auth: "public",
+    responses: { 200: ok(obj({ received: bool })) },
   }),
 
   get("core", "/api/v1/integrations/github", {

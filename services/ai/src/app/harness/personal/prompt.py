@@ -41,6 +41,14 @@ def capability_block() -> str:
         lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
     else:
         lines.append("- Gmail과 외부 메일은 읽을 수 없어요.")
+    if os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true":
+        lines.append("- Google 캘린더는 읽고 빈 시간을 찾아요. 캘린더 변경은 승인 카드로만 돼요.")
+    if os.environ.get("GOOGLE_DRIVE_ENABLED") == "true":
+        lines.append("- Google Drive는 사용자가 고른 파일만 읽어요.")
+    if os.environ.get("NOTION_ENABLED") == "true":
+        lines.append("- Notion은 사용자가 고른 페이지만 읽어요.")
+    if os.environ.get("GITHUB_READ_ENABLED") == "true":
+        lines.append("- GitHub 저장소는 읽기만 돼요.")
     return "\n".join(lines)
 
 

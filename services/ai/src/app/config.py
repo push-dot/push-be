@@ -48,6 +48,10 @@ class Config:
     ai_base_url: str = "https://openrouter.ai/api/v1"
     storage_dir: str = "./data/sources"
     gmail_beta: bool = False
+    calendar_enabled: bool = False
+    drive_enabled: bool = False
+    notion_enabled: bool = False
+    github_read_enabled: bool = False
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
     experiments: list[Any] = field(default_factory=list)
     model_free: str = "deepseek/deepseek-v4.1-flash-1017"
@@ -81,6 +85,10 @@ def load_config() -> Config:
         ai_base_url=env("AI_BASE_URL", "https://openrouter.ai/api/v1"),
         storage_dir=env("STORAGE_DIR", "./data/sources"),
         gmail_beta=os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true",
+        calendar_enabled=os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true",
+        drive_enabled=os.environ.get("GOOGLE_DRIVE_ENABLED") == "true",
+        notion_enabled=os.environ.get("NOTION_ENABLED") == "true",
+        github_read_enabled=os.environ.get("GITHUB_READ_ENABLED") == "true",
         job_site_adapters={},
         experiments=env_json("EXPERIMENTS"),
         model_free=env("MODEL_FREE", "deepseek/deepseek-v4.1-flash-1017"),

@@ -41,6 +41,7 @@ export interface CoreEnv {
   GOOGLE_GMAIL_BETA_ENABLED?: string;
   /** Calendar/Drive/Notion/GitHub read tools stay off until their OAuth apps exist. */
   GOOGLE_CALENDAR_ENABLED?: string;
+  GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
   NOTION_ENABLED?: string;
   GITHUB_READ_ENABLED?: string;
