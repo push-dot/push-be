@@ -361,3 +361,42 @@ test("an internal deadline event wakes without calling a model", async () => {
   assert.equal(wakeups[0][9], "event");
   assert.equal(jobs.length, 1);
 });
+
+test("event triggers read each service's change query", async () => {
+  const services = [
+    ["INTERNAL", "INTERVIEW"],
+    ["INTERNAL", "APPLICATION_CHANGE"],
+    ["EMAIL", "RECEIVED"],
+    ["GOOGLE_CALENDAR", "CHANGE"],
+    ["GOOGLE_DRIVE", "FILE_CHANGE"],
+  ] as const;
+  const seen: Array<string> = [];
+  const query: Ctx["deps"]["query"] = async (sql, params = []) => {
+    seen.push(sql);
+    if (sql.includes("FROM bots b") && sql.includes("NOT EXISTS")) {return result([]);}
+    if (sql.includes("FROM bot_event_triggers t")) {
+      return result(services.map(([service, eventType]) => ({
+        bot_id: BOT, service, event_type: eventType, enabled: true,
+        last_checked_at: null, user_id: USER, bot_kind: "push", plan: "FREE",
+        conversation_id: THREAD,
+      })));
+    }
+    if (sql.includes("FROM google_integrations")) {
+      return result([{ scopes: [
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/drive.file",
+      ] }]);
+    }
+    if (sql.includes("FROM user_email_aliases")) {return result([{ user_id: USER }]);}
+    return result([]);
+  };
+  const ctx = ctxFor(query, {
+    GOOGLE_CALENDAR_ENABLED: "true",
+    GOOGLE_DRIVE_ENABLED: "true",
+    EMAIL_INBOUND_ENABLED: "true",
+  });
+  assert.equal(await runEventTriggers(ctx), 0);
+  for (const table of ["calendar_events", "applications", "inbound_emails", "calendar_changes", "sources"]) {
+    assert.ok(seen.some((sql) => sql.includes(`FROM ${table}`)), `${table} change query ran`);
+  }
+});
