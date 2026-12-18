@@ -9,7 +9,7 @@ from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
@@ -44,6 +44,7 @@ from app.harness.personal.resume.turn_intent import (
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
+from app.harness.personal.upcoming import upcoming_context
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
@@ -633,6 +634,19 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
+            if spec.id == "personal" and state["messages"]:
+                upcoming = await upcoming_context(
+                    self.svc.db,
+                    payload.get("user_id"),
+                    payload.get("conversation_id"),
+                    conversation,
+                )
+                if upcoming:
+                    state["messages"] = [
+                        state["messages"][0],
+                        SystemMessage(content=upcoming),
+                        *state["messages"][1:],
+                    ]
             if waiting is not None:
                 await self._reject_waiting(payload["conversation_id"])
             if closing:
