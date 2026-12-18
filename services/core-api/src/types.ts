@@ -33,6 +33,9 @@ export interface CoreEnv {
   TOKEN_ENCRYPTION_KEY?: string;
   /** Wraps each user's vault data key. Separate from TOKEN_ENCRYPTION_KEY. Empty: the vault routes answer 503. */
   VAULT_MASTER_KEY?: string;
+  /** K-28: KEK version of VAULT_MASTER_KEY (default 1) and the one previous key for rotation. */
+  VAULT_KEK_VERSION?: string;
+  VAULT_MASTER_KEY_PREVIOUS?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_GMAIL_BETA_ENABLED?: string;

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { Query, Row } from "../src/db.ts";
 import { base64ToBytes } from "../src/crypto.ts";
-import { dataKeyOf, keyAad, openFields, sealFields, secretAad } from "../src/vault/crypto.ts";
+import { dataKeyOf, keyAad, openFields, rotateKek, sealFields, secretAad } from "../src/vault/crypto.ts";
 
 const MASTER = Buffer.alloc(32, 7).toString("base64");
 const OTHER_MASTER = Buffer.alloc(32, 9).toString("base64");
@@ -18,7 +18,24 @@ const keyTable = () => {
       return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
     }
     if (sql.startsWith("INSERT INTO vault_keys")) {
-      rows.set(String(params[0]), { wrapped_key: String(params[1]), nonce: String(params[2]), key_version: Number(params[3]) });
+      rows.set(String(params[0]), {
+        wrapped_key: String(params[1]), nonce: String(params[2]),
+        key_version: Number(params[3]), kek_version: Number(params[4] ?? params[3]),
+      });
+      return { rows: [{ user_id: String(params[0]) }], rowCount: 1 };
+    }
+    if (sql.startsWith("SELECT user_id FROM vault_keys WHERE kek_version")) {
+      const target = Number(params[0]);
+      const found = [...rows].flatMap(([id, row]) =>
+        (Number(row.kek_version ?? row.key_version) !== target ? [{ user_id: id }] : []));
+      return { rows: found, rowCount: found.length };
+    }
+    if (sql.startsWith("UPDATE vault_keys SET wrapped_key")) {
+      const row = rows.get(String(params[0]));
+      if (!row) {return { rows: [], rowCount: 0 };}
+      rows.set(String(params[0]), {
+        ...row, wrapped_key: String(params[1]), nonce: String(params[2]), kek_version: Number(params[3]),
+      });
       return { rows: [{ user_id: String(params[0]) }], rowCount: 1 };
     }
     throw new Error("unexpected sql");
@@ -61,4 +78,24 @@ test("without VAULT_MASTER_KEY the vault is not configured", async () => {
   for (const missing of [undefined, "", "  "]) {
     await assert.rejects(dataKeyOf(query, missing, USER, true), (error: Error & { status?: number; code?: string }) => error.status === 503 && error.code === "NOT_CONFIGURED");
   }
+});
+
+
+test("KEK rotation re-wraps the data key and leaves every secret readable", async () => {
+  const { query, rows } = keyTable();
+  const first = await dataKeyOf(query, MASTER, USER, true);
+  assert.ok(first);
+  const aad = secretAad(USER, "s1", "login", "saramin.co.kr");
+  const sealed = await sealFields(first.key, first.version, aad, { password: "hunter2" });
+  const ring = {
+    current: 2,
+    keys: [{ version: 1, raw: MASTER }, { version: 2, raw: OTHER_MASTER }],
+  };
+  assert.equal(await rotateKek(query, ring, 2), 1);
+  assert.equal(rows.get(USER)?.kek_version, 2);
+  const rotated = await dataKeyOf(query, ring, USER, false);
+  assert.ok(rotated);
+  assert.deepEqual(await openFields(rotated.key, aad, sealed.ciphertext, sealed.nonce), { password: "hunter2" });
+  assert.equal(await rotateKek(query, ring, 2), 0, "already rotated");
+  await assert.rejects(dataKeyOf(query, MASTER, USER, false), /internal error/, "the old KEK cannot unwrap it");
 });

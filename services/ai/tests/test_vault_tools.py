@@ -332,3 +332,76 @@ def test_prompt_reads_job_sites_without_login_first():
     assert "채용 사이트는 먼저 로그인 없이 읽어요" in text
     assert "미리 저장하자고 먼저 말하지 않아요" in text
     assert "사이트에 로그인해야 하면" not in text
+
+
+async def test_secret_use_result_never_carries_a_value(monkeypatch, frames):
+    value = "hunter2-SECRET-VALUE"
+    answers(monkeypatch, option_id="approved", fields={"password": value})
+    core = FakeCore(created={
+        "requestId": RID, "expiresAt": "2026-12-16T12:10:00Z",
+        "fields": {"password": value}})
+    result = await vault.request_secret_use(
+        ctx_of(core),
+        vault.SecretUseArgs(
+            secret_ref=REF,
+            site=vault.SiteArg(domain="saramin.co.kr", name="사람인"),
+            label="로그인",
+        ))
+    assert result == {"status": "approved"}
+    assert value not in json.dumps([result, frames], default=str)
+
+
+async def test_fill_secret_returns_only_a_fill_status_and_never_the_value():
+    from app.harness.personal.fill_secret import fill_secret
+
+    value = "hunter2-FILLED-VALUE"
+
+    class Handle:
+        def __init__(self, frame):
+            self.frame = frame
+
+        async def owner_frame(self):
+            return self.frame
+
+        async def evaluate(self, _script):
+            return {
+                "tag": "input", "type": "password", "autocomplete": "", "inputmode": "",
+                "maxlength": None, "name": "pw", "id": "pw",
+                "disabled": False, "readonly": False,
+            }
+
+    class Locator:
+        def __init__(self, handle):
+            self.handle = handle
+            self.filled = None
+
+        async def element_handle(self, **_kwargs):
+            return self.handle
+
+        async def fill(self, value, **_kwargs):
+            self.filled = value
+
+    class Frame:
+        url = "https://saramin.co.kr/login"
+        parent_frame = None
+
+    class Page:
+        url = "https://saramin.co.kr/login"
+
+    class Core:
+        def __init__(self):
+            self.calls = []
+
+        async def call(self, method, path, **kwargs):
+            self.calls.append((method, path, kwargs))
+            if path.endswith("/status"):
+                return {"exists": True, "kind": "login", "domain": "saramin.co.kr"}
+            return {"fields": {"username": "user", "password": value}}
+
+    locator = Locator(Handle(Frame()))
+    core = Core()
+    result = await fill_secret(Page(), REF, locator, field="password", core=core, user_id="u1")
+    assert result == {"filled": True, "reason": "ok"}
+    assert locator.filled == value, "the browser field received it"
+    assert value not in json.dumps(result)
+    assert value not in json.dumps(core.calls)

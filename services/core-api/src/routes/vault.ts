@@ -15,8 +15,8 @@ import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readCapped } from "../upload-body.ts";
-import { dataKeyOf, openFields, openJson, sealFields, sealJson, secretAad, siteSessionAad } from "../vault/crypto.ts";
-import type { SecretFields } from "../vault/crypto.ts";
+import { dataKeyOf, openFields, openJson, ringFromEnv, sealFields, sealJson, secretAad, siteSessionAad } from "../vault/crypto.ts";
+import type { KekSource, SecretFields } from "../vault/crypto.ts";
 import { VAULT_KINDS, normalizeDomain, payloadAsksForRefused, refusedValue, urlMatchesDomain } from "../vault/guards.ts";
 import { forbidExtra } from "./conversations.ts";
 import { isJsonObject, readObject, textOf } from "./recruiting-shared.ts";
@@ -52,6 +52,8 @@ export const skipsIdempotency = (method: string, path: string): boolean =>
 export const isVaultInternal = (path: string): boolean => path.startsWith(INTERNAL);
 
 const inTransaction = (ctx: Ctx) => ctx.deps.transaction ?? (<T>(work: (q: Query) => Promise<T>) => work(ctx.deps.query));
+
+const kekOf = (ctx: Ctx): KekSource => ringFromEnv(ctx.env) ?? ctx.env.VAULT_MASTER_KEY;
 
 const oneOf = <T extends string>(allowed: ReadonlyArray<T>, value: unknown, field: string): T => {
   const found = allowed.find((item) => item === value);
@@ -184,7 +186,7 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
   const secretRef = crypto.randomUUID();
   const expiresAt = mode === "ephemeral" ? new Date(ctx.now.getTime() + REQUEST_MS).toISOString() : null;
   await inTransaction(ctx)(async (q) => {
-    const dataKey = await dataKeyOf(q, ctx.env.VAULT_MASTER_KEY, ctx.user.id, true);
+    const dataKey = await dataKeyOf(q, kekOf(ctx), ctx.user.id, true);
     if (!dataKey) {throw new HttpError(500, "INTERNAL", "internal error");}
     const sealed = await sealFields(dataKey.key, dataKey.version, secretAad(ctx.user.id, secretRef, kind, domain), fields);
     // One login per site: a new one replaces the old.
@@ -351,7 +353,7 @@ const saveSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> =
   const login = await one(ctx.deps.query, "SELECT 1 AS ok FROM site_logins WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
   if (!login) {throw new HttpError(409, "SITE_NOT_CONNECTED", "save the site login first");}
   await inTransaction(ctx)(async (q) => {
-    const dataKey = await dataKeyOf(q, ctx.env.VAULT_MASTER_KEY, ctx.user.id, true);
+    const dataKey = await dataKeyOf(q, kekOf(ctx), ctx.user.id, true);
     if (!dataKey) {throw new HttpError(500, "INTERNAL", "internal error");}
     const sealed = await sealJson(dataKey.key, dataKey.version, siteSessionAad(ctx.user.id, domain), { cookies, origins });
     await query(q,
@@ -370,7 +372,7 @@ const readSiteSession = async (ctx: Ctx, domainRaw: string): Promise<Response> =
     "SELECT key_version, encode(ciphertext, 'base64') AS ciphertext, encode(nonce, 'base64') AS nonce FROM site_sessions WHERE user_id = $1 AND domain = $2",
     [ctx.user.id, domain]);
   if (!row) {throw sessionNotFound();}
-  const dataKey = await dataKeyOf(ctx.deps.query, ctx.env.VAULT_MASTER_KEY, ctx.user.id, false);
+  const dataKey = await dataKeyOf(ctx.deps.query, kekOf(ctx), ctx.user.id, false);
   if (!dataKey) {throw sessionNotFound();}
   const stored = await openJson(dataKey.key, siteSessionAad(ctx.user.id, domain), String(row.ciphertext), String(row.nonce));
   const res = data(200, {
@@ -513,23 +515,35 @@ const revealSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
   if (!/^[0-9a-f-]{36}$/.test(ref)) {throw revealRefused("SECRET_NOT_FOUND");}
   const row = await one(ctx.deps.query, SECRET_ROW, [ref, ctx.user.id]);
   if (!row) {throw revealRefused("SECRET_NOT_FOUND");}
+  const domain = row.site_domain === null || row.site_domain === undefined ? null : String(row.site_domain);
   if (row.expires_at !== null && row.expires_at !== undefined && Date.parse(String(row.expires_at)) <= ctx.now.getTime()) {
-    await query(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [ref, ctx.user.id]);
+    await inTransaction(ctx)(async (q) => {
+      await query(q, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2", [ref, ctx.user.id]);
+      if (domain !== null) {
+        await query(q, "DELETE FROM site_sessions WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
+      }
+    });
     throw revealRefused("SECRET_EXPIRED");
   }
   const approved = await one(ctx.deps.query, APPROVED_USE, [ctx.user.id, ref, new Date(ctx.now.getTime() - REVEAL_WINDOW_MS).toISOString()]);
   if (!approved) {throw revealRefused("SECRET_USE_NOT_APPROVED");}
-  const domain = row.site_domain === null || row.site_domain === undefined ? null : String(row.site_domain);
   // A secret is injected only on the exact site it is bound to; one saved without a site is never shown.
   if (domain === null) {throw revealRefused("DOMAIN_REQUIRED");}
   if (typeof body.url !== "string" || !urlMatchesDomain(body.url, domain)) {throw revealRefused("DOMAIN_MISMATCH");}
   const kind = String(row.kind);
-  const dataKey = await dataKeyOf(ctx.deps.query, ctx.env.VAULT_MASTER_KEY, ctx.user.id, false);
+  const dataKey = await dataKeyOf(ctx.deps.query, kekOf(ctx), ctx.user.id, false);
   if (!dataKey) {throw revealRefused("SECRET_NOT_FOUND");}
   const fields = await openFields(dataKey.key, secretAad(ctx.user.id, ref, kind, domain), String(row.ciphertext), String(row.nonce));
   // One look for an ephemeral secret: the delete is the claim, so two reveals cannot both succeed.
+  // K-25: its site cookies go in the same transaction, so nothing is left to replay.
   const spent = row.mode === "ephemeral"
-    ? await one(ctx.deps.query, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2 RETURNING id", [ref, ctx.user.id])
+    ? await inTransaction(ctx)(async (q) => {
+        const gone = await one(q, "DELETE FROM vault_secrets WHERE id = $1 AND user_id = $2 RETURNING id", [ref, ctx.user.id]);
+        if (gone) {
+          await query(q, "DELETE FROM site_sessions WHERE user_id = $1 AND domain = $2", [ctx.user.id, domain]);
+        }
+        return gone;
+      })
     : await one(ctx.deps.query, "UPDATE vault_secrets SET last_used_at = $3::timestamptz WHERE id = $1 AND user_id = $2 RETURNING id", [ref, ctx.user.id, ctx.now.toISOString()]);
   if (!spent) {throw revealRefused("SECRET_NOT_FOUND");}
   const res = data(200, { fields }, ctx.rid);
@@ -571,7 +585,19 @@ export const dispatchVault = async (ctx: Ctx, path: string): Promise<Response | 
   return null;
 };
 
-/** The hourly sweep: an ephemeral secret nobody revealed is gone after its 10 minutes. */
+/**
+ * The hourly sweep: an ephemeral secret nobody revealed is gone after its 10 minutes, together
+ * with the site cookies it could have used (K-25).
+ */
 export const purgeEphemeral = async (run: Query, now: Date): Promise<void> => {
-  await query(run, "DELETE FROM vault_secrets WHERE expires_at IS NOT NULL AND expires_at <= $1::timestamptz", [now.toISOString()]);
+  await query(run,
+    `WITH expired AS (
+       SELECT user_id, site_domain FROM vault_secrets
+       WHERE mode = 'ephemeral' AND expires_at IS NOT NULL AND expires_at <= $1::timestamptz
+     ), cookies AS (
+       DELETE FROM site_sessions s USING expired e
+       WHERE s.user_id = e.user_id AND s.domain = e.site_domain
+     )
+     DELETE FROM vault_secrets WHERE expires_at IS NOT NULL AND expires_at <= $1::timestamptz`,
+    [now.toISOString()]);
 };
