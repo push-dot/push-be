@@ -23,8 +23,7 @@ from app.framework.untrusted import strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
 from app.harness.graph import (
-    RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, drop_flow_notes,
-    quick_start_resume, turn_model,
+    RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, quick_start_resume,
 )
 from app.harness.evidence_loop import stats
 from app.harness.model import GateModel, StubModel, settle_turn
@@ -54,6 +53,7 @@ from app.harness.source_text import (
 )
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, wire_time
+from app.harness.turn import drop_flow_notes, turn_model
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
 from app.jsonutil import to_jsonable

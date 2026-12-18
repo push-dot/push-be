@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
 import hashlib
 import json
 import logging
@@ -12,7 +11,6 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
-from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -77,8 +75,8 @@ from app.harness.tools import (
     emit,
     to_structured_tool,
 )
+from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
 
-_CAP = 8
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
 _OVER_NOTE = (
@@ -103,8 +101,6 @@ _CARD_NOTE = (
 )
 # Worst case is one agent and one tools step per counted call, plus the over-cap flush and final answer.
 RECURSION_LIMIT: Final = 2 * _CAP + 4
-
-turn_model: contextvars.ContextVar = contextvars.ContextVar("harness_turn_model", default=None)
 
 
 class HarnessState(TypedDict, total=False):
@@ -157,10 +153,6 @@ _FLOW_DONE = {
     "cancelled": "서류 작성을 그만뒀어요.",
     "done": "서류 작업을 마쳤어요.",
 }
-
-
-def enter_flow(name: str, **update) -> Command:
-    return Command(update=update, goto=name)
 
 
 _CARRY = ("inputs", "analysis", "drafts", "artifacts", "output_targets", "tone")
@@ -311,25 +303,6 @@ def _exposure(state: dict, tools_by_name: dict) -> Exposure:
     return found
 
 
-# shortcut: a hyphenated slug, a Hangul name or short pieces split by `/` pass as titles, so data hidden
-# there is not caught; card every granted-host path the thread did not hold if that matters.
-_CARRIES_DATA = re.compile(r"@|%25|%40|[A-Za-z0-9_]{20,}|\d[\d\s().-]{7,}\d")
-
-
-def _dictated(url: str, exposure: Exposure, seen: str, granted: bool) -> bool:
-    """Whether untrusted text could have built this address to carry the user's data out. Right
-    after such text, any address the thread does not hold; with such text only earlier in the
-    thread, one with a query string, an `@` or a long opaque token in its path, or off a granted
-    host, so a bot still opens other pages of a granted site."""
-    if exposure is Exposure.NONE or url in seen:
-        return False
-    if exposure is Exposure.RUN or not granted:
-        return True
-    parts = urlsplit(url)
-    return bool(parts.query) or any(
-        _CARRIES_DATA.search(path) for path in (parts.path, unquote(parts.path)))
-
-
 def _seen_text(state: dict) -> str:
     """What the user typed. Tool results and model output are untrusted: a URL on an external page
     must not count as one the user dictated."""
@@ -441,20 +414,6 @@ def _ungrounded_write(state: Any, tool: Any, args: Any) -> list[str]:
     for text in _arg_strings(args.model_dump(mode="json")):
         found.extend(ungrounded_mentions(text, context))
     return list(dict.fromkeys(found))
-
-
-async def drop_flow_notes(db, conversation_id) -> None:
-    """The notes ledger and stage entries live per conversation, a flow per posting: a flow that
-    starts without the last flow's inputs must not read its evidence, ask slot or steer."""
-    from app.harness.evidence_loop.workspace import NOTES_FILE
-
-    if db is None or not conversation_id:
-        return
-    await db.q().execute(
-        "DELETE FROM workspace_files WHERE conversation_id = $1 "
-        "AND (name = $2 OR starts_with(name, '01_agent_'))",
-        conversation_id, NOTES_FILE,
-    )
 
 
 def leave_flow(summary: str, **update) -> Command:

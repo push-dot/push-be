@@ -37,7 +37,6 @@ from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
@@ -45,6 +44,7 @@ from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
+from app.harness.turn import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
 from app.jsonutil import to_jsonable

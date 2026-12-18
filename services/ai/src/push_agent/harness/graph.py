@@ -10,10 +10,10 @@ from langgraph.graph import END, START, StateGraph
 
 from app.harness.approval import approval_id_for
 from app.harness.binding import bound_services
-from app.harness.graph import turn_model
 from app.harness.memory import memory_update, merge_memory
 from app.harness.status import acting_user, job_of
 from app.harness.tools import ToolContext, call_structured, emit
+from app.harness.turn import turn_model
 
 
 _GATE = ("SELECT 1 FROM approvals WHERE id = $1 AND conversation_id = $2 "

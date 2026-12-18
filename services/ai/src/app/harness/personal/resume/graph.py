@@ -22,7 +22,6 @@ from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_core
-from app.harness.graph import _CAP, turn_model
 from app.harness.evidence_loop.ask import ask_once, ask_options, ask_title, needs_ask
 from app.harness.evidence_loop.final import Final, late_lines, render
 from app.harness.evidence_loop.ledger import assume
@@ -110,6 +109,7 @@ from app.harness.tools import (
     emit,
     to_structured_tool,
 )
+from app.harness.turn import _CAP, turn_model
 
 _ORDER = (
     "mode_select",
