@@ -7009,13 +7009,14 @@ export interface components {
         };
         GoogleIntegration: {
             /** @enum {string} */
-            calendarStatus: "CONNECTED" | "DISCONNECTED";
+            calendarStatus: "CONNECTED" | "DISCONNECTED" | "NEEDS_REAUTH";
             connected: boolean;
             /** @description Server has Google client credentials */
             enabled: boolean;
             /** @enum {string} */
-            gmailStatus: "CONNECTED" | "DISCONNECTED" | "DISABLED";
+            gmailStatus: "CONNECTED" | "DISCONNECTED" | "DISABLED" | "NEEDS_REAUTH";
             lastSyncedAt: string | null;
+            needsReauth: boolean;
             scopes: string[];
         };
         Interview: {

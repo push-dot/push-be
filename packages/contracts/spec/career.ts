@@ -716,8 +716,9 @@ export const schemas = {
     enabled: { type: "boolean", description: "Server has Google client credentials" },
     connected: bool,
     scopes: arr(str),
-    gmailStatus: enumOf("CONNECTED", "DISCONNECTED", "DISABLED"),
-    calendarStatus: enumOf("CONNECTED", "DISCONNECTED"),
+    gmailStatus: enumOf("CONNECTED", "DISCONNECTED", "DISABLED", "NEEDS_REAUTH"),
+    calendarStatus: enumOf("CONNECTED", "DISCONNECTED", "NEEDS_REAUTH"),
+    needsReauth: bool,
     lastSyncedAt: nullable(dateTime),
   }),
   GitHubIntegration: obj({

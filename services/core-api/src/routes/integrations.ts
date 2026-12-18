@@ -20,7 +20,7 @@ const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
 // Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
 const SYNC_SUBREQUEST_BUDGET = 40;
-const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at";
+const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, needs_reauth, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
 const EVENT_COLS = "id, user_id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, created_at, updated_at";
 
@@ -28,6 +28,7 @@ type Row = QueryResult["rows"][number];
 type NewIntegration = {
   access_ciphertext: string; access_nonce: string; refresh_ciphertext: string | null; refresh_nonce: string | null; scopes: Array<string>;
   token_expires_at: string | null; gmail_history_id: string | null; calendar_sync_token: string | null; last_synced_at: string | null;
+  needs_reauth?: boolean;
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
@@ -42,6 +43,9 @@ const objectOf = (value: unknown): Row => (isRow(value) ? value : {});
 const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.filter(isRow) : []);
 
 class SyncTokenInvalid extends Error {}
+
+/** The refresh token is revoked or expired: retrying cannot help, the user must reconnect (O-210). */
+export class InvalidGrant extends Error {}
 
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
@@ -81,16 +85,28 @@ const loadIntegration = async (ctx: Ctx): Promise<Integration | null> => {
 
 const putIntegration = async (ctx: Ctx, gi: Row): Promise<void> => {
   await query(ctx.deps.query,
-    "INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, refresh_ciphertext, refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at) VALUES ($1, decode($2, 'base64'), decode($3, 'base64'), decode($4, 'base64'), decode($5, 'base64'), $6::jsonb, $7, $8, $9, $10, $11, $12) ON CONFLICT (user_id) DO UPDATE SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'), refresh_ciphertext = decode($4, 'base64'), refresh_nonce = decode($5, 'base64'), scopes = $6::jsonb, token_expires_at = $7, gmail_history_id = $8, calendar_sync_token = $9, last_synced_at = $10, updated_at = $12",
+    "INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, refresh_ciphertext, refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at, needs_reauth) VALUES ($1, decode($2, 'base64'), decode($3, 'base64'), decode($4, 'base64'), decode($5, 'base64'), $6::jsonb, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (user_id) DO UPDATE SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'), refresh_ciphertext = decode($4, 'base64'), refresh_nonce = decode($5, 'base64'), scopes = $6::jsonb, token_expires_at = $7, gmail_history_id = $8, calendar_sync_token = $9, last_synced_at = $10, updated_at = $12, needs_reauth = EXCLUDED.needs_reauth",
     [ctx.user.id, gi.access_ciphertext, gi.access_nonce, gi.refresh_ciphertext ?? null, gi.refresh_nonce ?? null,
       JSON.stringify(gi.scopes ?? []), (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : ts(gi.token_expires_at), gi.gmail_history_id ?? null,
-      gi.calendar_sync_token ?? null, (gi.last_synced_at === null || gi.last_synced_at === undefined) ? null : ts(gi.last_synced_at), ts(gi.created_at), ts(gi.updated_at)]);
+      gi.calendar_sync_token ?? null, (gi.last_synced_at === null || gi.last_synced_at === undefined) ? null : ts(gi.last_synced_at), ts(gi.created_at), ts(gi.updated_at), gi.needs_reauth === true]);
 };
 
 const statusOf = (ctx: Ctx, gi: Integration | null) => {
   const beta = gmailBeta(ctx);
   if (!gi) {
     return { enabled: configured(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
+  }
+  const needsReauth = gi.needs_reauth === true || gi.needs_reauth === "t";
+  if (needsReauth) {
+    return {
+      enabled: configured(ctx),
+      connected: false,
+      scopes: gi.scopes,
+      gmailStatus: "NEEDS_REAUTH",
+      calendarStatus: "NEEDS_REAUTH",
+      needsReauth: true,
+      lastSyncedAt: ts(gi.last_synced_at),
+    };
   }
   return {
     enabled: configured(ctx),
@@ -143,6 +159,7 @@ const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tok
     body: new URLSearchParams(form).toString(),
   });
   const body = objectOf(await res.json().catch(() => ({})));
+  if (body.error === "invalid_grant") {throw new InvalidGrant();}
   if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
   return {
     accessToken: String(body.access_token),
@@ -158,10 +175,19 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
   const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
   if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
   const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
-  const fresh = await tokenRequest(ctx, {
-    client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
-    refresh_token: refresh, grant_type: "refresh_token",
-  });
+  let fresh: Tokens;
+  try {
+    fresh = await tokenRequest(ctx, {
+      client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
+      refresh_token: refresh, grant_type: "refresh_token",
+    });
+  } catch (error) {
+    if (!(error instanceof InvalidGrant)) {throw error;}
+    gi.needs_reauth = true;
+    await query(ctx.deps.query, "UPDATE google_integrations SET needs_reauth = true, updated_at = $2 WHERE user_id = $1", [ctx.user.id, ts(ctx.now)]);
+    throw new HttpError(409, "NEEDS_REAUTH", "google authorization expired");
+  }
+  gi.needs_reauth = false;
   const sealed = await seal(key, fresh.accessToken, ctx.user.id);
   gi.access_ciphertext = sealed.ct;
   gi.access_nonce = sealed.nonce;
@@ -433,8 +459,9 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     const access = await accessTokenFor(ctx, gi);
     token = access.token;
     if (access.refreshed) {spent += 1;}
-  } catch {
-    await fail("PROVIDER_ERROR", "google access token unavailable");
+  } catch (error) {
+    await fail(error instanceof HttpError && error.code === "NEEDS_REAUTH" ? "NEEDS_REAUTH" : "PROVIDER_ERROR",
+      "google access token unavailable");
   }
   const messages: Array<MessageMeta> = [];
   let events: Array<GoogleEvent> = [];

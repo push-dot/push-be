@@ -7304,7 +7304,8 @@
           "calendarStatus": {
             "enum": [
               "CONNECTED",
-              "DISCONNECTED"
+              "DISCONNECTED",
+              "NEEDS_REAUTH"
             ],
             "type": "string"
           },
@@ -7319,7 +7320,8 @@
             "enum": [
               "CONNECTED",
               "DISCONNECTED",
-              "DISABLED"
+              "DISABLED",
+              "NEEDS_REAUTH"
             ],
             "type": "string"
           },
@@ -7334,6 +7336,9 @@
               }
             ]
           },
+          "needsReauth": {
+            "type": "boolean"
+          },
           "scopes": {
             "items": {
               "type": "string"
@@ -7347,6 +7352,7 @@
           "scopes",
           "gmailStatus",
           "calendarStatus",
+          "needsReauth",
           "lastSyncedAt"
         ],
         "type": "object"

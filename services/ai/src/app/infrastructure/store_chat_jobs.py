@@ -32,6 +32,12 @@ def _dump(v):
     return to_jsonable(v)
 
 
+def _dump_error(v: Any) -> Any:
+    """O-211: a stored failure never carries a token, Authorization header or secret."""
+    from app.api.errors import redact_value
+    return _dump(redact_value(v))
+
+
 def user_message_id(job_id: UUID) -> UUID:
     """Stable id so a retry of the same job does not insert a second USER row."""
     return uuid5(NAMESPACE_URL, "push:chat:" + str(job_id) + ":user")
@@ -76,14 +82,14 @@ class ChatJobStore:
             tag = await self.db.q().execute(
                 "UPDATE chat_jobs SET status=$2, error=$3, updated_at=$4 "
                 "WHERE id=$1 AND status='RUNNING' AND checkpoint->>'claim'=$5",
-                job_id, status, error, utcnow(), token)
+                job_id, status, _dump_error(error), utcnow(), token)
             if _affected(tag) == 0:
                 raise LostClaim()
             return
         await self.db.q().execute(
             "UPDATE chat_jobs SET status=$2, error=$3, updated_at=$4 "
             "WHERE id=$1 AND status NOT IN ('DONE', 'FAILED', 'CANCELLED')",
-            job_id, status, error, utcnow())
+            job_id, status, _dump_error(error), utcnow())
 
     async def requeue(self, job_id: UUID, delay_s: float) -> None:
         async def work():
@@ -319,14 +325,14 @@ class ChatJobStore:
             "UPDATE ai_jobs SET attempts=attempts+1, error=$2, updated_at=$3, "
             "status=CASE WHEN attempts+1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
             "WHERE id=$1 AND status='RUNNING' RETURNING status, attempts, max_attempts, queue",
-            job_id, _dump(error), now)
+            job_id, _dump_error(error), now)
         return dict(row) if row else None
 
     async def worker_fail_final(self, job_id, error, now) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='FAILED', error=$2, updated_at=$3 "
             "WHERE id=$1 AND status='RUNNING'",
-            job_id, _dump(error), now)
+            job_id, _dump_error(error), now)
 
     async def worker_release(self, job_id, now) -> None:
         await self.db.q().execute(
