@@ -718,9 +718,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if not messages or not isinstance(messages[0], SystemMessage):
             messages = [SystemMessage(content=content), *messages]
         if spec.id == "personal":
-            from app.harness.personal.memories import memory_lines
+            from app.harness.personal.memories import memory_bot_id, memory_lines
             try:
-                kept = await memory_lines(db, state.get("user_id"))
+                kept = await memory_lines(
+                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
             except Exception:
                 kept = []
             if kept:
@@ -798,6 +799,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
                  supplied: bool | None = None) -> ToolContext:
+        bot = state.get("bot") if isinstance(state.get("bot"), dict) else {}
+        bot_id = bot.get("id")
         return ToolContext(
             user_id=acting_user(state),
             company_id=state.get("company_id"),
@@ -810,6 +813,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             supplied=supplied,
             exposure=exposure,
             user_text=_seen_text(state),
+            bot_id=str(bot_id) if bot_id else None,
+            bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
         )
 
     def _callable(state: dict, name: str):

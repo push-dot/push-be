@@ -40,6 +40,9 @@ class ToolContext:
     exposure: Exposure = Exposure.NONE
     # Every user message of the thread, so a tool can check its output against what the user said.
     user_text: str = ""
+    # The conversation's Bot. Memory writes use a company Bot's id; the Push Bot writes public memory.
+    bot_id: str | None = None
+    bot_kind: str | None = None
 
     @property
     def usage_job_id(self) -> str:

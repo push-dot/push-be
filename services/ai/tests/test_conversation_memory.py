@@ -83,7 +83,7 @@ async def test_a_personal_turn_sends_recalled_turns_and_saves_its_own(monkeypatc
         assert str(state["user_id"]) == str(USER)
         return ["사용자: 백엔드 공고\nBot: 세 곳이에요"]
 
-    async def kept(_db, _user_id):
+    async def kept(_db, _user_id, _bot_id=None):
         return ["원격 근무를 원해요"]
 
     saved = []

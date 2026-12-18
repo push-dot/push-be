@@ -96,6 +96,8 @@ TOOL_STATUS = {
     "start_document": "서류 작성을 준비하는 중",
     "prepare_interview": "면접 준비를 시작하는 중",
     "remember": "기억해 두는 중",
+    "recall_memories": "기억을 찾는 중",
+    "forget_memory": "기억을 지우는 중",
     "apply_to_posting": "공고에 지원하는 중",
     "update_application_stage": "지원 단계를 바꾸는 중",
     "accept_offer": "제안을 수락하는 중",

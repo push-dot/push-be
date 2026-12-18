@@ -93,7 +93,7 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
     from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
     from tests.test_thread_memory import UsageLC
 
-    async def kept(_db, _user_id):
+    async def kept(_db, _user_id, _bot_id=None):
         return ["원격 근무를 원해요", "연봉은 6천 이상"]
 
     monkeypatch.setattr(memories, "memory_lines", kept)

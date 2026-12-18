@@ -107,7 +107,9 @@ def bot_context(row: Any) -> dict[str, Any] | None:
     if kind is None:
         return None
     posting_id = _column(row, "bot_posting_id")
+    bot_id = _column(row, "bot_id")
     return {
+        "id": str(bot_id) if bot_id else None,
         "kind": str(kind),
         "name": str(_column(row, "bot_name") or ""),
         "company": str(_column(row, "bot_company") or ""),
@@ -400,7 +402,7 @@ class HarnessRuntime:
         found = {"company_id": None, "resume_state": context.get("resume_state")}
         try:
             row = await self.svc.db.q().fetchrow(
-                "SELECT c.company_id, c.resume_state, c.posting_id, c.application_id, "
+                "SELECT c.company_id, c.resume_state, c.posting_id, c.application_id, c.bot_id, "
                 "b.kind AS bot_kind, b.display_name AS bot_name, b.company_name AS bot_company, "
                 "b.posting_id AS bot_posting_id, p.title AS bot_posting_title, "
                 "op.title AS own_posting_title, "

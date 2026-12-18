@@ -18,6 +18,7 @@ from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
+from app.framework.untrusted import as_data
 from app.harness.approval import (
     approval_conversation_id, approval_id_for, site_granted, site_host, user_supplied)
 from app.harness.approvals import insert_chat_approval
@@ -261,6 +262,33 @@ class RememberArgs(BaseModel):
     text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
+    kind: Literal["fact", "preference", "rule"] = "fact"
+    pinned: bool = False
+
+
+class RecallMemoriesArgs(BaseModel):
+    memory_id: OptionalId = None
+    query: str = Field(default="", max_length=100)
+    scope: Literal["current", "all_bots", "bot"] = "current"
+    target_bot_id: OptionalId = None
+
+
+class ForgetMemoryArgs(BaseModel):
+    memory_id: UUID
+
+
+class ReadMemoryTopicArgs(BaseModel):
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+
+
+class WriteMemoryTopicArgs(BaseModel):
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class RecentOutcomesArgs(BaseModel):
+    limit: int = Field(default=10, ge=1, le=50)
 
 
 class PageArgs(BaseModel):
@@ -778,9 +806,79 @@ async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict:
     )
 
 
+def _memory_scope(ctx: ToolContext):
+    from app.harness.personal.memories import memory_bot_id
+    return memory_bot_id({"kind": ctx.bot_kind, "id": ctx.bot_id})
+
+
 async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
     from app.harness.personal.memories import remember
-    return await remember(ctx.db, ctx.user_id, args.text)
+    result = await remember(
+        ctx.db, ctx.user_id, args.text,
+        bot_id=_memory_scope(ctx), kind=args.kind, pinned=args.pinned,
+        origin="bot", source_job_id=ctx.job_id,
+        source_conversation_id=ctx.conversation_id,
+        source_exposure=ctx.exposure.value, model=turn_model.get(),
+    )
+    if result.get("saved") and result.get("memory_id"):
+        memory_id = result["memory_id"]
+        emit({
+            "type": "result",
+            "source": "memory",
+            "heading": "기억했어요",
+            "title": result["text"],
+            "memoryId": memory_id,
+            "actions": [{
+                "id": "undo_memory",
+                "label": "되돌리기",
+                "method": "DELETE",
+                "path": f"/api/v1/me/memories/{memory_id}",
+            }],
+        })
+    return result
+
+
+async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
+    from app.audit import AuditActor, record_audit_event
+    from app.harness.personal.memories import recall
+
+    scope = args.scope
+    target = args.target_bot_id
+    if scope == "bot" and target is None:
+        return {"error": "TARGET_REQUIRED"}
+    bot_id = _memory_scope(ctx)
+    cross = scope == "all_bots" or (scope == "bot" and str(target) != str(bot_id))
+    if cross:
+        # Explicit cross-Bot reads only (D-02). Argument names only; memory text never enters
+        # the log.
+        await record_audit_event(
+            ctx.db,
+            event_code="memory.cross_bot_read",
+            trigger="bot_turn",
+            step="recall_memories",
+            actor=AuditActor("bot_turn", user_id=ctx.user_id),
+            target_id="all_bots" if scope == "all_bots" else str(target),
+            args={
+                "scope": scope,
+                "target_bot_id": str(target) if target else None,
+                "query": args.query,
+                "memory_id": str(args.memory_id) if args.memory_id else None,
+            },
+        )
+    items = await recall(
+        ctx.db, ctx.user_id, bot_id=bot_id, scope=scope, target_bot_id=target,
+        query=args.query, memory_id=args.memory_id,
+    )
+    result = {"items": items}
+    if cross:
+        result["text"] = as_data(
+            json.dumps(items, ensure_ascii=False), "cross_bot_memory", None)
+    return result
+
+
+async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
+    from app.harness.personal.memories import forget
+    return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
 
 
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
@@ -1026,6 +1124,7 @@ CARD_LABEL = {
     "start_document": "서류 작성",
     "prepare_interview": "면접 준비",
     "remember": "기억하기",
+    "forget_memory": "기억 지우기",
     "apply_to_posting": "지원하기",
     "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
@@ -1086,6 +1185,10 @@ PERSONAL_TOOLS = [
     _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
     _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
+    _spec("recall_memories", Tier.READ, RecallMemoriesArgs, _recall_memories,
+          "기억을 찾아요"),
+    _spec("forget_memory", Tier.RISKY_WRITE, ForgetMemoryArgs, _forget_memory,
+          "이 기억을 지워요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,
