@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS bot_worker_notes (
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     bot_id uuid REFERENCES bots(id) ON DELETE CASCADE,
     job_id uuid,
-    conversation_id uuid REFERENCES conversations(id) ON DELETE SET NULL,
+    conversation_id uuid REFERENCES conversations(id) ON DELETE CASCADE,
     note text NOT NULL CONSTRAINT bot_worker_notes_note_chk
         CHECK (char_length(note) BETWEEN 1 AND 4000),
     created_at timestamptz NOT NULL DEFAULT now()
