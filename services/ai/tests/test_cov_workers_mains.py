@@ -12,6 +12,7 @@ import app.db
 import app.embedding.factory
 import app.queue.worker
 from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
+from app.queue.circuit import ProviderCircuit
 from app.queue.streams import StreamQueue
 from app.queue.worker import JobFailed
 from app.workers import ai_worker_main, dispatcher_main, ingest_worker_main, notify_worker_main
@@ -121,7 +122,9 @@ async def test_ingest_worker_wires_queue_handler_and_long_lease(env, monkeypatch
     assert isinstance(w.queue, StreamQueue) and w.queue.redis is env["redis"]
     assert isinstance(w.db, QueueJobs) and isinstance(w.db.store, ChatJobStore)
     assert (w.group, w.consumer, w.queues, w.concurrency) == ("ingest", "ingest-worker", ["q:ingest"], 2)
-    assert w.kwargs == {"min_idle_ms": 600_000}
+    assert w.kwargs["min_idle_ms"] == 600_000
+    assert isinstance(w.kwargs["circuit"], ProviderCircuit)
+    assert w.kwargs["probe"] is None
     assert list(w.handlers) == ["ingest"]
     client = env["clients"][0]
     assert client.timeout == 120

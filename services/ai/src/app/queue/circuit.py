@@ -1,0 +1,107 @@
+"""Redis circuit breaker for provider-wide AUTH/CREDIT outages (B-28).
+
+Five such failures inside two minutes open the circuit. While it is open the
+worker holds affected jobs as QUEUED instead of failing them, and a successful
+health probe closes it again.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+logger = logging.getLogger(__name__)
+
+FAIL_WINDOW_S = 120
+FAIL_THRESHOLD = 5
+HOLD_DELAY_S = 30
+PROBE_INTERVAL_S = 30
+
+_FAILURES = "circuit:provider:{provider}:failures"
+_OPEN = "circuit:provider:{provider}:open"
+_PROBE = "circuit:provider:{provider}:probe"
+
+Probe = Callable[[str], Awaitable[bool]]
+
+
+class ProviderCircuit:
+    def __init__(self, redis: Any, *, now: Callable[[], datetime] | None = None):
+        self.redis = redis
+        self.now = now or (lambda: datetime.now(UTC))
+
+    @staticmethod
+    def _key(template: str, provider: str) -> str:
+        return template.format(provider=provider)
+
+    async def record_failure(self, provider: str, now: datetime | None = None) -> bool:
+        """Record one AUTH/CREDIT failure; True when the circuit is open."""
+        moment = now or self.now()
+        key = self._key(_FAILURES, provider)
+        await self.redis.zadd(key, {f"{moment.timestamp()}:{uuid4().hex}": moment.timestamp()})
+        await self.redis.zremrangebyscore(key, "-inf", moment.timestamp() - FAIL_WINDOW_S)
+        await self.redis.expire(key, FAIL_WINDOW_S)
+        if int(await self.redis.zcard(key)) >= FAIL_THRESHOLD:
+            await self.redis.set(self._key(_OPEN, provider), str(moment.timestamp()))
+            logger.error("provider circuit opened", extra={"provider": provider})
+            return True
+        return await self.is_open(provider)
+
+    async def is_open(self, provider: str) -> bool:
+        return bool(await self.redis.exists(self._key(_OPEN, provider)))
+
+    async def close(self, provider: str) -> None:
+        await self.redis.delete(
+            self._key(_OPEN, provider),
+            self._key(_FAILURES, provider),
+            self._key(_PROBE, provider),
+        )
+
+    async def open_providers(self) -> list[str]:
+        found: list[str] = []
+        async for key in self.redis.scan_iter(match="circuit:provider:*:open"):
+            parts = str(key).split(":")
+            if len(parts) == 4:
+                found.append(parts[2])
+        return found
+
+    async def probe_open(self, probe: Probe, now: datetime | None = None) -> bool:
+        """Probe each open provider at most once per interval; close on success."""
+        closed = False
+        for provider in await self.open_providers():
+            # One probe per provider across all workers; the key expires so a dead
+            # prober cannot block the next attempt.
+            if not await self.redis.set(
+                self._key(_PROBE, provider), "1", nx=True, ex=PROBE_INTERVAL_S
+            ):
+                continue
+            try:
+                ok = await probe(provider)
+            except Exception:
+                logger.warning("provider circuit probe failed", exc_info=True)
+                ok = False
+            if ok:
+                await self.close(provider)
+                logger.info("provider circuit closed", extra={"provider": provider})
+                closed = True
+        return closed
+
+
+def managed_probe(config: Any, transport: Any = None) -> Probe | None:
+    """A one-token completion against the managed provider.
+
+    AUTH and CREDIT failures are the ones the circuit holds, so a /models call
+    (which can answer 200 with no credit) is not enough. max_tokens=1 keeps the
+    cost at the provider's minimum.
+    """
+    if not getattr(config, "managed_ai_key", ""):
+        return None
+
+    async def probe(_provider: str) -> bool:
+        from app.infrastructure.openai_client import probe_managed_completion
+
+        return await probe_managed_completion(config, transport)
+
+    return probe

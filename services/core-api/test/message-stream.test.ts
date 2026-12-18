@@ -107,12 +107,14 @@ test("the stream route rejects before queueing: plan gate, unverified company, c
   assert.ok(!broke.sqls.some((sql) => sql.includes("INSERT INTO ai_jobs")));
 
   resetLimits();
-  const busy = await handle(stream(), env({ QUEUE_BACKEND: "redis" }), deps(fake({ depth: 1_000_000 }).query));
-  assert.equal(busy.status, 429);
-  const error = (await jsonOf<{ error: { code: string; details: { retryAfterSec: number; ahead: number } } }>(busy)).error;
-  assert.equal(error.code, "QUEUE_BUSY");
-  assert.equal(error.details.ahead, 1_000_000);
-  assert.equal(typeof error.details.retryAfterSec, "number");
+  const busyDb = fake({ depth: 1_000_000 });
+  const busy = await handle(stream(), env({ QUEUE_BACKEND: "redis" }), deps(busyDb.query));
+  assert.equal(busy.status, 202);
+  const queued = (await jsonOf<{ data: { progress: { phase: string; ahead: number; text: string } } }>(busy)).data;
+  assert.equal(queued.progress.phase, "queued");
+  assert.equal(queued.progress.ahead, 1_000_000);
+  assert.equal(queued.progress.text, "앞에 1000000개 대기");
+  assert.equal(busyDb.sqls.some((sql) => sql.includes("run_after")), true);
 });
 
 test("redis idempotent stream retry does not re-run approval rejection or status events", async () => {

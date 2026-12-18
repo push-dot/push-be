@@ -2,6 +2,10 @@ import type { Query } from "../db.ts";
 import { isMissingRelation, one } from "../db.ts";
 import { HttpError } from "../http.ts";
 
+/** Plan credits renew with the UTC monthly grant (billing/credits.ts monthKey). */
+export const nextMonthlyReset = (now: Date): string =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+
 const asBig = (value: unknown): bigint => {
   if (typeof value === "bigint") {return value;}
   if (value === null || value === undefined || value === "") {return 0n;}
@@ -42,11 +46,13 @@ export const availableMicro = async (tx: Query, userId: string, companyId?: stri
 
 export const reserveCredits = async (
   tx: Query,
-  input: { userId: string; companyId?: string; amount: bigint },
+  input: { userId: string; companyId?: string; amount: bigint; now?: Date },
 ): Promise<void> => {
   if (input.amount <= 0n) {return;}
   const available = await availableMicro(tx, input.userId, input.companyId);
   if (available < input.amount) {
-    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");
+    throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", {
+      resetAt: nextMonthlyReset(input.now ?? new Date()),
+    });
   }
 };

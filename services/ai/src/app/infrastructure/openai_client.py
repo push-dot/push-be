@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -26,6 +26,28 @@ def stream_body(model: str, messages: list, reasoning: str, max_tokens: int = 81
     body["stream_options"] = {"include_usage": True}
     body["max_tokens"] = max_tokens
     return body
+
+
+async def probe_managed_completion(
+    config: Any, transport: httpx.AsyncBaseTransport | None = None
+) -> bool:
+    """One-token health probe for the circuit breaker (B-28), through the same pin."""
+    key = getattr(config, "managed_ai_key", "")
+    if not key:
+        return False
+    body = completion_body(
+        str(getattr(config, "model_free", "")),
+        [{"role": "user", "content": "ping"}],
+    )
+    body["max_tokens"] = 1
+    base = str(getattr(config, "ai_base_url", "")).rstrip("/")
+    async with httpx.AsyncClient(transport=transport, timeout=10) as client:
+        response = await client.post(
+            base + "/chat/completions",
+            json=body,
+            headers={"Authorization": "Bearer " + key},
+        )
+    return response.status_code == 200
 
 
 def _request_id(resp) -> str | None:

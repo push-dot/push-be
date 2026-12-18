@@ -20,6 +20,8 @@ export type EnqueueInput = {
   idempotencyKey?: string;
   conversationId?: string;
   now?: Date;
+  /** Queue congestion (O-76): the dispatcher holds the job in q:delayed until this time. */
+  runAfter?: Date;
   /** Refuse the job, in the same transaction that writes it, once the user has asked to delete the account. */
   liveOwner?: boolean;
 };
@@ -61,6 +63,20 @@ const INSERT_OPEN = `WITH ins_job AS (
 )
 SELECT ins_job.id, ins_job.queue FROM ins_job
 JOIN ins_out ON ins_out.job_id = ins_job.id`;
+
+// O-76: only a delayed job changes the INSERT text, so the normal path keeps
+// the exact statements the parity recordings and SQL checks were made with.
+const INSERT_WITH_RESERVE_DELAYED = INSERT_WITH_RESERVE.replace(
+  "payload, idempotency_key, conversation_id\n  ) VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', 0, $7, $8::jsonb, $9, $10)",
+  "payload, idempotency_key, conversation_id, run_after\n"
+    + "  ) VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', 0, $7, $8::jsonb, $9, $10, $12::timestamptz)",
+);
+
+const INSERT_OPEN_DELAYED = INSERT_OPEN.replace(
+  "payload, idempotency_key, conversation_id\n  ) VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', 0, $7, $8::jsonb, $9, $10)",
+  "payload, idempotency_key, conversation_id, run_after\n"
+    + "  ) VALUES ($1, $2, $3, $4, $5, $6, 'QUEUED', 0, $7, $8::jsonb, $9, $10, $11::timestamptz)",
+);
 
 type KickEnv = { origin: string; secret: string; fetchImpl: typeof fetch; traceId: string };
 
@@ -171,17 +187,22 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
     input.idempotencyKey ?? null,
     input.conversationId ?? null,
   ];
+  const runAfter = input.runAfter;
+  const delayed = runAfter !== undefined;
   if (hold) {params.push(amount.toString());}
+  if (delayed) {params.push(runAfter.toISOString());}
+  const openSql = delayed ? INSERT_OPEN_DELAYED : INSERT_OPEN;
+  const reserveSql = delayed ? INSERT_WITH_RESERVE_DELAYED : INSERT_WITH_RESERVE;
   // In autocommit the FOR SHARE lock would end before the job is written, so the check needs a real transaction.
   if (input.liveOwner && !transaction) {throw new HttpError(500, "INTERNAL", "a live-owner enqueue needs a transaction");}
   const inTransaction: Transaction = transaction ?? ((work) => work(db));
   try {
-    const row = !hold && !input.liveOwner ? await one(db, INSERT_OPEN, params) : await inTransaction(async (tx) => {
+    const row = !hold && !input.liveOwner ? await one(db, openSql, params) : await inTransaction(async (tx) => {
       await boundTransaction(tx, "3s");
       if (input.liveOwner && !(await one(tx, LIVE_OWNER, [input.userId]))) {
         throw new HttpError(403, "ACCOUNT_DELETING", "the account is being deleted");
       }
-      if (!hold) {return one(tx, INSERT_OPEN, params);}
+      if (!hold) {return one(tx, openSql, params);}
       await lockOwner(tx, audience, input.companyId ?? input.userId);
       await ensureMonthlyGrant(tx, {
         audience,
@@ -193,8 +214,9 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
         userId: input.userId,
         companyId: input.companyId,
         amount,
+        now: input.now,
       });
-      return one(tx, INSERT_WITH_RESERVE, params);
+      return one(tx, reserveSql, params);
     });
     if (!row?.id) {throw new HttpError(500, "INTERNAL", "internal error");}
     return queued(row);

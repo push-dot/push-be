@@ -6,7 +6,7 @@ import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
-import { readObject } from "./recruiting-shared.ts";
+import { isJsonObject, readObject } from "./recruiting-shared.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -279,6 +279,37 @@ export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.ma
   };
 });
 
+const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tasks
+  WHERE status = 'waiting' AND waiting_since IS NOT NULL
+    AND waiting_since <= $1::timestamptz - interval '3 days'
+  ORDER BY waiting_since LIMIT 500`;
+
+/**
+ * O-92: one re-check push per waiting episode. The key carries waiting_since, so
+ * leaving and re-entering waiting starts a new episode; hourly reruns do not repeat.
+ */
+export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
+  const due = await query(ctx.deps.query, DUE_WAITING_TASKS, [ctx.now.toISOString()]);
+  let sent = 0;
+  for (const row of due.rows) {
+    const waitingSince = new Date(String(row.waiting_since)).getTime();
+    const key = `task-waiting:${String(row.id)}:${waitingSince}`;
+    const id = await claimedSend(ctx, async (scoped) => {
+      const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
+      if (!claim) {return null;}
+      return sendNotification(scoped, {
+        userId: String(row.user_id),
+        type: "AI_DONE",
+        title: "할 일을 확인해 주세요",
+        body: String(row.title ?? ""),
+        target: { kind: "bot_task", id: String(row.id) },
+      });
+    });
+    if (id) {sent += 1;}
+  }
+  return sent;
+};
+
 const utcDay = (moment: Date, shiftDays: number): string => {
   const day = new Date(Date.UTC(moment.getUTCFullYear(), moment.getUTCMonth(), moment.getUTCDate() + shiftDays));
   return day.toISOString().slice(0, 10);
@@ -317,6 +348,38 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
     return claim ? sendNotification(scoped, notice) : null;
+  });
+  return data(201, { id }, ctx.rid);
+};
+
+/**
+ * O-107: the ai worker already wrote the notification row in its completion
+ * transaction. Claim doc-done:<job> and enqueue the push for that same row;
+ * the notify worker sees the id and only delivers it.
+ */
+export const recordDocDone = async (ctx: Ctx): Promise<Response> => {
+  await requireJob(ctx);
+  const body = await readObject(ctx.request);
+  const userId = requireUuid(String(body.userId ?? ""), "userId");
+  const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
+  const notificationId = requireUuid(String(body.notificationId ?? ""), "notificationId");
+  const title = String(body.title ?? "").trim();
+  if (!title || title.length > 200) {throw fieldError("title", "must be 1 to 200 characters");}
+  const text = String(body.body ?? "");
+  if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
+  const target = body.target;
+  if (!isJsonObject(target)) {throw fieldError("target", "must be an object");}
+  const id = await claimedSend(ctx, async (scoped) => {
+    const claim = await one(scoped.deps.query, CLAIM, [`doc-done:${jobId}`, ctx.now.toISOString()]);
+    if (!claim) {return null;}
+    return sendNotification(scoped, {
+      id: notificationId,
+      userId,
+      type: "AI_DONE",
+      title,
+      body: text,
+      target,
+    });
   });
   return data(201, { id }, ctx.rid);
 };
@@ -363,12 +426,22 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
-  return data(200, { briefings, deadlines, reminders, watched }, ctx.rid);
+  let taskReminders = 0;
+  try {
+    taskReminders = await runTaskReminders(ctx);
+  } catch (error) {
+    // Before migration 0130 the table is absent; the rest of the hourly run still counts.
+    console.error(JSON.stringify({ taskReminderError: String(error instanceof Error ? error.message : error) }));
+  }
+  const counts = { briefings, deadlines, reminders, watched };
+  if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
+  return data(200, counts, ctx.rid);
 };
 
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === "/api/v1/internal/notifications/ai-done") {return recordAiDone(ctx);}
+  if (path === "/api/v1/internal/notifications/doc-done") {return recordDocDone(ctx);}
   if (path === "/api/v1/internal/notifications/run") {return runNotificationJobs(ctx);}
   return null;
 };

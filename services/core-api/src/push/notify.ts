@@ -11,6 +11,8 @@ export const sourceOf = (notice: Pick<Notice, "type" | "source">): NotificationS
   notice.source ?? (notice.type === "AI_DONE" ? "bot" : "push");
 
 export type Notice = {
+  /** Reuse a row the caller already wrote (O-107 doc-done). */
+  id?: string;
   userId: string;
   type: string;
   title: string;
@@ -40,7 +42,7 @@ interface NotifyPayload {
 export const queued = (ctx: Ctx): boolean => (ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis";
 
 export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string> => {
-  const id = crypto.randomUUID();
+  const id = notice.id ?? crypto.randomUUID();
   const payload: NotifyPayload = {
     notificationId: id,
     userId: notice.userId,
@@ -68,7 +70,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
     return id;
   }
   await query(ctx.deps.query,
-    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8,$9)",
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, conversation_id, source) VALUES ($1,$2,$3,$4,$5,$6::jsonb,NULL,$7,$8,$9) ON CONFLICT (id) DO NOTHING",
     [id, notice.userId, notice.type, notice.title, notice.body, JSON.stringify(notice.target), ctx.now.toISOString(), notice.conversationId ?? null, payload.source]);
   await deliverPush(ctx, notice.userId, notice.title, notice.pushBody ?? notice.body, notice.target, payload.source, app);
   return id;

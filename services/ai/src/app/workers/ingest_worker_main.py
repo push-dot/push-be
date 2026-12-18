@@ -16,6 +16,7 @@ async def main() -> None:
     from app.embedding.factory import get_embedder
     from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
     from app.observability import init_observability, shutdown_observability
+    from app.queue.circuit import ProviderCircuit, managed_probe
     from app.queue.streams import StreamQueue
     from app.queue.worker import Worker
     from app.rag.pipeline import Ingestor
@@ -42,6 +43,8 @@ async def main() -> None:
         {"ingest": make_ingest(db.q, store, ingestor, config=config)},
         int(os.environ.get("QUEUE_CONCURRENCY", "2")),
         min_idle_ms=600_000,
+        circuit=ProviderCircuit(redis),
+        probe=managed_probe(config),
     )
     stop_on_signals(worker.stop)
     try:

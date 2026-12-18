@@ -1,14 +1,15 @@
 import asyncio
 import logging
+from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.harness.core_client import CoreClient
+from app.harness.core_client import CoreClient, CoreError
 from app.queue.streams import StreamQueue
-from app.queue.worker import JobCancelled, JobFailed
+from app.queue.worker import JobCancelled, JobFailed, notify_doc_done
 from app.workers.handlers.notify import make_notify
 from tests.test_queue_worker import CONV, FIRST, USER, MemoryJobs, queued, worker
 
@@ -161,6 +162,73 @@ async def test_notify_non_transport_error_warns_without_retry(monkeypatch, caplo
     messages = [r.message for r in caplog.records if r.name == "app.queue.worker"]
     assert messages == ["ai-done notify failed"]
     assert exception_calls == []
+
+
+class KeyCore(Core):
+    def __init__(self, error=None):
+        super().__init__(error)
+        self.keys = []
+
+    async def call(self, method, path, *, user_id, json=None, **kwargs):
+        self.keys.append(kwargs.get("idempotency_key"))
+        return await super().call(method, path, user_id=user_id, json=json, **kwargs)
+
+
+async def drain_retries():
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_notify_429_retries_once_with_the_same_idempotency_key():
+    core = KeyCore(error=CoreError(429, "BUSY", "slow down"))
+    outcome, _, _ = await run(chat({"operationId": "op-1"}), core=core)
+    await drain_retries()
+    assert outcome == "done"
+    assert len(core.calls) == 2
+    assert core.keys[0] is not None
+    assert core.keys[0] == core.keys[1]
+
+
+@pytest.mark.asyncio
+async def test_notify_5xx_retries_once():
+    request = httpx.Request(
+        "POST", "https://core.example/api/v1/internal/notifications/ai-done")
+    error = httpx.HTTPStatusError(
+        "down", request=request, response=httpx.Response(503, request=request))
+    core = KeyCore(error=error)
+    outcome, _, _ = await run(chat({"operationId": "op-1"}), core=core)
+    await drain_retries()
+    assert outcome == "done"
+    assert len(core.calls) == 2
+    assert core.keys[0] == core.keys[1]
+
+
+@pytest.mark.asyncio
+async def test_notify_400_is_not_retried():
+    core = KeyCore(error=CoreError(400, "VALIDATION_ERROR", "bad"))
+    outcome, _, _ = await run(chat({"operationId": "op-1"}), core=core)
+    await drain_retries()
+    assert outcome == "done"
+    assert len(core.calls) == 1
+    assert core.keys[0] is not None
+
+
+@pytest.mark.asyncio
+async def test_doc_done_posts_the_notification_row_with_an_idempotency_key():
+    core = KeyCore(error=CoreError(503, "UNAVAILABLE", "down"))
+    job = {"id": JOB, "user_id": USER, "type": "document", "payload": {}}
+    now = datetime(2026, 10, 22, tzinfo=UTC)
+    await notify_doc_done(core, job, {"documentId": "doc-1"}, now)
+    await drain_retries()
+    assert len(core.calls) == 2
+    assert core.keys[0] is not None and core.keys[0] == core.keys[1]
+    method, path, user_id, body = core.calls[0]
+    assert (method, path, user_id) == (
+        "POST", "/api/v1/internal/notifications/doc-done", str(USER))
+    assert body["jobId"] == str(JOB)
+    assert body["notificationId"]
+    assert body["target"] == {"kind": "document", "id": "doc-1"}
 
 
 @pytest.mark.asyncio

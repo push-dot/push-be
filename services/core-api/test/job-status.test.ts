@@ -139,14 +139,20 @@ test("document generate rejects a missing expectedRevision with 400", async () =
   assert.equal(res.status, 400);
 });
 
-test("queue over threshold answers 429 QUEUE_BUSY with Retry-After", async () => {
+test("queue over threshold delays the job instead of rejecting it", async () => {
   resetLimits();
+  const sqls: Array<string> = [];
   const res = await handle(request("POST", `/api/v1/postings/${POSTING}/fit`, { documentId: DOC }), env, scripted((sql, p) => {
     if (sql.includes("FROM documents d JOIN job_postings")) {return { id: DOC };}
     if (sql.includes("count(*)")) {return { n: 10_000 };}
     return funded(sql, p);
-  }));
-  assert.equal(res.status, 429);
-  assert.equal(res.headers.get("retry-after"), "30");
-  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "QUEUE_BUSY");
+  }, sqls));
+  assert.equal(res.status, 202);
+  const body = await readJson<{ data: { jobId: string; status: string; ahead: number; retryAfterSec: number } }>(res);
+  assert.match(body.data.jobId, /^[0-9a-f-]{36}$/);
+  assert.equal(body.data.status, "QUEUED");
+  assert.equal(body.data.ahead, 10_000);
+  assert.equal(typeof body.data.retryAfterSec, "number");
+  const insert = sqls.find((sql) => sql.includes("INSERT INTO ai_jobs")) || "";
+  assert.match(insert, /run_after/);
 });
