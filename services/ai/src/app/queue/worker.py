@@ -3,6 +3,7 @@ import contextlib
 import json
 import logging
 import os
+import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -26,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
 _TURN = frozenset({"chat", "employer_ai"})
+LOCK_BUSY_MIN_S = 2.0
+LOCK_BUSY_MAX_S = 5.0
 
 
 _warned_core_missing = False
@@ -254,15 +257,21 @@ class Worker:
             return "forwarded"
         started = time.perf_counter()
         log: dict = {}
+        lost = asyncio.Event()
         with trace_span(f"queue.job/{job['type']}", {
             "queue.job.id": str(job["id"]), "queue.job.type": job["type"],
         }):
             try:
                 async with self._lock(job) as renew_lock:
-                    outcome = await self._run(job, msg, log, renew_lock)
+                    outcome = await self._run(job, msg, log, renew_lock, lost)
             except LockBusy:
-                await self._delay(job, msg, self.now())
+                await self._delay(
+                    job, msg, self.now(),
+                    delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
                 outcome = "delayed"
+            else:
+                if outcome != "delayed" and not lost.is_set():
+                    await self._wake_next(job)
             logger.info(json.dumps({
                 "jobId": str(job["id"]),
                 "type": job["type"],
@@ -287,7 +296,8 @@ class Worker:
         home = base + ":priority" if msg.queue.endswith(":priority") else base
         return None if home in self.queues else home
 
-    async def _run(self, job, msg: Message, log: dict, renew_lock: Renew) -> str:
+    async def _run(self, job, msg: Message, log: dict, renew_lock: Renew,
+               lost: asyncio.Event) -> str:
         slots: list[str] = []
         member = str(job["id"])
         streamed = False  # set before the generic except reads it, even if no emit ran
@@ -308,7 +318,6 @@ class Worker:
                 await self.db.emit(job["id"], kind, payload)
 
             deadlines = job_deadlines()
-            lost = asyncio.Event()
             runner = asyncio.current_task()
             assert runner is not None  # _run always runs inside a task
             beat = asyncio.create_task(self._beat(job, renew_lock, slots, member, lost, runner))
@@ -457,11 +466,31 @@ class Worker:
                 runner.cancel()
                 return
 
-    async def _delay(self, job, msg: Message, now) -> None:
+    async def _delay(self, job, msg: Message, now, delay_s: float | None = None) -> None:
         await self.db.release_claim(job["id"], now)
-        when = now + timedelta(seconds=backoff_seconds(1))
+        when = now + timedelta(seconds=backoff_seconds(1) if delay_s is None else delay_s)
         await self.queue.delay(job["queue"], job["id"], when)
         await self.queue.ack(msg.queue, self.group, msg.id)
+
+    async def _wake_next(self, job) -> None:
+        """After a normal unlock, put this conversation's oldest waiting job on the stream now."""
+        conversation_id = job.get("conversation_id")
+        if not conversation_id:
+            return
+        find_next = getattr(self.db, "next_conversation_job", None)
+        if find_next is None:
+            return
+        try:
+            nxt = await find_next(conversation_id, job["id"], self.now())
+            if nxt is None:
+                return
+            wake = getattr(self.queue, "wake", None)
+            if wake is not None:
+                await wake(nxt["queue"], nxt["id"], self.group)
+            else:
+                await self.queue.add(nxt["queue"], nxt["id"])
+        except Exception:
+            logger.warning("next job wake failed for job %s", job.get("id"), exc_info=True)
 
     async def _fail_now(self, job, msg: Message, error: dict) -> str:
         with contextlib.suppress(Exception):
