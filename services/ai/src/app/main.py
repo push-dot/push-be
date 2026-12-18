@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import inspect
 import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -96,8 +98,89 @@ class Deps:
     storage_dir: str
 
 
+READY_TIMEOUT_S = 2.0
+REQUIRED_ENV = (
+    "DATABASE_URL",
+    "REDIS_URL",
+    "CORE_ORIGIN",
+    "INTERNAL_API_SECRET",
+    "INTERNAL_JOB_TOKEN",
+)
+
+
 def _healthz() -> JSONResponse:
-    return JSONResponse(content={"data": {"status": "ok"}}, status_code=200)
+    """Process liveness only: no dependency is touched."""
+    return JSONResponse(content={"ok": True}, status_code=200)
+
+
+async def _maybe_await(value):
+    if inspect.isawaitable(value):
+        return await value
+    return value
+
+
+async def _db_ready(app: FastAPI) -> bool:
+    db = getattr(app.state, "db", None)
+    if db is None:
+        return False
+    try:
+        query = db.q() if callable(getattr(db, "q", None)) else db
+        fetchval = getattr(query, "fetchval", None)
+        if fetchval is None:
+            fetchval = getattr(getattr(db, "pool", None), "fetchval", None)
+        if fetchval is None:
+            return False
+        await asyncio.wait_for(_maybe_await(fetchval("SELECT 1")), READY_TIMEOUT_S)
+        return True
+    except Exception:
+        return False
+
+
+async def _redis_ready(app: FastAPI) -> bool:
+    client = getattr(app.state, "redis", None)
+    owned = False
+    if client is None:
+        url = os.environ.get("REDIS_URL", "").strip()
+        if not url:
+            return True
+        try:
+            from redis.asyncio import Redis
+
+            client = Redis.from_url(
+                url,
+                decode_responses=True,
+                socket_connect_timeout=READY_TIMEOUT_S,
+                socket_timeout=READY_TIMEOUT_S,
+            )
+            owned = True
+        except Exception:
+            return False
+    try:
+        await asyncio.wait_for(_maybe_await(client.ping()), READY_TIMEOUT_S)
+        return True
+    except Exception:
+        return False
+    finally:
+        if owned:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+
+
+def _env_ready() -> bool:
+    return all(os.environ.get(name, "").strip() for name in REQUIRED_ENV)
+
+
+async def _readyz(request: Request) -> JSONResponse:
+    """Dependency readiness. Failure names only: never a DSN, value or exception text."""
+    db_ok, redis_ok = await asyncio.gather(_db_ready(request.app), _redis_ready(request.app))
+    env_ok = _env_ready()
+    failed = [name for name, ok in (("db", db_ok), ("redis", redis_ok), ("env", env_ok)) if not ok]
+    if failed:
+        return JSONResponse(content={"ok": False, "failed": failed}, status_code=503)
+    return JSONResponse(
+        content={"ok": True, "checks": {"db": "ok", "redis": "ok", "env": "ok"}},
+        status_code=200,
+    )
 
 
 async def ensure_ready(app: FastAPI, cfg: Config | None = None) -> None:
@@ -247,6 +330,7 @@ def create_app(
 
     app.get("/healthz")(_healthz)
     app.get("/api/v1/healthz")(_healthz)
+    app.get("/readyz")(_readyz)
     instrument_fastapi_app(app)
     return app
 

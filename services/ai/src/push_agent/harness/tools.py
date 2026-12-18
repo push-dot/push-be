@@ -288,7 +288,7 @@ class ApplicationArgs(BaseModel):
 
 
 def _enter(name: str, **flow):
-    from app.harness.graph import enter_flow
+    from app.harness.turn import enter_flow
 
     return enter_flow(f"{name}_flow", flow={"name": name, "step": "start", **flow})
 

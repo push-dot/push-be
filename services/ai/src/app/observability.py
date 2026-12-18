@@ -219,7 +219,7 @@ def instrument_fastapi_app(app: Any) -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     FastAPIInstrumentor.instrument_app(
-        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz"
+        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz,readyz"
     )
     app.state._otel_instrumented = True
 

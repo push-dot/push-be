@@ -1,9 +1,9 @@
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verifyPkce } from "../crypto.ts";
+import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
-import type { JsonObject } from "../json.ts";
-import { HttpError, data, fieldError, noContent, parseUuid, randomToken } from "../http.ts";
+import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { Ctx } from "../types.ts";
@@ -11,6 +11,7 @@ import type { Ctx } from "../types.ts";
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
+const SCOPE_DRIVE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -20,14 +21,17 @@ const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
 // Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
 const SYNC_SUBREQUEST_BUDGET = 40;
-const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at";
+const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, needs_reauth, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
+// Search adds the classification columns. Plain list reads keep their old shape and SQL.
+const GM_SEARCH_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, mail_category, classified_at, created_at";
 const EVENT_COLS = "id, user_id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, created_at, updated_at";
 
 type Row = QueryResult["rows"][number];
 type NewIntegration = {
   access_ciphertext: string; access_nonce: string; refresh_ciphertext: string | null; refresh_nonce: string | null; scopes: Array<string>;
   token_expires_at: string | null; gmail_history_id: string | null; calendar_sync_token: string | null; last_synced_at: string | null;
+  needs_reauth?: boolean;
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
@@ -43,6 +47,9 @@ const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.fi
 
 class SyncTokenInvalid extends Error {}
 
+/** The refresh token is revoked or expired: retrying cannot help, the user must reconnect (O-210). */
+export class InvalidGrant extends Error {}
+
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
 const providerError = (message: string): HttpError => new HttpError(502, "PROVIDER_ERROR", message);
@@ -51,7 +58,7 @@ const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not 
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
-const http = (ctx: Ctx): typeof fetch => ctx.deps.fetch ?? fetch;
+const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
 
 const routerCheck = (ctx: Ctx): void => {
@@ -81,16 +88,28 @@ const loadIntegration = async (ctx: Ctx): Promise<Integration | null> => {
 
 const putIntegration = async (ctx: Ctx, gi: Row): Promise<void> => {
   await query(ctx.deps.query,
-    "INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, refresh_ciphertext, refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at) VALUES ($1, decode($2, 'base64'), decode($3, 'base64'), decode($4, 'base64'), decode($5, 'base64'), $6::jsonb, $7, $8, $9, $10, $11, $12) ON CONFLICT (user_id) DO UPDATE SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'), refresh_ciphertext = decode($4, 'base64'), refresh_nonce = decode($5, 'base64'), scopes = $6::jsonb, token_expires_at = $7, gmail_history_id = $8, calendar_sync_token = $9, last_synced_at = $10, updated_at = $12",
+    "INSERT INTO google_integrations (user_id, access_ciphertext, access_nonce, refresh_ciphertext, refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, created_at, updated_at, needs_reauth) VALUES ($1, decode($2, 'base64'), decode($3, 'base64'), decode($4, 'base64'), decode($5, 'base64'), $6::jsonb, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT (user_id) DO UPDATE SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'), refresh_ciphertext = decode($4, 'base64'), refresh_nonce = decode($5, 'base64'), scopes = $6::jsonb, token_expires_at = $7, gmail_history_id = $8, calendar_sync_token = $9, last_synced_at = $10, updated_at = $12, needs_reauth = EXCLUDED.needs_reauth",
     [ctx.user.id, gi.access_ciphertext, gi.access_nonce, gi.refresh_ciphertext ?? null, gi.refresh_nonce ?? null,
       JSON.stringify(gi.scopes ?? []), (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : ts(gi.token_expires_at), gi.gmail_history_id ?? null,
-      gi.calendar_sync_token ?? null, (gi.last_synced_at === null || gi.last_synced_at === undefined) ? null : ts(gi.last_synced_at), ts(gi.created_at), ts(gi.updated_at)]);
+      gi.calendar_sync_token ?? null, (gi.last_synced_at === null || gi.last_synced_at === undefined) ? null : ts(gi.last_synced_at), ts(gi.created_at), ts(gi.updated_at), gi.needs_reauth === true]);
 };
 
 const statusOf = (ctx: Ctx, gi: Integration | null) => {
   const beta = gmailBeta(ctx);
   if (!gi) {
     return { enabled: configured(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
+  }
+  const needsReauth = gi.needs_reauth === true || gi.needs_reauth === "t";
+  if (needsReauth) {
+    return {
+      enabled: configured(ctx),
+      connected: false,
+      scopes: gi.scopes,
+      gmailStatus: "NEEDS_REAUTH",
+      calendarStatus: "NEEDS_REAUTH",
+      needsReauth: true,
+      lastSyncedAt: ts(gi.last_synced_at),
+    };
   }
   return {
     enabled: configured(ctx),
@@ -102,16 +121,37 @@ const statusOf = (ctx: Ctx, gi: Integration | null) => {
   };
 };
 
-const messageDto = (row: Row) => ({
-  id: String(row.id),
-  threadId: String(row.thread_id ?? ""),
-  applicationId: (row.application_id === null || row.application_id === undefined) ? null : String(row.application_id),
-  sender: String(row.sender ?? ""),
-  subject: String(row.subject ?? ""),
-  snippet: String(row.snippet ?? ""),
-  receivedAt: ts(row.received_at),
-  createdAt: ts(row.created_at),
-});
+type MessageDto = {
+  id: string;
+  threadId: string;
+  applicationId: string | null;
+  sender: string;
+  subject: string;
+  snippet: string;
+  receivedAt: string | null;
+  createdAt: string | null;
+  mailCategory?: string | null;
+  classifiedAt?: string | null;
+};
+
+const messageDto = (row: Row): MessageDto => {
+  const dto: MessageDto = {
+    id: String(row.id),
+    threadId: String(row.thread_id ?? ""),
+    applicationId: (row.application_id === null || row.application_id === undefined) ? null : String(row.application_id),
+    sender: String(row.sender ?? ""),
+    subject: String(row.subject ?? ""),
+    snippet: String(row.snippet ?? ""),
+    receivedAt: ts(row.received_at),
+    createdAt: ts(row.created_at),
+  };
+  // Only search reads select these columns; the old list/link shape stays unchanged.
+  if ("mail_category" in row) {
+    dto.mailCategory = (row.mail_category === null || row.mail_category === undefined) ? null : String(row.mail_category);
+  }
+  if ("classified_at" in row) {dto.classifiedAt = ts(row.classified_at);}
+  return dto;
+};
 
 const eventDto = (row: Row) => ({
   id: String(row.id),
@@ -143,6 +183,7 @@ const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tok
     body: new URLSearchParams(form).toString(),
   });
   const body = objectOf(await res.json().catch(() => ({})));
+  if (body.error === "invalid_grant") {throw new InvalidGrant();}
   if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
   return {
     accessToken: String(body.access_token),
@@ -158,16 +199,42 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
   const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
   if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
   const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
-  const fresh = await tokenRequest(ctx, {
-    client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
-    refresh_token: refresh, grant_type: "refresh_token",
-  });
+  let fresh: Tokens;
+  try {
+    fresh = await tokenRequest(ctx, {
+      client_id: String(ctx.env.GOOGLE_CLIENT_ID), client_secret: String(ctx.env.GOOGLE_CLIENT_SECRET),
+      refresh_token: refresh, grant_type: "refresh_token",
+    });
+  } catch (error) {
+    if (!(error instanceof InvalidGrant)) {throw error;}
+    gi.needs_reauth = true;
+    await query(ctx.deps.query, "UPDATE google_integrations SET needs_reauth = true, updated_at = $2 WHERE user_id = $1", [ctx.user.id, ts(ctx.now)]);
+    throw new HttpError(409, "NEEDS_REAUTH", "google authorization expired");
+  }
+  gi.needs_reauth = false;
   const sealed = await seal(key, fresh.accessToken, ctx.user.id);
   gi.access_ciphertext = sealed.ct;
   gi.access_nonce = sealed.nonce;
   if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
   await putIntegration(ctx, gi);
   return { token: fresh.accessToken, refreshed: true };
+};
+
+/** Calendar webhook/watch setup needs the same user token the sync uses. */
+export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
+  routerCheck(ctx);
+  const gi = await requireConnection(ctx);
+  return (await accessTokenFor(ctx, gi)).token;
+};
+
+/** Drive imports only work after the user granted drive.file for files they picked. */
+export const googleDriveToken = async (ctx: Ctx): Promise<string> => {
+  routerCheck(ctx);
+  const gi = await requireConnection(ctx);
+  if (!gi.scopes.includes(SCOPE_DRIVE)) {
+    throw new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
+  }
+  return (await accessTokenFor(ctx, gi)).token;
 };
 
 const getJson = async (ctx: Ctx, token: string, url: string): Promise<{ status: number; body: Row }> => {
@@ -393,7 +460,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
     }
   }
   await query(ctx.deps.query,
-    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE') DELETE FROM google_integrations WHERE user_id = $1",
+    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
     [ctx.user.id]);
   return noContent(ctx.rid);
 };
@@ -433,8 +500,9 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     const access = await accessTokenFor(ctx, gi);
     token = access.token;
     if (access.refreshed) {spent += 1;}
-  } catch {
-    await fail("PROVIDER_ERROR", "google access token unavailable");
+  } catch (error) {
+    await fail(error instanceof HttpError && error.code === "NEEDS_REAUTH" ? "NEEDS_REAUTH" : "PROVIDER_ERROR",
+      "google access token unavailable");
   }
   const messages: Array<MessageMeta> = [];
   let events: Array<GoogleEvent> = [];
@@ -470,11 +538,35 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       gmailPageToken = listed.next;
     } while (gmailPageToken && SYNC_SUBREQUEST_BUDGET - spent >= 2);
   }
-  const value: JsonObject = { messages: messages.length, events: events.length, lastSyncedAt: now };
-  if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
-  const result = { kind: "GOOGLE_SYNC", value };
+  type SyncValue = {
+    messages: number;
+    events: number;
+    lastSyncedAt: string | null;
+    classified?: number;
+    hasMore?: boolean;
+    gmailPageToken?: string;
+  };
+  type SyncResult = { kind: string; value: SyncValue };
+  let result: SyncResult = {
+    kind: "GOOGLE_SYNC",
+    value: { messages: 0, events: 0, lastSyncedAt: now },
+  };
   try {
     await persistSync(ctx, messages, events, now);
+    let classified = 0;
+    if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL) && messages.length > 0
+      && spent < SYNC_SUBREQUEST_BUDGET && (ctx.env.AI_ORIGIN || "").trim()) {
+      spent += 1;
+      try {
+        classified = await classifyNewMessages(ctx, messages.map((m) => m.id));
+      } catch {
+        // Classification is best effort: the next sync retries only rows still unclassified.
+      }
+    }
+    const value: SyncValue = { messages: messages.length, events: events.length, lastSyncedAt: now };
+    if (classified > 0) {value.classified = classified;}
+    if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
+    result = { kind: "GOOGLE_SYNC", value };
     await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });
     await query(ctx.deps.query, "UPDATE operations SET status = 'SUCCEEDED', result = $2::jsonb, updated_at = $3 WHERE id = $1",
       [op.id, JSON.stringify(result), now]);
@@ -501,6 +593,12 @@ export const googleMessages = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
   const applicationId = queryUuid(ctx, "applicationId");
+  const q = (ctx.url.searchParams.get("q") ?? "").trim();
+  if (q.length > 200) {throw fieldError("q", "must be at most 200 characters");}
+  const category = (ctx.url.searchParams.get("category") ?? "").trim().toUpperCase();
+  if (category && !["RECRUITING", "INTERVIEW", "RESULT", "OTHER"].includes(category)) {
+    throw fieldError("category", "must be RECRUITING, INTERVIEW, RESULT or OTHER");
+  }
   const page = pageOf(ctx.url);
   await requireConnection(ctx);
   const where = ["user_id = $1"];
@@ -509,13 +607,79 @@ export const googleMessages = async (ctx: Ctx): Promise<Response> => {
     params.push(applicationId);
     where.push(`application_id = $${params.length}`);
   }
-  return listPage(ctx.deps.query, ctx.rid, GM_COLS, "google_messages", where, params, page, messageDto);
+  if (q) {
+    params.push("%" + q.replaceAll(/[%_]/g, (ch) => `\\${ch}`) + "%");
+    where.push(`(sender ILIKE $${params.length} OR subject ILIKE $${params.length} OR snippet ILIKE $${params.length})`);
+  }
+  if (category) {
+    params.push(category);
+    where.push(`mail_category = $${params.length}`);
+  }
+  return listPage(ctx.deps.query, ctx.rid, (q || category) ? GM_SEARCH_COLS : GM_COLS,
+    "google_messages", where, params, page, messageDto);
+};
+
+const decodeBase64Url = (value: string): string => {
+  const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
+  const binary = atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4));
+  return new TextDecoder().decode(Uint8Array.from(binary, (ch) => ch.charCodeAt(0)));
+};
+
+const stripHtml = (html: string): string =>
+  html.replaceAll(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replaceAll(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replaceAll(/<[^>]+>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+
+/** First text/plain part, else the first text/html part, of a Gmail payload. */
+const messageText = (payload: Row): string => {
+  const mime = String(payload.mimeType ?? "");
+  const body = objectOf(payload.body);
+  if (mime === "text/plain" && typeof body.data === "string") {
+    return decodeBase64Url(body.data);
+  }
+  for (const part of rowList(payload.parts)) {
+    const text = messageText(part);
+    if (text) {return text;}
+  }
+  if (mime === "text/html" && typeof body.data === "string") {
+    return stripHtml(decodeBase64Url(body.data));
+  }
+  return "";
+};
+
+const fetchMessageText = async (ctx: Ctx, token: string, externalId: string): Promise<string> => {
+  const url = "https://gmail.googleapis.com/gmail/v1/users/me/messages/" + encodeURIComponent(externalId) + "?format=full";
+  const { status, body } = await getJson(ctx, token, url);
+  if (status !== 200) {return "";}
+  return messageText(objectOf(body.payload)).slice(0, 100_000);
+};
+
+export const googleMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  routerCheck(ctx);
+  if (!gmailBeta(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "gmail sync is not enabled");}
+  const id = parseUuid(idRaw);
+  if (!id) {throw fieldError("id", "must be a UUID");}
+  const gi = await requireConnection(ctx);
+  const message = await one(ctx.deps.query, `SELECT ${GM_SEARCH_COLS} FROM google_messages WHERE id = $1 AND user_id = $2`, [id, ctx.user.id]);
+  if (!message) {throw notFound();}
+  let body = "";
+  try {
+    const access = await accessTokenFor(ctx, gi);
+    body = await fetchMessageText(ctx, access.token, String(message.external_id));
+  } catch {
+    // The stored metadata still reads; a provider failure is not a reason to fail the tool.
+  }
+  return data(200, { ...messageDto(message), body, bodyAvailable: body !== "" }, ctx.rid);
 };
 
 export const googleEvents = async (ctx: Ctx): Promise<Response> => {
   routerCheck(ctx);
   const from = queryTime(ctx, "from");
   const to = queryTime(ctx, "to");
+  const q = (ctx.url.searchParams.get("q") ?? "").trim();
+  if (q.length > 200) {throw fieldError("q", "must be at most 200 characters");}
   const page = pageOf(ctx.url);
   await requireConnection(ctx);
   const where = ["user_id = $1"];
@@ -524,6 +688,10 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
     if (value === null) {continue;}
     params.push(value);
     where.push(`${clause} $${params.length}`);
+  }
+  if (q) {
+    params.push("%" + q.replaceAll(/[%_]/g, (ch) => `\\${ch}`) + "%");
+    where.push(`title ILIKE $${params.length}`);
   }
   params.push("GOOGLE");
   where.push(`source = $${params.length}`);
@@ -559,6 +727,8 @@ export const dispatchIntegrations = async (ctx: Ctx, path: string): Promise<Resp
   if (path === base + "/sync" && method === "POST") {return googleSync(ctx);}
   if (path === base + "/messages" && method === "GET") {return googleMessages(ctx);}
   if (path === base + "/events" && method === "GET") {return googleEvents(ctx);}
+  const message = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)$/);
+  if (message && method === "GET") {return googleMessage(ctx, message[1]);}
   const link = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)\/link$/);
   if (link && method === "POST") {return googleLinkMessage(ctx, link[1]);}
   return null;

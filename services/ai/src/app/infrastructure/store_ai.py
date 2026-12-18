@@ -1,15 +1,18 @@
 from __future__ import annotations
+
 from datetime import datetime
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.claimctx import LostClaim, claim_job, claim_token
+from app.clock import utcnow
 from app.domain.entities import AiUsage
 from app.domain.pagination import Cursor, Page
 from app.infrastructure.store_common import Conds, Store, list_page
 
 _USAGE_COLS = ("id, user_id, operation_id, provider, model, managed, input_tokens, "
                "output_tokens, cost_micro_credits, status, created_at")
+_USAGE_READ_COLS = _USAGE_COLS + ", error_cause, provider_request_id"
 
 
 _USAGE_UPSERT = (
@@ -24,6 +27,10 @@ _USAGE_UPSERT = (
         for c in ("input_tokens", "output_tokens", "cost_micro_credits"))
     + "reservation_gen = CASE WHEN EXCLUDED.status = 'RESERVED' "
     "THEN ai_usage.reservation_gen + 1 ELSE ai_usage.reservation_gen END, "
+    "error_cause = CASE WHEN EXCLUDED.status IN ('RESERVED', 'SETTLED') "
+    "THEN NULL ELSE ai_usage.error_cause END, "
+    "provider_request_id = CASE WHEN EXCLUDED.status IN ('RESERVED', 'SETTLED') "
+    "THEN NULL ELSE ai_usage.provider_request_id END, "
     "status = EXCLUDED.status "
     "WHERE (ai_usage.status <> 'SETTLED' OR EXCLUDED.status = 'SETTLED')"
 )
@@ -45,7 +52,8 @@ _USAGE_JOB_SQL = (
 )
 _SETTLE_SQL = (
     f"WITH open_job AS ({_OPEN_JOB.replace('{}', '(SELECT job_id FROM ai_usage WHERE id = $1)')}), upd AS ("
-    "UPDATE ai_usage SET input_tokens = $2, output_tokens = $3, cost_micro_credits = $4, status = 'SETTLED' "
+    "UPDATE ai_usage SET input_tokens = $2, output_tokens = $3, cost_micro_credits = $4, "
+    "status = 'SETTLED', error_cause = NULL, provider_request_id = NULL "
     "WHERE id = $1 AND status IN ('RESERVED', 'SETTLED') "
     "AND (job_id IS NULL OR job_id IN (SELECT job_id FROM open_job)) RETURNING id) "
     "SELECT job_id IS NULL OR EXISTS (SELECT 1 FROM open_job) FROM ai_usage WHERE id = $1"
@@ -54,13 +62,22 @@ _SETTLE_SQL = (
 # so a stale settle matches nothing and the caller sees LostClaim, the same as a closed job.
 _SETTLE_GEN_SQL = (
     f"WITH open_job AS ({_OPEN_JOB.replace('{}', '(SELECT job_id FROM ai_usage WHERE id = $1)')}), upd AS ("
-    "UPDATE ai_usage SET input_tokens = $2, output_tokens = $3, cost_micro_credits = $4, status = 'SETTLED' "
+    "UPDATE ai_usage SET input_tokens = $2, output_tokens = $3, cost_micro_credits = $4, "
+    "status = 'SETTLED', error_cause = NULL, provider_request_id = NULL "
     "WHERE id = $1 AND status IN ('RESERVED', 'SETTLED') AND reservation_gen = $5 "
     "AND (job_id IS NULL OR job_id IN (SELECT job_id FROM open_job)) RETURNING id) "
     "SELECT CASE WHEN (SELECT reservation_gen FROM ai_usage WHERE id = $1) IS DISTINCT FROM $5 "
     "THEN false ELSE job_id IS NULL OR EXISTS (SELECT 1 FROM open_job) END "
     "FROM ai_usage WHERE id = $1"
 )
+
+
+_FAIL_SQL = (
+    "UPDATE ai_usage SET cost_micro_credits = 0, status = 'FAILED', "
+    "error_cause = $2, provider_request_id = $3 "
+    "WHERE id = $1 AND status = 'RESERVED'"
+)
+_FAIL_GEN_SQL = _FAIL_SQL + " AND reservation_gen = $4"
 
 
 def _as_gen(raw: object) -> int | None:
@@ -163,6 +180,31 @@ class AiUsageStore(Store):
             "WHERE id = $1 AND status = 'RESERVED' AND reservation_gen = $2",
             id_, generation)
 
+    async def fail(self, id_: UUID, error_cause: str,
+                 provider_request_id: str | None,
+                 generation: int | None = None) -> bool:
+        """Mark a reserved call failed. A stale generation leaves the newer attempt alone."""
+        if generation is None:
+            tag = await self.q().execute(
+                _FAIL_SQL, id_, error_cause, provider_request_id)
+        else:
+            tag = await self.q().execute(
+                _FAIL_GEN_SQL, id_, error_cause, provider_request_id, generation)
+        return tag.split()[-1] != "0"
+
+    async def record_failure(self, user_id: UUID, model: str, error_cause: str,
+                             provider_request_id: str | None,
+                             provider: str = "OPENAI") -> UUID:
+        """A failed call with no reservation row still leaves one ai_usage row."""
+        id_ = uuid4()
+        await self.q().execute(
+            "INSERT INTO ai_usage (id, user_id, operation_id, provider, model, managed, "
+            "input_tokens, output_tokens, cost_micro_credits, status, created_at, "
+            "error_cause, provider_request_id) "
+            "VALUES ($1,$2,NULL,$3,$4,true,0,0,0,'FAILED',$5,$6,$7)",
+            id_, user_id, provider, model, utcnow(), error_cause, provider_request_id)
+        return id_
+
     async def attach_operations(self, operation_id: UUID,
                                 usage_ids: list) -> int:
         if not usage_ids:
@@ -188,6 +230,6 @@ class AiUsageStore(Store):
         if to:
             c.add("created_at <= {}", to)
         c.cursor(page)
-        sql, args = c.query(_USAGE_COLS, "ai_usage", page.effective_limit())
+        sql, args = c.query(_USAGE_READ_COLS, "ai_usage", page.effective_limit())
         rows = await self.q().fetch(sql, *args)
         return list_page(rows, page, AiUsage, lambda u: Cursor(u.created_at, u.id))

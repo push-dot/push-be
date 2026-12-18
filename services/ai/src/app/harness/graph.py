@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
+import hashlib
 import json
 import logging
 import re
 import unicodedata
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
-from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -23,9 +23,12 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
+from app.domain.errors import DomainError
 from app.framework.log_event import MODEL_REFUSED, STREAM_STALLED, TOOL_HELD, log_event
 from app.framework.models import _content
-from app.framework.untrusted import as_data
+from app.framework.provider_failure import is_context_overflow
+from app.framework.untrusted import as_data, ungrounded_mentions
+from app.harness import rejection
 from app.harness.approval import (
     APPROVE_ALWAYS,
     APPROVING,
@@ -34,13 +37,37 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
-from app.harness import rejection
-from app.harness.memory import memory_update, merge_memory, shorten_tool_results
-from app.harness.policy import FLOW_STARTS, TRUSTED_READS, WAITING_TOOLS, Decision, Exposure, Tier, decide
+from app.harness.memory import (
+    memory_update,
+    merge_memory,
+    message_text,
+    recovery_messages,
+    shorten_tool_results,
+)
+from app.harness.personal.prompt import fixed_system_message
+from app.harness.policy import (
+    FLOW_STARTS,
+    TRUSTED_READS,
+    WAITING_TOOLS,
+    Decision,
+    Exposure,
+    Origin,
+    Tier,
+    decide,
+    outbound_guard,
+    standing_options,
+)
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
-    acting_user, job_of, running_job, thinking, tool_status, waiting, working)
+    acting_user,
+    job_of,
+    running_job,
+    thinking,
+    tool_status,
+    waiting,
+    working,
+)
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
@@ -48,14 +75,19 @@ from app.harness.tools import (
     emit,
     to_structured_tool,
 )
+from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
 
-_CAP = 8
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
 _OVER_NOTE = (
     "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
     "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
 )
+_REPEAT_NOTE = (
+    "같은 읽기 도구를 세 번 불렀어요. 이번에는 실행하지 않았어요. "
+    "도구를 더 부르지 말고 지금 가진 자료로 답해요."
+)
+_PLACEHOLDER = re.compile(r"\[[^\]\n]{1,40}\]|(?<![\w])(?:OOO|TODO)(?![\w])")
 # Under ALWAYS_ASK the app asks with a card that shows the change, so a reply that asks "넣을까요?" in plain
 # text makes the user answer twice. Such a reply gets one more, silent try to call the tool instead.
 _TEXT_CONFIRM = re.compile(
@@ -70,8 +102,6 @@ _CARD_NOTE = (
 # Worst case is one agent and one tools step per counted call, plus the over-cap flush and final answer.
 RECURSION_LIMIT: Final = 2 * _CAP + 4
 
-turn_model: contextvars.ContextVar = contextvars.ContextVar("harness_turn_model", default=None)
-
 
 class HarnessState(TypedDict, total=False):
     messages: Annotated[list, add_messages]
@@ -80,6 +110,8 @@ class HarnessState(TypedDict, total=False):
     conversation_id: str
     job_id: str
     access_mode: str
+    # user_turn / check / briefing / routine: background runs never write on their own (F-40).
+    origin: str
     tool_calls_used: int
     # Approval cards the user declined this turn; see harness/rejection.py.
     declines: int
@@ -89,6 +121,11 @@ class HarnessState(TypedDict, total=False):
     own_posting: dict[str, Any] | None
     # The system prompt of the last model call held other users' text (reference templates).
     others_in_prompt: bool
+    # B-23: (tool, args hash) -> calls this turn, and the result the first call returned.
+    tool_seen: dict[str, int]
+    tool_cache: dict[str, str]
+    # B-23: a third identical read forces a text-only answer.
+    force_text: bool
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -116,10 +153,6 @@ _FLOW_DONE = {
     "cancelled": "서류 작성을 그만뒀어요.",
     "done": "서류 작업을 마쳤어요.",
 }
-
-
-def enter_flow(name: str, **update) -> Command:
-    return Command(update=update, goto=name)
 
 
 _CARRY = ("inputs", "analysis", "drafts", "artifacts", "output_targets", "tone")
@@ -187,11 +220,58 @@ def quick_start_resume(intent: object, current: dict | None = None) -> dict | No
 
 def write_needs_approval(mode, tier, quick_start, tool: str | None = None, *,
                          supplied: bool = False, granted: bool = False,
-                         exposure: Exposure = Exposure.NONE, dictated: bool = False) -> bool:
+                         exposure: Exposure = Exposure.NONE, dictated: bool = False,
+                         origin: Origin = Origin.USER_TURN) -> bool:
     resolved = tier if isinstance(tier, Tier) or hasattr(tier, "metadata") else Tier(str(tier))
     return decide(mode, resolved, tool, quick_start=isinstance(quick_start, dict),
                   supplied=supplied, granted=granted, exposure=exposure,
-                  dictated=dictated) is Decision.ASK
+                  dictated=dictated, origin=origin) is Decision.ASK
+
+
+def _origin(state: Mapping[str, Any]) -> Origin:
+    raw = state.get("origin") or Origin.USER_TURN
+    try:
+        return raw if isinstance(raw, Origin) else Origin(str(raw))
+    except ValueError:
+        return Origin.USER_TURN
+
+
+def _blocked_write(state: HarnessState, tool_name: str, summary: str, tier: str,
+                   call_id: str, used: int, result: dict[str, Any]) -> Command[Any]:
+    emit(_tool_event(tool_name, "err", summary, tier, result))
+    return _tool_command(
+        state,
+        [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
+        {call_id},
+        tool_calls_used=used + 1,
+    )
+
+
+async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any,
+                         reason: str) -> None:
+    """Best effort: a refusal is still enforced when the audit row cannot be written."""
+    try:
+        from app.audit import AuditActor, record_audit_event
+        origin = _origin(state)
+        background = origin is not Origin.USER_TURN
+        payload: dict[str, Any] = (
+            args if isinstance(args, dict) else args.model_dump(mode="json"))
+        await record_audit_event(
+            db,
+            event_code="tool.refused",
+            trigger="check" if background else "bot_turn",
+            step=("policy.outbound_guard" if reason == "SENSITIVE_VALUE_BLOCKED"
+                  else "policy.read_only"),
+            actor=AuditActor(
+                kind="check" if background else "bot_turn",
+                user_id=state.get("user_id"),
+            ),
+            target_id=tool_name,
+            args=payload,
+            refusal_reason=reason,
+        )
+    except Exception:
+        return
 
 
 def _exposure(state: dict, tools_by_name: dict) -> Exposure:
@@ -223,25 +303,6 @@ def _exposure(state: dict, tools_by_name: dict) -> Exposure:
     return found
 
 
-# shortcut: a hyphenated slug, a Hangul name or short pieces split by `/` pass as titles, so data hidden
-# there is not caught; card every granted-host path the thread did not hold if that matters.
-_CARRIES_DATA = re.compile(r"@|%25|%40|[A-Za-z0-9_]{20,}|\d[\d\s().-]{7,}\d")
-
-
-def _dictated(url: str, exposure: Exposure, seen: str, granted: bool) -> bool:
-    """Whether untrusted text could have built this address to carry the user's data out. Right
-    after such text, any address the thread does not hold; with such text only earlier in the
-    thread, one with a query string, an `@` or a long opaque token in its path, or off a granted
-    host, so a bot still opens other pages of a granted site."""
-    if exposure is Exposure.NONE or url in seen:
-        return False
-    if exposure is Exposure.RUN or not granted:
-        return True
-    parts = urlsplit(url)
-    return bool(parts.query) or any(
-        _CARRIES_DATA.search(path) for path in (parts.path, unquote(parts.path)))
-
-
 def _seen_text(state: dict) -> str:
     """What the user typed. Tool results and model output are untrusted: a URL on an external page
     must not count as one the user dictated."""
@@ -250,18 +311,109 @@ def _seen_text(state: dict) -> str:
         if isinstance(message, HumanMessage))
 
 
-async def drop_flow_notes(db, conversation_id) -> None:
-    """The notes ledger and stage entries live per conversation, a flow per posting: a flow that
-    starts without the last flow's inputs must not read its evidence, ask slot or steer."""
-    from app.harness.kstyle.workspace import NOTES_FILE
+def _placeholders(args: Any) -> list[str]:
+    """H-11: a write argument still holding a template placeholder never runs."""
+    text = json.dumps(args.model_dump(mode="json"), ensure_ascii=False)
+    return list(dict.fromkeys(_PLACEHOLDER.findall(text)))
 
-    if db is None or not conversation_id:
-        return
-    await db.q().execute(
-        "DELETE FROM workspace_files WHERE conversation_id = $1 "
-        "AND (name = $2 OR starts_with(name, '01_agent_'))",
-        conversation_id, NOTES_FILE,
-    )
+
+def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[str]:
+    """A-29: guide calls earlier in this thread, excluding the call being answered now."""
+    names: set[str] = set()
+    for message in messages:
+        if not isinstance(message, AIMessage):
+            continue
+        for call in message.tool_calls or []:
+            if call.get("name") != "read_guide" or call.get("id") == current_call_id:
+                continue
+            name = (call.get("args") or {}).get("name")
+            if isinstance(name, str):
+                names.add(name)
+    return frozenset(names)
+
+
+def _original_results(messages: list[Any]) -> dict[str, str]:
+    """B-36: full tool results that shorten_tool_results replaced, kept on the stored message."""
+    found: dict[str, str] = {}
+    for message in messages:
+        if not isinstance(message, ToolMessage):
+            continue
+        original = (getattr(message, "additional_kwargs", None) or {}).get("original_tool_result")
+        if isinstance(original, str):
+            found[str(message.tool_call_id)] = original
+    return found
+
+
+def _call_key(name: str, args: Any) -> str:
+    payload = args.model_dump(mode="json") if hasattr(args, "model_dump") else args
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
+
+
+def tool_bundle(state: dict[str, Any], names: Any) -> set[str]:
+    """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
+
+    No tool search: the server picks the bundle. Plan turns and quick starts have their own fixed
+    sets; a caller may narrow further with `connected_tools`.
+    """
+    from app.harness.personal.code_session import PLAN_READ_TOOLS
+
+    available = {str(name) for name in names}
+    connected = state.get("connected_tools")
+    if isinstance(connected, (list, tuple, set, frozenset)):
+        available &= {str(name) for name in connected}
+    if state.get("plan_write"):
+        return available & set(PLAN_READ_TOOLS)
+    quick = state.get("quick_start")
+    if isinstance(quick, dict):
+        picked = {str(name) for name in (quick.get("read_tools") or ())}
+        picked |= {str(name) for name in (quick.get("write_tools") or ())}
+        if picked:
+            return available & picked
+    return available
+
+
+def _grounding_text(state: dict[str, Any]) -> str:
+    """What the user and the evidence actually said; model output is not grounding."""
+    parts = [_seen_text(state)]
+    for message in state.get("messages") or []:
+        if isinstance(message, ToolMessage):
+            parts.append(message_text(message))
+    context = state.get("context")
+    if isinstance(context, dict):
+        parts.append(str(context.get("evidenceText") or ""))
+    return "\n".join(part for part in parts if part)
+
+
+def _arg_strings(value: Any, key: str = "") -> list[str]:
+    if isinstance(key, str) and (
+        key == "id" or key.endswith("_id") or key.endswith("_ids") or key.endswith("Ids")
+    ):
+        return []
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        found: list[str] = []
+        for child_key, child in value.items():
+            found.extend(_arg_strings(child, str(child_key)))
+        return found
+    if isinstance(value, (list, tuple)):
+        found = []
+        for child in value:
+            found.extend(_arg_strings(child, key))
+        return found
+    return []
+
+
+def _ungrounded_write(state: Any, tool: Any, args: Any) -> list[str]:
+    """B-24: a URL, email or amount in a write that the conversation/evidence never held."""
+    if tool.tier in (Tier.READ, Tier.EXTERNAL_READ):
+        return []
+    context = _grounding_text(state)
+    found: list[str] = []
+    for text in _arg_strings(args.model_dump(mode="json")):
+        found.extend(ungrounded_mentions(text, context))
+    return list(dict.fromkeys(found))
 
 
 def leave_flow(summary: str, **update) -> Command:
@@ -697,73 +849,140 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     async def agent(state: dict) -> dict:
         # personal.tools imports this module, so the import stays lazy.
         from app.harness.personal.tools import now_note
+
         messages = list(state.get("messages") or [])
-        content = spec.prompt
-        lines = []
-        if spec.id == "personal":
+        # O-143: a routine/check/briefing run sees only its own SQL candidates and
+        # recent decisions, not the user's memories, open questions or active work.
+        background = _origin(state) is not Origin.USER_TURN
+        lines: list[str] = []
+        quick_block: SystemMessage | None = None
+        if spec.id == "personal" and not background:
             from app.harness.personal.reference import reference_lines
-            content = bot_prompt(content, state.get("bot"))
+
             try:
                 lines = await reference_lines(
                     db, state.get("user_id"), state.get("conversation_id"))
             except Exception:
                 lines = []
-            if lines:
-                # Sentence templates come from other users' documents.
-                content = content.rstrip() + "\n\n" + as_data("\n".join(lines), "reference_samples")
             quick = state.get("quick_start")
             if isinstance(quick, dict) and quick.get("instruction"):
                 sheet = json.dumps(quick.get("inputs") or {}, ensure_ascii=False)
-                content = content.rstrip() + "\n\n" + quick["instruction"] + "\n시트 입력: " + sheet
-        if not messages or not isinstance(messages[0], SystemMessage):
-            messages = [SystemMessage(content=content), *messages]
-        if spec.id == "personal":
-            from app.harness.personal.memories import memory_lines
+                quick_block = SystemMessage(
+                    content=quick["instruction"] + "\n시트 입력: " + sheet)
+        chat = turn_model.get() or model
+        model_name = str(getattr(getattr(chat, "ai", None), "model", "") or "")
+        fixed = fixed_system_message(
+            spec.prompt, cache=model_name.startswith("anthropic/")
+        )
+        rest = (
+            messages[1:]
+            if messages and isinstance(messages[0], SystemMessage)
+            else messages
+        )
+        facts_block = topics_block = past_block = attached_block = None
+        if spec.id == "personal" and not background:
+            from app.harness.personal.memories import memory_bot_id, memory_lines
+
             try:
-                kept = await memory_lines(db, state.get("user_id"))
+                kept = await memory_lines(
+                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
             except Exception:
                 kept = []
             if kept:
-                # After the fixed system prompt, so its cached prefix stays the same across turns.
-                facts = SystemMessage(content=as_data("\n".join(kept), "user_memories", None))
-                messages = [messages[0], facts, *messages[1:]]
+                facts_block = SystemMessage(
+                    content=as_data("\n".join(kept), "user_memories", None))
+            from app.harness.personal.memory_topics import topic_titles
+
+            try:
+                titles = await topic_titles(
+                    db, state.get("user_id"), memory_bot_id(state.get("bot")))
+            except Exception:
+                titles = []
+            if titles:
+                # Titles only: the body is read on demand, so it never grows the fixed prompt.
+                listed = "\n".join(f"{t['slug']}: {t['title']}" for t in titles)
+                topics_block = SystemMessage(content=as_data(listed, "memory_topics", None))
             from app.harness.personal.conversation_memory import PAST_NOTE, recall_lines
+
             recalled = await recall_lines(db, state)
             if recalled:
                 # Only on a hit, so a user without the consent pays no prompt tokens for it.
-                past = SystemMessage(content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
-                messages = [messages[0], past, *messages[1:]]
+                past_block = SystemMessage(
+                    content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
             attached = (state.get("context") or {}).get("evidenceText")
             if attached:
                 # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
-                messages = [
-                    messages[0],
-                    SystemMessage(content=as_data(attached, "attached_sources", None)),
-                    *messages[1:],
-                ]
-        about = spec.context(state) if spec.context is not None else None
-        if about:
-            # After the fixed system prompt, so its cached prefix stays the same across threads.
-            messages = [messages[0], SystemMessage(content=about), *messages[1:]]
-        # 시각은 분마다 바뀌니 고정 프롬프트 캐시를 깨지 않게 별도 메시지로 둬요.
-        messages = [
-            messages[0],
-            SystemMessage(content=now_note(datetime.now(UTC))),
-            *messages[1:],
-        ]
-        remembered = (state.get("summary") or "").strip()
+                attached_block = SystemMessage(
+                    content=as_data(attached, "attached_sources", None))
+        about = None if background else (spec.context(state) if spec.context is not None else None)
+        remembered = "" if background else (state.get("summary") or "").strip()
+        extras: list[SystemMessage] = []
         if remembered:
-            folded = SystemMessage(content=as_data(remembered, "summary", None))
-            messages = [messages[0], folded, *messages[1:]]
-        chat = turn_model.get() or model
+            extras.append(SystemMessage(content=as_data(remembered, "summary", None)))
+        # 시각은 분마다 바뀌니 고정 프롬프트 캐시를 깨지 않게 별도 메시지로 둬요.
+        extras.append(SystemMessage(content=now_note(datetime.now(UTC))))
+        if about:
+            extras.append(SystemMessage(content=about))
+        if attached_block is not None:
+            extras.append(attached_block)
+        if past_block is not None:
+            extras.append(past_block)
+        if topics_block is not None:
+            extras.append(topics_block)
+        if facts_block is not None:
+            extras.append(facts_block)
+        if spec.id == "personal" and not background:
+            # A-28: identity, quick start, reference samples and live context are variable blocks
+            # after the fixed prompt, never part of messages[0].
+            identity = spec.identity(state.get("bot")) if spec.identity is not None else None
+            if identity:
+                extras.append(SystemMessage(content=identity))
+            if quick_block is not None:
+                extras.append(quick_block)
+            if lines:
+                # Sentence templates come from other users' documents.
+                extras.append(
+                    SystemMessage(
+                        content=as_data("\n".join(lines), "reference_samples")
+                    )
+                )
+            from app.harness.personal.upcoming import (
+                active_work_lines,
+                company_bot_lines,
+            )
+
+            work = await active_work_lines(db, state.get("user_id"))
+            if work:
+                extras.append(SystemMessage(content=work))
+            bot_raw: Any = state.get("bot")
+            bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}
+            if bot.get("kind") == "push":
+                digest = await company_bot_lines(db, state.get("user_id"))
+                if digest:
+                    extras.append(SystemMessage(content=digest))
+            from app.harness.personal.open_questions import open_questions
+
+            asked = await open_questions(db, state.get("conversation_id"))
+            if asked:
+                extras.append(SystemMessage(content=asked))
+        messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
-        over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
+        repeated = bool(state.get("force_text"))
+        over = stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
-            messages = [*messages, SystemMessage(content=rejection.STOP_NOTE if stopped else _OVER_NOTE)]
-        from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
+            note = (
+                rejection.STOP_NOTE
+                if stopped
+                else _REPEAT_NOTE
+                if repeated
+                else _OVER_NOTE
+            )
+            messages = [*messages, SystemMessage(content=note)]
+        from app.harness.personal.code_session import PLAN_NOTE
 
         plan_only = bool(state.get("plan_write"))
-        offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
+        offered_names = tool_bundle(state, structured.keys())
+        offered = [tool for name, tool in structured.items() if name in offered_names]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
         shortened = shorten_tool_results(messages)
@@ -772,14 +991,32 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         target = chat if over else chat.bind_tools(offered)
         thinking()
-        reply = await _complete(
-            target,
-            messages,
-            text_only=over,
-            quiet=plan_only,
-            user_id=str(state.get("user_id") or ""),
-            conversation_id=str(state.get("conversation_id") or ""),
-        )
+
+        async def call(run_messages: list[Any]) -> Any:
+            return await _complete(
+                target,
+                run_messages,
+                text_only=over,
+                quiet=plan_only,
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(state.get("conversation_id") or ""),
+            )
+
+        try:
+            reply = await call(messages)
+        except DomainError as err:
+            if not is_context_overflow(err):
+                raise
+            reply = None
+            async for retry_messages in recovery_messages(messages, remembered, chat):
+                try:
+                    reply = await call(retry_messages)
+                    break
+                except DomainError as again:
+                    if not is_context_overflow(again):
+                        raise
+            if reply is None:
+                raise
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
@@ -798,6 +1035,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
                  supplied: bool | None = None) -> ToolContext:
+        bot_raw: Any = state.get("bot")
+        bot: dict[str, Any] = bot_raw if isinstance(bot_raw, dict) else {}
+        bot_id = bot.get("id")
         return ToolContext(
             user_id=acting_user(state),
             company_id=state.get("company_id"),
@@ -807,16 +1047,19 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             db=db,
             core=core,
             access_mode=mode.value,
+            origin=_origin(state).value,
             supplied=supplied,
             exposure=exposure,
             user_text=_seen_text(state),
+            bot_id=str(bot_id) if bot_id else None,
+            bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
+            read_guides=_guides_read(state.get("messages") or [], call_id),
+            original_results=_original_results(state.get("messages") or []),
         )
 
     def _callable(state: dict, name: str):
-        """The tool a call may run: the plan turn offers read tools only, so no other name runs."""
-        from app.harness.personal.code_session import PLAN_READ_TOOLS
-
-        if state.get("plan_write") and name not in PLAN_READ_TOOLS:
+        """The tool a call may run: the bundle the server bound for this intent, nothing else."""
+        if name not in tool_bundle(state, tools_by_name):
             return None
         return tools_by_name.get(name)
 
@@ -825,17 +1068,23 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         together. An outside read, a write, an unknown tool or bad args ends the run."""
         exposure = _exposure(state, tools_by_name)
         batch = []
+        seen_keys: set[str] = set()
+        already = state.get("tool_seen") or {}
         for call in pending[:room]:
             name, raw_args, call_id = _parts(call)
             tool = _callable(state, name)
             if (tool is None or tool.tier is not Tier.READ or name in FLOW_STARTS or name in WAITING_TOOLS
                     or write_needs_approval(mode, tool.tier, state.get("quick_start"), name,
-                                            exposure=exposure)):
+                                            exposure=exposure, origin=_origin(state))):
                 break
             try:
                 args = tool.args_model.model_validate(raw_args)
             except ValidationError:
                 break
+            key = _call_key(name, args)
+            if key in already or key in seen_keys:
+                break
+            seen_keys.add(key)
             batch.append((tool, args, call_id))
         return batch
 
@@ -877,11 +1126,29 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             flow = flow or result
             messages.append(ToolMessage(content=json.dumps(answer), tool_call_id=call_id))
         answered = {call_id for _tool, _args, call_id in batch}
+        seen = dict(state.get("tool_seen") or {})
+        cache = dict(state.get("tool_cache") or {})
+        for (tool, args, _call_id), result in zip(batch, results, strict=True):
+            if tool.tier is not Tier.READ:
+                continue
+            key = _call_key(tool.name, args)
+            seen[key] = int(seen.get(key, 0)) + 1
+            if isinstance(result, ToolMessage):
+                cache[key] = result.content
         if flow is None:
-            return _tool_command(state, messages, answered, tool_calls_used=used + len(batch))
+            return _tool_command(
+                state,
+                messages,
+                answered,
+                tool_calls_used=used + len(batch),
+                tool_seen=seen,
+                tool_cache=cache,
+            )
         update = dict(flow.update or {})
         update["messages"] = [*(update.get("messages") or []), *messages]
         update["tool_calls_used"] = used + len(batch)
+        update["tool_seen"] = seen
+        update["tool_cache"] = cache
         return Command(update=update, goto=flow.goto)
 
     def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
@@ -938,7 +1205,71 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         # shortcut: an outside read goes out as READ, because the api-client's ToolTier has three
         # values and may not change shape before push-fe F3. Send EXTERNAL_READ once it knows it.
         tier = (Tier.READ if meta["tier"] is Tier.EXTERNAL_READ else meta["tier"]).value
+        tool_tier = (meta or {}).get("tier")
+        if tool_tier not in (Tier.READ, Tier.EXTERNAL_READ):
+            placeholders = _placeholders(args)
+            if placeholders:
+                blocked = {"error": "PLACEHOLDER_ARGS", "placeholders": placeholders}
+                emit(_tool_event(tool.name, "err", summary, tier, blocked))
+                return _tool_command(
+                    state,
+                    [ToolMessage(
+                        content=json.dumps(blocked, ensure_ascii=False),
+                        tool_call_id=call_id,
+                    )],
+                    {call_id},
+                    tool_calls_used=used + 1,
+                )
+        origin = _origin(state)
+        if mode is AccessMode.READ_ONLY and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            blocked = {"error": "READ_ONLY", "message": "읽기 전용 모드라 실행하지 않았어요."}
+            await _audit_refusal(db, state, tool.name, args, "READ_ONLY")
+            return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
+        if tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            sensitive = outbound_guard(tool.name, args)
+            if sensitive:
+                blocked = {"error": "SENSITIVE_VALUE_BLOCKED", "kinds": sensitive}
+                await _audit_refusal(db, state, tool.name, args, "SENSITIVE_VALUE_BLOCKED")
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
         exposure = _exposure(state, tools_by_name)
+        read_key = (
+            _call_key(tool.name, args)
+            if tool_tier in (Tier.READ, Tier.EXTERNAL_READ)
+            else None
+        )
+        seen = dict(state.get("tool_seen") or {})
+        cache = dict(state.get("tool_cache") or {})
+        if read_key is not None:
+            count = int(seen.get(read_key, 0))
+            if count >= 2:
+                seen[read_key] = count + 1
+                answer = {"notice": _REPEAT_NOTE}
+                emit(_tool_event(tool.name, "err", summary, tier, answer))
+                return _tool_command(
+                    state,
+                    [
+                        ToolMessage(
+                            content=json.dumps(answer, ensure_ascii=False),
+                            tool_call_id=call_id,
+                        )
+                    ],
+                    {call_id},
+                    tool_calls_used=used + 1,
+                    tool_seen=seen,
+                    tool_cache=cache,
+                    force_text=True,
+                )
+            if count == 1 and read_key in cache:
+                seen[read_key] = count + 1
+                emit(_tool_event(tool.name, "ok", summary, tier, {"cached": True}))
+                return _tool_command(
+                    state,
+                    [ToolMessage(content=cache[read_key], tool_call_id=call_id)],
+                    {call_id},
+                    tool_calls_used=used + 1,
+                    tool_seen=seen,
+                    tool_cache=cache,
+                )
         page = {}
         if meta["tier"] is Tier.EXTERNAL_READ:
             thread = state.get("conversation_id")
@@ -950,7 +1281,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             args.url, exposure, _seen_text(state), page["granted"])
         quick = state.get("quick_start")
         asks = write_needs_approval(
-            mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated)
+            mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated,
+            origin=origin)
+        ungrounded = _ungrounded_write(state, tool, args)
+        if ungrounded:
+            asks = True
         if asks:
             log_event(
                 TOOL_HELD,
@@ -959,10 +1294,19 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 conversation_id=str(state.get("conversation_id") or ""),
                 tier=tier,
                 exposure=str(exposure),
+                ungrounded=len(ungrounded),
             )
-        if asks and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page):
+        if (
+            asks
+            and not ungrounded
+            and not write_needs_approval(
+                mode, meta["tier"], quick, tool.name, **page, origin=origin)
+        ):
             logging.getLogger(__name__).warning(
-                "tool %s held for the user: untrusted text in the thread (%s)", tool.name, exposure)
+                "tool %s held for the user: untrusted text in the thread (%s)",
+                tool.name,
+                exposure,
+            )
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
@@ -974,6 +1318,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 tool=tool,
                 args=args,
                 tool_call_id=call_id,
+                allow_always=standing_options(
+                    tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
             )
             if created:
                 emit(_tool_event(tool.name, "wait", summary, tier))
@@ -1001,19 +1347,26 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 ToolMessage(content=json.dumps(entered), tool_call_id=call_id),
             ]
             update["tool_calls_used"] = used + 1
+            update["tool_seen"] = seen
+            update["tool_cache"] = cache
             return Command(update=update, goto=result.goto)
         tool_state = "ok" if ok else "err"
         emit(_tool_event(tool.name, tool_state, summary, tier, result, retried))
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
+        content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
+        if read_key is not None:
+            seen[read_key] = int(seen.get(read_key, 0)) + 1
+            if ok:
+                cache[read_key] = content
         return _tool_command(
             state,
-            [ToolMessage(
-                content=as_data(json.dumps(result, ensure_ascii=False), tool.name),
-                tool_call_id=call_id)],
+            [ToolMessage(content=content, tool_call_id=call_id)],
             {call_id},
             tool_calls_used=used + 1,
+            tool_seen=seen,
+            tool_cache=cache,
         )
 
     def after_agent(state: HarnessState) -> str:

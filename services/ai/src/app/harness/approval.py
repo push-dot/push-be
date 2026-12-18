@@ -16,7 +16,8 @@ from app.ingest.web_page import find_urls
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
 approval_conversation_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
-    "approval_conversation_id", default=None)
+    "approval_conversation_id", default=None
+)
 
 APPROVE_ALWAYS = "approve_always"
 # Core stores every answer but reject as APPROVED (conversations.ts resolveApproval), so both
@@ -103,7 +104,7 @@ _SUPPLIED = (
     "JOIN user_links l ON l.id = (a->>'id')::uuid AND l.user_id = m.user_id "
     "WHERE a->>'kind' = 'link') AS links "
     "FROM messages m WHERE m.conversation_id = $1 AND m.user_id = $2 AND m.role = 'USER' "
-    "AND (strpos(lower(m.text), $3) > 0 OR m.attachments @> '[{\"kind\": \"link\"}]') "
+    'AND (strpos(lower(m.text), $3) > 0 OR m.attachments @> \'[{"kind": "link"}]\') '
     "UNION ALL SELECT '', ARRAY(SELECT l.url FROM user_links l WHERE l.user_id = $2 "
     "AND l.deleted_at IS NULL AND strpos(lower(l.url), $3) > 0)"
 )
@@ -116,7 +117,8 @@ async def user_supplied(db, conversation_id, user_id, url: str) -> bool:
     if wanted is None:
         return False
     rows = await db.q().fetch(
-        _SUPPLIED, UUID(str(conversation_id)), UUID(str(user_id)), site_host(url))
+        _SUPPLIED, UUID(str(conversation_id)), UUID(str(user_id)), site_host(url)
+    )
     return any(
         normalize_url(given) == wanted
         for row in rows
@@ -181,7 +183,8 @@ async def site_page(db, conversation_id, url: str) -> SitePage:
     if wanted is None:
         return SitePage()
     rows = await db.q().fetch(
-        _KNOWN_PAGES, UUID(str(conversation_id)), *_posting_filter(url, wanted))
+        _KNOWN_PAGES, UUID(str(conversation_id)), *_posting_filter(url, wanted)
+    )
     found = {row["kind"]: row["owner"] for row in rows if _covers(row, wanted)}
     named: tuple[PageKind, ...] = ("posting", "company")
     return next((SitePage(kind, found[kind]) for kind in named if kind in found), SitePage())
@@ -196,10 +199,14 @@ def _covers(row: Mapping[str, str], wanted: str | None) -> bool:
 
 async def site_granted(db, conversation_id, url: str) -> bool:
     """False in a conversation without a bot: there every page the user did not give asks."""
-    return bool(await db.q().fetchval(
-        "SELECT EXISTS (SELECT 1 FROM bot_site_grants g "
-        "JOIN conversations c ON c.bot_id = g.bot_id WHERE c.id = $1 AND g.host = $2)",
-        UUID(str(conversation_id)), site_host(url)))
+    return bool(
+        await db.q().fetchval(
+            "SELECT EXISTS (SELECT 1 FROM bot_site_grants g "
+            "JOIN conversations c ON c.bot_id = g.bot_id WHERE c.id = $1 AND g.host = $2)",
+            UUID(str(conversation_id)),
+            site_host(url),
+        )
+    )
 
 
 async def remember_site(db, conversation_id, url: str) -> None:
@@ -209,13 +216,22 @@ async def remember_site(db, conversation_id, url: str) -> None:
     await db.q().execute(
         "INSERT INTO bot_site_grants (bot_id, host, kind) SELECT c.bot_id, $2, $3 "
         "FROM conversations c WHERE c.id = $1 AND c.bot_id IS NOT NULL ON CONFLICT DO NOTHING",
-        UUID(str(conversation_id)), site_host(url), page.kind)
+        UUID(str(conversation_id)),
+        site_host(url),
+        page.kind,
+    )
 
 
 def tool_action_event(
-    approval_id: str, summary: str, tool_name: str, args: dict, display=None, *,
+    approval_id: str,
+    summary: str,
+    tool_name: str,
+    args: dict,
+    display=None,
+    *,
     title: str | None = None,
     options: tuple[dict, ...] | None = None,
+    screenshot: bytes | None = None,
 ) -> dict:
     card = CARDS.get(tool_name, DEFAULT_CARD)
     event = {
@@ -233,23 +249,29 @@ def tool_action_event(
     # display is the row list from the tool's display(args, db) hook. No colour.
     if display:
         event["rows"] = display
+    # H-23: the masked page the user is about to submit. Bytes only, never the field values.
+    if screenshot:
+        import base64
+
+        event["screenshot"] = "data:image/jpeg;base64," + base64.b64encode(screenshot).decode()
     return event
 
 
 async def _apply_title(db, payload: dict, fallback: str) -> str:
-    """"{company} · {title}에 지원해요", the generic summary when the posting is not found."""
+    """ "{company} · {title}에 지원해요", the generic summary when the posting is not found."""
     try:
         posting_id = UUID(str(payload.get("posting_id")))
     except ValueError:
         return fallback
-    row = await db.q().fetchrow(
-        "SELECT company, title FROM job_postings WHERE id = $1", posting_id)
+    row = await db.q().fetchrow("SELECT company, title FROM job_postings WHERE id = $1", posting_id)
     if row is None:
         return fallback
     return f"{row['company']} · {row['title']}에 지원해요"
 
 
-_HIDDEN = re.compile(r"[\x00-\x20\x7f-\x9f\xad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff]")
+_HIDDEN = re.compile(
+    r"[\x00-\x20\x7f-\x9f\xad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff]"
+)
 
 
 def _shown(url: str) -> str:
@@ -259,7 +281,15 @@ def _shown(url: str) -> str:
 
 
 async def create_tool_approval(
-    db, *, user_id, conversation_id, job_id, tool, args, tool_call_id,
+    db,
+    *,
+    user_id,
+    conversation_id,
+    job_id,
+    tool,
+    args,
+    tool_call_id,
+    allow_always: bool = True,
 ) -> tuple[dict, bool]:
     approval_id = approval_id_for(str(job_id), str(tool_call_id))
     if isinstance(args, dict):
@@ -280,6 +310,14 @@ async def create_tool_approval(
         except Exception:
             logging.getLogger(__name__).warning("card rows failed: %s", tool.name, exc_info=True)
             rows = None
+        shot_hook = getattr(tool, "card_screenshot", None)
+        try:
+            screenshot = await shot_hook(args, db) if shot_hook is not None else None
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "card screenshot failed: %s", tool.name, exc_info=True
+            )
+            screenshot = None
     finally:
         approval_conversation_id.reset(token)
     card = CARDS.get(tool.name, DEFAULT_CARD)
@@ -290,17 +328,28 @@ async def create_tool_approval(
         host = site_host(payload["url"])
         page = await site_page(db, conversation_id, payload["url"])
         title, summary = (
-            form.format(owner=page.owner or host, host=host) for form in _ASKS[page.kind])
-        # The host alone hides what rides in the path and query, so the card shows the whole address.
+            form.format(owner=page.owner or host, host=host) for form in _ASKS[page.kind]
+        )
+        # The host alone hides what rides in the path and query, so the card shows the
+        # whole address.
         summary = f"{summary}\n{_shown(payload['url'])}"
         in_bot = await db.q().fetchval(
-            "SELECT bot_id IS NOT NULL FROM conversations WHERE id = $1",
-            UUID(str(conversation_id)))
+            "SELECT bot_id IS NOT NULL FROM conversations WHERE id = $1", UUID(str(conversation_id))
+        )
         if not in_bot:
             options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
+    if not allow_always:
+        options = tuple(option for option in options if option["id"] != APPROVE_ALWAYS)
     event = tool_action_event(
-        approval_id, summary, tool.name, payload, rows or None,
-        title=title, options=options)
+        approval_id,
+        summary,
+        tool.name,
+        payload,
+        rows or None,
+        title=title,
+        options=options,
+        screenshot=screenshot,
+    )
     existing = await db.q().fetchrow("SELECT id FROM approvals WHERE id = $1", UUID(approval_id))
     if existing is not None:
         return event, False
@@ -320,7 +369,8 @@ async def create_tool_approval(
         stored,
         tool.name,
         # The dict itself: both drivers encode it as a jsonb object. A json.dumps string would be
-        # stored as a jsonb string under asyncpg's codec, and core's `tool_args @>` check never matches it.
+        # stored as a jsonb string under asyncpg's codec, and core's `tool_args @>` check
+        # never matches it.
         payload,
         tool_call_id,
         job_id,

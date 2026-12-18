@@ -7,17 +7,24 @@ from typing import ClassVar
 from unittest.mock import patch
 
 import httpx
+from langchain_core.messages import SystemMessage
 
-from app.harness.core_client import CoreClient
 from app.harness.approval import CARDS
+from app.harness.core_client import CoreClient
 from app.harness.graph import bot_prompt
 from app.harness.personal.resume.graph import build_resume_graph
-from app.harness.personal.tools import CARD_LABEL
+from app.harness.personal.tools import CARD_LABEL, PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
 from app.harness.status import (
-    NODE_STATUS, STEPS, TOOL_STATUS, WORKING, Run, current_run, tool_status,
+    NODE_STATUS,
+    STEPS,
+    TOOL_STATUS,
+    WORKING,
+    Run,
+    current_run,
+    tool_status,
 )
 from tests.harness_fakes import CONV, USER, Rows, ScriptedLC, managed_ai, run, service
 
@@ -245,7 +252,7 @@ def test_a_tool_with_no_line_says_the_generic_one_and_never_its_name():
 def test_every_personal_write_names_its_card():
     """A page-read card waits on its board's own line (ChatBotStatusApprove)."""
     write_tiers = {Tier.SAFE_WRITE, Tier.RISKY_WRITE}
-    writes = {tool.name for tool in REGISTRY["personal"].tools if tool.tier in write_tiers}
+    writes = {tool.name for tool in PERSONAL_TOOLS if tool.tier in write_tiers}
 
     assert set(CARD_LABEL) == writes, "a quick start asks before every write"
 
@@ -332,6 +339,17 @@ def _system_prompt() -> str:
     return first[0].content
 
 
+def _identity() -> str:
+    first = SeeingLC.seen[0]
+    return next(
+        message.content
+        for message in first
+        if isinstance(message, SystemMessage)
+        and isinstance(message.content, str)
+        and message.content.startswith("당신은 Push에서")
+    )
+
+
 COMPANY_BOT = {
     "company_id": None,
     "resume_state": None,
@@ -350,14 +368,16 @@ async def test_a_company_bot_knows_its_name_and_its_posting():
 
     await run(runtime, _payload("안녕"))
 
-    who, rest = _system_prompt().split("\n", 1)
+    who, rest = _identity().split("\n", 1)
     assert who.startswith(
         '당신은 Push에서 "모아페이" 회사에 지원하는 구직자를 돕는 "모아페이 Bot"이에요.'
     )
     assert f'기준 공고: "백엔드 엔지니어" (posting_id {POSTING})' in who
-    assert "에이전트" not in rest, "the web's first line is not there to contradict the bot's"
-    assert "요금제" not in rest, "the app says 플랜"
+    assert "요금제" not in _identity(), "the app says 플랜"
     assert "플랜에 따라 참고하는 연차 범위와 점수대가 달라요." in rest
+    fixed = _system_prompt()
+    assert "에이전트" not in fixed, "the fixed prompt is shared with web conversations"
+    assert "요금제" not in fixed
 
 
 async def test_the_push_bot_calls_itself_a_bot_and_a_web_conversation_keeps_its_prompt():
@@ -365,15 +385,17 @@ async def test_the_push_bot_calls_itself_a_bot_and_a_web_conversation_keeps_its_
     ScriptedLC.replies = [{"content": "안녕하세요"}, {"content": "안녕하세요"}]
     _svc, runtime = _runtime(Rows(dict(PUSH_BOT)), SeeingLC)
     await run(runtime, _payload("안녕"))
-    pushed = _system_prompt()
+    pushed = _identity()
 
     SeeingLC.seen = []
     _svc, web = _runtime(Rows(), SeeingLC)
     await run(web, _payload("안녕"))
 
-    who, rest = pushed.split("\n", 1)
+    who, _rest = pushed.split("\n", 1)
     assert who.startswith('당신은 Push에서 구직자의 커리어를 돕는 "Push Bot"이에요.')
-    assert "에이전트" not in rest, "the web's first line is not there to contradict the bot's"
+    assert _identity().startswith(
+        "당신은 Push에서 구직자의 커리어를 돕는 에이전트예요."
+    )
     assert _system_prompt() == REGISTRY["personal"].prompt
 
 

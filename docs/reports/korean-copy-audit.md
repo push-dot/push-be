@@ -530,28 +530,28 @@ All rows below were checked against the Toss/humanize rules and kept. `prompt` i
 | services/ai/src/app/harness/personal/tools.py:835 | chat | 이 사람을 팔로우해요 | 이 사람을 팔로우해요 | 이미 해요체·간결 |
 | services/ai/src/app/harness/personal/tools.py:838 | chat | 내 프로필을 수정해요 | 내 프로필을 수정해요 | 이미 해요체·간결 |
 | services/ai/src/app/harness/personal/tools.py:840 | chat | 일정을 삭제해요 | 일정을 삭제해요 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/final.py:7 | chat | 만든 것 | 만든 것 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/final.py:7 | chat | 대신 정한 것 | 대신 정한 것 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/final.py:7 | chat | 확인이 필요한 점 | 확인이 필요한 점 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/final.py:7 | chat | 다음 | 다음 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/subagent.py:25 | chat | 도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써요. | 도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써요. | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/subagent.py:211 | chat | 도구 호출 한도 | 도구 호출 한도 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/subagent.py:216 | chat | (읽음) | (읽음) | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/ask.py:8 | chat | 이렇게 정했어요. 괜찮으면 '그대로', 다시 넣을 게 있으면 알려 주세요. | 이렇게 정했어요. 괜찮으면 '그대로', 다시 넣을 게 있으면 알려 주세요. | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/ask.py:34 | chat | 그대로 | 그대로 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/ask.py:34 | chat | 다시 넣기 | 다시 넣기 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/ledger.py:68 | chat | 확인 | 확인 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/ledger.py:68 | chat | 미확인 | 미확인 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/review.py:50 | chat | 시간 안에 끝나지 않았어요 | 시간 안에 끝나지 않았어요 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/review.py:50 | chat | 끝내지 못했어요 | 끝내지 못했어요 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:28 | chat | 가 | 가 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:29 | chat | 을 | 을 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:29 | chat | 가 | 가 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:29 | chat | 힣 | 힣 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:29 | chat | 를 | 를 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:55 | chat | 초 | 초 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:63 | chat | 서류 | 서류 | 이미 해요체·간결 |
-| services/ai/src/app/harness/kstyle/verify.py:77 | chat | 대조하지 못했어요 | 대조하지 못했어요 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/final.py:7 | chat | 만든 것 | 만든 것 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/final.py:7 | chat | 대신 정한 것 | 대신 정한 것 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/final.py:7 | chat | 확인이 필요한 점 | 확인이 필요한 점 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/final.py:7 | chat | 다음 | 다음 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/subagent.py:25 | chat | 도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써요. | 도구 없이 지금까지 찾은 것으로 결과 JSON 하나만 써요. | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/subagent.py:211 | chat | 도구 호출 한도 | 도구 호출 한도 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/subagent.py:216 | chat | (읽음) | (읽음) | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/ask.py:8 | chat | 이렇게 정했어요. 괜찮으면 '그대로', 다시 넣을 게 있으면 알려 주세요. | 이렇게 정했어요. 괜찮으면 '그대로', 다시 넣을 게 있으면 알려 주세요. | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/ask.py:34 | chat | 그대로 | 그대로 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/ask.py:34 | chat | 다시 넣기 | 다시 넣기 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/ledger.py:68 | chat | 확인 | 확인 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/ledger.py:68 | chat | 미확인 | 미확인 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/review.py:50 | chat | 시간 안에 끝나지 않았어요 | 시간 안에 끝나지 않았어요 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/review.py:50 | chat | 끝내지 못했어요 | 끝내지 못했어요 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:28 | chat | 가 | 가 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:29 | chat | 을 | 을 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:29 | chat | 가 | 가 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:29 | chat | 힣 | 힣 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:29 | chat | 를 | 를 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:55 | chat | 초 | 초 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:63 | chat | 서류 | 서류 | 이미 해요체·간결 |
+| services/ai/src/app/harness/evidence_loop/verify.py:77 | chat | 대조하지 못했어요 | 대조하지 못했어요 | 이미 해요체·간결 |
 | services/ai/src/app/harness/personal/resume/profile_document.py:13 | chat | Push 프로필 | Push 프로필 | 이미 해요체·간결 |
 | services/ai/src/app/harness/personal/resume/tools.py:455 | chat | 첨부 파일을 읽어요 | 첨부 파일을 읽어요 | 이미 해요체·간결 |
 | services/ai/src/app/harness/personal/resume/tools.py:456 | chat | 미리 읽은 페이지만 봐요 | 미리 읽은 페이지만 봐요 | 이미 해요체·간결 |

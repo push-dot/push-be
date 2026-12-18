@@ -13,7 +13,7 @@ from app.domain.plan_levers import PlanLevers
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
 from app.framework.provider_failure import provider_failure
-from app.harness.kstyle import stats
+from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
 
 log = logging.getLogger(__name__)

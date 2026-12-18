@@ -73,7 +73,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
     plan: "FREE",
     payload: { sourceId: id },
   });
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"));
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"), ctx.traceId ?? ctx.rid);
   return data(201, {
     id, fileName, mimeType: mime, size: payload.length, sha256: sha, status: "STORED",
     textQuality: "UNKNOWN", jobId,

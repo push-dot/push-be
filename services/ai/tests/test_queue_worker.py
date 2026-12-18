@@ -58,6 +58,14 @@ class MemoryJobs:
             job["status"] = "QUEUED"
             job["updated_at"] = now
 
+    async def hold(self, job_id, run_after, now):
+        job = self.jobs[job_id]
+        if job["status"] == "RUNNING":
+            job["status"] = "QUEUED"
+            job["run_after"] = run_after
+            job["heartbeat_at"] = None
+            job["updated_at"] = now
+
     async def forward(self, job_id, queue, now):
         job = self.jobs[job_id]
         if job["status"] == "RUNNING":

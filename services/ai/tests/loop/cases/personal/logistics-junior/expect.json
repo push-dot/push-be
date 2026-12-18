@@ -1,0 +1,6 @@
+{
+  "status": "done",
+  "turns": 1,
+  "reply_contains": ["자기소개"],
+  "max_cost_usd": 1.0
+}

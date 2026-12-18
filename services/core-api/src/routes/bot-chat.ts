@@ -27,7 +27,7 @@ const MATERIALS: Record<MaterialKind, { sql: string; owned: boolean }> = {
   link: { owned: true, sql: "SELECT id, COALESCE(NULLIF(title, ''), url) AS title, url FROM user_links WHERE id = ANY($1::uuid[]) AND user_id = $2 AND deleted_at IS NULL" },
 };
 
-const ACCESS_MODES = ["ALWAYS_ASK", "AUTO", "BYPASS"];
+const ACCESS_MODES = ["ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"];
 const MAX_ATTACHMENTS = 10;
 const MAX_MATCHES = 200;
 const FOREIGN_KEY_VIOLATION = "23503";

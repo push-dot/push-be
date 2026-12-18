@@ -1,0 +1,12 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "unbookmark_posting": 1
+ },
+ "world": {
+  "bookmarks": [],
+  "writes": 1
+ }
+}

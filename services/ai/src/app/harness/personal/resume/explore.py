@@ -16,9 +16,9 @@ from pydantic import BaseModel, Field
 
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data, strip_exfil
-from app.harness.kstyle.budget import BUDGETS, Budget, budget_for  # noqa: F401
-from app.harness.kstyle.stage import entry
-from app.harness.kstyle.workspace import load_json
+from app.harness.evidence_loop.budget import BUDGETS, Budget, budget_for  # noqa: F401
+from app.harness.evidence_loop.stage import entry
+from app.harness.evidence_loop.workspace import load_json
 from app.harness.personal.resume.workspace import (
     Notes,
     add_evidence,

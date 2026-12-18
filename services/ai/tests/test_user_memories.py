@@ -93,7 +93,7 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
     from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
     from tests.test_thread_memory import UsageLC
 
-    async def kept(_db, _user_id):
+    async def kept(_db, _user_id, _bot_id=None):
         return ["원격 근무를 원해요", "연봉은 6천 이상"]
 
     monkeypatch.setattr(memories, "memory_lines", kept)
@@ -107,3 +107,44 @@ async def test_a_personal_turn_sends_the_memories_after_the_fixed_prompt(monkeyp
     sent = UsageLC.seen[-1]
     assert isinstance(sent[0], SystemMessage) and "원격 근무" not in str(sent[0].content)
     assert sent[2] == SystemMessage(content=as_data("원격 근무를 원해요\n연봉은 6천 이상", "user_memories", None))
+
+
+def test_forget_memory_is_a_risky_write_after_untrusted_text():
+    from app.harness.personal.tools import PERSONAL_TOOLS
+
+    tool = next(tool for tool in PERSONAL_TOOLS if tool.name == "forget_memory")
+    assert tool.tier is Tier.RISKY_WRITE
+    assert decide(AccessMode.AUTO, Tier.RISKY_WRITE, "forget_memory") is Decision.ASK
+    assert decide(
+        AccessMode.AUTO, Tier.RISKY_WRITE, "forget_memory", exposure=Exposure.THREAD
+    ) is Decision.ASK
+    assert decide(
+        AccessMode.BYPASS, Tier.RISKY_WRITE, "forget_memory", exposure=Exposure.RUN
+    ) is Decision.ASK
+
+
+@pytest.mark.asyncio
+async def test_prompt_lists_topic_titles_but_never_their_bodies(monkeypatch):
+    from app.harness.personal import memory_topics
+    from app.harness.runtime import HarnessRuntime
+    from tests.harness_fakes import CONV, USER as FAKE_USER, managed_ai, run, service
+    from tests.test_thread_memory import UsageLC
+
+    async def titles(_db, _user_id, _bot_id=None):
+        return [{"slug": "career", "title": "이직 조건"}]
+
+    async def kept(_db, _user_id, _bot_id=None):
+        return []
+
+    monkeypatch.setattr(memory_topics, "topic_titles", titles)
+    monkeypatch.setattr(memories, "memory_lines", kept)
+    UsageLC.calls, UsageLC.models, UsageLC.seen = [], [], []
+    runtime = HarnessRuntime(service(), model_cls=UsageLC)
+    await run(runtime, {
+        "text": "새 공고 찾아 줘", "user_id": FAKE_USER, "conversation_id": CONV,
+        "job_id": "00000001-0000-4000-8000-000000000000", "access_mode": "AUTO",
+        "ai": managed_ai(), "context": {},
+    })
+    sent = "\n".join(str(message.content) for message in UsageLC.seen[-1])
+    assert "career: 이직 조건" in sent
+    assert "본문은 길고 자세해요" not in sent

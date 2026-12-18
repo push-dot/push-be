@@ -276,6 +276,12 @@ for mod, tree in modules.items():
                 first = fold(inner.value, mod, func)
                 if first:
                     fragment = first[0]
+        if not fragment:
+            # Same literal fallback as the general loop above: an f-string's constant text or a
+            # local sql assignment is what a test's captured statement must contain.
+            parts = [s for s in literals(arg, mod, func, [], set()) if WORDS.search(s)]
+            if parts:
+                fragment = max(parts, key=len)
         sites.append({"file": os.path.relpath(path, root.parent), "line": node.lineno,
                       "fragment": fragment or f"<unfoldable {ast.unparse(arg)}>"})
 

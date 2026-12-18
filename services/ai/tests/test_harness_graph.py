@@ -640,8 +640,8 @@ def _billing_call(case, monkeypatch):
     from types import SimpleNamespace
     from uuid import uuid4
 
-    from push_agent.harness import tools as employer
     from app.harness.personal import tools as personal
+    from push_agent.harness import tools as employer
 
     seen = {}
 
@@ -953,8 +953,9 @@ async def test_no_retry_outside_always_ask_or_for_other_questions(mode, text):
     "정리했어요.\n\n> 이대로 저장할까요",
 ])
 def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(text):
-    from app.harness.graph import _asks_in_text
     from langchain_core.messages import AIMessage
+
+    from app.harness.graph import _asks_in_text
 
     assert _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 
@@ -970,8 +971,9 @@ def test_a_confirm_question_is_found_through_markdown_emoji_and_a_closing_line(t
     "",
 ])
 def test_no_confirm_question_unless_it_is_the_final_sentence(text):
-    from app.harness.graph import _asks_in_text
     from langchain_core.messages import AIMessage
+
+    from app.harness.graph import _asks_in_text
 
     assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
 
@@ -988,7 +990,9 @@ async def test_eight_long_tool_results_stay_inside_the_turn_budget():
         prompt="help",
         tools=[ToolSpec("read_big_doc", Tier.READ, ReadArgs, read, lambda args: args.id)],
     )
-    replies = [{"tool_calls": [_call("read_big_doc", f"r{i}", "d1")]} for i in range(1, 9)]
+    replies = [
+        {"tool_calls": [_call("read_big_doc", f"r{i}", f"d{i}")]} for i in range(1, 9)
+    ]
     replies.append({"content": "끝"})
     model = ScriptedChat(replies)
     graph = build_harness_graph(spec, MemorySaver(), model=model, db=MemApprovals(), core=object())
@@ -1001,3 +1005,46 @@ async def test_eight_long_tool_results_stay_inside_the_turn_budget():
     assert humans[-1].content == "hi"
     newest = [m for m in last if isinstance(m, ToolMessage)][-1]
     assert "생략됨" not in message_text(newest)
+
+
+async def test_read_only_refuses_a_write_without_opening_a_card():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1")]},
+        {"content": "done"},
+    ])
+    graph, db = _graph(model, runs)
+    await _events(graph, _input("READ_ONLY"))
+    assert runs == []
+    assert db.rows == []
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and '"READ_ONLY"' in tool_messages[-1].content
+
+
+async def test_check_origin_turns_a_bypass_write_into_a_card():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1")]},
+        {"content": "waiting"},
+    ])
+    graph, db = _graph(model, runs)
+    payload = {**_input("BYPASS"), "origin": "check"}
+    events = await _events(graph, payload)
+    assert runs == []
+    assert len(db.rows) == 1
+    assert any(event.get("type") == "approval" for event in events)
+
+
+async def test_sensitive_numbers_never_reach_a_write_tool():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1", "900101-1234567")]},
+        {"content": "done"},
+    ])
+    graph, db = _graph(model, runs)
+    await _events(graph, _input("BYPASS"))
+    assert runs == []
+    assert db.rows == []
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and "SENSITIVE_VALUE_BLOCKED" in tool_messages[-1].content
+    assert "900101-1234567" not in tool_messages[-1].content

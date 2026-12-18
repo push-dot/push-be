@@ -1,0 +1,281 @@
+"""O-45/O-47/O-48/O-50: the nightly memory tidy on a migrated Postgres."""
+
+from __future__ import annotations
+
+import json
+import os
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+
+from app.clock import utcnow
+from app.framework.provider_failure import ProviderHttpError
+from app.harness.personal import memories, memory_tidy
+
+asyncpg = pytest.importorskip("asyncpg")
+URL = os.environ.get("BILLING_PG_URL", "")
+pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
+
+
+class _ConnPool:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def acquire(self):
+        conn = self.conn
+
+        class _Ctx:
+            async def __aenter__(self):
+                return conn
+
+            async def __aexit__(self, *exc):
+                return False
+
+        return _Ctx()
+
+    async def fetch(self, *args):
+        return await self.conn.fetch(*args)
+
+    async def fetchrow(self, *args):
+        return await self.conn.fetchrow(*args)
+
+    async def fetchval(self, *args):
+        return await self.conn.fetchval(*args)
+
+    async def execute(self, *args):
+        return await self.conn.execute(*args)
+
+
+@pytest.fixture
+async def db():
+    from app.db import DB, _init_conn
+
+    conn = await asyncpg.connect(URL)
+    await _init_conn(conn)
+    tx = conn.transaction()
+    await tx.start()
+    try:
+        yield DB(_ConnPool(conn))
+    finally:
+        await tx.rollback()
+        await conn.close()
+
+
+async def person(db):
+    user = uuid4()
+    await db.q().execute(
+        "INSERT INTO users (id, provider, provider_subject, display_name) "
+        "VALUES ($1, 'test', $2, 'tidy')",
+        user,
+        str(user),
+    )
+    return user
+
+
+async def company_bot(db, user, name="A"):
+    bot = uuid4()
+    await db.q().execute(
+        "INSERT INTO bots (id, user_id, kind, company_name, display_name) "
+        "VALUES ($1, $2, 'company', $3, $4)",
+        bot,
+        user,
+        name,
+        f"{name} Bot",
+    )
+    return bot
+
+
+async def test_the_brief_has_memories_and_events_but_no_conversation_text(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    conversation = uuid4()
+    await db.q().execute(
+        "INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, '비밀 대화')",
+        conversation,
+        user,
+    )
+    await db.q().execute(
+        "INSERT INTO messages (id, user_id, conversation_id, role, text) "
+        "VALUES ($1, $2, $3, 'USER', '대화 원문은 절대 들어가면 안 돼요')",
+        uuid4(),
+        user,
+        conversation,
+    )
+    await memories.remember(db, user, "원격 근무를 원해요", bot_id=bot)
+    brief = await memory_tidy.tidy_brief(db, user)
+    assert set(brief) == {"memories", "events"}
+    blob = json.dumps(brief, ensure_ascii=False)
+    assert "원격 근무를 원해요" in blob
+    assert "대화 원문은 절대 들어가면 안 돼요" not in blob
+    assert "비밀 대화" not in blob
+
+
+async def test_merge_and_archive_apply_and_keep_rows_as_archive(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    first = await memories.remember(db, user, "토스에서 일하고 싶어요", bot_id=bot)
+    second = await memories.remember(db, user, "토스 복지 좋아요", bot_id=bot)
+    third = await memories.remember(db, user, "연봉은 6천 이상", bot_id=bot)
+
+    async def propose(_brief):
+        return {
+            "operations": [
+                {
+                    "op": "merge",
+                    "ids": [first["memory_id"], second["memory_id"]],
+                    "text": "토스에서 일하고 싶어요",
+                },
+                {"op": "archive", "ids": [third["memory_id"]]},
+            ]
+        }
+
+    result = await memory_tidy.run_for_user(db, user, propose=propose)
+    assert result == {"status": "ok", "applied": 2}
+    rows = await db.q().fetch(
+        "SELECT id, text, archived_at FROM user_memories WHERE user_id = $1 ORDER BY text",
+        user,
+    )
+    assert len(rows) == 3, "tidy archives instead of deleting"
+    by_id = {str(row["id"]): row for row in rows}
+    assert by_id[first["memory_id"]]["text"] == "토스에서 일하고 싶어요"
+    assert by_id[first["memory_id"]]["archived_at"] is None
+    assert by_id[second["memory_id"]]["archived_at"] is not None
+    assert by_id[third["memory_id"]]["archived_at"] is not None
+    kinds = await db.q().fetch(
+        "SELECT kind FROM user_memory_events WHERE user_id = $1 ORDER BY id", user
+    )
+    assert [row["kind"] for row in kinds].count("archived") == 2
+
+
+async def test_move_topic_writes_the_topic_and_archives_sources(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    first = await memories.remember(db, user, "이직할 때 원격은 필수", bot_id=bot)
+    second = await memories.remember(db, user, "연봉은 6천 이상", bot_id=bot)
+
+    async def propose(_brief):
+        return {
+            "operations": [
+                {
+                    "op": "move_topic",
+                    "ids": [first["memory_id"], second["memory_id"]],
+                    "topic": {
+                        "slug": "career",
+                        "title": "이직 조건",
+                        "body": "원격 필수, 연봉 6천",
+                    },
+                }
+            ]
+        }
+
+    result = await memory_tidy.run_for_user(db, user, propose=propose)
+    assert result == {"status": "ok", "applied": 1}
+    topic = await db.q().fetchrow(
+        "SELECT title, body, bot_id FROM user_memory_topics WHERE user_id = $1 AND slug = 'career'",
+        user,
+    )
+    assert topic is not None
+    assert topic["title"] == "이직 조건" and topic["body"] == "원격 필수, 연봉 6천"
+    assert str(topic["bot_id"]) == str(bot)
+    active = await db.q().fetchval(
+        "SELECT count(*) FROM user_memories WHERE user_id = $1 AND archived_at IS NULL", user
+    )
+    assert active == 0
+
+
+async def test_a_concurrent_edit_discards_the_whole_batch(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    first = await memories.remember(db, user, "원격 근무를 원해요", bot_id=bot)
+    second = await memories.remember(db, user, "연봉은 6천 이상", bot_id=bot)
+
+    async def propose(_brief):
+        await db.q().execute(
+            "UPDATE user_memories SET text = '사용자가 고침', "
+            "updated_at = now() + interval '1 second' WHERE id = $1",
+            first["memory_id"],
+        )
+        return {"operations": [{"op": "archive", "ids": [first["memory_id"], second["memory_id"]]}]}
+
+    result = await memory_tidy.run_for_user(db, user, propose=propose)
+    assert result == {"status": "conflict", "applied": 0}
+    archived = await db.q().fetchval(
+        "SELECT count(*) FROM user_memories WHERE user_id = $1 AND archived_at IS NOT NULL", user
+    )
+    assert archived == 0
+
+
+async def test_three_bad_outputs_disable_tidy_and_leave_a_notice(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    rule = await memories.remember(
+        db, user, "이직 제안은 항상 먼저 물어봐", bot_id=bot, kind="rule", pinned=True
+    )
+
+    async def propose(_brief):
+        return {"operations": [{"op": "archive", "ids": [rule["memory_id"]]}]}
+
+    first = await memory_tidy.run_for_user(db, user, propose=propose)
+    second = await memory_tidy.run_for_user(db, user, propose=propose)
+    third = await memory_tidy.run_for_user(db, user, propose=propose)
+    assert (first["status"], second["status"], third["status"]) == ("failed", "failed", "disabled")
+    state = await db.q().fetchrow(
+        "SELECT failure_count, disabled_at FROM memory_tidy_state WHERE user_id = $1", user
+    )
+    assert state["failure_count"] == 3 and state["disabled_at"] is not None
+    notice = await db.q().fetchrow("SELECT type, title FROM notifications WHERE user_id = $1", user)
+    assert notice is not None and notice["type"] == "NOTICE"
+    still = await db.q().fetchrow(
+        "SELECT archived_at, pinned, kind FROM user_memories WHERE id = $1", rule["memory_id"]
+    )
+    assert still["archived_at"] is None and still["pinned"] is True
+
+
+async def test_provider_5xx_does_not_count_as_a_bad_output(db):
+    user = await person(db)
+    bot = await company_bot(db, user)
+    await memories.remember(db, user, "원격 근무를 원해요", bot_id=bot)
+
+    async def broken(_brief):
+        raise ProviderHttpError(503)
+
+    assert await memory_tidy.run_for_user(db, user, propose=broken) == {"status": "retry_provider"}
+    assert (
+        await db.q().fetchval("SELECT count(*) FROM memory_tidy_state WHERE user_id = $1", user)
+        == 0
+    )
+
+    async def invalid(_brief):
+        return {"operations": [{"op": "unknown", "ids": []}]}
+
+    assert (await memory_tidy.run_for_user(db, user, propose=invalid))["status"] == "failed"
+    assert (
+        await db.q().fetchval(
+            "SELECT failure_count FROM memory_tidy_state WHERE user_id = $1", user
+        )
+        == 1
+    )
+
+
+async def test_run_due_runs_a_user_once_per_day(db):
+    user = await person(db)
+    await memories.remember(db, user, "원격 근무를 원해요")
+
+    async def propose(_brief):
+        return {"operations": []}
+
+    now = utcnow()
+    first = await memory_tidy.run_due(db, propose_factory=lambda _uid: propose, now=now)
+    assert first["users"] >= 1 and first["results"].get("ok", 0) >= 1
+    ran_at = await db.q().fetchval(
+        "SELECT last_run_at FROM memory_tidy_state WHERE user_id = $1", user
+    )
+    assert ran_at is not None
+    await memory_tidy.run_due(
+        db, propose_factory=lambda _uid: propose, now=now + timedelta(hours=1)
+    )
+    assert (
+        await db.q().fetchval("SELECT last_run_at FROM memory_tidy_state WHERE user_id = $1", user)
+        == ran_at
+    )

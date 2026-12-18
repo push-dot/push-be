@@ -1,0 +1,356 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import type { BrowserActionInput } from "../src/core.ts";
+import type { BrowserDriver, DriverOpenOptions, DriverSnapshot, FieldFill } from "../src/driver.ts";
+import { formHash, sanitizeForm } from "../src/policy.ts";
+import { BrowserSession } from "../src/session.ts";
+import type { DoState, DoStorage } from "../src/session.ts";
+import type { BrowserEnv, StorageState } from "../src/types.ts";
+
+function deferred<T>() {
+  let resolve = (_value: T | PromiseLike<T>): void => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const USER = "11111111-1111-4111-8111-111111111111";
+const APPROVAL = "22222222-2222-4222-8222-222222222222";
+const DOMAIN = "shop.example.test";
+
+class MemoryStorage implements DoStorage {
+  data = new Map<string, unknown>();
+  alarm: number | null = null;
+  async get(key: string): Promise<object | null> {
+    const value = this.data.get(key);
+    return typeof value === "object" && value !== null ? value : null;
+  }
+  async put(key: string, value: unknown): Promise<void> {this.data.set(key, value);}
+  async setAlarm(time: number): Promise<void> {this.alarm = time;}
+  async getAlarm(): Promise<number | null> {return this.alarm;}
+}
+
+class FakeCore {
+  stored: StorageState | null = null;
+  saved: Array<{ domain: string; state: StorageState }> = [];
+  actions: Array<BrowserActionInput> = [];
+  async loadStorage(): Promise<StorageState> {
+    return this.stored ?? { cookies: [], origins: [] };
+  }
+  async saveStorage(domain: string, state: StorageState): Promise<void> {
+    this.saved.push({ domain, state });
+  }
+  async recordAction(input: BrowserActionInput): Promise<void> {
+    this.actions.push(input);
+  }
+}
+
+const baseSnapshot = (): DriverSnapshot => ({
+  url: `https://${DOMAIN}/apply`,
+  title: "지원서",
+  text: "지원서를 작성해 주세요",
+  frameSrcs: [],
+  elements: [
+    { i: 0, role: "input", label: "이름", field: "other" },
+    { i: 1, role: "input", label: "비밀번호", field: "secret" },
+    { i: 2, role: "button", label: "제출" },
+    { i: 3, role: "button", label: "결제하기" },
+  ],
+  form: {
+    url: `https://${DOMAIN}/apply`,
+    fields: [
+      { label: "이름", kind: "text", value: "홍길동" },
+      { label: "비밀번호", kind: "secret", value: "••••", present: true, length: 7 },
+    ],
+  },
+});
+
+class FakeDriver implements BrowserDriver {
+  sessionId: string | null = "session-1";
+  opened: Array<DriverOpenOptions> = [];
+  fills: Array<Array<FieldFill>> = [];
+  clicks: Array<string> = [];
+  closed = 0;
+  reconnects: Array<string> = [];
+  reconnectResult = true;
+  snapshotValue = baseSnapshot();
+  fillGate: Promise<void> | null = null;
+  active = 0;
+  maxActive = 0;
+  storage: StorageState = {
+    cookies: [
+      { name: "sid", value: "secret", domain: DOMAIN },
+      { name: "g", value: "x", domain: ".google.com" },
+    ],
+    origins: [],
+  };
+
+  async open(options: DriverOpenOptions): Promise<void> {this.opened.push(options);}
+  async reconnect(sessionId: string): Promise<boolean> {
+    this.reconnects.push(sessionId);
+    return this.reconnectResult;
+  }
+  async snapshot(): Promise<DriverSnapshot> {return this.snapshotValue;}
+  async fillFields(fields: Array<FieldFill>): Promise<void> {
+    this.active += 1;
+    this.maxActive = Math.max(this.maxActive, this.active);
+    try {
+      if (this.fillGate) {await this.fillGate;}
+      this.fills.push(fields);
+    } finally {
+      this.active -= 1;
+    }
+  }
+  async clickSubmit(label: string): Promise<void> {this.clicks.push(label);}
+  async screenshotMasked(): Promise<Uint8Array> {return new Uint8Array([0xff, 0xd8, 0xff]);}
+  async liveView(): Promise<string> {return "https://live.browser.run/ui/view?mode=tab&jwt=test";}
+  async storageState(): Promise<StorageState> {return this.storage;}
+  async close(): Promise<void> {this.closed += 1;}
+}
+
+function setup(options: { now?: () => number } = {}) {
+  const storage = new MemoryStorage();
+  const state: DoState = { storage, waitUntil: () => undefined };
+  const env: BrowserEnv = { BROWSER_KEEP_ALIVE_MS: "600_000", BROWSER_IDLE_MS: "300_000" };
+  const driver = new FakeDriver();
+  const core = new FakeCore();
+  const session = new BrowserSession(state, env, {
+    driverFactory: () => driver,
+    coreFactory: () => core,
+    now: options.now,
+  });
+  return { session, storage, driver, core };
+}
+
+async function call(
+  session: BrowserSession,
+  path: string,
+  body: unknown,
+  userId = USER,
+): Promise<{ status: number; body: any }> {
+  const response = await session.fetch(
+    new Request(`https://browser.internal${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-push-browser-user": userId },
+      body: JSON.stringify(body),
+    }),
+  );
+  return { status: response.status, body: await response.json() };
+}
+
+async function open(session: BrowserSession) {
+  const result = await call(session, "/session/open", { domain: DOMAIN });
+  assert.equal(result.body.status, "ok");
+  return result.body;
+}
+
+test("open binds the site, loads its cookies, and passes guardrails without a user agent", async () => {
+  const { session, driver, core } = setup();
+  core.stored = {
+    cookies: [
+      { name: "sid", value: "secret", domain: DOMAIN },
+      { name: "g", value: "x", domain: ".google.com" },
+    ],
+    origins: [],
+  };
+  const result = await open(session);
+  assert.ok(result.snapshotId);
+  assert.equal(driver.opened.length, 1);
+  const options = driver.opened[0];
+  assert.equal(options.domain, DOMAIN);
+  assert.deepEqual(options.allowedDomains, [DOMAIN, `*.${DOMAIN}`]);
+  assert.equal(options.keepAliveMs, 600_000);
+  assert.deepEqual(options.storage.cookies.map((c) => c.name), ["sid"]);
+  assert.equal("userAgent" in options, false);
+  assert.equal(core.actions.at(-1)?.action, "open");
+});
+
+test("a Google domain is refused before a browser starts", async () => {
+  const { session, driver } = setup();
+  for (const domain of ["google.com", "https://accounts.google.com/signin", "google.co.kr"]) {
+    const result = await call(session, "/session/open", { domain });
+    assert.equal(result.body.status, "refused");
+  }
+  assert.equal(driver.opened.length, 0);
+});
+
+test("a stale snapshot id cannot fill or submit", async () => {
+  const { session, driver } = setup();
+  await open(session);
+  const stale = "00000000-0000-4000-8000-000000000000";
+  const fill = await call(session, "/session/fill", { snapshotId: stale, fields: { 이름: "김철수" } });
+  assert.equal(fill.body.status, "changed");
+  assert.equal(driver.fills.length, 0);
+
+  const submit = await call(session, "/session/submit", {
+    snapshotId: stale,
+    formHash: "00",
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(submit.body.status, "changed");
+  assert.equal(driver.clicks.length, 0);
+});
+
+test("submit requires an approval id, a matching form hash, and a non-forbidden label", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  const snapshotId = opened.snapshotId;
+  const snapshot = opened.snapshot;
+  const hash = await formHash(sanitizeForm(snapshot.form));
+
+  const noApproval = await call(session, "/session/submit", {
+    snapshotId, formHash: hash, label: "제출",
+  });
+  assert.equal(noApproval.status, 403);
+  assert.equal(driver.clicks.length, 0);
+
+  const forbidden = await call(session, "/session/submit", {
+    snapshotId, formHash: hash, label: "결제하기", approvalId: APPROVAL,
+  });
+  assert.equal(forbidden.body.status, "refused");
+  assert.equal(forbidden.body.reason, "FORBIDDEN_ACTION");
+  assert.equal(driver.clicks.length, 0);
+  assert.equal(core.actions.at(-1)?.refusalReason, "FORBIDDEN_ACTION");
+
+  driver.snapshotValue = {
+    ...baseSnapshot(),
+    form: {
+      url: `https://${DOMAIN}/apply`,
+      fields: [{ label: "이름", kind: "text", value: "바뀐값" }],
+    },
+  };
+  const changed = await call(session, "/session/submit", {
+    snapshotId, formHash: hash, label: "제출", approvalId: APPROVAL,
+  });
+  assert.equal(changed.body.status, "changed");
+  assert.equal(driver.clicks.length, 0);
+});
+
+test("an approved submit with the same form clicks once and records the action", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  const hash = await formHash(sanitizeForm(opened.snapshot.form));
+  const result = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: hash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(result.body.status, "submitted");
+  assert.deepEqual(driver.clicks, ["제출"]);
+  const action = core.actions.at(-1);
+  assert.equal(action?.action, "submit");
+  assert.equal(action?.outcome, "submitted");
+  assert.equal(action?.approvalId, APPROVAL);
+  assert.equal(action?.formHash, hash);
+  assert.ok(!JSON.stringify(core.actions).includes("홍길동"));
+});
+
+test("a checkout page refuses filling even when the caller asks", async () => {
+  const { session, driver } = setup();
+  const opened = await open(session);
+  driver.snapshotValue = { ...baseSnapshot(), url: `https://${DOMAIN}/checkout` };
+  const result = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(result.body, { status: "refused", reason: "FORBIDDEN_ACTION" });
+  assert.equal(driver.fills.length, 0);
+});
+
+test("captcha pages block fill and submit", async () => {
+  const { session, driver } = setup();
+  const opened = await open(session);
+  driver.snapshotValue = { ...baseSnapshot(), text: "보안문자를 입력하세요" };
+  const fill = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(fill.body, { status: "blocked", reason: "captcha" });
+  const submit = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: "00",
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.deepEqual(submit.body, { status: "blocked", reason: "captcha" });
+  assert.equal(driver.fills.length, 0);
+  assert.equal(driver.clicks.length, 0);
+});
+
+test("concurrent requests for one user are serialized by the object", async () => {
+  const { session, driver } = setup();
+  const opened = await open(session);
+  const gate = deferred<void>();
+  driver.fillGate = gate.promise;
+  const first = call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "첫째" },
+  });
+  const second = call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "둘째" },
+  });
+  await new Promise((resolve) => {
+    setTimeout(resolve, 10);
+  });
+  assert.equal(driver.maxActive, 1);
+  assert.equal(driver.fills.length, 0);
+  gate.resolve();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.equal(driver.maxActive, 1);
+  assert.equal(firstResult.body.status, "ok");
+  // The first fill rotated the snapshot id, so the queued call is stale, not applied.
+  assert.equal(secondResult.body.status, "changed");
+  assert.deepEqual(driver.fills, [[{ label: "이름", value: "첫째" }]]);
+});
+
+test("an idle alarm saves the site cookies and closes the browser", async () => {
+  let now = 1_000_000;
+  const { session, driver, core, storage } = setup({ now: () => now });
+  await open(session);
+  now += 300_001;
+  await session.alarm();
+  assert.equal(core.saved.length, 1);
+  assert.equal(core.saved[0].domain, DOMAIN);
+  assert.deepEqual(core.saved[0].state.cookies.map((c) => c.name), ["sid"]);
+  assert.equal(driver.closed, 1);
+  assert.equal(storage.data.get("session"), null);
+});
+
+test("a restarted object reconnects to the same Browser Run session", async () => {
+  const { session, driver, storage } = setup();
+  await open(session);
+  assert.equal(driver.reconnects.length, 0);
+
+  const nextDriver = new FakeDriver();
+  const next = new BrowserSession(
+    { storage, waitUntil: () => undefined },
+    {},
+    {
+      driverFactory: () => nextDriver,
+      coreFactory: () => new FakeCore(),
+    },
+  );
+  const result = await call(next, "/session/snapshot", {});
+  assert.equal(result.body.status, "ok");
+  assert.deepEqual(nextDriver.reconnects, ["session-1"]);
+});
+
+test("live view is a short-lived URL from Browser Run", async () => {
+  const { session } = setup();
+  await open(session);
+  const result = await call(session, "/session/live-view", {});
+  assert.equal(result.body.status, "live_view");
+  assert.match(result.body.url, /^https:\/\/live\.browser\.run\//);
+  assert.equal(result.body.expiresInMs, 60_000);
+});
+
+test("close saves cookies and forgets the session", async () => {
+  const { session, driver, core, storage } = setup();
+  await open(session);
+  const result = await call(session, "/session/close", {});
+  assert.deepEqual(result.body, { status: "closed" });
+  assert.equal(core.saved.length, 1);
+  assert.equal(driver.closed, 1);
+  assert.equal(storage.data.get("session"), null);
+});

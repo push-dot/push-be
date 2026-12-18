@@ -460,18 +460,22 @@ def _save_failed(p: dict) -> bool:
 def _result(p: dict, _resolution):
     external = p.get("source") == "external"
     failed = _save_failed(p)
+    heading = p.get("heading")
     document = {
         "id": "document",
         "component": "PushDocument",
         "status": "failed" if failed else "done",
         "title": SAVE_FAIL_TEXT
         if failed
-        else ("이력서를 저장했어요" if external else "Push 프로필에 저장했어요"),
+        else (str(heading) if heading else (
+            "이력서를 저장했어요" if external else "Push 프로필에 저장했어요")),
         "name": str((p.get("fileName") if external else p.get("title")) or ""),
         "meta": str(
             ((p.get("pageLine") or p.get("cardMeta")) if external else p.get("subtitle")) or ""
         ),
     }
+    if p.get("memoryId"):
+        document["memoryId"] = str(p["memoryId"])
     if p.get("documentId") and not failed:
         document["documentId"] = str(p["documentId"])
         document["share"] = external

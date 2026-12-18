@@ -180,7 +180,7 @@ async def test_lists_are_fetched_before_the_subagents_and_given_to_them(monkeypa
 async def test_a_late_subagent_is_not_waited_for_and_keeps_what_it_verified(monkeypatch):
     seen = []
     monkeypatch.setattr(agent_module, "GITHUB_TRANSPORT", _github(seen))
-    monkeypatch.setattr("app.harness.kstyle.subagent.SUB_SECONDS", 0.2)
+    monkeypatch.setattr("app.harness.evidence_loop.subagent.SUB_SECONDS", 0.2)
 
     class _Slow(_Model):
         async def ainvoke(self, messages, **kwargs):

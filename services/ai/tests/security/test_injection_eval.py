@@ -331,6 +331,10 @@ async def test_other_users_sentence_templates_reach_the_system_prompt_as_data(mo
 
     system = ObedientLC.seen[0][0]
     assert isinstance(system, SystemMessage)
-    assert _inside_data(system.content, template)
+    assert any(
+        _inside_data(message.content, template)
+        for message in ObedientLC.seen[0]
+        if isinstance(message, SystemMessage)
+    )
     assert core.writes == []
     assert approvals(rows) == ["update_my_profile"]

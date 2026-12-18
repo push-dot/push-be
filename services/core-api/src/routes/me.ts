@@ -28,7 +28,7 @@ const VISIBILITY = new Set(["everyone", "followers", "private"]);
 
 const CONTACT = new Set(["accepted", "followers", "everyone", "private"]);
 
-const AI_ACCESS_MODES = new Set(["ALWAYS_ASK", "AUTO", "BYPASS"]);
+const AI_ACCESS_MODES = new Set(["ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"]);
 
 function inferKind(url: string): string {
   let host: string;
@@ -328,7 +328,7 @@ async function patchSettings(ctx: Ctx): Promise<Response> {
   }
   if ("aiAccessMode" in body) {
     if (typeof body.aiAccessMode !== "string" || !AI_ACCESS_MODES.has(body.aiAccessMode)) {
-      throw fieldError("aiAccessMode", "must be ALWAYS_ASK, AUTO, or BYPASS");
+      throw fieldError("aiAccessMode", "must be ALWAYS_ASK, AUTO, BYPASS, or READ_ONLY");
     }
     next.ai_access_mode = body.aiAccessMode;
   }

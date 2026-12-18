@@ -1,6 +1,6 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
-import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
@@ -34,8 +34,14 @@ import { dispatchCompanies } from "./routes/companies.ts";
 import { dispatchConsents } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
+import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
+import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
+import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
+import { dispatchDrive } from "./routes/drive.ts";
+import { dispatchNotion } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
+import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
 import { dispatchOffers } from "./routes/offers.ts";
 import { dispatchPostings } from "./routes/postings.ts";
@@ -44,10 +50,12 @@ import { dispatchProfiles } from "./routes/profiles.ts";
 import { dispatchSearch } from "./routes/search.ts";
 import { dispatchBotApprovals } from "./routes/bot-approvals.ts";
 import { dispatchBotChat } from "./routes/bot-chat.ts";
+import { dispatchRoutines } from "./routes/routines.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
+import { dispatchBrowserInternal, dispatchBrowserPublic, isBrowserInternal, isBrowserViewer } from "./routes/browser.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
@@ -106,11 +114,25 @@ export type { CoreEnv, Deps };
 
 export async function handle(request: Request, env: CoreEnv, deps: Deps): Promise<Response> {
   const web = await takeRefreshCookie(request);
-  return giveRefreshCookie(web, await route(web, env, deps));
+  const rid = requestIdOf(web);
+  const response = await giveRefreshCookie(web, await route(web, env, deps, rid));
+  return withTraceHeader(response, traceIdOf(web) || response.headers.get("x-request-id") || rid);
 }
 
-async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Response> {
-  const rid = requestIdOf(request);
+const withTraceHeader = (response: Response, traceId: string): Response => {
+  if (!traceId || response.headers.has("x-trace-id")) {return response;}
+  try {
+    response.headers.set("x-trace-id", traceId);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    headers.set("x-trace-id", traceId);
+    const body = response.status === 204 || response.status === 205 || response.status === 304 ? null : response.body;
+    return new Response(body, { status: response.status, statusText: response.statusText, headers });
+  }
+};
+
+async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): Promise<Response> {
   let url: URL;
   try { url = new URL(request.url); } catch {
     return errorResponse(400, "VALIDATION_ERROR", "invalid url", rid);
@@ -123,6 +145,13 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
       const ctx = base(request, env, deps, rid, url, now, anonymous());
       const job = await dispatchNotificationJobs(ctx, path);
       if (job) {return job;}
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/email/inbound") {
+      return await receiveInboundEmail(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/memory-tidy/run") {
+      const tidy = await dispatchMemoryJobs(base(request, env, deps, rid, url, now, anonymous()), path);
+      if (tidy) {return tidy;}
     }
     if (request.method === "POST" && path === "/api/v1/internal/billing/toss-renew") {
       return await runTossRenewals(base(request, env, deps, rid, url, now, anonymous()));
@@ -166,6 +195,16 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
         return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
       }
       return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    // Browser worker: the action log and the live-view token are act-as only, like the vault.
+    if (isBrowserInternal(path)) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      const user = await userForActAs(deps.query, runner);
+      if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
+        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      }
+      return (await dispatchBrowserInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
     const acted = await actAs(request, env, deps.query);
     if (acted) {
@@ -215,7 +254,8 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
-    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
+    reportError(error, observabilityConfig(env, SERVICE), request, rid,
+      { capture: deps.capture, waitUntil: deps.waitUntil }, traceIdOf(request) || rid);
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }
@@ -229,7 +269,7 @@ function anonymous(): UserRow {
 }
 
 function base(request: Request, env: CoreEnv, deps: Deps, rid: string, url: URL, now: Date, user: UserRow): Ctx {
-  return { request, env, deps, rid, url, now, user };
+  return { request, env, deps, rid, traceId: traceIdOf(request) || rid, url, now, user };
 }
 
 function isPublic(method: string, path: string, authorization = ""): boolean {
@@ -243,7 +283,10 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
   if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
+  if (isCalendarWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
+  // J-31: the viewer URL is a one-time token, so it authenticates itself.
+  if (isBrowserViewer(method, path)) {return true;}
   return authorization === "" && isGuestRead(method, path);
 }
 
@@ -326,7 +369,10 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (botApprovals) {return botApprovals;}
   const botChat = await dispatchBotChat(ctx, path);
   if (botChat) {return botChat;}
+  const routines = await dispatchRoutines(ctx, path);
+  if (routines) {return routines;}
   const bots = await dispatchBots(ctx, path);
+  if (bots) {return bots;}
   if (bots) {return bots;}
   const materials = await dispatchMaterials(ctx, path);
   if (materials) {return materials;}
@@ -340,6 +386,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (posts) {return posts;}
   const memories = await dispatchMemories(ctx, path);
   if (memories) {return memories;}
+  const feedback = await dispatchCheckFeedback(ctx, path);
+  if (feedback) {return feedback;}
   const mine = await dispatchMe(ctx, path);
   if (mine) {return mine;}
   const companies = await dispatchCompanies(ctx, path);
@@ -370,8 +418,18 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (projects) {return projects;}
   const github = await dispatchGithub(ctx, path);
   if (github) {return github;}
+  const emailAliases = await dispatchEmailAliases(ctx, path);
+  if (emailAliases) {return emailAliases;}
+  const calendar = await dispatchCalendarWebhook(ctx, path);
+  if (calendar) {return calendar;}
+  const drive = await dispatchDrive(ctx, path);
+  if (drive) {return drive;}
+  const notion = await dispatchNotion(ctx, path);
+  if (notion) {return notion;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
+  const browser = await dispatchBrowserPublic(ctx, path);
+  if (browser) {return browser;}
   const vault = await dispatchVault(ctx, path);
   if (vault) {return vault;}
   const documents = await dispatchDocuments(ctx, path);

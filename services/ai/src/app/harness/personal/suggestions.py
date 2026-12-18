@@ -1,0 +1,114 @@
+"""O-144/F-09: structured suggestions and write-less check offers from a routine."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any
+from uuid import uuid4
+
+from app.harness.approvals import insert_chat_approval
+from app.harness.tools import emit
+
+_MAX_KEY = 200
+
+
+def normalize_suggestion_key(raw: str) -> str:
+    """One key for the same suggestion, and the same key check_feedback hides."""
+    text = unicodedata.normalize("NFKC", raw or "").strip().casefold()
+    text = re.sub(r"\s+", "-", text)
+    text = re.sub(r"[^\w:.-]+", "", text)
+    if not text.startswith("suggestion:"):
+        text = "suggestion:" + text
+    return text[:_MAX_KEY]
+
+
+async def create_suggestion(
+    ctx: Any,
+    *,
+    item_key: str,
+    title: str,
+    body: str = "",
+    source_kind: str | None = None,
+    source_id: str | None = None,
+) -> dict:
+    key = normalize_suggestion_key(item_key)
+    if ctx.db is None:
+        return {"error": "UNAVAILABLE"}
+    hidden = await ctx.db.q().fetchrow(
+        "SELECT 1 FROM check_feedback WHERE user_id = $1 AND item_key = $2 "
+        "AND expires_at > now() LIMIT 1",
+        ctx.user_id,
+        key,
+    )
+    if hidden:
+        return {"status": "suppressed", "itemKey": key}
+    suggestion_id = uuid4()
+    inserted = await ctx.db.q().fetchrow(
+        "INSERT INTO bot_suggestions (id, user_id, bot_id, item_key, title, body, "
+        "source_kind, source_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) "
+        "ON CONFLICT (user_id, item_key) DO UPDATE SET title = EXCLUDED.title, "
+        "body = EXCLUDED.body, source_kind = EXCLUDED.source_kind, "
+        "source_id = EXCLUDED.source_id, status = 'active', updated_at = now() "
+        "WHERE bot_suggestions.status = 'dismissed' RETURNING id",
+        suggestion_id,
+        ctx.user_id,
+        ctx.bot_id,
+        key,
+        title.strip()[:300],
+        body.strip()[:2000],
+        source_kind,
+        source_id,
+    )
+    if inserted is None:
+        return {"status": "duplicate", "itemKey": key}
+    stored_id = str(inserted["id"])
+    card = {
+        "type": "result",
+        "source": "suggestion",
+        "heading": "챙겨볼 게 있어요",
+        "title": title.strip()[:300],
+        "summary": body.strip()[:2000],
+        "sid": str(uuid4()),
+        "suggestionId": stored_id,
+        "itemKey": key,
+        "actions": [
+            {
+                "id": "dismiss",
+                "label": "관심 없어요",
+                "method": "POST",
+                "path": f"/api/v1/me/suggestions/{stored_id}/dismiss",
+            }
+        ],
+    }
+    if source_kind and source_id:
+        card["sources"] = [{"kind": source_kind, "id": source_id}]
+    emit(card)
+    return {"status": "suggested", "itemKey": key, "suggestionId": stored_id}
+
+
+async def offer_check(ctx: Any, *, title: str, question: str = "") -> dict:
+    """A choice card that records an answer and changes no user data."""
+    card_id = str(uuid4())
+    event = {
+        "type": "choice",
+        "id": card_id,
+        "kind": "CHECK_OFFER",
+        "gate": "offer_check",
+        "title": title.strip()[:200],
+        "question": question.strip()[:300] or "확인해 볼까요?",
+        "options": [
+            {"id": "yes", "label": "네, 확인해 주세요"},
+            {"id": "later", "label": "나중에요"},
+        ],
+    }
+    await insert_chat_approval(
+        ctx.db,
+        ctx.user_id,
+        ctx.conversation_id,
+        event,
+        None,
+        tool_args={"gate": "offer_check"},
+    )
+    emit(event)
+    return {"offered": True, "id": card_id}

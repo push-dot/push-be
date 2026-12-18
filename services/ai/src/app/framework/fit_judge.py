@@ -134,9 +134,14 @@ async def judge_fit(
         invoke["config"] = {"callbacks": [callback]}
     try:
         _raw, scores = await astructured_reply(model, FitDimensions, messages, **invoke)
-    except BaseException:
+    except BaseException as err:
         if owned is not None:
-            await gate._release(getattr(owned, "id", owned), getattr(owned, "generation", None))
+            owned_id = getattr(owned, "id", owned)
+            generation = getattr(owned, "generation", None)
+            fail_usage = getattr(gate, "_fail_usage", None)
+            if isinstance(err, Exception) and fail_usage is not None:
+                await fail_usage(owned_id, user_id, levers.model, err, generation)
+            await gate._release(owned_id, generation)
         raise
     if scores is None:
         raise ValueError("fit judge returned an unreadable answer")

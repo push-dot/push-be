@@ -23,10 +23,9 @@ from app.framework.untrusted import strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
 from app.harness.graph import (
-    RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, drop_flow_notes,
-    quick_start_resume, turn_model,
+    RECURSION_LIMIT, _open_calls, _seen_text, build_harness_graph, quick_start_resume,
 )
-from app.harness.kstyle import stats
+from app.harness.evidence_loop import stats
 from app.harness.model import GateModel, StubModel, settle_turn
 from app.harness.binding import bound_core, bound_services
 from app.harness.personal.code_session import (
@@ -54,6 +53,7 @@ from app.harness.source_text import (
 )
 from app.harness.sources import TurnSources, current_sources, listed
 from app.harness.status import THINKING, Run, current_run, wire_time
+from app.harness.turn import drop_flow_notes, turn_model
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
 from app.ingest.web_page import fetch_page_text
 from app.jsonutil import to_jsonable
@@ -107,7 +107,9 @@ def bot_context(row: Any) -> dict[str, Any] | None:
     if kind is None:
         return None
     posting_id = _column(row, "bot_posting_id")
+    bot_id = _column(row, "bot_id")
     return {
+        "id": str(bot_id) if bot_id else None,
         "kind": str(kind),
         "name": str(_column(row, "bot_name") or ""),
         "company": str(_column(row, "bot_company") or ""),
@@ -178,6 +180,7 @@ def _resume_state(payload: dict, conversation: dict) -> dict:
         "artifacts": saved.get("artifacts") or {},
         "warnings": saved.get("warnings") or [],
         "access_mode": mode.value,
+        "origin": str(payload.get("origin") or "user_turn"),
         "conversation_id": str(payload.get("conversation_id") or ""),
         "user_id": str(payload.get("user_id") or ""),
         "job_id": str(payload.get("job_id") or ""),
@@ -215,9 +218,13 @@ def _state(payload: dict, conversation: dict) -> dict:
         "conversation_id": str(payload.get("conversation_id") or ""),
         "job_id": str(payload.get("job_id") or ""),
         "access_mode": mode.value,
+        "origin": str(payload.get("origin") or "user_turn"),
         "tool_calls_used": 0,
         "declines": 0,
         "declined_tools": [],
+        "tool_seen": {},
+        "tool_cache": {},
+        "force_text": False,
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }
@@ -400,7 +407,7 @@ class HarnessRuntime:
         found = {"company_id": None, "resume_state": context.get("resume_state")}
         try:
             row = await self.svc.db.q().fetchrow(
-                "SELECT c.company_id, c.resume_state, c.posting_id, c.application_id, "
+                "SELECT c.company_id, c.resume_state, c.posting_id, c.application_id, c.bot_id, "
                 "b.kind AS bot_kind, b.display_name AS bot_name, b.company_name AS bot_company, "
                 "b.posting_id AS bot_posting_id, p.title AS bot_posting_title, "
                 "op.title AS own_posting_title, "
@@ -635,7 +642,8 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
-            if spec.id == "personal" and state["messages"]:
+            if (spec.id == "personal" and state["messages"]
+                        and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(
                     self.svc.db,
                     payload.get("user_id"),
@@ -649,6 +657,7 @@ class HarnessRuntime:
                         *state["messages"][1:],
                     ]
             if waiting is not None:
+                await self._supersede_choices(payload["conversation_id"])
                 await self._reject_waiting(payload["conversation_id"])
             if closing:
                 await self._close_card(
@@ -857,15 +866,20 @@ class HarnessRuntime:
     async def _close_code_cards(self, conversation_id) -> None:
         """A new message closes a Code-or-close card nobody tapped; the plan above it stays."""
         await self.svc.db.q().execute(
-            "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
-            "WHERE conversation_id = $1 AND status = 'PENDING' AND tool_args->>'gate' = $2",
-            UUID(str(conversation_id)), OPEN_CODE_GATE)
+            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
+            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
+            "AND tool_args->>'gate' = $2",
+            UUID(str(conversation_id)),
+            OPEN_CODE_GATE,
+        )
 
     async def _close_card(self, approval_id, conversation_id) -> None:
         """The card the user left unanswered, and the flow it belonged to, end here."""
         if approval_id:
             await self.svc.db.q().execute(
-                "UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 "
+                "UPDATE approvals SET status = CASE WHEN kind IN ('RESUME_GATE', 'EMPLOYER_GATE') "
+                "THEN 'SUPERSEDED' ELSE 'REJECTED' END, "
+                "updated_at = now(), revision = revision + 1 "
                 "WHERE id = $1 AND status = 'PENDING'",
                 UUID(str(approval_id)),
             )
@@ -873,6 +887,15 @@ class HarnessRuntime:
             "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
             conversation_id,
             json.dumps(_CLOSED, ensure_ascii=False),
+        )
+
+    async def _supersede_choices(self, conversation_id: Any) -> None:
+        """O-60: a new message passes by open choice cards. They are not refusals."""
+        await self.svc.db.q().execute(
+            "UPDATE approvals SET status = 'SUPERSEDED', updated_at = now(), "
+            "revision = revision + 1 WHERE conversation_id = $1 AND status = 'PENDING' "
+            "AND kind IN ('RESUME_GATE', 'EMPLOYER_GATE')",
+            conversation_id,
         )
 
     async def _reject_waiting(self, conversation_id) -> None:

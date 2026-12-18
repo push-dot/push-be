@@ -27,6 +27,18 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/me\/profile$/, new Set(["GET", "PATCH"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
+  // Gmail/Calendar read tools: search/read synced mail, refresh and read calendar events.
+  [/^\/api\/v1\/integrations\/google$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/google\/sync$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/google\/messages(\/[^/]+)?$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/google\/calendar\/watch$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/github\/(repo-files|contents)$/, new Set(["GET"])],
+  // F-10 service-connection registry and the user's inbound alias status.
+  [/^\/api\/v1\/bots\/[^/]+\/services$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/email\/alias$/, new Set(["GET"])],
   // Bot tool update_application_stage: the user's own application stage, after the card (services/ai policy ASK_UNLESS_BYPASS).
   [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],
@@ -48,6 +60,9 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/, new Set(["POST"])],
   // Vault stage 2: the AI stores and reads the site's own cookies; Google's never reach it.
   [/^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/, new Set(["PUT", "GET", "DELETE"])],
+  // Browser worker: append-only action log (I-10) and the 60s one-time live-view token (J-31).
+  [/^\/api\/v1\/internal\/browser\/actions$/, new Set(["POST"])],
+  [/^\/api\/v1\/internal\/browser\/viewer-token$/, new Set(["POST"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],
@@ -138,6 +153,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/close$/, need: close },
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
+  { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
 ];
 
 // Cards stored before the AI service wrote tool_args as an object hold a JSON string; unwrap it.

@@ -29,8 +29,8 @@ from push_agent.harness.schemas import (
     ReviewReport,
     RoleSpec,
 )
-from app.harness.kstyle.subagent import Corpus
-from app.harness.kstyle.verify import unsupported_numbers
+from app.harness.evidence_loop.subagent import Corpus
+from app.harness.evidence_loop.verify import unsupported_numbers
 from app.ingest.web_page import find_urls
 
 M = TypeVar("M", bound=BaseModel)

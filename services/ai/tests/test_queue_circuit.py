@@ -1,0 +1,145 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import pytest
+from fakeredis.aioredis import FakeRedis
+
+from app.framework.provider_failure import ProviderHttpError
+from app.queue.circuit import FAIL_WINDOW_S, ProviderCircuit
+from tests.test_queue_worker import CONV, MemoryJobs, queued, worker
+
+NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
+IDS = [
+    UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"),
+    UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"),
+    UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3"),
+    UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4"),
+    UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5"),
+]
+
+
+def circuit_on(redis):
+    return ProviderCircuit(redis, now=lambda: NOW)
+
+
+@pytest.mark.asyncio
+async def test_five_failures_in_two_minutes_open_the_circuit():
+    redis = FakeRedis(decode_responses=True)
+    circuit = circuit_on(redis)
+    for _ in range(4):
+        assert await circuit.record_failure("OPENAI", NOW) is False
+    assert await circuit.is_open("OPENAI") is False
+    assert await circuit.record_failure("OPENAI", NOW) is True
+    assert await circuit.is_open("OPENAI") is True
+
+
+@pytest.mark.asyncio
+async def test_failures_older_than_the_window_do_not_open_it():
+    redis = FakeRedis(decode_responses=True)
+    circuit = circuit_on(redis)
+    old = NOW - timedelta(seconds=FAIL_WINDOW_S + 1)
+    for _ in range(4):
+        await circuit.record_failure("OPENAI", old)
+    assert await circuit.record_failure("OPENAI", NOW) is False
+    assert await circuit.is_open("OPENAI") is False
+
+
+@pytest.mark.asyncio
+async def test_probe_closes_the_circuit_after_success():
+    redis = FakeRedis(decode_responses=True)
+    circuit = circuit_on(redis)
+    for _ in range(5):
+        await circuit.record_failure("OPENAI", NOW)
+    assert await circuit.probe_open(lambda _provider: _false()) is False
+    assert await circuit.is_open("OPENAI") is True
+    # The failed probe holds the per-provider probe key for 30s; let it expire.
+    await redis.delete("circuit:provider:OPENAI:probe")
+
+    async def healthy(_provider):
+        return True
+
+    assert await circuit.probe_open(healthy) is True
+    assert await circuit.is_open("OPENAI") is False
+
+
+async def _false():
+    return False
+
+
+async def _run_job(box, db, job_id):
+    await box.queue.add("q:chat", job_id)
+    msg = (await box.queue.read("ai", "worker-a", ["q:chat"], 1, 0))[0]
+    return await box.process(msg)
+
+
+@pytest.mark.asyncio
+async def test_open_circuit_holds_the_job_queued_instead_of_failed():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[IDS[0]] = queued(IDS[0], conversation_id=CONV)
+    circuit = circuit_on(redis)
+    for _ in range(5):
+        await circuit.record_failure("OPENAI", NOW)
+
+    async def should_not_run(_ctx):
+        raise AssertionError("a held job must not call the provider")
+
+    box = worker(redis, db, {"chat": should_not_run})
+    box.circuit = circuit
+    outcome = await _run_job(box, db, IDS[0])
+    assert outcome == "delayed"
+    assert db.jobs[IDS[0]]["status"] == "QUEUED"
+    assert db.jobs[IDS[0]]["attempts"] == 0
+    assert await redis.zcard("q:delayed") == 1
+
+
+@pytest.mark.asyncio
+async def test_fifth_auth_failure_opens_the_circuit_and_holds_that_job():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    circuit = circuit_on(redis)
+    box = worker(redis, db, {"chat": _auth_failure})
+    box.circuit = circuit
+    for job_id in IDS[:4]:
+        db.jobs[job_id] = queued(job_id, conversation_id=CONV)
+        assert await _run_job(box, db, job_id) == "failed"
+        assert db.jobs[job_id]["status"] == "FAILED"
+    db.jobs[IDS[4]] = queued(IDS[4], conversation_id=CONV)
+    assert await _run_job(box, db, IDS[4]) == "delayed"
+    assert db.jobs[IDS[4]]["status"] == "QUEUED"
+    assert db.jobs[IDS[4]]["attempts"] == 0
+    assert await circuit.is_open("OPENAI") is True
+
+
+async def _auth_failure(_ctx):
+    raise ProviderHttpError(401, "bad key")
+
+
+@pytest.mark.asyncio
+async def test_held_job_runs_after_a_successful_probe():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    job_id = IDS[0]
+    db.jobs[job_id] = queued(job_id, conversation_id=CONV)
+    circuit = circuit_on(redis)
+    for _ in range(5):
+        await circuit.record_failure("OPENAI", NOW)
+    box = worker(redis, db, {"chat": _auth_failure})
+    box.circuit = circuit
+    assert await _run_job(box, db, job_id) == "delayed"
+    assert db.jobs[job_id]["status"] == "QUEUED"
+
+    async def healthy(_provider):
+        return True
+
+    await redis.delete("circuit:provider:OPENAI:probe")
+    assert await circuit.probe_open(healthy) is True
+    assert await box.queue.promote_due(NOW + timedelta(seconds=60)) == 1
+
+    async def ok(_ctx):
+        return {"operationId": "op-1"}
+
+    box.handlers["chat"] = ok
+    msg = (await box.queue.read("ai", "worker-a", ["q:chat"], 1, 0))[0]
+    assert await box.process(msg) == "done"
+    assert db.jobs[job_id]["status"] == "DONE"

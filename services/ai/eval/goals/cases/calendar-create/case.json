@@ -1,0 +1,27 @@
+{
+ "surface": "personal",
+ "name": "calendar-create",
+ "domain": "일정",
+ "text": "면접 일정 잡아 줘",
+ "max_turns": 3,
+ "world": {},
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "create_calendar_event",
+      "id": "call-event",
+      "args": {
+       "type": "INTERVIEW",
+       "title": "ACME 면접",
+       "starts_at": "2026-12-21T14:00:00+09:00",
+       "ends_at": "2026-12-21T15:00:00+09:00"
+      }
+     }
+    ]
+   },
+   "면접 일정을 넣었어요."
+  ]
+ }
+}

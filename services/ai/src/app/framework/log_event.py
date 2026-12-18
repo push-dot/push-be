@@ -4,6 +4,8 @@ import json
 import logging
 from typing import Any
 
+from app.framework.trace import current_trace_id
+
 TURN_DONE = "turn.done"
 TOOL_HELD = "tool.held"
 TOOL_RETRIED = "tool.retried"
@@ -77,6 +79,10 @@ def log_event(
         if not isinstance(value, _SCALARS):
             raise ValueError(f"log field must be a scalar: {key}")
         payload[key] = value
+    if "trace_id" not in fields:
+        trace_id = current_trace_id()
+        if trace_id:
+            payload["trace_id"] = trace_id
     (logger or logging.getLogger(LOGGER_NAME)).log(
         level, json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     )

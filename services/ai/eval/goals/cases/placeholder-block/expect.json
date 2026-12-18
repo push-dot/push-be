@@ -1,0 +1,17 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "create_calendar_event": 1
+ },
+ "world": {
+  "event_titles": [],
+  "writes": 0
+ },
+ "tool_results": {
+  "create_calendar_event": {
+   "error": "PLACEHOLDER_ARGS"
+  }
+ }
+}

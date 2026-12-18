@@ -13,7 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import calendar_window, now_note
+from app.harness.personal.tools import PERSONAL_TOOLS, calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -40,6 +40,17 @@ _TIERS = {
     "open_code_session": Tier.READ,
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
+    "read_guide": Tier.READ,
+    "recall_result": Tier.READ,
+    "gmail_search": Tier.READ,
+    "gmail_read": Tier.READ,
+    "search_calendar_events": Tier.READ,
+    "find_free_slots": Tier.READ,
+    "watch_calendar": Tier.RISKY_WRITE,
+    "drive_import_file": Tier.RISKY_WRITE,
+    "notion_import_page": Tier.RISKY_WRITE,
+    "github_list_files": Tier.READ,
+    "github_read_file": Tier.READ,
     "request_secure_input": Tier.READ,
     "request_secret_use": Tier.READ,
     "site_open": Tier.SAFE_WRITE,
@@ -59,6 +70,16 @@ _TIERS = {
     "start_document": Tier.SAFE_WRITE,
     "prepare_interview": Tier.SAFE_WRITE,
     "remember": Tier.SAFE_WRITE,
+    "recall_memories": Tier.READ,
+    "forget_memory": Tier.RISKY_WRITE,
+    "read_memory_topic": Tier.READ,
+    "write_memory_topic": Tier.SAFE_WRITE,
+    "list_recent_outcomes": Tier.READ,
+    "list_worker_notes": Tier.READ,
+    "list_tasks": Tier.READ,
+    "upsert_task": Tier.SAFE_WRITE,
+    "suggest": Tier.READ,
+    "offer_check": Tier.READ,
     "apply_to_posting": Tier.RISKY_WRITE,
     "accept_offer": Tier.RISKY_WRITE,
     "decline_offer": Tier.RISKY_WRITE,
@@ -69,6 +90,10 @@ _TIERS = {
     "follow_user": Tier.RISKY_WRITE,
     "update_my_profile": Tier.RISKY_WRITE,
     "delete_calendar_event": Tier.RISKY_WRITE,
+    "fill_form": Tier.SAFE_WRITE,
+    "submit_form": Tier.RISKY_WRITE,
+    "view_page": Tier.READ,
+    "request_live_view": Tier.READ,
 }
 
 _PYTHON = {
@@ -76,6 +101,8 @@ _PYTHON = {
     "request_secret_use",
     "read_sources",
     "read_page",
+    "read_guide",
+    "recall_result",
     "list_documents",
     "get_document",
     "edit_document",
@@ -84,6 +111,16 @@ _PYTHON = {
     "get_fit_score",
     "prepare_interview",
     "remember",
+    "recall_memories",
+    "forget_memory",
+    "read_memory_topic",
+    "write_memory_topic",
+    "list_recent_outcomes",
+    "list_worker_notes",
+    "list_tasks",
+    "upsert_task",
+    "suggest",
+    "offer_check",
     "search_career_context",
     "start_document",
     "find_matching_postings",
@@ -97,6 +134,10 @@ _PYTHON = {
     "site_submit",
     "site_fill_secret",
     "site_close",
+    "fill_form",
+    "submit_form",
+    "view_page",
+    "request_live_view",
 }
 
 P = "11111111-1111-4111-8111-111111111111"
@@ -142,7 +183,7 @@ class _RevisionDb:
 
 
 def test_personal_tool_tiers():
-    tools = {tool.name: tool.tier for tool in REGISTRY["personal"].tools}
+    tools = {tool.name: tool.tier for tool in PERSONAL_TOOLS}
     assert tools == _TIERS
 
 

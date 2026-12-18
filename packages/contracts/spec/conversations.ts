@@ -202,7 +202,7 @@ const postMessageBody = body(closed({
     },
   }, []),
   ai: aiOptions,
-  accessMode: { ...enumOf("ALWAYS_ASK", "AUTO", "BYPASS", "SUGGEST", "CONFIRM_ACTIONS"), description: "SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting" },
+  accessMode: { ...enumOf("ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY", "SUGGEST", "CONFIRM_ACTIONS"), description: "SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting" },
   intent: enumOf("posting", "review", "interview", "general", ...PERSONAL_INTENTS),
   applicationId: nullable(uuid),
 }, ["text"]));

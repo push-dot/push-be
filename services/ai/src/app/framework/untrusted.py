@@ -51,6 +51,89 @@ def truncate_text(text: str, max_tokens: int) -> str:
     return text[:cut] + suffix
 
 
+_SENTENCE_END = re.compile(r"(?:다\.|요\.|[.!?])(?:\s|$)")
+
+
+def page_text(text: str, offset: int = 0, limit: int = 6_000) -> dict[str, object]:
+    """One page of a long text, cut on a paragraph, line or sentence boundary.
+
+    `next_offset` is None at the end. The boundary only moves the cut earlier, so a page is
+    never longer than `limit` and paging always makes progress.
+    """
+    total = len(text)
+    offset = max(0, min(int(offset), total))
+    limit = max(1, int(limit))
+    end = min(total, offset + limit)
+    if end < total:
+        window = text[offset:end]
+        halfway = limit // 2
+        cut = -1
+        paragraph = window.rfind("\n\n")
+        if paragraph >= halfway:
+            cut = paragraph + 2
+        else:
+            line = window.rfind("\n")
+            if line >= halfway:
+                cut = line + 1
+            else:
+                sentence = None
+                for found in _SENTENCE_END.finditer(window):
+                    if found.end() >= halfway:
+                        sentence = found.end()
+                if sentence is not None:
+                    cut = sentence
+        if cut > 0:
+            end = offset + cut
+    return {
+        "text": text[offset:end],
+        "offset": offset,
+        "next_offset": end if end < total else None,
+        "total": total,
+    }
+
+
+_URL_MENTION = re.compile(r"https?://[^\s\"'<>\)\]]+")
+_EMAIL_MENTION = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_MONEY_MENTION = re.compile(
+    r"(?<![\w.])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:원|만원|천원|억원|달러|USD|KRW|엔|위안)"
+)
+
+
+def _money_key(token: str) -> str:
+    digits = re.sub(r"[^\d]", "", token)
+    return str(int(digits)) if digits else token
+
+
+def ungrounded_mentions(text: str, context: str) -> list[str]:
+    """URLs, email addresses and money amounts in a write argument that the conversation and
+    its evidence never held. B-24: these may be an exfiltration path, so the tool asks first."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def add(token: str) -> None:
+        key = token.casefold()
+        if key not in seen:
+            seen.add(key)
+            found.append(token)
+
+    for match in _URL_MENTION.finditer(text or ""):
+        token = match.group().rstrip(".,;")
+        if token not in context:
+            add(token)
+    for match in _EMAIL_MENTION.finditer(text or ""):
+        token = match.group()
+        if token.casefold() not in context.casefold():
+            add(token)
+    context_money = {
+        _money_key(match.group()) for match in _MONEY_MENTION.finditer(context or "")
+    }
+    for match in _MONEY_MENTION.finditer(text or ""):
+        token = match.group()
+        if token not in context and _money_key(token) not in context_money:
+            add(token)
+    return found
+
+
 def as_data(
     text: str,
     source: str,

@@ -44,6 +44,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
     from app.clock import utcnow
     from app.infrastructure.store_chat_jobs import QueueJobs
     from app.main import _shutdown, ensure_ready
+    from app.queue.circuit import ProviderCircuit, managed_probe
     from app.queue.credits import release_job, settle_job
     from app.queue.streams import StreamQueue
     from app.queue.worker import Worker
@@ -74,6 +75,8 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
         fair_queue=fair_queue,
         settle=settle,
         release=release,
+        circuit=ProviderCircuit(redis),
+        probe=managed_probe(getattr(app.state.deps, "config", None)),
     )
     stop_on_signals(worker.stop)
     runs = [worker.run_forever()]

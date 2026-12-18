@@ -1,12 +1,102 @@
 from __future__ import annotations
 
+import json
+import os
+from functools import partial
 from pathlib import Path
+from typing import Any
+
+from langchain_core.messages import SystemMessage
 
 _REFERENCES = Path(__file__).resolve().parents[2] / "resources" / "super-resume" / "references"
 
+WEB_IDENTITY = "당신은 Push에서 구직자의 커리어를 돕는 에이전트예요."
+PLAN_WEB = "요금제에 따라 참고하는 연차 범위와 점수대가 달라요. 모델 이름은 말하지 않아요."
+PLAN_APP = "플랜에 따라 참고하는 연차 범위와 점수대가 달라요. 모델 이름은 말하지 않아요."
+_ARROW = chr(0x203A)
+BILLING_WEB = (
+    "결제, 요금제 변경, 동의 변경, 계정 삭제, 회사 인증은 하지 않아요. "
+    f"마이 {_ARROW} 설정에서 할 수 있어요."
+)
+BILLING_APP = (
+    "결제, 플랜 변경, 동의 변경, 계정 삭제, 회사 인증은 하지 않아요. "
+    f"마이 {_ARROW} 설정에서 할 수 있어요."
+)
+GUIDE_NOTE = (
+    "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
+    "site_apply, documents, job_search가 있어요."
+)
+
+
+def capability_block() -> str:
+    """A-03: what this run cannot do, fixed by feature flags instead of a tool list."""
+    lines = [
+        "지금 이 대화에서 할 수 없는 일이에요.",
+        "- 결제, 이용 등급 변경, 동의 변경, 계정 삭제, 회사 인증은 할 수 없어요. "
+        f"마이 {_ARROW} 설정에서 할 수 있어요.",
+        "- 메일 보내기와 외부 사이트의 되돌릴 수 없는 실행은 사용자 승인 없이는 할 수 없어요.",
+        "- 비밀번호, 인증 코드, 주민등록번호, 카드 번호는 채팅으로 받지 않아요.",
+    ]
+    if os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true":
+        lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
+    else:
+        lines.append("- Gmail과 외부 메일은 읽을 수 없어요.")
+    if os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true":
+        lines.append("- Google 캘린더는 읽고 빈 시간을 찾아요. 캘린더 변경은 승인 카드로만 돼요.")
+    if os.environ.get("GOOGLE_DRIVE_ENABLED") == "true":
+        lines.append("- Google Drive는 사용자가 고른 파일만 읽어요.")
+    if os.environ.get("NOTION_ENABLED") == "true":
+        lines.append("- Notion은 사용자가 고른 페이지만 읽어요.")
+    if os.environ.get("GITHUB_READ_ENABLED") == "true":
+        lines.append("- GitHub 저장소는 읽기만 돼요.")
+    return "\n".join(lines)
+
+
+def _rules() -> str:
+    rules = Path(__file__).with_name("prompt.md").read_text(encoding="utf-8").strip()
+    # Identity and plan wording are variable: web says 에이전트/요금제, the app says Bot/플랜.
+    # They travel in a separate system message so messages[0] stays byte-identical.
+    drop = {WEB_IDENTITY, PLAN_WEB, BILLING_WEB}
+    return "\n".join(line for line in rules.splitlines() if line not in drop)
+
 
 def personal_prompt() -> str:
-    rules = Path(__file__).with_name("prompt.md").read_text(encoding="utf-8").strip()
+    rules = _rules()
     core = (_REFERENCES / "core.md").read_text(encoding="utf-8").strip()
     voice = (_REFERENCES / "writing-voice.md").read_text(encoding="utf-8").strip()
     return f"{rules}\n\n{core}\n\n{voice}\n"
+
+
+def fixed_prompt() -> str:
+    """The one fixed system prompt every user shares, with the fixed tail blocks."""
+    from app.framework.untrusted import DATA_RULE
+
+    return f"{personal_prompt()}\n{DATA_RULE}\n{GUIDE_NOTE}\n{capability_block()}\n"
+
+
+def identity_prompt(bot: dict[str, Any] | None) -> str:
+    """The variable identity and plan wording, kept out of messages[0]."""
+    if not bot:
+        return f"{WEB_IDENTITY}\n{PLAN_WEB}\n{BILLING_WEB}"
+    quote = partial(json.dumps, ensure_ascii=False)
+    if bot.get("kind") == "push":
+        name, helps = "Push Bot", "구직자의 커리어를"
+    else:
+        name = f"{bot.get('name') or bot.get('company')} Bot"
+        helps = f"{quote(bot.get('company') or '')} 회사에 지원하는 구직자를"
+    line = f"당신은 Push에서 {helps} 돕는 {quote(name)}이에요."
+    if bot.get("postingId"):
+        title = quote(bot.get("postingTitle") or "제목 없음")
+        line += f" 기준 공고: {title} (posting_id {bot['postingId']})."
+    line += f" 자신을 말할 때는 {quote(name)}이나 Bot이라고 하고, 에이전트라고 하지 않아요."
+    return f"{line}\n{PLAN_APP}\n{BILLING_APP}"
+
+
+def fixed_system_message(prompt: str, *, cache: bool = False) -> SystemMessage:
+    """messages[0]. Anthropic reads cache_control on the text block; other providers get a plain
+    string so their request schema stays untouched."""
+    if cache:
+        return SystemMessage(
+            content=[{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
+        )
+    return SystemMessage(content=prompt)

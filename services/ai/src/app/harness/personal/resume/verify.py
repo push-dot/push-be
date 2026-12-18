@@ -1,10 +1,10 @@
 """Deterministic checks a draft must pass before review: nothing in it is made up. What to stress
 (a project, GitHub, the company) is the user's call and never checked here. Pure: no I/O. Built on
-`app.harness.kstyle.verify`."""
+`app.harness.evidence_loop.verify`."""
 from __future__ import annotations
 
-from app.harness.kstyle.ledger import Notes
-from app.harness.kstyle.verify import finding, unknown_ids, unsupported_numbers
+from app.harness.evidence_loop.ledger import Notes
+from app.harness.evidence_loop.verify import finding, unknown_ids, unsupported_numbers
 
 
 def verify_draft(markdown: str, used: list[str], notes: Notes, *, resume_text: str) -> list[dict]:

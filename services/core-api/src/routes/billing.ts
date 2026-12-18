@@ -4,7 +4,7 @@ import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
 import { isLockTimeout, isMissingRelation, one, query } from '../db.ts';
 import type { Transaction } from '../db.ts';
-import { HttpError, data, pageBody } from "../http.ts";
+import { HttpError, data, pageBody, withTrace } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
 import { allow } from "../ratelimit.ts";
@@ -323,7 +323,12 @@ const sandboxAllowed = (ctx: Ctx, userId: string): boolean => {
   return allowed.split(",").some((id) => id.trim() === userId);
 };
 
-const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores ?? createStoreReceipts(ctx.env, ctx.deps.fetch ?? fetch, ctx.now);
+const storePort = (ctx: Ctx): StoreReceipts => ctx.deps.stores
+  ?? createStoreReceipts(
+    ctx.env,
+    withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch),
+    ctx.now,
+  );
 
 // A store transaction belongs to the first account that verifies it; replaying it from another account is refused.
 const CLAIM_PURCHASE = "INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, expires_at, status, sandbox, bundle_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (original_transaction_id) DO UPDATE SET product_id = EXCLUDED.product_id, bundle_id = COALESCE(EXCLUDED.bundle_id, iap_subscriptions.bundle_id), expires_at = EXCLUDED.expires_at, status = CASE WHEN iap_subscriptions.status = 'REPLACED' THEN iap_subscriptions.status ELSE EXCLUDED.status END, platform = EXCLUDED.platform, sandbox = EXCLUDED.sandbox WHERE iap_subscriptions.user_id = EXCLUDED.user_id RETURNING user_id, status";

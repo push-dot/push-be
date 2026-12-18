@@ -94,7 +94,7 @@ def test_personal_prompt_forbids_invented_experience():
     assert "read_sources" in prompt
     assert "한 번에 불러요" in prompt
     assert "정한 것을 한 줄로" in prompt
-    # The headings kstyle/final.py and scripts/kstyle_stats.py read.
+    # The headings evidence_loop/final.py and scripts/eval_stats.py read.
     assert "만든 것, 대신 정한 것, 확인이 필요한 점, 다음" in prompt
     assert "NEEDS_READ_PAGE가 오면 그 주소는 read_page로" in prompt
     lowered = prompt.lower()
@@ -186,8 +186,8 @@ async def test_personal_agent_adds_reference_lines_to_the_system_message():
         "access_mode": "AUTO",
     }, {"configurable": {"thread_id": "conv-1"}}):
         pass
-    content = chat.seen[0][0].content
-    assert content.startswith("help")
+    content = "\n".join(str(message.content) for message in chat.seen[0])
+    assert chat.seen[0][0].content == "help"
     assert "dev 5년 80점대 30건" in content
     assert _TEMPLATE in content
     assert _RAW not in content

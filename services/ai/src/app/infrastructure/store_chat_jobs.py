@@ -1,7 +1,7 @@
 from __future__ import annotations
 from app.clock import utcnow
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.claimctx import LostClaim, bound_claim
@@ -30,6 +30,12 @@ def _affected(tag) -> int:
 def _dump(v):
     from app.jsonutil import to_jsonable
     return to_jsonable(v)
+
+
+def _dump_error(v: Any) -> Any:
+    """O-211: a stored failure never carries a token, Authorization header or secret."""
+    from app.api.errors import redact_value
+    return _dump(redact_value(v))
 
 
 def user_message_id(job_id: UUID) -> UUID:
@@ -76,14 +82,14 @@ class ChatJobStore:
             tag = await self.db.q().execute(
                 "UPDATE chat_jobs SET status=$2, error=$3, updated_at=$4 "
                 "WHERE id=$1 AND status='RUNNING' AND checkpoint->>'claim'=$5",
-                job_id, status, error, utcnow(), token)
+                job_id, status, _dump_error(error), utcnow(), token)
             if _affected(tag) == 0:
                 raise LostClaim()
             return
         await self.db.q().execute(
             "UPDATE chat_jobs SET status=$2, error=$3, updated_at=$4 "
             "WHERE id=$1 AND status NOT IN ('DONE', 'FAILED', 'CANCELLED')",
-            job_id, status, error, utcnow())
+            job_id, status, _dump_error(error), utcnow())
 
     async def requeue(self, job_id: UUID, delay_s: float) -> None:
         async def work():
@@ -298,26 +304,48 @@ class ChatJobStore:
             "WHERE id=$1 AND status='RUNNING'",
             job_id, _dump(result), now)
 
+    async def worker_finish_background(
+        self, job: dict[str, Any], result: Any, now: datetime
+    ) -> None:
+        """O-107: DONE, the A2UI result card and the doc-done notify job commit together."""
+        from app.queue.completion import insert_completion
+
+        async with self.db.pool.acquire() as conn, conn.transaction():
+            row = await conn.fetchrow(
+                "UPDATE ai_jobs SET status='DONE', result=$2, updated_at=$3 "
+                "WHERE id=$1 AND status='RUNNING' "
+                "RETURNING id, type, user_id, company_id, conversation_id, payload",
+                job["id"], _dump(result), now)  # type: ignore[no-untyped-call]
+            if row is not None:
+                await insert_completion(conn, dict(row), result, now)
+
     async def worker_fail(self, job_id, error, now) -> Optional[dict]:
         # RUNNING only: a job finished, cancelled or requeued meanwhile must stay that way.
         row = await self.db.q().fetchrow(
             "UPDATE ai_jobs SET attempts=attempts+1, error=$2, updated_at=$3, "
             "status=CASE WHEN attempts+1 >= max_attempts THEN 'DEAD' ELSE 'RETRY' END "
             "WHERE id=$1 AND status='RUNNING' RETURNING status, attempts, max_attempts, queue",
-            job_id, _dump(error), now)
+            job_id, _dump_error(error), now)
         return dict(row) if row else None
 
     async def worker_fail_final(self, job_id, error, now) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='FAILED', error=$2, updated_at=$3 "
             "WHERE id=$1 AND status='RUNNING'",
-            job_id, _dump(error), now)
+            job_id, _dump_error(error), now)
 
     async def worker_release(self, job_id, now) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, updated_at=$2 "
             "WHERE id=$1 AND status='RUNNING'",
             job_id, now)
+
+    async def worker_hold(self, job_id: UUID, run_after: datetime, now: datetime) -> None:
+        """B-28: a held job stays QUEUED with its attempts untouched."""
+        await self.db.q().execute(  # type: ignore[no-untyped-call]
+            "UPDATE ai_jobs SET status='QUEUED', heartbeat_at=NULL, run_after=$2, "
+            "updated_at=$3 WHERE id=$1 AND status='RUNNING'",
+            job_id, run_after, now)
 
     async def worker_forward(self, job_id, queue, now) -> None:
         """Hand a claimed job to another stream; the row follows so retries and rehydration use it."""
@@ -362,6 +390,11 @@ class QueueJobs:
     async def finish(self, job_id, result, now):
         await self.store.worker_finish(job_id, result, now)
 
+    async def finish_background(
+        self, job: dict[str, Any], result: Any, now: datetime
+    ) -> None:
+        await self.store.worker_finish_background(job, result, now)
+
     async def fail(self, job_id, error, now):
         return await self.store.worker_fail(job_id, error, now)
 
@@ -370,6 +403,9 @@ class QueueJobs:
 
     async def release_claim(self, job_id, now):
         await self.store.worker_release(job_id, now)
+
+    async def hold(self, job_id: UUID, run_after: datetime, now: datetime) -> None:
+        await self.store.worker_hold(job_id, run_after, now)
 
     async def forward(self, job_id, queue, now):
         await self.store.worker_forward(job_id, queue, now)

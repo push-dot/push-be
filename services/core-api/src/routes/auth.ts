@@ -3,7 +3,7 @@ import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
 import { FREE_MAIL } from "../free-mail.ts";
-import { HttpError, asBool, data, randomToken, sha256Hex } from "../http.ts";
+import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import type { Ctx, UserRow } from "../types.ts";
@@ -285,7 +285,7 @@ export async function oauthCallback(ctx: Ctx): Promise<Response> {
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at)) || String(rec.provider) !== provider) {
     throw new HttpError(401, "UNAUTHENTICATED", "state expired");
   }
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
   let access: string;
   try {
     const form = new URLSearchParams({

@@ -5,9 +5,12 @@ import { inTransaction } from './db.ts';
 import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
-import { requestIdOf } from './http.ts';
+import { requestIdOf, traceIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import { handleInboundEmail } from "./email-handler.ts";
+import type { InboundEmailMessage } from "./email-handler.ts";
+import { purgeExpiredAuditPartitions } from "./audit.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import {
@@ -37,8 +40,12 @@ const queryOf = (env: CoreEnv) => (env.DATABASE_URL
   });
 
 const worker = {
+  async email(message: InboundEmailMessage, env: CoreEnv, _ctx?: WorkerContext): Promise<void> {
+    await handleInboundEmail(message, env, { query: queryOf(env) });
+  },
   async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
     const rid = requestIdOf(request);
+    const traceId = traceIdOf(request) || rid;
     const config = observabilityConfig(env, SERVICE);
     const startedAt = Date.now();
     if (config.sentryDsn) {setTag("request_id", rid);}
@@ -53,13 +60,14 @@ const worker = {
         ...(waitUntil ? { waitUntil: (promise: Promise<unknown>) => waitUntil.call(ctx, promise) } : undefined),
       });
     } catch (error) {
-      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil });
+      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil }, traceId);
       response = new Response(
         '{"error": {"code": "INTERNAL", "message": "internal error", "requestId": "", "details": null}}',
-        { status: 500, headers: { "content-type": "application/json; charset=utf-8" } },
+        { status: 500, headers: { "content-type": "application/json; charset=utf-8", "x-trace-id": traceId } },
       );
     }
-    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
+    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil,
+      response.headers.get("x-trace-id") || traceId);
     return response;
   },
   async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
@@ -70,6 +78,18 @@ const worker = {
       ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
         console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
       }));
+      const request = new Request("https://core.internal/api/v1/internal/memory-tidy/run", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.INTERNAL_JOB_TOKEN ?? ""}` },
+      });
+      ctx.waitUntil(handle(request, env, deps).then(
+        (res) => {
+          if (!res.ok) {console.error(`scheduled job memory-tidy/run failed with status ${res.status}`);}
+        },
+        (error: unknown) => {
+          console.error(`scheduled job memory-tidy/run threw: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      ));
       return;
     }
     if (!env.INTERNAL_JOB_TOKEN?.trim()) {console.error("scheduled jobs: INTERNAL_JOB_TOKEN is not configured, every job will answer 503");}
@@ -93,6 +113,14 @@ const worker = {
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));
+    ctx.waitUntil(purgeExpiredAuditPartitions(deps.query).then(
+      (dropped) => {
+        if (dropped > 0) {console.info(`scheduled audit retention dropped ${dropped} partitions`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled audit retention threw: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    ));
   },
 };
 

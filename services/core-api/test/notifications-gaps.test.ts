@@ -245,6 +245,15 @@ const runRoute = async (
       const rows = opts.briefingInterviews?.(sql, params) ?? [];
       return { rows, rowCount: rows.length };
     }
+    if (sql.includes("AS kind FROM job_postings") && sql.includes("UNION ALL")) {
+      const postingIds = Array.isArray(params[0]) ? params[0].map(String) : [];
+      const eventIds = Array.isArray(params[1]) ? params[1].map(String) : [];
+      const rows = [
+        ...postingIds.map((id) => ({ id, kind: "posting" })),
+        ...eventIds.map((id) => ({ id, kind: "calendar_event" })),
+      ];
+      return { rows, rowCount: rows.length };
+    }
     if (sql.includes("FROM bookmarks")) {
       const rows = opts.dueDeadlines?.(state, params) ?? [];
       return { rows, rowCount: rows.length };

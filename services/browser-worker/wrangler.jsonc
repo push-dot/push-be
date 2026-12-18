@@ -1,0 +1,60 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "push-be-browser-worker",
+  "main": "src/index.ts",
+  // Browser Run needs nodejs_compat and a compatibility date of 2025-09-15 or later.
+  "compatibility_date": "2026-12-18",
+  "compatibility_flags": ["nodejs_compat"],
+  // Internal only: core-api and the AI worker call it with BROWSER_HMAC_SECRET.
+  "workers_dev": false,
+  "observability": { "enabled": true },
+  // Browser Run (formerly Browser Rendering). launch() uses this binding.
+  "browser": { "binding": "BROWSER" },
+  // One BrowserSession object per user: requests for a user are serialized (J-30).
+  "durable_objects": {
+    "bindings": [
+      { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["BrowserSession"] }
+  ],
+  // Cookie storage and browser_actions live in core-api. The binding is preferred;
+  // CORE_ORIGIN is the fallback for local development.
+  "services": [
+    { "binding": "CORE", "service": "push-be-core" }
+  ],
+  "vars": {
+    "APP_ENV": "production",
+    // keep_alive is an inactivity timeout; 10 minutes stays under the 20 minute cap.
+    "BROWSER_KEEP_ALIVE_MS": "600000",
+    // The Durable Object closes and saves a session after this much idle time (J-28).
+    "BROWSER_IDLE_MS": "300000"
+  },
+  // Secrets, set with `wrangler secret put` (never here):
+  // BROWSER_HMAC_SECRET — signs requests from core-api and the AI worker.
+  // INTERNAL_API_SECRET — same value as core-api/AI; used for act-as calls to core.
+  "env": {
+    "staging": {
+      "name": "push-be-browser-worker-staging",
+      "workers_dev": false,
+      "browser": { "binding": "BROWSER" },
+      "durable_objects": {
+        "bindings": [
+          { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" }
+        ]
+      },
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["BrowserSession"] }
+      ],
+      "services": [
+        { "binding": "CORE", "service": "push-be-core-staging" }
+      ],
+      "vars": {
+        "APP_ENV": "staging",
+        "BROWSER_KEEP_ALIVE_MS": "600000",
+        "BROWSER_IDLE_MS": "300000"
+      }
+    }
+  }
+}
