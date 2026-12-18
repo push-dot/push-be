@@ -21,7 +21,8 @@ _MAX_RETRIES: Final = 1
 def chat_model(*, api_key: str, model: str, base_url: str,
                reasoning: str = "", headers: dict | None = None,
                cls=None, streaming: bool = True, temperature: float | None = None,
-               max_tokens: int = 8192, vision: bool = False):
+               max_tokens: int = 8192, vision: bool = False,
+               http_async_client=None):
     """OpenAI-compatible chat model. Tools are not bound to this call."""
     if cls is None and not (api_key or "").strip():
         from app.domain.errors import not_configured
@@ -49,6 +50,8 @@ def chat_model(*, api_key: str, model: str, base_url: str,
     kwargs["extra_body"] = extra_body
     if headers:
         kwargs["default_headers"] = headers
+    if http_async_client is not None:
+        kwargs["http_async_client"] = http_async_client
     return cls(**kwargs)
 
 

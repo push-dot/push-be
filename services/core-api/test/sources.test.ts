@@ -310,19 +310,23 @@ test("renaming rejects a missing, blank, non-string or over-200-character name a
 });
 }
 
-test("source content is served with nosniff so the browser keeps the stored type", async () => {
+test("source content downloads as an attachment with nosniff and no-store", async () => {
   resetLimits();
   const base = deps([]);
   const bucket = new MemoryBucket();
   await bucket.put("sources/u/html", new TextEncoder().encode("<script>1</script>"));
   const query: Deps["query"] = async (sql, params) => sql.includes("FROM sources WHERE id")
-    ? { rows: [{ mime_type: "text/html", object_key: "sources/u/html" }], rowCount: 1 }
+    ? { rows: [{ file_name: "page.html", object_key: "sources/u/html" }], rowCount: 1 }
     : base.query(sql, params);
   const res = await handle(new Request("https://core.example/api/v1/sources/f1000000-0000-4000-8000-000000000001/content", {
     headers: { authorization: "Bearer t" },
   }), { ...env, FILES: bucket }, { ...base, query });
   assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/octet-stream");
+  assert.equal(res.headers.get("content-disposition"),
+    "attachment; filename=\"page.html\"; filename*=UTF-8''page.html");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
 });
 
 const KIND_URL = "https://core.example/api/v1/sources?kind=RESUME";
@@ -355,6 +359,44 @@ test("a raw body upload stores the same row and answers the same shape as multip
   assert.deepEqual(rowA.params.slice(1, 6), rowB.params.slice(1, 6));
   assert.match(String(rowA.params[9]), /^sources\//);
   assert.equal(rowA.params[10], "RESUME");
+});
+
+test("a CP949 text upload is normalized to UTF-8 before storage", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const cp949 = new Uint8Array([0xc0, 0xcc, 0xb7, 0xc2, 0xbc, 0xad, 0x20, 0xc5, 0xd7, 0xbd, 0xba, 0xc6, 0xae]);
+  const expected = new TextEncoder().encode("이력서 테스트");
+  const seen: Array<Call> = [];
+  const res = await handle(
+    upload(new File([cp949], "이력서.txt", { type: "text/plain" })),
+    { ...env, FILES: bucket },
+    deps(seen),
+  );
+  assert.equal(res.status, 201);
+  const body = await readJson<{ data: JsonObject }>(res);
+  assert.equal(body.data.mimeType, "text/plain");
+  assert.equal(body.data.size, expected.length);
+  assert.equal(body.data.sha256, createHash("sha256").update(expected).digest("hex"));
+  const insert = stored(seen);
+  assert.ok(insert);
+  assert.equal(insert.params[4], expected.length);
+  const object = bucket.objects.get(String(insert.params[9]));
+  assert.ok(object);
+  assert.deepEqual(object.bytes, expected);
+});
+
+test("an HTML file spoofing a .pdf name is rejected, and NUL binary is not text", async () => {
+  const cases: Array<[string, string, Uint8Array<ArrayBuffer>]> = [
+    ["fake.pdf", "application/octet-stream", new TextEncoder().encode("<!DOCTYPE html><html><body>fake</body></html>")],
+    ["fake.txt", "text/plain", new Uint8Array([0x68, 0x69, 0x00, 0x21])],
+  ];
+  for (const [name, type, bytes] of cases) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(upload(new File([bytes], name, { type })), env, deps(seen));
+    assert.equal(res.status, 400, name);
+    assert.equal(stored(seen), undefined, name);
+  }
 });
 
 test("a raw upload decodes a percent-encoded NFC Korean file name, with or without the UTF-8'' prefix", async () => {
@@ -545,7 +587,7 @@ const contentRequest = (id: string): Request => new Request(`https://core.exampl
 
 const contentDeps = (row: Row): Deps => {
   const base = deps([]);
-  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT mime_type, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
+  return { ...base, query: async (sql, params) => (sql.startsWith("SELECT file_name, object_key") ? { rows: [row], rowCount: 1 } : base.query(sql, params)) };
 };
 
 test("source content reads an R2 object when the row has a key", async () => {

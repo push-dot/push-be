@@ -15,6 +15,7 @@ def chat_model_for(
     temperature: float | None = None,
     vision: bool = False,
     max_tokens: int | None = None,
+    http_async_client=None,
 ):
     from app.framework.models import chat_model
 
@@ -31,6 +32,7 @@ def chat_model_for(
         temperature=temperature,
         max_tokens=max_tokens or config.chat_max_output_tokens,
         vision=vision,
+        http_async_client=http_async_client,
     )
     extra = getattr(chat, "extra_body", None)
     if model.startswith("anthropic/") and isinstance(extra, dict):

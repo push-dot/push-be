@@ -4,7 +4,7 @@ import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
-import { HttpError, asBool, codePoints, data, noContent, requireUuid, uuid5Url } from "../http.ts";
+import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { openCodeSession } from "./code-session.ts";
@@ -687,13 +687,6 @@ export const withApprovalAnswerKey = async (ctx: Ctx, path: string): Promise<Ctx
   return { ...ctx, request: new Request(ctx.request, { headers }) };
 };
 
-const ARTIFACT_TYPES = new Map([
-  ["pdf", "application/pdf"],
-  ["md", "text/markdown; charset=utf-8"],
-  ["json", "application/json; charset=utf-8"],
-  ["txt", "text/plain; charset=utf-8"],
-]);
-
 const artifactName = (raw: string): string => {
   let name: string;
   try { name = decodeURIComponent(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid artifact name"); }
@@ -716,15 +709,8 @@ export const getArtifact = async (ctx: Ctx, idRaw: string, nameRaw: string): Pro
   const stored = key ? await readFile(ctx.env.FILES, key) : null;
   const bytes = stored ?? (typeof row?.body === "string" ? new TextEncoder().encode(row.body) : null);
   if (!bytes) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
-  const ascii = name.replaceAll(/[^\u0020-\u007e]|["\\]/g, "_");
   return new Response(new Uint8Array(bytes), {
     status: 200,
-    headers: {
-      "content-type": ARTIFACT_TYPES.get(ext) ?? "application/octet-stream",
-      "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-      "x-content-type-options": "nosniff",
-      "x-request-id": ctx.rid,
-    },
+    headers: { ...downloadHeaders(name), "x-request-id": ctx.rid },
   });
 };

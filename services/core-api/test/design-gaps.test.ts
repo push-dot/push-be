@@ -104,7 +104,7 @@ test("apply snapshots an owned source and a member can stream that file", async 
     })),
   );
   assert.equal(stream.status, 200);
-  assert.equal(stream.headers.get("content-type"), "application/pdf");
+  assert.equal(stream.headers.get("content-type"), "application/octet-stream");
   assert.match(stream.headers.get("content-disposition") ?? "", /resume\.pdf/);
   assert.deepEqual(new Uint8Array(await stream.arrayBuffer()), PDF);
 

@@ -3,6 +3,7 @@ import type { Query } from "../db.ts";
 import { imageObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import type { FilesBucket } from "../files.ts";
 import { HttpError, data, fieldError } from "../http.ts";
+import { stripImageMetadata } from "../image-metadata.ts";
 import type { Ctx } from "../types.ts";
 import { tooLarge } from "../upload-body.ts";
 import { IMAGE_MAX_BYTES, assertStorageRoom, declaredTooLarge, sniffImage, storageUsage } from "../upload-rules.ts";
@@ -37,9 +38,10 @@ const insertImage = async (q: Query, bucket: FilesBucket, userId: string, mime: 
 export const storeImage = async (q: Query, bucket: FilesBucket | undefined, userId: string, bytes: Uint8Array, at: string): Promise<string | null> => {
   const mime = sniffImage(bytes);
   if (!bucket || mime === null || bytes.length > IMAGE_MAX_BYTES) {return null;}
+  const clean = stripImageMetadata(bytes, mime);
   const usage = await storageUsage(q, userId);
-  if (usage.usedBytes + bytes.length > usage.limitBytes) {return null;}
-  return insertImage(q, bucket, userId, mime, bytes, at);
+  if (usage.usedBytes + clean.length > usage.limitBytes) {return null;}
+  return insertImage(q, bucket, userId, mime, clean, at);
 };
 
 export const uploadImage = async (ctx: Ctx): Promise<Response> => {
@@ -52,8 +54,9 @@ export const uploadImage = async (ctx: Ctx): Promise<Response> => {
   if (bytes.length > IMAGE_MAX_BYTES) {throw tooLarge();}
   const mime = sniffImage(bytes);
   if (mime === null) {throw fieldError("file", "unsupported image type");}
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, bytes.length);
-  const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, bytes, ctx.now.toISOString());
+  const clean = stripImageMetadata(bytes, mime);
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, clean.length);
+  const key = await insertImage(ctx.deps.query, requireFilesBucket(ctx.env.IMAGES), ctx.user.id, mime, clean, ctx.now.toISOString());
   return data(201, { key, url: "/api/v1/uploads/images/" + key }, ctx.rid);
 };
 

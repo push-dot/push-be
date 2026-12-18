@@ -51,15 +51,17 @@ const get = (name: string, caller = OWNER): Promise<Response> => {
 test("an artifact PDF comes back byte for byte with a download name", async () => {
   const res = await get("05_final_resume.pdf");
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-type"), "application/pdf");
+  assert.equal(res.headers.get("content-type"), "application/octet-stream");
   assert.equal(res.headers.get("content-disposition"),
     "attachment; filename=\"05_final_resume.pdf\"; filename*=UTF-8''05_final_resume.pdf");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(new Uint8Array(await res.arrayBuffer()), PDF);
 });
 
 test("markdown is utf-8 and a Korean name uses filename*", async () => {
   const md = await get("05_final_resume.md");
-  assert.equal(md.headers.get("content-type"), "text/markdown; charset=utf-8");
+  assert.equal(md.headers.get("content-type"), "application/octet-stream");
   assert.equal(await md.text(), "# 이력서\n경력");
   const korean = await get(encodeURIComponent("이력서 최종.md"));
   assert.equal(korean.status, 200);

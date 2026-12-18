@@ -64,7 +64,8 @@ test("settings round-trip aiAccessMode and reject an unknown mode", async () => 
   const query = authed(seen, async (sql, params) => {
     if (sql.includes("INSERT INTO user_settings")) {return empty;}
     if (sql.includes("UPDATE user_settings")) {
-      stored = String(params?.[13] ?? stored);
+      const mode = /ai_access_mode = \$(\d+)/.exec(sql);
+      if (mode) {stored = String(params?.[Number(mode[1]) - 1] ?? stored);}
       return empty;
     }
     if (sql.includes("user_settings")) {return { rows: [settingsRow(stored)], rowCount: 1 };}
@@ -80,9 +81,12 @@ test("settings round-trip aiAccessMode and reject an unknown mode", async () => 
   assert.equal(loaded.status, 200);
   assert.equal((await jsonOf<{ data: { aiAccessMode: string } }>(loaded)).data.aiAccessMode, "BYPASS");
   const update = seen.find((call) => call.sql.includes("UPDATE user_settings"));
-  assert.match(update?.sql ?? "", /ai_access_mode = \$14/);
+  assert.match(update?.sql ?? "", /ai_access_mode = \$\d+/);
+  assert.doesNotMatch(update?.sql ?? "", /notify_deadline|notify_offer|notify_comment|notify_ai_done|profile_public|career_status_visibility|hide_from_current_company|contact_visibility|default_tone|allow_ai_read_my_files|notify_application_stage/);
   assert.doesNotMatch(update?.sql ?? "", /default_effort|confirm_before_edit|chat_retention_days/);
-  assert.equal(update?.params[13], "BYPASS");
+  const mode = /ai_access_mode = \$(\d+)/.exec(update?.sql ?? "");
+  assert.ok(mode);
+  assert.equal(update?.params[Number(mode[1]) - 1], "BYPASS");
 
   resetLimits();
   const bad = await handle(patch("/api/v1/me/settings", { aiAccessMode: "YOLO" }), env(), deps(authed([], async (sql) => {

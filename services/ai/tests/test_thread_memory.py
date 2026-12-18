@@ -505,4 +505,6 @@ def test_shortened_tool_result_keeps_its_data_boundary():
     text = replaced[0].content
     assert text.startswith('<data source="search">')
     assert text.count("</data>") == 1
-    assert "생략됨: 원래" in text.split("</data>", 1)[1]
+    assert text.endswith("</data>")
+    assert "길이 제한으로 잘림" in text
+    assert "원문 60000자" in text

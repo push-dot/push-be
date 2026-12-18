@@ -281,6 +281,17 @@ class ChatJobStore:
             job_id, now)
         return dict(row) if row else None
 
+    async def worker_next_conversation_job(self, conversation_id, exclude_id, now) -> dict | None:
+        row = await self.db.q().fetchrow(
+            "UPDATE ai_jobs SET run_after = LEAST(run_after, $3) "
+            "WHERE id = ("
+            "SELECT id FROM ai_jobs "
+            "WHERE conversation_id = $1 AND id <> $2 AND status IN ('QUEUED','RETRY') "
+            "ORDER BY created_at ASC, id ASC LIMIT 1"
+            ") RETURNING id, queue",
+            conversation_id, exclude_id, now)
+        return dict(row) if row else None
+
     async def worker_finish(self, job_id, result, now) -> None:
         await self.db.q().execute(
             "UPDATE ai_jobs SET status='DONE', result=$2, updated_at=$3 "
@@ -344,6 +355,9 @@ class QueueJobs:
 
     async def claim(self, job_id, now):
         return await self.store.worker_claim(job_id, now)
+
+    async def next_conversation_job(self, conversation_id, exclude_id, now):
+        return await self.store.worker_next_conversation_job(conversation_id, exclude_id, now)
 
     async def finish(self, job_id, result, now):
         await self.store.worker_finish(job_id, result, now)

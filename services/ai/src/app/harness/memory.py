@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import re
 from time import monotonic
 from typing import Any
@@ -11,7 +10,8 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage, ToolMessage
 from langgraph.types import Command
 
-from app.framework.untrusted import as_data
+from app.framework.tokens import estimate_tokens
+from app.framework.untrusted import as_data, truncate_text
 
 _SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거절한 것"
@@ -23,14 +23,16 @@ SUMMARY_MAX = 1_500
 # deadline. It folds only the oldest CHUNK_TOKENS each time, so one call stays small and fast.
 CHUNK_TOKENS = 6_000
 HARD_LIMIT = COMPACT_ABOVE * 2
-_CJK = re.compile(r"[ᄀ-ᇿ㄰-㆏가-힣一-鿿]")
-# Tokens per Korean or CJK character, fitted on tests/fixtures/korean_token_samples.json
-# (DeepSeek tokenizer).
-HANGUL_TOKENS = 0.85
 # One model call's input; older tool results are shortened past this.
-TURN_BUDGET = HARD_LIMIT
-PREVIEW_CHARS = 1_500
-_SHORTENED = "…(생략됨: 원래 {n}자. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요)"
+TURN_BUDGET = 24_000
+TOOL_PREVIEW_TOKENS = 1_500
+_TRUNCATED_MARK = "길이 제한으로 잘림"
+_OLD_SHORTENED_MARK = "생략됨: 원래"
+_DATA_BLOCK = re.compile(r"^(<data\b[^>]*>\n?)([\s\S]*?)(\n?</data>)$")
+_TRUNCATION_RE = re.compile(r"\n?…\(길이 제한으로 잘림, 원문 \d+자\)\s*$")
+_OLD_SHORTENED_RE = re.compile(
+    r"\n?…\(생략됨: 원래 \d+자\. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요\)\s*$"
+)
 SUMMARY_DEADLINE_SECONDS = 60
 RETRY_AFTER_SECONDS = 1_800
 # shortcut: process-local; another worker process summarizes on its own.
@@ -45,14 +47,6 @@ class Compaction:
     def __init__(self, remove_ids: list[str], summary: str):
         self.remove_ids = remove_ids
         self.summary = summary
-
-
-def estimate_tokens(text: str) -> int:
-    if not text:
-        return 0
-    cjk = len(_CJK.findall(text))
-    rest = len(_CJK.sub("", text).encode("utf-8"))
-    return math.ceil(cjk * HANGUL_TOKENS) + math.ceil(rest / 3)
 
 
 def message_text(message) -> str:
@@ -73,26 +67,63 @@ def message_text(message) -> str:
     return text
 
 
+def _is_shortened(text: str) -> bool:
+    return _TRUNCATED_MARK in text or _OLD_SHORTENED_MARK in text
+
+
+def _strip_truncation(text: str) -> str:
+    return _OLD_SHORTENED_RE.sub("", _TRUNCATION_RE.sub("", text))
+
+
+def _shorten_tool_message(message, max_tokens: int):
+    text = _strip_truncation(message_text(message))
+    block = _DATA_BLOCK.match(text.rstrip())
+    if block:
+        head, body, tail = block.groups()
+        body = _strip_truncation(body)
+        budget = max(1, max_tokens - estimate_tokens(head + tail))
+        short = head + truncate_text(body, budget) + tail
+    else:
+        short = truncate_text(text, max_tokens)
+    return message.model_copy(update={"content": short})
+
+
 def shorten_tool_results(messages: list) -> list:
-    """Replacements (same ids) for the oldest tool results until the call fits TURN_BUDGET."""
-    total = sum(estimate_tokens(message_text(m)) for m in messages)
+    """Replacements (same ids) for tool results until the call fits TURN_BUDGET."""
+    total = sum(_tokens(m) for m in messages)
     if total <= TURN_BUDGET:
         return []
     tools = [m for m in messages if isinstance(m, ToolMessage)]
-    out = []
+    if not tools:
+        return []
+    replacements: dict[str, ToolMessage] = {}
+
+    def current(message):
+        return replacements.get(message.id, message)
+
+    def replace(message, max_tokens: int) -> None:
+        nonlocal total
+        before = current(message)
+        short = _shorten_tool_message(before, max_tokens)
+        replacements[message.id] = short
+        total += _tokens(short) - _tokens(before)
+
     for message in tools[:-1]:
-        text = message_text(message)
-        if not message.id or "생략됨: 원래" in text or len(text) <= PREVIEW_CHARS:
-            continue
-        head = text[:PREVIEW_CHARS]
-        if text.startswith("<data ") and text.rstrip().endswith("</data>"):
-            head = head.rstrip() + "\n</data>"
-        short = head + "\n" + _SHORTENED.format(n=len(text))
-        out.append(message.model_copy(update={"content": short}))
-        total -= estimate_tokens(text) - estimate_tokens(short)
         if total <= TURN_BUDGET:
             break
-    return out
+        if not message.id or _is_shortened(message_text(message)):
+            continue
+        replace(message, TOOL_PREVIEW_TOKENS)
+    if total > TURN_BUDGET:
+        non_tool = total - sum(_tokens(current(message)) for message in tools)
+        share = max(64, (TURN_BUDGET - non_tool) // len(tools))
+        for message in tools:
+            if total <= TURN_BUDGET:
+                break
+            if not message.id or _tokens(current(message)) <= share:
+                continue
+            replace(message, share)
+    return list(replacements.values())
 
 
 def _tokens(message) -> int:

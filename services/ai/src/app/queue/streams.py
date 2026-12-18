@@ -118,6 +118,14 @@ class StreamQueue:
                 found.add(parts[1])
         return found
 
+    async def wake(self, queue: str, job_id: UUID, group: str) -> bool:
+        """Make one delayed job readable now, unless it is already on the stream."""
+        await self.redis.zrem(DELAYED_KEY, self._member(queue, job_id))
+        if str(job_id) in await self.live_job_ids(queue, group):
+            return False
+        await self.add(queue, job_id)
+        return True
+
     async def dead(self, job_id: UUID | str, reason: str) -> None:
         await self.redis.xadd(
             DEAD_QUEUE,

@@ -3,12 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
@@ -16,6 +17,7 @@ from app.domain import entities as ent
 from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import INTERNAL, DomainError
+from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.untrusted import strip_exfil
 from app.harness.document_edits import env_core
@@ -42,6 +44,7 @@ from app.harness.personal.resume.turn_intent import (
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
+from app.harness.personal.upcoming import upcoming_context
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
@@ -365,11 +368,12 @@ def _flow_reply(snapshot) -> tuple[str, str]:
 
 
 class HarnessRuntime:
-    def __init__(self, svc, model_cls=None):
+    def __init__(self, svc, model_cls=None, http_async_client=None):
         self.svc = svc
         self._core = env_core()
         self._compiled: dict = {}
         self._model_cls = model_cls
+        self._http_async_client = http_async_client
 
     def _graph(self, spec):
         cached = self._compiled.get(spec.id)
@@ -504,7 +508,7 @@ class HarnessRuntime:
         if ai is None or gate is None:
             return StubModel(payload.get("text") or "")
         return GateModel(gate, payload.get("user_id"), ai, payload.get("job_id"), turn,
-                         cls=self._model_cls)
+                         cls=self._model_cls, http_async_client=self._http_async_client)
 
     async def astream(self, payload, config=None, stream_mode=None, **kwargs):
         conversation, spec, graph, plan = await self._open(payload)
@@ -527,6 +531,7 @@ class HarnessRuntime:
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False
+        began = time.perf_counter()
         try:
             first = run.status("thinking", THINKING)
             if first is not None:
@@ -537,6 +542,20 @@ class HarnessRuntime:
             ok = True
         finally:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
+            bot = conversation.get("bot")
+            log_event(
+                TURN_DONE,
+                job_id=str(payload.get("job_id") or ""),
+                user_id=str(payload.get("user_id") or ""),
+                conversation_id=str(payload.get("conversation_id") or ""),
+                bot=str(bot.get("kind") or "") if isinstance(bot, dict) else "",
+                ms=int((time.perf_counter() - began) * 1000),
+                model_calls=sum(
+                    int(row.get("calls") or 0)
+                    for row in (turn.get("tiers") or {}).values()),
+                stages=len(turn.get("stages") or []),
+                ok=ok,
+            )
             gate = getattr(self.svc, "ai", None)
             if gate is not None:
                 await _shield_settle_turn(settle_turn(gate, turn, ok))
@@ -616,6 +635,19 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
+            if spec.id == "personal" and state["messages"]:
+                upcoming = await upcoming_context(
+                    self.svc.db,
+                    payload.get("user_id"),
+                    payload.get("conversation_id"),
+                    conversation,
+                )
+                if upcoming:
+                    state["messages"] = [
+                        state["messages"][0],
+                        SystemMessage(content=upcoming),
+                        *state["messages"][1:],
+                    ]
             if waiting is not None:
                 await self._reject_waiting(payload["conversation_id"])
             if closing:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import json
 import logging
@@ -22,6 +23,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
+from app.framework.log_event import MODEL_REFUSED, STREAM_STALLED, TOOL_HELD, log_event
 from app.framework.models import _content
 from app.framework.untrusted import as_data
 from app.harness.approval import (
@@ -448,20 +450,154 @@ def _tool_chunk(chunk) -> bool:
     return bool(getattr(chunk, "tool_call_chunks", None) or getattr(chunk, "tool_calls", None))
 
 
-async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False):
+REFUSAL_NOTICE = "이 요청은 AI 제공사가 답하지 않았어요"
+LENGTH_NOTICE = "답변이 길어 일부가 잘렸어요."
+STALL_NOTICE = "응답이 멈춰 잠시 중단됐어요. 다시 시도해 주세요."
+CONTINUATION_NOTE = (
+    "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
+)
+FIRST_CHUNK_TIMEOUT_S = 60.0
+CHUNK_IDLE_TIMEOUT_S = 45.0
+
+
+class StreamStalled(RuntimeError):
+    def __init__(self, phase: str, *, attempt: int, emitted: str, generated: str):
+        super().__init__(f"stream stalled during {phase} (attempt {attempt})")
+        self.phase = phase
+        self.attempt = attempt
+        self.emitted = emitted
+        self.generated = generated
+
+
+def _finish_reason(message) -> str:
+    meta = getattr(message, "response_metadata", None) or {}
+    return str(meta.get("finish_reason") or "").strip().lower()
+
+
+def _refused_reply(text: str, *, user_id: str, conversation_id: str, job_id: str):
+    emit({"type": "notice", "text": REFUSAL_NOTICE})
+    log_event(
+        MODEL_REFUSED,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        job_id=job_id,
+        reason="content_filter",
+    )
+    return AIMessage(content=f"{text}\n\n{REFUSAL_NOTICE}" if text else REFUSAL_NOTICE)
+
+
+async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = False,
+                    user_id: str = "", conversation_id: str = "",
+                    first_chunk_timeout: float | None = None,
+                    idle_chunk_timeout: float | None = None):
     stream = getattr(chat, "astream", None)
-    if stream is None:
-        reply = await chat.ainvoke(messages)
-    else:
+    job_id = str(getattr(chat, "job_id", "") or "")
+    first_limit = FIRST_CHUNK_TIMEOUT_S if first_chunk_timeout is None else first_chunk_timeout
+    idle_limit = CHUNK_IDLE_TIMEOUT_S if idle_chunk_timeout is None else idle_chunk_timeout
+
+    async def run_once(run_messages, *, attempt: int, already_emitted: str):
+        finish = ""
+        if stream is None:
+            reply = await chat.ainvoke(run_messages)
+            return reply, _finish_reason(reply), _content(reply), ""
         reply = None
         saw_tool = False
-        async for chunk in stream(messages):
+        generated = ""
+        emitted = ""
+        received = False
+        iterator = stream(run_messages).__aiter__()
+        while True:
+            limit = idle_limit if received else first_limit
+            try:
+                chunk = await asyncio.wait_for(iterator.__anext__(), timeout=limit)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                aclose = getattr(iterator, "aclose", None)
+                if aclose is not None:
+                    with contextlib.suppress(Exception):
+                        await aclose()
+                phase = "mid_stream" if received else "first_chunk"
+                log_event(
+                    STREAM_STALLED,
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    job_id=job_id,
+                    phase=phase,
+                    attempt=attempt,
+                    emitted_chars=len(already_emitted) + len(emitted),
+                )
+                raise StreamStalled(
+                    phase,
+                    attempt=attempt,
+                    emitted=already_emitted + emitted,
+                    generated=generated,
+                ) from None
+            received = True
+            reason = _finish_reason(chunk)
+            if reason:
+                finish = reason
+            piece = _content(chunk)
+            generated += piece
             if not text_only:
                 if _tool_chunk(chunk):
                     saw_tool = True
-                elif not quiet and not saw_tool and _content(chunk):
-                    emit({"token": _content(chunk)})
+                elif not quiet and not saw_tool and piece:
+                    candidate = generated
+                    if already_emitted:
+                        if already_emitted.startswith(candidate):
+                            candidate = ""
+                        elif candidate.startswith(already_emitted):
+                            candidate = candidate[len(already_emitted):]
+                    delta = candidate[len(emitted):] if candidate.startswith(emitted) else candidate
+                    if delta:
+                        emit({"token": delta})
+                        emitted += delta
             reply = chunk if reply is None else reply + chunk
+        if already_emitted:
+            if already_emitted.startswith(generated):
+                generated_new = ""
+            elif generated.startswith(already_emitted):
+                generated_new = generated[len(already_emitted):]
+            else:
+                generated_new = generated
+        else:
+            generated_new = generated
+        return reply, finish, generated_new, emitted
+
+    async def run(run_messages):
+        try:
+            return await run_once(run_messages, attempt=1, already_emitted="")
+        except StreamStalled as first:
+            if first.emitted:
+                retry_messages = [
+                    *run_messages,
+                    AIMessage(content=first.emitted),
+                    SystemMessage(content=CONTINUATION_NOTE),
+                ]
+                already = first.emitted
+            else:
+                retry_messages = run_messages
+                already = ""
+            try:
+                reply, finish, generated_new, emitted_now = await run_once(
+                    retry_messages, attempt=2, already_emitted=already)
+            except StreamStalled:
+                emit({"type": "notice", "text": STALL_NOTICE})
+                raise
+            if not already:
+                return reply, finish, generated_new, emitted_now
+            combined = already + generated_new
+            if reply is not None and getattr(reply, "tool_calls", None):
+                return (
+                    AIMessage(content=combined, tool_calls=reply.tool_calls),
+                    finish,
+                    combined,
+                    already + emitted_now,
+                )
+            return AIMessage(content=combined), finish, combined, already + emitted_now
+
+    reply, finish, _generated, _emitted = await run(messages)
     if text_only and reply is not None:
         reply = AIMessage(content=_content(reply))
     one_shot = stream is None or text_only
@@ -473,6 +609,38 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
         and _content(reply)
     ):
         emit({"token": _content(reply)})
+    if reply is None:
+        return reply
+    if finish == "content_filter":
+        return _refused_reply(
+            _content(reply), user_id=user_id, conversation_id=conversation_id, job_id=job_id)
+    if finish == "length" and not getattr(reply, "tool_calls", None):
+        first = _content(reply)
+        extra, extra_finish, _extra_generated, _extra_emitted = await run([
+            *messages,
+            AIMessage(content=first),
+            SystemMessage(content=CONTINUATION_NOTE),
+        ])
+        extra_text = _content(extra) if extra is not None else ""
+        if (
+            not quiet
+            and one_shot
+            and extra is not None
+            and not getattr(extra, "tool_calls", None)
+            and extra_text
+        ):
+            emit({"token": extra_text})
+        combined = first + extra_text
+        if extra_finish == "content_filter":
+            return _refused_reply(
+                combined, user_id=user_id, conversation_id=conversation_id, job_id=job_id)
+        if extra_finish == "length":
+            emit({"type": "notice", "text": LENGTH_NOTICE})
+            return AIMessage(
+                content=f"{combined}\n\n{LENGTH_NOTICE}" if combined else LENGTH_NOTICE)
+        if extra is not None and getattr(extra, "tool_calls", None):
+            return AIMessage(content=combined, tool_calls=extra.tool_calls)
+        return AIMessage(content=combined)
     return reply
 
 
@@ -587,10 +755,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))
             messages = [messages[0], folded, *messages[1:]]
-        shortened = shorten_tool_results(messages)
-        if shortened:
-            by_id = {m.id: m for m in shortened}
-            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         chat = turn_model.get() or model
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
@@ -602,9 +766,20 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         offered = [tool for name, tool in structured.items() if not plan_only or name in PLAN_READ_TOOLS]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
+        shortened = shorten_tool_results(messages)
+        if shortened:
+            by_id = {m.id: m for m in shortened}
+            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         target = chat if over else chat.bind_tools(offered)
         thinking()
-        reply = await _complete(target, messages, text_only=over, quiet=plan_only)
+        reply = await _complete(
+            target,
+            messages,
+            text_only=over,
+            quiet=plan_only,
+            user_id=str(state.get("user_id") or ""),
+            conversation_id=str(state.get("conversation_id") or ""),
+        )
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
@@ -776,6 +951,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         quick = state.get("quick_start")
         asks = write_needs_approval(
             mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated)
+        if asks:
+            log_event(
+                TOOL_HELD,
+                tool=tool.name,
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(state.get("conversation_id") or ""),
+                tier=tier,
+                exposure=str(exposure),
+            )
         if asks and not write_needs_approval(mode, meta["tier"], quick, tool.name, **page):
             logging.getLogger(__name__).warning(
                 "tool %s held for the user: untrusted text in the thread (%s)", tool.name, exposure)
