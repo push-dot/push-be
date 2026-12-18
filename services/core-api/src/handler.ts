@@ -35,6 +35,7 @@ import { dispatchConsents } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
+import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
@@ -139,6 +140,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       const ctx = base(request, env, deps, rid, url, now, anonymous());
       const job = await dispatchNotificationJobs(ctx, path);
       if (job) {return job;}
+    }
+    if (request.method === "POST" && path === "/api/v1/internal/email/inbound") {
+      return await receiveInboundEmail(base(request, env, deps, rid, url, now, anonymous()));
     }
     if (request.method === "POST" && path === "/api/v1/internal/memory-tidy/run") {
       const tidy = await dispatchMemoryJobs(base(request, env, deps, rid, url, now, anonymous()), path);
@@ -393,6 +397,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (projects) {return projects;}
   const github = await dispatchGithub(ctx, path);
   if (github) {return github;}
+  const emailAliases = await dispatchEmailAliases(ctx, path);
+  if (emailAliases) {return emailAliases;}
   const integrations = await dispatchIntegrations(ctx, path);
   if (integrations) {return integrations;}
   const vault = await dispatchVault(ctx, path);

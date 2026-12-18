@@ -39,6 +39,15 @@ export interface CoreEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_GMAIL_BETA_ENABLED?: string;
+  /** Calendar/Drive/Notion/GitHub read tools stay off until their OAuth apps exist. */
+  GOOGLE_CALENDAR_ENABLED?: string;
+  GOOGLE_DRIVE_ENABLED?: string;
+  NOTION_ENABLED?: string;
+  GITHUB_READ_ENABLED?: string;
+  /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
+  INBOUND_EMAIL_DOMAIN?: string;
+  EMAIL_INBOUND_SECRET?: string;
+  EMAIL_INBOUND_ENABLED?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_APP_ID?: string;

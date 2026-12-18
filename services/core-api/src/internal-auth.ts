@@ -32,6 +32,9 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/integrations\/google\/sync$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/messages(\/[^/]+)?$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET"])],
+  // F-10 service-connection registry and the user's inbound alias status.
+  [/^\/api\/v1\/bots\/[^/]+\/services$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/email\/alias$/, new Set(["GET"])],
   // Bot tool update_application_stage: the user's own application stage, after the card (services/ai policy ASK_UNLESS_BYPASS).
   [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["GET", "POST"])],

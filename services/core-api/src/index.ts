@@ -8,6 +8,8 @@ import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import { handleInboundEmail } from "./email-handler.ts";
+import type { InboundEmailMessage } from "./email-handler.ts";
 import { purgeExpiredAuditPartitions } from "./audit.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
@@ -38,6 +40,9 @@ const queryOf = (env: CoreEnv) => (env.DATABASE_URL
   });
 
 const worker = {
+  async email(message: InboundEmailMessage, env: CoreEnv, _ctx?: WorkerContext): Promise<void> {
+    await handleInboundEmail(message, env, { query: queryOf(env) });
+  },
   async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
     const rid = requestIdOf(request);
     const traceId = traceIdOf(request) || rid;

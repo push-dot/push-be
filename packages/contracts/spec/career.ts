@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, patch, del, ok, okPage, obj, closed, arr, str, int, num, bool, uuid, dateTime, date, nullable, ref, body, pathParam, query, pageParams, enumOf, noContent, redirect } from "./shared.ts";
+import { get, post, put, patch, del, ok, okPage, obj, closed, arr, str, int, num, bool, uuid, dateTime, date, nullable, ref, body, pathParam, query, pageParams, enumOf, noContent, redirect } from "./shared.ts";
 
 const stage = enumOf("DISCOVERED", "PREPARING", "READY", "APPLIED", "SCREENING", "INTERVIEW", "OFFER", "ACCEPTED", "REJECTED", "WITHDRAWN");
 const cliProvider = enumOf("CODEX", "CLAUDE_CODE", "GROK_BUILD");
@@ -433,6 +433,54 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     body: body(closed({ applicationId: uuid })),
     responses: { 200: ok(ref("CareerGoogleMessage")) },
+  }),
+  get("core", "/api/v1/integrations/email/alias", {
+    tag: "integrations",
+    summary: "Get the caller's inbound email alias status",
+    description: "The address itself is returned only once by POST; afterwards only its hash is stored (F-36).",
+    responses: { 200: ok(obj({
+      configured: bool,
+      domain: nullable(str),
+      hasAlias: bool,
+      createdAt: nullable(dateTime),
+      rotatedAt: nullable(dateTime),
+    })) },
+  }),
+  post("core", "/api/v1/integrations/email/alias", {
+    tag: "integrations",
+    summary: "Create or rotate the inbound email alias",
+    description: "Returns the random address once; the database keeps only its SHA-256 hash.",
+    responses: { 200: ok(obj({ address: str, domain: str })) },
+  }),
+  del("core", "/api/v1/integrations/email/alias", {
+    tag: "integrations",
+    summary: "Delete the inbound email alias",
+    responses: { 204: noContent },
+  }),
+  get("core", "/api/v1/bots/{id}/services", {
+    tag: "integrations",
+    summary: "List a Bot's external service connections",
+    description: "F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ services: arr(obj({
+      service: enumOf("GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      featureEnabled: bool,
+      connected: bool,
+      enabled: bool,
+    })) })) },
+  }),
+  put("core", "/api/v1/bots/{id}/services", {
+    tag: "integrations",
+    summary: "Turn one external service connection on or off for a Bot",
+    params: [pathParam("id")],
+    body: body(closed({
+      service: enumOf("GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      enabled: bool,
+    })),
+    responses: { 200: ok(obj({
+      service: enumOf("GMAIL", "GOOGLE_CALENDAR", "GOOGLE_DRIVE", "EMAIL"),
+      enabled: bool,
+    })) },
   }),
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",

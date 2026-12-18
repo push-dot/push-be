@@ -16840,6 +16840,177 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/bots/{id}/services": {
+      "get": {
+        "description": "F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.",
+        "operationId": "getBotsByIdServices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "services": {
+                          "items": {
+                            "properties": {
+                              "connected": {
+                                "type": "boolean"
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "featureEnabled": {
+                                "type": "boolean"
+                              },
+                              "service": {
+                                "enum": [
+                                  "GMAIL",
+                                  "GOOGLE_CALENDAR",
+                                  "GOOGLE_DRIVE",
+                                  "EMAIL"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "service",
+                              "featureEnabled",
+                              "connected",
+                              "enabled"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "services"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's external service connections",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "put": {
+        "operationId": "putBotsByIdServices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "service": {
+                    "enum": [
+                      "GMAIL",
+                      "GOOGLE_CALENDAR",
+                      "GOOGLE_DRIVE",
+                      "EMAIL"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "service": {
+                          "enum": [
+                            "GMAIL",
+                            "GOOGLE_CALENDAR",
+                            "GOOGLE_DRIVE",
+                            "EMAIL"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Turn one external service connection on or off for a Bot",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/bots/{id}/site-grants": {
       "get": {
         "description": "The hosts the user answered 항상 허용 for on a page-read card of this bot, by host name. Deleting the bot deletes its grants. Clearing its chat keeps them.",
@@ -25905,6 +26076,152 @@
           "health"
         ],
         "x-owner": "gateway"
+      }
+    },
+    "/api/v1/integrations/email/alias": {
+      "delete": {
+        "operationId": "deleteIntegrationsEmailAlias",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete the inbound email alias",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "get": {
+        "description": "The address itself is returned only once by POST; afterwards only its hash is stored (F-36).",
+        "operationId": "getIntegrationsEmailAlias",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "createdAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "domain": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hasAlias": {
+                          "type": "boolean"
+                        },
+                        "rotatedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "domain",
+                        "hasAlias",
+                        "createdAt",
+                        "rotatedAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get the caller's inbound email alias status",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "Returns the random address once; the database keeps only its SHA-256 hash.",
+        "operationId": "postIntegrationsEmailAlias",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "domain": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "domain"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Create or rotate the inbound email alias",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/integrations/github": {

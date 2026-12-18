@@ -1019,6 +1019,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Bot's external service connections
+         * @description F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.
+         */
+        get: operations["getBotsByIdServices"];
+        /** Turn one external service connection on or off for a Bot */
+        put: operations["putBotsByIdServices"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/site-grants": {
         parameters: {
             query?: never;
@@ -2416,6 +2437,31 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/email/alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the caller's inbound email alias status
+         * @description The address itself is returned only once by POST; afterwards only its hash is stored (F-36).
+         */
+        get: operations["getIntegrationsEmailAlias"];
+        put?: never;
+        /**
+         * Create or rotate the inbound email alias
+         * @description Returns the random address once; the database keeps only its SHA-256 hash.
+         */
+        post: operations["postIntegrationsEmailAlias"];
+        /** Delete the inbound email alias */
+        delete: operations["deleteIntegrationsEmailAlias"];
         options?: never;
         head?: never;
         patch?: never;
@@ -10067,6 +10113,76 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBotsByIdServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            services: {
+                                connected: boolean;
+                                enabled: boolean;
+                                featureEnabled: boolean;
+                                /** @enum {string} */
+                                service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotsByIdServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @enum {string} */
+                    service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            enabled: boolean;
+                            /** @enum {string} */
+                            service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getBotsByIdSiteGrants: {
         parameters: {
             query?: never;
@@ -13051,6 +13167,83 @@ export interface operations {
                         };
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            configured: boolean;
+                            createdAt: string | null;
+                            domain: string | null;
+                            hasAlias: boolean;
+                            rotatedAt: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            address: string;
+                            domain: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

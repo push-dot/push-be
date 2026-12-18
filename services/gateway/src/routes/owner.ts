@@ -133,6 +133,11 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/runs\/[^/]+\/(start|launch|recover|result)$/.test(path)) {return method === "POST";}
+  if (path === "/api/v1/integrations/email/alias") {
+    return method === "GET" || method === "POST" || method === "DELETE";
+  }
+  // The Email Worker posts here with its own shared secret.
+  if (path === "/api/v1/internal/email/inbound") {return method === "POST";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
