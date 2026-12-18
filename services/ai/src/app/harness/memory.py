@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import re
 from time import monotonic
 from typing import Any
 
@@ -21,6 +23,14 @@ SUMMARY_MAX = 1_500
 # deadline. It folds only the oldest CHUNK_TOKENS each time, so one call stays small and fast.
 CHUNK_TOKENS = 6_000
 HARD_LIMIT = COMPACT_ABOVE * 2
+_CJK = re.compile(r"[ᄀ-ᇿ㄰-㆏가-힣一-鿿]")
+# Tokens per Korean or CJK character, fitted on tests/fixtures/korean_token_samples.json
+# (DeepSeek tokenizer).
+HANGUL_TOKENS = 0.85
+# One model call's input; older tool results are shortened past this.
+TURN_BUDGET = HARD_LIMIT
+PREVIEW_CHARS = 1_500
+_SHORTENED = "…(생략됨: 원래 {n}자. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요)"
 SUMMARY_DEADLINE_SECONDS = 60
 RETRY_AFTER_SECONDS = 1_800
 # shortcut: process-local; another worker process summarizes on its own.
@@ -38,7 +48,11 @@ class Compaction:
 
 
 def estimate_tokens(text: str) -> int:
-    return len(text) // 2
+    if not text:
+        return 0
+    cjk = len(_CJK.findall(text))
+    rest = len(_CJK.sub("", text).encode("utf-8"))
+    return math.ceil(cjk * HANGUL_TOKENS) + math.ceil(rest / 3)
 
 
 def message_text(message) -> str:
@@ -57,6 +71,25 @@ def message_text(message) -> str:
     if calls:
         text += json.dumps(calls, ensure_ascii=False, default=str)
     return text
+
+
+def shorten_tool_results(messages: list) -> list:
+    """Replacements (same ids) for the oldest tool results until the call fits TURN_BUDGET."""
+    total = sum(estimate_tokens(message_text(m)) for m in messages)
+    if total <= TURN_BUDGET:
+        return []
+    tools = [m for m in messages if isinstance(m, ToolMessage)]
+    out = []
+    for message in tools[:-1]:
+        text = message_text(message)
+        if not message.id or "생략됨: 원래" in text or len(text) <= PREVIEW_CHARS:
+            continue
+        short = text[:PREVIEW_CHARS] + "\n" + _SHORTENED.format(n=len(text))
+        out.append(message.model_copy(update={"content": short}))
+        total -= estimate_tokens(text) - estimate_tokens(short)
+        if total <= TURN_BUDGET:
+            break
+    return out
 
 
 def _tokens(message) -> int:
@@ -121,10 +154,22 @@ def plan_chunk(messages: list[BaseMessage], summary: str) -> list[BaseMessage] |
 
 
 def _cap(text: str) -> str:
-    limit = SUMMARY_MAX * 2
-    if len(text) <= limit:
+    """Cut to SUMMARY_MAX tokens at the last line or sentence end that fits, never mid-word."""
+    if estimate_tokens(text) <= SUMMARY_MAX:
         return text
-    return text[:limit]
+    lo, hi = 0, len(text)
+    while lo < hi:  # longest prefix that fits
+        mid = (lo + hi + 1) // 2
+        if estimate_tokens(text[:mid]) <= SUMMARY_MAX:
+            lo = mid
+        else:
+            hi = mid - 1
+    head = text[:lo]
+    for marks in ("\n", ". ", "다. ", "요. ", "? ", "! ", " "):
+        cut = head.rfind(marks)
+        if cut > 0:
+            return head[: cut + len(marks)].rstrip()
+    return head
 
 
 def _prompt(summary: str, prefix: list) -> str:

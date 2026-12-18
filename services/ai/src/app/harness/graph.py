@@ -33,7 +33,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness import rejection
-from app.harness.memory import memory_update, merge_memory
+from app.harness.memory import memory_update, merge_memory, shorten_tool_results
 from app.harness.policy import FLOW_STARTS, TRUSTED_READS, WAITING_TOOLS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
@@ -587,6 +587,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))
             messages = [messages[0], folded, *messages[1:]]
+        shortened = shorten_tool_results(messages)
+        if shortened:
+            by_id = {m.id: m for m in shortened}
+            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         chat = turn_model.get() or model
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
@@ -613,7 +617,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"others_in_prompt": bool(lines), "code_request": False}
             if spec.id == "personal" else {}
         )
-        return {"messages": [reply], **update} if reply is not None else update
+        # Shortened copies go back under their ids, so later calls see the same text.
+        stored = [*shortened, reply] if reply is not None else list(shortened)
+        return {"messages": stored, **update} if stored else update
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
                  supplied: bool | None = None) -> ToolContext:

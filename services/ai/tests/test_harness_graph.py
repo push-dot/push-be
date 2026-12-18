@@ -6,9 +6,10 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
-from app.harness import rejection
+from app.harness import memory, rejection
 from app.harness.core_client import CoreError
 from app.harness.graph import _child_resume, astream_harness, build_harness_graph
+from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from tests.fakes import ScriptedChat, data_json
@@ -973,3 +974,30 @@ def test_no_confirm_question_unless_it_is_the_final_sentence(text):
     from langchain_core.messages import AIMessage
 
     assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
+
+
+async def test_eight_long_tool_results_stay_inside_the_turn_budget():
+    class ReadArgs(BaseModel):
+        id: str
+
+    async def read(ctx: ToolContext, args: ReadArgs) -> dict:
+        return {"text": "가" * 20_000}
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_big_doc", Tier.READ, ReadArgs, read, lambda args: args.id)],
+    )
+    replies = [{"tool_calls": [_call("read_big_doc", f"r{i}", "d1")]} for i in range(1, 9)]
+    replies.append({"content": "끝"})
+    model = ScriptedChat(replies)
+    graph = build_harness_graph(spec, MemorySaver(), model=model, db=MemApprovals(), core=object())
+    await _events(graph, _input("AUTO", "hi"))
+    assert len(model.seen) == 9
+    for call in model.seen:
+        assert sum(estimate_tokens(message_text(m)) for m in call) <= memory.TURN_BUDGET
+    last = model.seen[-1]
+    humans = [m for m in last if isinstance(m, HumanMessage)]
+    assert humans[-1].content == "hi"
+    newest = [m for m in last if isinstance(m, ToolMessage)][-1]
+    assert "생략됨" not in message_text(newest)
