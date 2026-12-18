@@ -492,3 +492,17 @@ async def test_huge_thread_without_summary_drops_oldest_turns():
     assert removed[0] == "h0"
     assert removed == [message.id for message in messages[: len(removed)]]
     assert result["summary"] == "기존 요약"
+
+
+def test_shortened_tool_result_keeps_its_data_boundary():
+    wrapped = as_data("가" * 60_000, "search", limit=None)
+    messages = [
+        ToolMessage(content=wrapped, tool_call_id="c1", id="t1"),
+        ToolMessage(content="ok", tool_call_id="c2", id="t2"),
+    ]
+    replaced = memory.shorten_tool_results(messages)
+    assert [m.id for m in replaced] == ["t1"]
+    text = replaced[0].content
+    assert text.startswith('<data source="search">')
+    assert text.count("</data>") == 1
+    assert "생략됨: 원래" in text.split("</data>", 1)[1]

@@ -84,7 +84,10 @@ def shorten_tool_results(messages: list) -> list:
         text = message_text(message)
         if not message.id or "생략됨: 원래" in text or len(text) <= PREVIEW_CHARS:
             continue
-        short = text[:PREVIEW_CHARS] + "\n" + _SHORTENED.format(n=len(text))
+        head = text[:PREVIEW_CHARS]
+        if text.startswith("<data ") and text.rstrip().endswith("</data>"):
+            head = head.rstrip() + "\n</data>"
+        short = head + "\n" + _SHORTENED.format(n=len(text))
         out.append(message.model_copy(update={"content": short}))
         total -= estimate_tokens(text) - estimate_tokens(short)
         if total <= TURN_BUDGET:
