@@ -76,6 +76,6 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
     conversationId: job.conversationId,
   }, ctx.deps.transaction);
   await one(ctx.deps.query, STATUS, [jobId]);
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   return jobId;
 };

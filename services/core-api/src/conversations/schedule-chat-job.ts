@@ -7,6 +7,7 @@ async function wakeVps(ctx: Ctx, origin: string, jobId: string): Promise<void> {
     "content-type": "application/json",
     "x-push-internal": "1",
     "x-request-id": ctx.rid,
+    "x-trace-id": ctx.traceId ?? ctx.rid,
   };
   const secret = (ctx.env.AI_SHARED_SECRET || "").trim();
   const headers = secret ? { ...base, "x-push-ai-secret": secret } : base;

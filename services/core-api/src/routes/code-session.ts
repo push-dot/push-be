@@ -50,6 +50,7 @@ export async function openCodeSession(ctx: Ctx, conversationId: string, approval
   const signed = await signCodeRequest(secret, input);
   const headers = new Headers({ "content-type": "application/json" });
   applyCodeHeaders(headers, input, signed);
+  headers.set("x-trace-id", ctx.traceId ?? ctx.rid);
   const workerUrl = `https://code-api.internal${path}`;
   const request = new Request(workerUrl, { method: "POST", headers, body });
   const res = ctx.env.CODE

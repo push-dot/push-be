@@ -379,7 +379,7 @@ export const enqueueChatMessage = async (
     [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
-  const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
+  const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
   else {await kick;}
   const now = ts(ctx.now);

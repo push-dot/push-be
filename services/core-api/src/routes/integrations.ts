@@ -3,7 +3,7 @@ import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verify
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import type { JsonObject } from "../json.ts";
-import { HttpError, data, fieldError, noContent, parseUuid, randomToken } from "../http.ts";
+import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import type { Ctx } from "../types.ts";
@@ -51,7 +51,7 @@ const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not 
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
-const http = (ctx: Ctx): typeof fetch => ctx.deps.fetch ?? fetch;
+const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
 
 const routerCheck = (ctx: Ctx): void => {

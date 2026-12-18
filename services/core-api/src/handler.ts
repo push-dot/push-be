@@ -1,6 +1,6 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
-import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
@@ -106,11 +106,25 @@ export type { CoreEnv, Deps };
 
 export async function handle(request: Request, env: CoreEnv, deps: Deps): Promise<Response> {
   const web = await takeRefreshCookie(request);
-  return giveRefreshCookie(web, await route(web, env, deps));
+  const rid = requestIdOf(web);
+  const response = await giveRefreshCookie(web, await route(web, env, deps, rid));
+  return withTraceHeader(response, traceIdOf(web) || response.headers.get("x-request-id") || rid);
 }
 
-async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Response> {
-  const rid = requestIdOf(request);
+const withTraceHeader = (response: Response, traceId: string): Response => {
+  if (!traceId || response.headers.has("x-trace-id")) {return response;}
+  try {
+    response.headers.set("x-trace-id", traceId);
+    return response;
+  } catch {
+    const headers = new Headers(response.headers);
+    headers.set("x-trace-id", traceId);
+    const body = response.status === 204 || response.status === 205 || response.status === 304 ? null : response.body;
+    return new Response(body, { status: response.status, statusText: response.statusText, headers });
+  }
+};
+
+async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): Promise<Response> {
   let url: URL;
   try { url = new URL(request.url); } catch {
     return errorResponse(400, "VALIDATION_ERROR", "invalid url", rid);
@@ -215,7 +229,8 @@ async function route(request: Request, env: CoreEnv, deps: Deps): Promise<Respon
     return await idempotent(await withApprovalAnswerKey(ctx, path), path);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
-    reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
+    reportError(error, observabilityConfig(env, SERVICE), request, rid,
+      { capture: deps.capture, waitUntil: deps.waitUntil }, traceIdOf(request) || rid);
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }
@@ -229,7 +244,7 @@ function anonymous(): UserRow {
 }
 
 function base(request: Request, env: CoreEnv, deps: Deps, rid: string, url: URL, now: Date, user: UserRow): Ctx {
-  return { request, env, deps, rid, url, now, user };
+  return { request, env, deps, rid, traceId: traceIdOf(request) || rid, url, now, user };
 }
 
 function isPublic(method: string, path: string, authorization = ""): boolean {

@@ -9,6 +9,6 @@ export const enqueueIngest = async (ctx: Ctx, payload: Record<string, string>): 
     plan: "FREE",
     payload,
   });
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"));
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"), ctx.traceId ?? ctx.rid);
   return { jobId: queued.jobId };
 };

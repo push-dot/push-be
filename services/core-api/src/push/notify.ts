@@ -64,7 +64,7 @@ export const sendNotification = async (ctx: Ctx, notice: Notice): Promise<string
       payload,
       conversationId: notice.conversationId,
     });
-    await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:notify"));
+    await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:notify"), ctx.traceId ?? ctx.rid);
     return id;
   }
   await query(ctx.deps.query,

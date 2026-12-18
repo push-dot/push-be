@@ -150,6 +150,8 @@ export interface Ctx {
   env: CoreEnv;
   deps: Deps;
   rid: string;
+  /** x-trace-id from the caller, or rid when the caller sent none. */
+  traceId?: string;
   url: URL;
   user: UserRow;
   now: Date;

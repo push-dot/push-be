@@ -1,4 +1,4 @@
-import { HttpError, sha256Hex } from "../http.ts";
+import { HttpError, sha256Hex, withTrace } from "../http.ts";
 import { one, query } from "../db.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
@@ -88,7 +88,7 @@ const appleEnv = (ctx: Ctx) => {
 
 const loadJwks = async (ctx: Ctx): Promise<Array<Jwk>> => {
   if (jwksCache && ctx.now.getTime() - jwksCache.at < 3_600_000) {return jwksCache.keys;}
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
   let body: JsonObject;
   try {
     const res = await fetchImpl(APPLE_KEYS);
@@ -203,7 +203,7 @@ export const appleCallback = async (ctx: Ctx): Promise<Response> => {
   if (!rec || String(rec.provider) !== "apple") {throw new HttpError(401, "UNAUTHENTICATED", "invalid state");}
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {throw new HttpError(401, "UNAUTHENTICATED", "state expired");}
   const secret = await clientSecret(ctx, cfg);
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+  const fetchImpl = withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
   let idToken: string;
   try {
     const body = new URLSearchParams({
@@ -264,7 +264,7 @@ export const appleNative = async (ctx: Ctx): Promise<Response> => {
 };
 
 const postForm = async (ctx: Ctx, url: string, form: Record<string, string>): Promise<Response> =>
-  (ctx.deps.fetch ?? fetch)(url, {
+  withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch)(url, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),

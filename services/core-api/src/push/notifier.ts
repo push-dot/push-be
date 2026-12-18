@@ -60,6 +60,7 @@ export const deliverPush = async (
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
         accept: "application/json",
+        "x-trace-id": ctx.traceId ?? ctx.rid,
       },
       body: JSON.stringify(messages),
     });

@@ -47,7 +47,7 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
     payload,
     idempotencyKey: key ? type + ":" + key : undefined,
   }, ctx.deps.transaction);
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   return data(202, { jobId }, ctx.rid);
 };
 

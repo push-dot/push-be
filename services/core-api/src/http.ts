@@ -22,6 +22,24 @@ export function requestIdOf(request: Request): string {
   return rid;
 }
 
+export function traceIdOf(request: Request): string {
+  const trace = request.headers.get("x-trace-id") || "";
+  if (!trace || trace.length > 128) {return "";}
+  return trace;
+}
+
+/** Adds the request's trace id to an outbound call, keeping headers already on a Request input. */
+export const withTrace = (traceId: string, fetchImpl: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    if (!traceId) {return fetchImpl(input, init);}
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+    if (!headers.has("x-trace-id")) {headers.set("x-trace-id", traceId);}
+    return fetchImpl(input, { ...init, headers });
+  };
+
 export function jsonResponse(status: number, body: unknown, rid: string, contentType = "application/json"): Response {
   const text = pyJson(body);
   return new Response(text, {

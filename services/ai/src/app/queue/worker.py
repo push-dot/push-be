@@ -15,7 +15,8 @@ import httpx
 from app.clock import utcnow
 from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
-from app.framework.provider_failure import provider_failure, provider_error_should_not_retry
+from app.framework.provider_failure import provider_error_should_not_retry, provider_failure
+from app.framework.trace import bind_trace_id, current_trace_id
 from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds, retry_delay
 from app.queue.config import TURN_QUEUES, job_deadlines
@@ -258,9 +259,10 @@ class Worker:
         started = time.perf_counter()
         log: dict = {}
         lost = asyncio.Event()
-        with trace_span(f"queue.job/{job['type']}", {
-            "queue.job.id": str(job["id"]), "queue.job.type": job["type"],
-        }):
+        with bind_trace_id(str(job["id"])), trace_span(
+            f"queue.job/{job['type']}",
+            {"queue.job.id": str(job["id"]), "queue.job.type": job["type"]},
+        ):
             try:
                 async with self._lock(job) as renew_lock:
                     outcome = await self._run(job, msg, log, renew_lock, lost)
@@ -276,6 +278,7 @@ class Worker:
                 "jobId": str(job["id"]),
                 "type": job["type"],
                 "step": outcome,
+                "trace_id": current_trace_id(),
                 **{key: log.get(key) for key in LOG_FIELDS},
                 "latencyMs": int((time.perf_counter() - started) * 1000),
                 **get_datadog_trace_context(),

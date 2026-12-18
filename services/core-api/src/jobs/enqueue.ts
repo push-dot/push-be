@@ -62,7 +62,7 @@ const INSERT_OPEN = `WITH ins_job AS (
 SELECT ins_job.id, ins_job.queue FROM ins_job
 JOIN ins_out ON ins_out.job_id = ins_job.id`;
 
-type KickEnv = { origin: string; secret: string; fetchImpl: typeof fetch };
+type KickEnv = { origin: string; secret: string; fetchImpl: typeof fetch; traceId: string };
 
 const kickStore = new AsyncLocalStorage<KickEnv>();
 
@@ -72,10 +72,12 @@ export const withDispatcher = async <T>(
   env: { DISPATCH_ORIGIN?: string; DISPATCH_SECRET?: string },
   fetchImpl: typeof fetch,
   run: () => Promise<T>,
+  traceId = "",
 ): Promise<T> => kickStore.run({
   origin: trimOrigin(env.DISPATCH_ORIGIN || process.env.DISPATCH_ORIGIN),
   secret: env.DISPATCH_SECRET || process.env.DISPATCH_SECRET || "",
   fetchImpl,
+  traceId,
 }, run);
 
 const KICK_TIMEOUT_MS = 5000;
@@ -102,16 +104,18 @@ export const kickDispatcher = async (queue: QueueName): Promise<void> => {
   if (!origin) {return;}
   const secret = bound?.secret || process.env.DISPATCH_SECRET || "";
   const fetchImpl = bound?.fetchImpl || fetch;
+  const headers = new Headers({
+    "content-type": "application/json",
+    "x-push-dispatch-secret": secret,
+  });
+  if (bound?.traceId) {headers.set("x-trace-id", bound.traceId);}
   const kick = async (): Promise<boolean> => {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), KICK_TIMEOUT_MS);
     try {
       const res = await fetchImpl(origin + "/internal/kick", {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-push-dispatch-secret": secret,
-        },
+        headers,
         body: JSON.stringify({ queue }),
         signal: abort.signal,
       });

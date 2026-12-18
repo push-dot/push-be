@@ -5,7 +5,7 @@ import { inTransaction } from './db.ts';
 import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
-import { requestIdOf } from './http.ts';
+import { requestIdOf, traceIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
@@ -39,6 +39,7 @@ const queryOf = (env: CoreEnv) => (env.DATABASE_URL
 const worker = {
   async fetch(request: Request, env: CoreEnv, ctx?: WorkerContext): Promise<Response> {
     const rid = requestIdOf(request);
+    const traceId = traceIdOf(request) || rid;
     const config = observabilityConfig(env, SERVICE);
     const startedAt = Date.now();
     if (config.sentryDsn) {setTag("request_id", rid);}
@@ -53,13 +54,14 @@ const worker = {
         ...(waitUntil ? { waitUntil: (promise: Promise<unknown>) => waitUntil.call(ctx, promise) } : undefined),
       });
     } catch (error) {
-      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil });
+      reportError(error, config, request, rid, { waitUntil: ctx?.waitUntil }, traceId);
       response = new Response(
         '{"error": {"code": "INTERNAL", "message": "internal error", "requestId": "", "details": null}}',
-        { status: 500, headers: { "content-type": "application/json; charset=utf-8" } },
+        { status: 500, headers: { "content-type": "application/json; charset=utf-8", "x-trace-id": traceId } },
       );
     }
-    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil);
+    logRequest(config, request, response, rid, startedAt, ctx?.waitUntil,
+      response.headers.get("x-trace-id") || traceId);
     return response;
   },
   async scheduled(event: { cron: string; scheduledTime: number }, env: CoreEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): Promise<void> {
