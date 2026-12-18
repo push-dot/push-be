@@ -6,8 +6,10 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.harness import memory, rejection
 from app.harness.core_client import CoreError
 from app.harness.graph import _child_resume, astream_harness, build_harness_graph
+from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from tests.fakes import ScriptedChat, data_json
@@ -163,7 +165,47 @@ async def test_resume_reject_skips():
         message for message in model.seen[-1]
         if isinstance(message, ToolMessage)
     ]
-    assert data_json(tool_messages[-1].content) == {"rejected": True}
+    assert data_json(tool_messages[-1].content) == rejection.declined()
+
+
+async def test_same_action_after_decline_gets_no_second_card():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("apply_to_posting", "c2")]},
+        {"tool_calls": [_call("apply_to_posting", "c3")]},
+        {"content": "알겠어요"},
+    ])
+    graph, db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    await _events(graph, Command(resume={"option_id": "reject"}))
+    assert runs == []
+    assert len(db.rows) == 1
+    tool_messages = [
+        message for message in model.seen[-1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "c3"
+    ]
+    assert len(tool_messages) == 1
+    decoded = data_json(tool_messages[0].content)
+    assert decoded["rejected"] is True
+    assert decoded["reason"] == "USER_DECLINED"
+
+
+async def test_two_declines_end_tool_use_for_the_turn():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("apply_to_posting", "c2")]},
+        {"tool_calls": [_call("apply_to_posting", "c3")]},
+        {"content": "알겠어요"},
+    ])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+    await _events(graph, Command(resume={"option_id": "reject"}))
+    assert any(
+        isinstance(message, SystemMessage) and message.content == rejection.STOP_NOTE
+        for message in model.seen[-1]
+    )
+    assert model.bound_calls[-1] is False
+    assert True in model.bound_calls[:-1]
 
 
 async def test_bypass_runs_writes_but_asks_before_applying():
@@ -932,3 +974,30 @@ def test_no_confirm_question_unless_it_is_the_final_sentence(text):
     from langchain_core.messages import AIMessage
 
     assert not _asks_in_text({"access_mode": "ALWAYS_ASK"}, AIMessage(content=text))
+
+
+async def test_eight_long_tool_results_stay_inside_the_turn_budget():
+    class ReadArgs(BaseModel):
+        id: str
+
+    async def read(ctx: ToolContext, args: ReadArgs) -> dict:
+        return {"text": "가" * 20_000}
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_big_doc", Tier.READ, ReadArgs, read, lambda args: args.id)],
+    )
+    replies = [{"tool_calls": [_call("read_big_doc", f"r{i}", "d1")]} for i in range(1, 9)]
+    replies.append({"content": "끝"})
+    model = ScriptedChat(replies)
+    graph = build_harness_graph(spec, MemorySaver(), model=model, db=MemApprovals(), core=object())
+    await _events(graph, _input("AUTO", "hi"))
+    assert len(model.seen) == 9
+    for call in model.seen:
+        assert sum(estimate_tokens(message_text(m)) for m in call) <= memory.TURN_BUDGET
+    last = model.seen[-1]
+    humans = [m for m in last if isinstance(m, HumanMessage)]
+    assert humans[-1].content == "hi"
+    newest = [m for m in last if isinstance(m, ToolMessage)][-1]
+    assert "생략됨" not in message_text(newest)

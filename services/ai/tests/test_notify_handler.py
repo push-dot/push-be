@@ -13,6 +13,7 @@ from app.workers.handlers.notify import (
     RECEIPT_AFTER,
     RECEIPT_KEEP,
     RECEIPTS_KEY,
+    ExpoUnavailable,
     check_receipts,
     data_for,
     expo_push,
@@ -27,8 +28,11 @@ NOTE = UUID("55555555-5555-4555-8555-555555555555")
 class NotifyQuery:
     def __init__(self):
         self.rows = {}
+        self.pushed_at = {}
 
     async def fetchval(self, sql, *args):
+        if sql.lstrip().upper().startswith("SELECT PUSHED_AT"):
+            return self.pushed_at.get(args[0])
         if args[0] in self.rows:
             return None
         self.rows[args[0]] = args
@@ -36,6 +40,10 @@ class NotifyQuery:
 
     async def fetch(self, sql, *args):
         return [{"token": "ExponentPushToken[abc]"}]
+
+    async def execute(self, sql, *args):
+        if "SET pushed_at" in sql:
+            self.pushed_at.setdefault(args[0], "now")
 
 
 def notify_job(id_):
@@ -72,6 +80,47 @@ async def test_notify_handler_is_idempotent_per_notification():
     assert pushed == [[{"to": "ExponentPushToken[abc]", "title": "새 제안", "body": "hi", "data": {"kind": "offer", "id": "x"}}]]
     assert db.jobs[FIRST]["result"] == {"notificationId": str(NOTE), "pushed": 1}
     assert db.jobs[SECOND]["result"] == {"notificationId": str(NOTE), "pushed": 0}
+
+
+@pytest.mark.asyncio
+async def test_failed_push_is_retried_once_and_not_sent_twice():
+    calls = []
+
+    async def push(messages):
+        calls.append(messages)
+        if len(calls) == 1:
+            raise ExpoUnavailable("503")
+        return len(messages)
+
+    query = NotifyQuery()
+    handler = make_notify(lambda: query, push)
+    ctx = type("Ctx", (), {"job": notify_job(FIRST)})()
+    with pytest.raises(ExpoUnavailable):
+        await handler(ctx)
+    assert NOTE not in query.pushed_at
+
+    result = await handler(ctx)
+    assert result == {"notificationId": str(NOTE), "pushed": 1}
+    assert query.pushed_at[NOTE] == "now"
+    assert len(query.rows) == 1
+
+    assert await handler(ctx) == {"notificationId": str(NOTE), "pushed": 0}
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_expo_push_raises_on_503_and_network_error():
+    transport = httpx.MockTransport(lambda _r: httpx.Response(503, json={}))
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(ExpoUnavailable):
+            await expo_push("t", client)([{"to": "a"}])
+
+    def down(_request):
+        raise httpx.ConnectError("down")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as client:
+        with pytest.raises(ExpoUnavailable):
+            await expo_push("t", client)([{"to": "a"}])
 
 
 @pytest.mark.asyncio

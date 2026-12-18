@@ -315,10 +315,11 @@ class ChatJobStore:
             "WHERE id=$1 AND status='RUNNING'",
             job_id, queue, now)
 
-    async def worker_touch(self, job_id, now) -> None:
-        await self.db.q().execute(
+    async def worker_touch(self, job_id, now) -> bool:
+        tag = await self.db.q().execute(
             "UPDATE ai_jobs SET heartbeat_at=$2, updated_at=$2 WHERE id=$1 AND status='RUNNING'",
             job_id, now)
+        return _affected(tag) != 0
 
     async def worker_cancel(self, job_id, now) -> None:
         await self.db.q().execute(
@@ -360,7 +361,7 @@ class QueueJobs:
         await self.store.worker_forward(job_id, queue, now)
 
     async def touch(self, job_id, now):
-        await self.store.worker_touch(job_id, now)
+        return await self.store.worker_touch(job_id, now)
 
     async def emit(self, job_id, kind, payload):
         await self.store.emit(job_id, kind, payload)

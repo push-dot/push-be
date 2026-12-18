@@ -1681,3 +1681,9 @@ async def test_queue_turn_cancel_stores_no_fallback_reply():
         await jobs.run_queue_turn(svc, ctx, cancelled)
     assert ctx.events == []
     assert svc.messages == []
+
+
+def test_decline_counters_reset_each_turn():
+    state = runtime_module._state(_payload(), {})
+    assert state["declines"] == 0
+    assert state["declined_tools"] == []

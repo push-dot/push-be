@@ -66,6 +66,8 @@ class MemoryJobs:
     async def touch(self, job_id, now):
         if self.jobs[job_id]["status"] == "RUNNING":
             self.jobs[job_id]["heartbeat_at"] = now
+            return True
+        return False
 
     async def emit(self, job_id, kind, payload):
         self.events.setdefault(job_id, []).append((kind, payload))
@@ -373,6 +375,89 @@ async def test_long_job_heartbeats_and_renews_conversation_lock():
     assert max(beats) > 1
 
 
+@pytest.mark.asyncio
+async def test_lost_job_row_stops_the_turn():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST, conversation_id=CONV)
+    answers = iter([True])
+
+    async def touch(job_id, now):
+        return next(answers, False)  # the row is ours once, then another worker took it
+
+    db.touch = touch
+
+    async def slow(ctx):
+        await asyncio.sleep(5)
+        return {"messageId": "m"}
+
+    box = worker(redis, db, {"chat": slow}, beat_s=0.01, lock_ttl=120)
+    result = await asyncio.wait_for(box.process(await _read_one(box, FIRST)), 1)
+    assert result == "lost"
+    assert db.jobs[FIRST]["status"] != "DONE"
+    assert not any(kind == "done" for kind, _ in db.events.get(FIRST, []))
+    assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_lost_conversation_lock_stops_the_turn():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST, conversation_id=CONV)
+
+    async def slow(ctx):
+        await redis.set(f"lock:conversation:{CONV}", "someone-else")
+        await asyncio.sleep(5)
+        return {"messageId": "m"}
+
+    box = worker(redis, db, {"chat": slow}, beat_s=0.01, lock_ttl=120)
+    result = await asyncio.wait_for(box.process(await _read_one(box, FIRST)), 1)
+    assert result == "lost"
+    assert db.jobs[FIRST]["status"] != "DONE"
+    assert not any(kind == "done" for kind, _ in db.events.get(FIRST, []))
+    assert (await redis.xpending("q:chat", "ai"))["pending"] == 0
+
+
+@pytest.mark.asyncio
+async def test_one_heartbeat_error_is_tolerated_two_in_a_row_stop():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+    real_touch, calls = db.touch, []
+
+    async def blip_once(job_id, now):
+        calls.append(job_id)
+        if len(calls) == 1:
+            raise RuntimeError("db blip")
+        return await real_touch(job_id, now)
+
+    db.touch = blip_once
+
+    async def quick(ctx):
+        await asyncio.sleep(0.05)
+        return {"messageId": "m"}
+
+    box = worker(redis, db, {"chat": quick}, beat_s=0.01)
+    assert await box.process(await _read_one(box, FIRST)) == "done"
+
+    # Part B: two failed beats in a row end the turn.
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def always_down(job_id, now):
+        raise RuntimeError("db blip")
+
+    db.touch = always_down
+    redis = FakeRedis(decode_responses=True)
+
+    async def slow(ctx):
+        await asyncio.sleep(5)
+        return {"messageId": "m"}
+
+    box = worker(redis, db, {"chat": slow}, beat_s=0.01)
+    result = await asyncio.wait_for(box.process(await _read_one(box, FIRST)), 1)
+    assert result == "lost"
+
+
 _MISSING_KEY = (
     "Missing credentials. Please pass an `api_key`, `workload_identity`, "
     "`admin_api_key`."
@@ -524,3 +609,61 @@ async def test_without_a_fair_queue_reads_stay_strictly_ordered():
     await _backlog(queue, db, "q:document", 2)
     box = worker(redis, db, {"chat": handler}, block_ms=0)
     assert await _picks(box, 10) == ["q:chat"] * 8 + ["q:document"] * 2
+
+
+class _Err(Exception):
+    def __init__(self, status, headers=None):
+        super().__init__(f"Error code: {status}")
+        self.status_code = status
+        self.response = type("Resp", (), {"status_code": status, "headers": headers or {}})()
+
+
+@pytest.mark.asyncio
+async def test_402_fails_on_first_attempt_without_delay():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def no_credit(_ctx):
+        raise _Err(402)
+
+    box = worker(redis, db, {"chat": no_credit})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "FAILED"
+    assert await redis.zcard("q:delayed") == 0
+
+
+@pytest.mark.asyncio
+async def test_429_is_delayed_by_retry_after():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def busy(_ctx):
+        raise _Err(429, {"retry-after": "7"})
+
+    box = worker(redis, db, {"chat": busy})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "RETRY"
+    score = await redis.zscore("q:delayed", f"q:chat|{FIRST}")
+    assert score is not None
+    assert abs(score - (NOW + timedelta(seconds=7)).timestamp()) <= 1
+
+
+@pytest.mark.asyncio
+async def test_turn_that_streamed_text_is_not_rerun():
+    redis = FakeRedis(decode_responses=True)
+    db = MemoryJobs()
+    db.jobs[FIRST] = queued(FIRST)
+
+    async def streamed_then_broke(ctx):
+        await ctx.emit("token", {"text": "hi"})
+        raise _Err(503)
+
+    box = worker(redis, db, {"chat": streamed_then_broke})
+    assert await box.process(await _read_one(box, FIRST)) == "failed"
+    assert db.jobs[FIRST]["status"] == "FAILED"
+    assert await redis.zcard("q:delayed") == 0
+    kind, payload = db.events[FIRST][-1]
+    assert kind == "error"
+    assert payload["error"]["code"] == "TURN_INTERRUPTED"

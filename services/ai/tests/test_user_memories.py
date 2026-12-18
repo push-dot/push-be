@@ -19,7 +19,7 @@ class Rows:
         return self
 
     async def fetch(self, sql, user_id, limit):
-        assert "ORDER BY updated_at DESC" in sql
+        assert "ORDER BY updated_at DESC" in sql and "archived_at IS NULL" in sql
         return [{"text": text} for text in self.texts[:limit]]
 
     async def fetchval(self, sql, _id, user_id, text):
@@ -36,16 +36,14 @@ class Rows:
 
 
 @pytest.mark.asyncio
-async def test_remember_keeps_one_copy_newest_first_and_caps_the_list():
-    db = Rows()
-    assert await memories.remember(db, USER, "  원격 근무를   원해요 ") == {"saved": True, "text": "원격 근무를 원해요"}
-    await memories.remember(db, USER, "연봉은 6천 이상")
-    await memories.remember(db, USER, "원격 근무를 원해요")
-    assert await memories.memory_lines(db, USER) == ["원격 근무를 원해요", "연봉은 6천 이상"]
-    for i in range(memories.KEEP_LIMIT + 5):
-        await memories.remember(db, USER, f"사실 {i}")
-    assert len(db.texts) == memories.KEEP_LIMIT
-    assert len(await memories.memory_lines(db, USER)) == memories.PROMPT_LIMIT
+async def test_resident_number_is_refused():
+    for number in ("내 주민번호는 900101-1234567", "9001011234567"):
+        assert await memories.remember(Rows(), USER, number) == {"saved": False, "reason": "SENSITIVE"}
+
+
+def test_key_ignores_spacing_punctuation_and_trailing_particles():
+    assert memories._key("토스에서 일하고 싶어요.") == memories._key("토스에서  일하고 싶어")
+    assert memories._key("연봉은 6천") != memories._key("연봉은 7천")
 
 
 @pytest.mark.asyncio

@@ -32,7 +32,8 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
-from app.harness.memory import memory_update, merge_memory
+from app.harness import rejection
+from app.harness.memory import memory_update, merge_memory, shorten_tool_results
 from app.harness.policy import FLOW_STARTS, TRUSTED_READS, WAITING_TOOLS, Decision, Exposure, Tier, decide
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
@@ -78,6 +79,9 @@ class HarnessState(TypedDict, total=False):
     job_id: str
     access_mode: str
     tool_calls_used: int
+    # Approval cards the user declined this turn; see harness/rejection.py.
+    declines: int
+    declined_tools: list[str]
     bot: dict[str, Any] | None
     # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
     own_posting: dict[str, Any] | None
@@ -583,10 +587,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if remembered:
             folded = SystemMessage(content=as_data(remembered, "summary", None))
             messages = [messages[0], folded, *messages[1:]]
+        shortened = shorten_tool_results(messages)
+        if shortened:
+            by_id = {m.id: m for m in shortened}
+            messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
         chat = turn_model.get() or model
-        over = int(state.get("tool_calls_used") or 0) >= _CAP
+        stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
+        over = stopped or int(state.get("tool_calls_used") or 0) >= _CAP
         if over:
-            messages = [*messages, SystemMessage(content=_OVER_NOTE)]
+            messages = [*messages, SystemMessage(content=rejection.STOP_NOTE if stopped else _OVER_NOTE)]
         from app.harness.personal.code_session import PLAN_NOTE, PLAN_READ_TOOLS
 
         plan_only = bool(state.get("plan_write"))
@@ -608,7 +617,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             {"others_in_prompt": bool(lines), "code_request": False}
             if spec.id == "personal" else {}
         )
-        return {"messages": [reply], **update} if reply is not None else update
+        # Shortened copies go back under their ids, so later calls see the same text.
+        stored = [*shortened, reply] if reply is not None else list(shortened)
+        return {"messages": stored, **update} if stored else update
 
     def _context(state: dict, call_id: str, mode: AccessMode, exposure: Exposure,
                  supplied: bool | None = None) -> ToolContext:
@@ -698,6 +709,19 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         update["tool_calls_used"] = used + len(batch)
         return Command(update=update, goto=flow.goto)
 
+    def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
+                  used: int) -> Command:
+        result = rejection.declined()
+        emit(_tool_event(name, "err", summary, tier, result))
+        return _tool_command(
+            state,
+            [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
+            {call_id},
+            tool_calls_used=used + 1,
+            declines=int(state.get("declines") or 0) + 1,
+            declined_tools=[*(state.get("declined_tools") or []), name],
+        )
+
     async def tools(state: HarnessState) -> Command:
         pending = _open_calls(state)
         used = int(state.get("tool_calls_used") or 0)
@@ -705,6 +729,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             # One step answers every remaining call, so the cap cannot exhaust the recursion limit.
             return _tool_command(state, [
                 ToolMessage(content=_CAP_NOTE, tool_call_id=_parts(call)[2]) for call in pending
+            ], {_parts(call)[2] for call in pending})
+        if int(state.get("declines") or 0) >= rejection.MAX_DECLINES:
+            return _tool_command(state, [
+                ToolMessage(content=rejection.STOP_NOTE, tool_call_id=_parts(call)[2]) for call in pending
             ], {_parts(call)[2] for call in pending})
         mode = AccessMode(state.get("access_mode") or AccessMode.AUTO)
         batch = _read_batch(state, pending, _CAP - used, mode)
@@ -752,6 +780,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             logging.getLogger(__name__).warning(
                 "tool %s held for the user: untrusted text in the thread (%s)", tool.name, exposure)
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
+            if tool.name in (state.get("declined_tools") or []):
+                return _declined(state, tool.name, summary, tier, call_id, used)
             event, created = await create_tool_approval(
                 db,
                 user_id=state.get("user_id"),
@@ -771,14 +801,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 "kind": "TOOL_ACTION",
             }) or {}
             if answer.get("option_id") not in APPROVING:
-                rejected = {"rejected": True}
-                emit(_tool_event(tool.name, "err", summary, tier, rejected))
-                return _tool_command(
-                    state,
-                    [ToolMessage(content=json.dumps(rejected), tool_call_id=call_id)],
-                    {call_id},
-                    tool_calls_used=used + 1,
-                )
+                return _declined(state, tool.name, summary, tier, call_id, used)
             if answer.get("option_id") == APPROVE_ALWAYS:
                 await remember_site(db, state.get("conversation_id"), args.url)
         ctx = _context(state, call_id, mode, exposure, page.get("supplied"))

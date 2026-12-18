@@ -202,6 +202,9 @@ class NotifyQuery:
         self.fetched = (sql, args)
         return [{"token": "ExponentPushToken[abc]"}]
 
+    async def execute(self, sql, *args):
+        return None
+
 
 @pytest.mark.asyncio
 async def test_notify_stores_the_preview_and_pushes_the_first_line():
