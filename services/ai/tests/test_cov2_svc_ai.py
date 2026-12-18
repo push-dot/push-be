@@ -351,7 +351,7 @@ async def test_stream_langchain_output_skips_the_legacy_client(monkeypatch):
     assert g.usage.items[0].status == ent.USAGE_SETTLED
 
 
-async def test_stream_import_error_after_output_fails_and_releases(monkeypatch):
+async def test_stream_import_error_after_output_records_failure(monkeypatch):
     async def half():
         yield "a"
         raise ImportError("late")
@@ -364,29 +364,29 @@ async def test_stream_import_error_after_output_fails_and_releases(monkeypatch):
         async for t in g.stream(uuid4(), _ai(), "", "hi", {}):
             got.append(t)
     assert got == ["a"] and e.value.code == "PROVIDER_ERROR"
-    assert g.usage.items[0].status == ent.USAGE_RELEASED
+    assert g.usage.items[0].status == ent.USAGE_FAILED
 
 
-@pytest.mark.parametrize("err,code", [
-    (not_configured("x"), "NOT_CONFIGURED"),
-    (RuntimeError("socket"), "PROVIDER_ERROR"),
+@pytest.mark.parametrize("err,code,status", [
+    (not_configured("x"), "NOT_CONFIGURED", ent.USAGE_RELEASED),
+    (RuntimeError("socket"), "PROVIDER_ERROR", ent.USAGE_FAILED),
 ])
-async def test_stream_failure_releases_the_reservation(err, code):
+async def test_stream_failure_records_provider_failure(err, code, status):
     g = _gate(chat=StubChatCompleter(err=err))
     assert (await _code(_drain(g.stream(uuid4(), _ai(), "", "hi", {})))
             ).code == code
     (row,) = g.usage.items
-    assert row.status == ent.USAGE_RELEASED and row.cost_micro_credits == 0
+    assert row.status == status and row.cost_micro_credits == 0
 
 
-async def test_redis_stream_without_job_releases_on_failure(monkeypatch):
+async def test_redis_stream_without_job_records_failure(monkeypatch):
     monkeypatch.setenv("QUEUE_BACKEND", "redis")
     g = _gate(chat=StubChatCompleter(err=RuntimeError("x")))
     usage = {}
     assert (await _code(_drain(g.stream(uuid4(), _ai(), "", "hi", usage)))
             ).code == "PROVIDER_ERROR"
     (row,) = g.usage.items
-    assert usage["usage_ids"] == [row.id] and row.status == ent.USAGE_RELEASED
+    assert usage["usage_ids"] == [row.id] and row.status == ent.USAGE_FAILED
 
 
 # ---- AIService.generate ---------------------------------------------------

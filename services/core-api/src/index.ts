@@ -8,6 +8,7 @@ import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
+import { purgeExpiredAuditPartitions } from "./audit.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import {
@@ -95,6 +96,14 @@ const worker = {
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));
+    ctx.waitUntil(purgeExpiredAuditPartitions(deps.query).then(
+      (dropped) => {
+        if (dropped > 0) {console.info(`scheduled audit retention dropped ${dropped} partitions`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled audit retention threw: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    ));
   },
 };
 

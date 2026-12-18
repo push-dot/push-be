@@ -4,7 +4,7 @@ import pytest
 
 from app.domain.errors import DomainError
 from app.domain.entities import AiOptions
-from app.framework.provider_failure import provider_failure
+from app.framework.provider_failure import provider_failure, provider_request_id
 from app.harness.model import GateModel
 
 SECRET = "sk-or-v1-SUPERSECRETKEY123"
@@ -50,6 +50,23 @@ def test_log_has_structured_fields_only(caplog):
         assert leaked not in everything
     assert rec.exc_info is None
     assert out.__cause__ is None
+
+
+def test_provider_request_id_comes_from_sdk_or_response_headers():
+    class WithId(Exception):
+        request_id = "req_abc-123"
+
+    class Response:
+        def __init__(self):
+            self.headers = {"x-request-id": "req_header"}
+
+    with_response = Exception("boom")
+    with_response.response = Response()
+    assert provider_request_id(WithId()) == "req_abc-123"
+    assert provider_request_id(with_response) == "req_header"
+    bad = Exception("boom")
+    bad.request_id = "not a safe request id"
+    assert provider_request_id(bad) is None
 
 
 def test_free_text_provider_code_is_dropped(caplog):

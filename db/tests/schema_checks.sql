@@ -29,6 +29,37 @@ BEGIN
     END IF;
 END $$;
 
+-- 0123/0124: audit events are monthly partitioned and append-only, and failed model
+-- calls keep their cause and provider request id.
+DO $$
+DECLARE bad text;
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_partitioned_table
+                   WHERE partrelid = 'bot_audit_events'::regclass) THEN
+        RAISE EXCEPTION 'bot_audit_events is not partitioned';
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM pg_class c, aclexplode(c.relacl) acl
+        WHERE c.oid = 'bot_audit_events'::regclass
+          AND acl.grantee IN (0, (SELECT oid FROM pg_roles WHERE rolname = current_user))
+          AND acl.privilege_type IN ('UPDATE', 'DELETE', 'TRUNCATE')
+    ) THEN
+        RAISE EXCEPTION 'app role can modify bot_audit_events';
+    END IF;
+    SELECT string_agg(format('%s.%s', w.t, w.c), ', ') INTO bad
+    FROM (VALUES
+        ('ai_usage', 'error_cause', 'text', 'YES'),
+        ('ai_usage', 'provider_request_id', 'text', 'YES')
+    ) AS w(t, c, ty, nullable)
+    WHERE NOT EXISTS (
+        SELECT 1 FROM information_schema.columns i
+        WHERE i.table_schema = 'public' AND i.table_name = w.t AND i.column_name = w.c
+          AND i.data_type = w.ty AND i.is_nullable = w.nullable);
+    IF bad IS NOT NULL THEN
+        RAISE EXCEPTION 'ai_usage failure columns missing: %', bad;
+    END IF;
+END $$;
+
 -- Account purge deletes users rows. Every FK that leads back to users (directly or
 -- through rows a user owns) must CASCADE or SET NULL, or the purge fails.
 DO $$

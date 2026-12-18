@@ -16,12 +16,40 @@ _CREDIT_HINTS = ("can only afford", "insufficient credit", "insufficient credits
 class ProviderHttpError(Exception):
     """HTTP status from an OpenAI-compatible provider (OpenRouter), without response bodies in Sentry."""
 
-    def __init__(self, status_code: int, message: str = ""):
+    def __init__(self, status_code: int, message: str = "", request_id: str | None = None):
         self.status_code = status_code
+        self.request_id = request_id
         super().__init__(message or f"provider status {status_code}")
 
 _BY_STATUS = {401: AUTH, 403: AUTH, 402: CREDIT, 404: NOT_FOUND, 429: RATE_LIMIT}
 _SAFE_CODE = re.compile(r"[\w.\-]{1,64}")
+_REQUEST_ID_HEADERS = ("x-request-id", "x-openrouter-request-id", "request-id", "x-amzn-requestid")
+_SAFE_REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def _safe_request_id(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if _SAFE_REQUEST_ID.fullmatch(value) else None
+
+
+def provider_request_id(err: BaseException) -> str | None:
+    """The provider's request id, when the SDK or HTTP response exposes one."""
+    found = _safe_request_id(getattr(err, "request_id", None))
+    if found:
+        return found
+    response = getattr(err, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        for name in _REQUEST_ID_HEADERS:
+            found = _safe_request_id(headers.get(name))
+            if found:
+                return found
+    body = getattr(err, "body", None)
+    if isinstance(body, dict):
+        return _safe_request_id(body.get("request_id"))
+    return None
 
 
 def _status_of(err: BaseException) -> int | None:
