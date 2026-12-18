@@ -19,6 +19,10 @@ RECEIPT_BATCH = 1000
 logger = logging.getLogger(__name__)
 
 
+class ExpoUnavailable(Exception):
+    """Expo could not take the push now; the job retries."""
+
+
 def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
     """Expo answers one ticket per message, in order. DeviceNotRegistered means the app is gone
     from that device, so its token will never take a push again."""
@@ -113,8 +117,12 @@ def expo_push(token: str, client: httpx.AsyncClient,
             res = await client.post(EXPO_PUSH, json=messages, headers={
                 "authorization": "Bearer " + token, "accept": "application/json"})
             tickets = res.json().get("data") if res.status_code == 200 else None
-        except (httpx.HTTPError, ValueError, AttributeError):
+        except httpx.HTTPError as err:
+            raise ExpoUnavailable(type(err).__name__) from err
+        except (ValueError, AttributeError):
             return 0
+        if res.status_code == 429 or res.status_code >= 500:
+            raise ExpoUnavailable(str(res.status_code))
         if res.status_code != 200:
             logger.warning("expo push rejected: %s", res.status_code)
             return 0
@@ -190,7 +198,10 @@ def make_notify(query, push):
                 raise
             return {"notificationId": str(note_id), "pushed": 0}
         if inserted is None:
-            return {"notificationId": str(note_id), "pushed": 0}
+            pushed_at = await query().fetchval(
+                "SELECT pushed_at FROM notifications WHERE id = $1", note_id)
+            if pushed_at is not None:
+                return {"notificationId": str(note_id), "pushed": 0}
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
             "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id "
@@ -201,5 +212,7 @@ def make_notify(query, push):
              "data": data_for(row.get("app"), target)}
             for row in rows]
         pushed = await push(messages) if messages else 0
+        await query().execute(
+            "UPDATE notifications SET pushed_at = now() WHERE id = $1 AND pushed_at IS NULL", note_id)
         return {"notificationId": str(note_id), "pushed": pushed}
     return notify
