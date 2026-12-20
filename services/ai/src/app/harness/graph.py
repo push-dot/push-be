@@ -590,7 +590,8 @@ def _open_calls(state: HarnessState) -> list:
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(UTC)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
 def _safe_result(result) -> dict | None:
@@ -1374,11 +1375,12 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 await remember_site(db, state.get("conversation_id"), args.url)
         ctx = _context(state, call_id, mode, exposure, page.get("supplied"))
         working(tool_status(tool.name))
-        emit(_tool_event(tool.name, "run", summary, tier))
+        started = _utc_now()
+        emit(_tool_event(tool.name, "run", summary, tier, started_at=started))
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}
-            emit(_tool_event(tool.name, "ok", summary, tier, entered))
+            emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
             update = dict(result.update or {})
             update["messages"] = [
                 *(update.get("messages") or []),
@@ -1389,7 +1391,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             update["tool_cache"] = cache
             return Command(update=update, goto=result.goto)
         tool_state = "ok" if ok else "err"
-        emit(_tool_event(tool.name, tool_state, summary, tier, result, retried))
+        emit(_tool_event(tool.name, tool_state, summary, tier, result, retried, started_at=started))
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
@@ -1437,11 +1439,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             tool = tools_by_name["open_code_session"]
             summary = structured[tool.name].metadata["summary"](args)
             working(tool_status(tool.name))
-            emit(_tool_event(tool.name, "run", summary, tool.tier.value))
+            started = _utc_now()
+            emit(_tool_event(tool.name, "run", summary, tool.tier.value, started_at=started))
             result = await tool.run(
                 _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
             ok = "error" not in result
-            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result))
+            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result,
+                             started_at=started))
             said = tap_summary(result.get("title") or title, plan) if ok else tap_failure(result.get("error"))
             emit({"token": said})
             return {"messages": [AIMessage(content=said)], "code_request": False}
