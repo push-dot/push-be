@@ -28,7 +28,7 @@ class FakeRedis:
         self.closed = False
 
     @classmethod
-    def from_url(cls, url, decode_responses=False):
+    def from_url(cls, url, decode_responses=False, **kwargs):
         assert decode_responses is True
         made = cls(url)
         Env.made["redis"] = made

@@ -11763,6 +11763,36 @@
             "format": "uuid",
             "type": "string"
           },
+          "sourceBotId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceConversationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceMessageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "type": "string"
           },
@@ -11775,7 +11805,10 @@
           "id",
           "text",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "sourceConversationId",
+          "sourceMessageId",
+          "sourceBotId"
         ],
         "type": "object"
       },

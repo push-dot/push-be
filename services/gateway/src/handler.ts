@@ -16,6 +16,7 @@ import {
 } from "./routes/conversations.ts";
 import { aiModels, jobSites } from "./routes/catalog.ts";
 import { botAccessGate } from "./routes/bot-access.ts";
+import { minVersionGate } from "./routes/min-version.ts";
 import { ownerOf } from "./routes/owner.ts";
 import { isCodeRoute, proxyCode, proxyInternalCodeSession } from "./routes/code.ts";
 import { invalidateAfterWrite, isInternalCall, proxy, proxyPython } from "./routes/proxy.ts";
@@ -79,6 +80,8 @@ async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path
     if (!conversationId) {return fieldError("id", "must be a UUID", rid);}
     if (await isBotThread(deps, conversationId)) {return errorResponse(404, "NOT_FOUND", "resource not found", rid);}
   }
+  const upgrade = minVersionGate(request, env, path, rid);
+  if (upgrade) {return upgrade;}
   const gated = await botAccessGate(request, env, deps, path, rid, limits, now);
   if (gated) {return gated;}
   if (request.method === "GET" && path === "/api/v1/conversations") {

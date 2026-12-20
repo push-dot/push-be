@@ -28,8 +28,14 @@ test("a user lists, corrects and forgets what the bots remember, and nobody else
   const listed = await db.call(user, "GET", "/me/memories");
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.data, [
-    { id: salary, text: "희망 연봉은 6천만 원 이상", createdAt: "2026-11-21T01:00:00Z", updatedAt: "2026-11-21T01:00:00Z", archivedAt: null },
-    { id: remote, text: "원격 근무를 원해요", createdAt: "2026-11-20T01:00:00Z", updatedAt: "2026-11-20T01:00:00Z", archivedAt: null },
+    {
+      id: salary, text: "희망 연봉은 6천만 원 이상", createdAt: "2026-11-21T01:00:00Z", updatedAt: "2026-11-21T01:00:00Z",
+      archivedAt: null, sourceConversationId: null, sourceMessageId: null, sourceBotId: null,
+    },
+    {
+      id: remote, text: "원격 근무를 원해요", createdAt: "2026-11-20T01:00:00Z", updatedAt: "2026-11-20T01:00:00Z",
+      archivedAt: null, sourceConversationId: null, sourceMessageId: null, sourceBotId: null,
+    },
   ]);
 
   const fixed = await db.call(user, "PATCH", `/me/memories/${remote}`, { text: "  주 2일 재택이면 괜찮아요 " });

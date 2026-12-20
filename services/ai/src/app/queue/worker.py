@@ -11,6 +11,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.clock import utcnow
 from app.db import is_pool_closed_error
@@ -38,6 +40,7 @@ LOG_FIELDS = ("docIds", "promptHash", "tokensIn", "tokensOut")
 _TURN = frozenset({"chat", "employer_ai"})
 LOCK_BUSY_MIN_S = 2.0
 LOCK_BUSY_MAX_S = 5.0
+REDIS_SOCKET_TIMEOUT_S = 10
 
 
 _warned_core_missing = False
@@ -299,14 +302,32 @@ class Worker:
         return True
 
     async def _loop(self) -> None:
+        redis_failures = 0
         while not self._stop.is_set():
             try:
                 await self._probe_circuit()
                 await self.reclaim()
                 for msg in await self.next_messages():
                     await self.process(msg)
+                redis_failures = 0
             except asyncio.CancelledError:
                 raise
+            except (RedisTimeoutError, RedisConnectionError) as err:
+                if self._stop.is_set():
+                    return
+                redis_failures += 1
+                if redis_failures < 5:
+                    logger.warning(
+                        "redis unavailable in worker loop; backing off",
+                        extra={"failures": redis_failures, "error": type(err).__name__},
+                    )
+                else:
+                    logger.error(
+                        "redis still failing in worker loop",
+                        exc_info=True,
+                        extra={"failures": redis_failures},
+                    )
+                await asyncio.sleep(min(2 ** (redis_failures - 1), 10))
             except Exception:
                 if self._stop.is_set():
                     return

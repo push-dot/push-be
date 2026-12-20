@@ -1,6 +1,7 @@
 import { neon, types } from "@neondatabase/serverless";
 import { setTag, withSentry } from "@sentry/cloudflare";
 
+import { withNeonRetry } from './db-retry.ts';
 import { handle } from './handler.ts';
 import type { FrontEnv, Query } from './handler.ts';
 import { requestIdOf } from './http.ts';
@@ -56,8 +57,8 @@ export default withSentry((env: FrontEnv) => sentryOptions(observabilityConfig(e
 
 function neonQuery(databaseUrl: string): Query {
   const sql = neon(databaseUrl);
-  return async (text, params) => {
+  return withNeonRetry(async (text, params) => {
     const rows = await sql.query(text, params);
     return rows;
-  };
+  });
 }

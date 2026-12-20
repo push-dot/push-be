@@ -46,6 +46,7 @@ from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
 from app.harness.turn import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
+from app.infrastructure.store_chat_jobs import user_message_id
 from app.ingest.web_page import LeftSite, fetch_page
 from app.jsonutil import to_jsonable
 
@@ -1304,6 +1305,7 @@ async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
         bot_id=_memory_scope(ctx), kind=args.kind, pinned=args.pinned,
         origin="bot", source_job_id=ctx.job_id,
         source_conversation_id=ctx.conversation_id,
+        source_message_id=user_message_id(ctx.job_id),
         source_exposure=ctx.exposure.value, model=turn_model.get(),
     )
     if result.get("saved") and result.get("memory_id"):

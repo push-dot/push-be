@@ -66,8 +66,9 @@ _TOUCH = "UPDATE user_memories SET archived_at = NULL, updated_at = now() WHERE 
 _REWRITE = "UPDATE user_memories SET text = $2, updated_at = now() WHERE id = $1"
 _INSERT = (
     "INSERT INTO user_memories (id, user_id, bot_id, text, kind, pinned, origin, "
-    "source_job_id, source_conversation_id, source_exposure, model) "
-    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"
+    "source_job_id, source_conversation_id, source_exposure, model, source_message_id) "
+    "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, "
+    "(SELECT id FROM messages WHERE id = $12))"
 )
 # Pinned facts and rules are never archived, and they stay inside the KEEP_LIMIT window.
 _ARCHIVE = (
@@ -169,6 +170,7 @@ async def _save(
     origin: str,
     source_job_id: UUID | None,
     source_conversation_id: UUID | None,
+    source_message_id: UUID | None,
     source_exposure: str | None,
     model: str | None,
 ) -> tuple[str, UUID, str]:
@@ -205,6 +207,7 @@ async def _save(
         source_conversation_id,
         source_exposure,
         model,
+        source_message_id,
     )
     await q.execute(_EVENT, uid, new_id, "added", fact)
     for row in await q.fetch(_ARCHIVE, uid, KEEP_LIMIT):
@@ -223,6 +226,7 @@ async def remember(
     origin: str = "bot",
     source_job_id=None,
     source_conversation_id=None,
+    source_message_id=None,
     source_exposure: str | None = None,
     model: str | None = None,
 ) -> dict:
@@ -261,6 +265,7 @@ async def remember(
             origin=origin,
             source_job_id=_uid(source_job_id),
             source_conversation_id=_uid(source_conversation_id),
+            source_message_id=_uid(source_message_id),
             source_exposure=(
                 source_exposure if source_exposure in {"NONE", "THREAD", "RUN"} else None
             ),
