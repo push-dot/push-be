@@ -68,6 +68,7 @@ from app.harness.status import (
     waiting,
     working,
 )
+from app.harness.tense import finished_summary
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
@@ -610,11 +611,12 @@ def _safe_result(result) -> dict | None:
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
                 retried: bool = False, started_at: str | None = None) -> dict:
     now = _utc_now()
+    text = finished_summary(summary) if state == "ok" else summary
     event = {
         "type": "tool",
         "name": name,
         "state": state,
-        "summary": summary if len(summary) <= 80 else summary[:79] + "…",
+        "summary": text if len(text) <= 80 else text[:79] + "…",
         "tier": tier,
         "label": tool_status(name),
         "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
