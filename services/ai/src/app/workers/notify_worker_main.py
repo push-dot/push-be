@@ -15,7 +15,7 @@ async def main() -> None:
     from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
     from app.observability import init_observability, shutdown_observability
     from app.queue.streams import StreamQueue
-    from app.queue.worker import Worker
+    from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, Worker
     from app.workers.handlers.notify import (
         expo_push,
         make_notify,
@@ -28,7 +28,12 @@ async def main() -> None:
     init_observability("notify-worker", fastapi=False)
     pool = await create_pool(os.environ["DATABASE_URL"])
     db = DB(pool)
-    redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    redis = Redis.from_url(
+        os.environ["REDIS_URL"],
+        decode_responses=True,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_S,
+        socket_connect_timeout=5,
+    )
     client = httpx.AsyncClient(timeout=10)
     expo_token = os.environ.get("EXPO_ACCESS_TOKEN", "").strip()
     push = expo_push(expo_token, client, prune_devices(db.q), remember_tickets(redis))

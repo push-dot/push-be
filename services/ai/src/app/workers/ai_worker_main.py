@@ -47,13 +47,18 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
     from app.queue.circuit import ProviderCircuit, managed_probe
     from app.queue.credits import release_job, settle_job
     from app.queue.streams import StreamQueue
-    from app.queue.worker import Worker
+    from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, Worker
     from app.workers.shutdown import stop_on_signals
 
     await ensure_ready(app)
     svc = app.state.deps.conversations
     await build_chat(svc)
-    redis = Redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    redis = Redis.from_url(
+        os.environ["REDIS_URL"],
+        decode_responses=True,
+        socket_timeout=REDIS_SOCKET_TIMEOUT_S,
+        socket_connect_timeout=5,
+    )
     pool = app.state.db.pool
 
     async def settle(_db, job_id):
