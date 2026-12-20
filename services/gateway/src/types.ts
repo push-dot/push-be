@@ -23,6 +23,8 @@ export interface FrontEnv {
   DATABASE_URL?: string;
   CORE?: { fetch(input: Request): Promise<Response> };
   APP_ENV?: string;
+  /** Minimum push-bot app version, e.g. "1.4.0". Empty or unparseable leaves the gate off. */
+  BOT_MIN_APP_VERSION?: string;
   // Optional observability. Empty leaves Sentry and Datadog off.
   SENTRY_DSN?: string;
   SENTRY_TRACES_SAMPLE_RATE?: string;
