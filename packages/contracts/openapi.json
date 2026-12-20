@@ -11763,6 +11763,16 @@
             "format": "uuid",
             "type": "string"
           },
+          "sourceBotId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sourceConversationId": {
             "anyOf": [
               {
@@ -11797,7 +11807,8 @@
           "createdAt",
           "updatedAt",
           "sourceConversationId",
-          "sourceMessageId"
+          "sourceMessageId",
+          "sourceBotId"
         ],
         "type": "object"
       },

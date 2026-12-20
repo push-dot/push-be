@@ -1,14 +1,18 @@
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
 from fakeredis.aioredis import FakeRedis
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.claimctx import LostClaim
 from app.queue.fairness import SLOT_STALE_S, try_slot
 from app.queue.streams import StreamQueue
-from app.queue.worker import JobContext, Worker
+from app.queue.worker import REDIS_SOCKET_TIMEOUT_S, JobContext, Worker
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
 FIRST = UUID("11111111-1111-4111-8111-111111111111")
@@ -675,3 +679,135 @@ async def test_turn_that_streamed_text_is_not_rerun():
     kind, payload = db.events[FIRST][-1]
     assert kind == "error"
     assert payload["error"]["code"] == "TURN_INTERRUPTED"
+
+
+@pytest.mark.asyncio
+async def test_loop_warns_and_backs_off_on_redis_timeout(monkeypatch, caplog):
+    redis = FakeRedis(decode_responses=True)
+    box = worker(redis, MemoryJobs(), {"chat": handler})
+    calls = []
+
+    async def flaky_next():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RedisTimeoutError("Timeout reading from staging-redis:6379")
+        box.stop()
+        return []
+
+    box.next_messages = flaky_next
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    exception = Mock()
+    monkeypatch.setattr("app.queue.worker.logger.exception", exception)
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        await box._loop()
+    assert delays == [1]
+    warnings = [r for r in caplog.records
+                if r.message == "redis unavailable in worker loop; backing off"]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert warnings[0].failures == 1
+    assert warnings[0].error == type(RedisTimeoutError()).__name__
+    assert not exception.called
+
+
+@pytest.mark.asyncio
+async def test_loop_escalates_to_error_after_five_redis_failures(monkeypatch, caplog):
+    redis = FakeRedis(decode_responses=True)
+    box = worker(redis, MemoryJobs(), {"chat": handler})
+
+    async def down():
+        raise RedisConnectionError("connection refused")
+
+    box.next_messages = down
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 5:
+            box.stop()
+        await real_sleep(0)
+
+    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        await box._loop()
+    assert delays == [1, 2, 4, 8, 10]
+    warnings = [r for r in caplog.records
+                if r.message == "redis unavailable in worker loop; backing off"]
+    errors = [r for r in caplog.records if r.message == "redis still failing in worker loop"]
+    assert len(warnings) == 4
+    assert all(r.levelno == logging.WARNING for r in warnings)
+    assert len(errors) == 1
+    assert errors[0].levelno == logging.ERROR
+    assert errors[0].failures == 5
+    assert errors[0].exc_info is not None
+
+
+@pytest.mark.asyncio
+async def test_loop_resets_redis_backoff_after_a_successful_iteration(monkeypatch):
+    redis = FakeRedis(decode_responses=True)
+    box = worker(redis, MemoryJobs(), {"chat": handler})
+    calls = []
+
+    async def flaky_next():
+        calls.append(1)
+        if len(calls) in (1, 3):
+            raise RedisTimeoutError("blip")
+        return []
+
+    box.next_messages = flaky_next
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        if len(delays) == 2:
+            box.stop()
+        await real_sleep(0)
+
+    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    await box._loop()
+    assert delays == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_loop_keeps_generic_branch_for_non_redis_errors(monkeypatch, caplog):
+    redis = FakeRedis(decode_responses=True)
+    box = worker(redis, MemoryJobs(), {"chat": handler})
+    calls = []
+
+    async def flaky_next():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        box.stop()
+        return []
+
+    box.next_messages = flaky_next
+    delays = []
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr("app.queue.worker.asyncio.sleep", fake_sleep)
+    with caplog.at_level(logging.WARNING, logger="app.queue.worker"):
+        await box._loop()
+    assert delays == [1]
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert [r.message for r in errors] == ["worker loop iteration failed"]
+    assert errors[0].exc_info is not None
+    assert not [r for r in caplog.records if "redis" in r.message]
+
+
+def test_xreadgroup_block_is_shorter_than_the_socket_timeout():
+    box = worker(FakeRedis(decode_responses=True), MemoryJobs(), {"chat": handler})
+    assert box.block_ms / 1000 < REDIS_SOCKET_TIMEOUT_S

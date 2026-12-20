@@ -9,7 +9,7 @@ const feedbackAction = enumOf("hide", "not_useful");
 export const schemas = {
   UserMemory: obj({
     id: uuid, text: str, createdAt: dateTime, updatedAt: dateTime,
-    sourceConversationId: nullable(str), sourceMessageId: nullable(str),
+    sourceConversationId: nullable(str), sourceMessageId: nullable(str), sourceBotId: nullable(str),
   }),
   UpdateUserMemoryBody: closed({ text, expectedUpdatedAt: dateTime }, ["text"]),
   CheckFeedbackBody: closed({

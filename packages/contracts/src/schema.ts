@@ -8359,6 +8359,7 @@ export interface components {
             createdAt: string;
             /** Format: uuid */
             id: string;
+            sourceBotId: string | null;
             sourceConversationId: string | null;
             sourceMessageId: string | null;
             text: string;
