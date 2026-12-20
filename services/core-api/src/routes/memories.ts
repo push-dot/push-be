@@ -12,7 +12,7 @@ export const MEMORY_MAX = 300;
 const CONTENDED = new Set(["40P01", "40001"]);
 const LIST_LIMIT = 200;
 
-const COLS = "id, text, created_at, updated_at, archived_at";
+const COLS = "id, text, created_at, updated_at, archived_at, source_conversation_id, source_message_id";
 const LIST = `SELECT ${COLS} FROM user_memories WHERE user_id = $1 ORDER BY updated_at DESC, id LIMIT ${LIST_LIMIT}`;
 // Correcting a memory into one the user already has in the same Bot scope (public or one Bot)
 // folds this row into that one. Both rows are locked in id order first; a target deleted or
@@ -43,6 +43,8 @@ const memoryDto = (row: Row): JsonObject => ({
   createdAt: ts(row.created_at),
   updatedAt: ts(row.updated_at),
   archivedAt: row.archived_at ? ts(row.archived_at) : null,
+  sourceConversationId: row.source_conversation_id ? String(row.source_conversation_id) : null,
+  sourceMessageId: row.source_message_id ? String(row.source_message_id) : null,
 });
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
