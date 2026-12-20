@@ -259,7 +259,8 @@ async def test_tool_run_is_emitted_before_ok():
     second = await _events(graph, Command(resume={"option_id": "approve"}))
     applied = named(second, "apply_to_posting")
     assert [event["state"] for event in applied] == ["run", "ok"]
-    assert applied[1]["result"] == {"applied": True}
+    assert "result" not in applied[1]
+    assert applied[1]["status"] == "done"
     assert runs == [("bookmark", "p1"), ("apply", "p1")]
 
 

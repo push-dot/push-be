@@ -588,11 +588,43 @@ def _open_calls(state: HarnessState) -> list:
     return [call for call in last_ai.tool_calls if call["id"] not in answered]
 
 
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _safe_result(result) -> dict | None:
+    if not isinstance(result, dict):
+        return None
+    safe = {
+        key: value
+        for key, value in result.items()
+        if key in {"changeId", "error", "entered", "status", "id"}
+        and (
+            isinstance(value, (bool, int))
+            or (isinstance(value, str) and len(value) <= 120)
+        )
+    }
+    return safe or None
+
+
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
-                retried: bool = False) -> dict:
-    event = {"type": "tool", "name": name, "state": state, "summary": summary, "tier": tier}
-    if result is not None:
-        event["result"] = result
+                retried: bool = False, started_at: str | None = None) -> dict:
+    now = _utc_now()
+    event = {
+        "type": "tool",
+        "name": name,
+        "state": state,
+        "summary": summary if len(summary) <= 80 else summary[:79] + "…",
+        "tier": tier,
+        "label": tool_status(name),
+        "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
+        "startedAt": started_at or now,
+    }
+    if state in ("ok", "err"):
+        event["endedAt"] = now
+    safe = _safe_result(result)
+    if safe is not None:
+        event["result"] = safe
     if retried:
         event["warning"] = RETRY_WARNING
     return event
@@ -1096,8 +1128,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             meta = structured[tool.name].metadata
             lines.append((meta["summary"](args), meta["tier"].value))
         working(tool_status(batch[0][0].name))
-        for (tool, _args, _call_id), (summary, tier) in zip(batch, lines, strict=True):
-            emit(_tool_event(tool.name, "run", summary, tier))
+        started: dict[str, str] = {}
+        for (tool, _args, call_id), (summary, tier) in zip(batch, lines, strict=True):
+            started[call_id] = _utc_now()
+            emit(_tool_event(tool.name, "run", summary, tier, started_at=started[call_id]))
 
         async def one(item, line):
             tool, args, call_id = item
@@ -1106,7 +1140,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 tool, args, _context(state, call_id, mode, exposure))
             if isinstance(result, Command):
                 return result
-            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tier, result, retried))
+            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tier, result, retried,
+                             started_at=started[call_id]))
             if ok:
                 await note_tool(
                     tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
@@ -1122,7 +1157,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 continue
             # A read that opens a flow: the first one goes, as on the single path; a second waits.
             answer = {"entered": result.goto} if flow is None else {"error": "ONE_FLOW_AT_A_TIME"}
-            emit(_tool_event(tool.name, "ok" if flow is None else "err", summary, tier, answer))
+            emit(_tool_event(tool.name, "ok" if flow is None else "err", summary, tier, answer,
+                             started_at=started[call_id]))
             flow = flow or result
             messages.append(ToolMessage(content=json.dumps(answer), tool_call_id=call_id))
         answered = {call_id for _tool, _args, call_id in batch}

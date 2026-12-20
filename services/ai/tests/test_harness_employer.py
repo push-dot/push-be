@@ -204,7 +204,7 @@ async def test_basic_interview_plan_gate_is_core_only():
     assert items[-1][0] == "values"
 
 
-async def test_draft_posting_tool_event_has_draft():
+async def test_draft_posting_tool_event_omits_raw_result():
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"data": {"id": "p1", "title": "백엔드", "status": "DRAFT"}})
 
@@ -240,7 +240,9 @@ async def test_draft_posting_tool_event_has_draft():
     ):
         events.append(event)
     tools = [event for event in events if event.get("type") == "tool" and event.get("state") == "ok"]
-    assert tools[0]["result"]["draft"]["id"] == "p1"
+    assert "result" not in tools[0]
+    assert tools[0]["status"] == "done"
+    assert tools[0]["label"] != "draft_posting"
 
 
 def test_employer_fit_ids_must_be_uuids():
