@@ -982,6 +982,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/bots/{id}/event-triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Bot's event wake targets
+         * @description F-10 registers INTERNAL, Gmail, Google Calendar, Google Drive and inbound email. A target whose feature flag is off stays registered and reports active=false.
+         */
+        get: operations["getBotsByIdEventTriggers"];
+        /** Turn one event wake target on or off */
+        put: operations["putBotsByIdEventTriggers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/bots/{id}/messages/stream": {
         parameters: {
             query?: never;
@@ -1013,6 +1034,45 @@ export interface paths {
         put?: never;
         /** Mark a bot read */
         post: operations["postBotsByIdRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/routines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a Bot's scheduled routines */
+        get: operations["getBotsByIdRoutines"];
+        put?: never;
+        /** Create or re-enable one routine for a Bot */
+        post: operations["postBotsByIdRoutines"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a Bot's external service connections
+         * @description F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.
+         */
+        get: operations["getBotsByIdServices"];
+        /** Turn one external service connection on or off for a Bot */
+        put: operations["putBotsByIdServices"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1135,6 +1195,23 @@ export interface paths {
          * @description Messages of the thread that contain q, case-insensitive, newest first. total counts every match; items holds at most 200. A bot with no thread has none.
          */
         get: operations["getBotsByIdTranscriptMatches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/bots/{id}/wakeups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a Bot's recent routine and event wakeups */
+        get: operations["getBotsByIdWakeups"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2421,6 +2498,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/drive/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a user-picked Drive file into RAG
+         * @description K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.
+         */
+        post: operations["postIntegrationsDriveImport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/email/alias": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the caller's inbound email alias status
+         * @description The address itself is returned only once by POST; afterwards only its hash is stored (F-36).
+         */
+        get: operations["getIntegrationsEmailAlias"];
+        put?: never;
+        /**
+         * Create or rotate the inbound email alias
+         * @description Returns the random address once; the database keeps only its SHA-256 hash.
+         */
+        post: operations["postIntegrationsEmailAlias"];
+        /** Delete the inbound email alias */
+        delete: operations["deleteIntegrationsEmailAlias"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/github": {
         parameters: {
             query?: never;
@@ -2476,6 +2598,26 @@ export interface paths {
          * @description For an installed user whose userAuthorized is false. Returns the GitHub authorize URL (client_id, state, redirect_uri = the app callback) and a state valid for 10 minutes. GitHub returns to the app callback with code and state, which redirects with status=authorized. 409 GITHUB_NOT_CONNECTED without an installation. 503 NOT_CONFIGURED when the app client id, client secret or token encryption key is missing.
          */
         post: operations["postIntegrationsGithubAuthorize"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/github/contents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one file from a connected GitHub repository
+         * @description O-191: read-only contents API. 403 FEATURE_DISABLED unless GitHub read tools are enabled.
+         */
+        get: operations["getIntegrationsGithubContents"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2558,6 +2700,46 @@ export interface paths {
          * @description Revokes tokens (best effort) and deletes synced messages and Google calendar events.
          */
         delete: operations["deleteIntegrationsGoogle"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/google/calendar/watch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Register a Google Calendar webhook channel
+         * @description External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.
+         */
+        post: operations["postIntegrationsGoogleCalendarWatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/google/calendar/webhook": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Google Calendar push notifications
+         * @description Google calls this with X-Goog-Channel-Id/Token. Verified changes are stored for the P9 event triggers.
+         */
+        post: operations["postIntegrationsGoogleCalendarWebhook"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2652,9 +2834,29 @@ export interface paths {
         };
         /**
          * List synced Gmail messages
-         * @description 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.
+         * @description q searches sender, subject and snippet; category filters the recruiting classification. 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.
          */
         get: operations["getIntegrationsGoogleMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/google/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one synced Gmail message
+         * @description Returns the stored metadata and the plain-text body fetched from Gmail. 403 FEATURE_DISABLED unless Gmail beta is enabled. 404 when the message is not the caller's.
+         */
+        get: operations["getIntegrationsGoogleMessagesById"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2714,6 +2916,43 @@ export interface paths {
         get: operations["getIntegrationsJobSites"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect Notion and delete its imported sources */
+        delete: operations["deleteIntegrationsNotion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a user-picked Notion page into RAG
+         * @description K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.
+         */
+        post: operations["postIntegrationsNotionImport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3085,6 +3324,26 @@ export interface paths {
         get: operations["getMeCareerTopics"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/check-feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hide a check suggestion for 30 days
+         * @description action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.
+         */
+        post: operations["postMeCheckFeedback"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3497,6 +3756,26 @@ export interface paths {
         head?: never;
         /** Correct a memory */
         patch: operations["patchMeMemoriesById"];
+        trace?: never;
+    };
+    "/api/v1/me/message-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report an AI answer
+         * @description Reports one message of the caller's conversation with the given bot. 201 with the new report id. The same user and message again is 200 with the first id, and no second row is written. 400 VALIDATION_ERROR for a missing or non-UUID messageId or botId, a reason outside harmful, wrong and other, or a note that is not a string of at most 500 characters. 404 NOT_FOUND when the message is not in the caller's conversation with that bot.
+         */
+        post: operations["postMeMessageReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/notice": {
@@ -3933,6 +4212,40 @@ export interface paths {
         get: operations["getMeSuggestedExperiences"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/suggestions/{id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a routine suggestion for 30 days */
+        post: operations["postMeSuggestionsByIdDismiss"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/suggestions/{id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a routine suggestion done */
+        post: operations["postMeSuggestionsByIdDone"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4737,6 +5050,24 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routines/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a routine */
+        delete: operations["deleteRoutinesById"];
+        options?: never;
+        head?: never;
+        /** Change a routine interval or turn it on/off */
+        patch: operations["patchRoutinesById"];
         trace?: never;
     };
     "/api/v1/search": {
@@ -5716,7 +6047,7 @@ export interface components {
              * @description Defaults to the saved user setting
              * @enum {string}
              */
-            accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+            accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
             ai?: {
                 /**
                  * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -6159,10 +6490,28 @@ export interface components {
         };
         CareerGoogleMessage: {
             applicationId: string | null;
+            classifiedAt: string | null;
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
             id: string;
+            mailCategory: ("RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER") | null;
+            receivedAt: string | null;
+            sender: string;
+            snippet: string;
+            subject: string;
+            threadId: string;
+        };
+        CareerGoogleMessageBody: {
+            applicationId: string | null;
+            body: string;
+            bodyAvailable: boolean;
+            classifiedAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            mailCategory: ("RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER") | null;
             receivedAt: string | null;
             sender: string;
             snippet: string;
@@ -6250,6 +6599,18 @@ export interface components {
             /** @enum {string} */
             mode: "MANUAL_RECORD" | "ADAPTER";
             payloadHash: string;
+        };
+        CheckFeedback: {
+            /** @enum {string} */
+            action: "hide" | "not_useful";
+            /** Format: date-time */
+            expiresAt: string;
+            itemKey: string;
+        };
+        CheckFeedbackBody: {
+            /** @enum {string} */
+            action: "hide" | "not_useful";
+            itemKey: string;
         };
         CodeAction: {
             actedAs: ("user" | "app") | null;
@@ -6977,13 +7338,14 @@ export interface components {
         };
         GoogleIntegration: {
             /** @enum {string} */
-            calendarStatus: "CONNECTED" | "DISCONNECTED";
+            calendarStatus: "CONNECTED" | "DISCONNECTED" | "NEEDS_REAUTH";
             connected: boolean;
             /** @description Server has Google client credentials */
             enabled: boolean;
             /** @enum {string} */
-            gmailStatus: "CONNECTED" | "DISCONNECTED" | "DISABLED";
+            gmailStatus: "CONNECTED" | "DISCONNECTED" | "DISABLED" | "NEEDS_REAUTH";
             lastSyncedAt: string | null;
+            needsReauth: boolean;
             scopes: string[];
         };
         Interview: {
@@ -7964,6 +8326,8 @@ export interface components {
             notificationsMuted?: boolean;
         };
         UpdateUserMemoryBody: {
+            /** Format: date-time */
+            expectedUpdatedAt?: string;
             /** @description One fact the bots keep about the user, in Korean. Outer spaces are dropped. */
             text: string;
         };
@@ -8001,7 +8365,7 @@ export interface components {
         };
         UserSettings: {
             /** @enum {string} */
-            aiAccessMode: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+            aiAccessMode: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
             allowAiReadMyFiles: boolean;
             /** @enum {string} */
             careerStatusVisibility: "everyone" | "followers" | "private";
@@ -9933,6 +10297,81 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getBotsByIdEventTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            triggers: {
+                                active: boolean;
+                                connected: boolean;
+                                enabled: boolean;
+                                eventType: string;
+                                featureEnabled: boolean;
+                                lastCheckedAt: string | null;
+                                /** @enum {string} */
+                                service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotsByIdEventTriggers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    eventType: string;
+                    /** @enum {string} */
+                    service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            enabled: boolean;
+                            eventType: string;
+                            /** @enum {string} */
+                            service: "INTERNAL" | "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postBotsByIdMessagesStream: {
         parameters: {
             query?: never;
@@ -9987,6 +10426,168 @@ export interface operations {
                         data: {
                             /** Format: date-time */
                             readAt: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotsByIdRoutines: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            routines: {
+                                /** Format: uuid */
+                                botId: string;
+                                consecutiveFailures: number;
+                                disabledReason: string | null;
+                                enabled: boolean;
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                intervalMinutes: 240 | 720 | 1440;
+                                /** @enum {string} */
+                                kind: "look_around" | "check";
+                                lastRunAt: string | null;
+                                nextRunAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postBotsByIdRoutines: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    intervalMinutes: 240 | 720 | 1440;
+                    /** @enum {string} */
+                    kind: "look_around" | "check";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            botId: string;
+                            consecutiveFailures: number;
+                            disabledReason: string | null;
+                            enabled: boolean;
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            intervalMinutes: 240 | 720 | 1440;
+                            /** @enum {string} */
+                            kind: "look_around" | "check";
+                            lastRunAt: string | null;
+                            nextRunAt: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotsByIdServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            services: {
+                                connected: boolean;
+                                enabled: boolean;
+                                featureEnabled: boolean;
+                                /** @enum {string} */
+                                service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                            }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putBotsByIdServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @enum {string} */
+                    service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            enabled: boolean;
+                            /** @enum {string} */
+                            service: "GMAIL" | "GOOGLE_CALENDAR" | "GOOGLE_DRIVE" | "EMAIL";
                         };
                     };
                 };
@@ -10186,6 +10787,49 @@ export interface operations {
                         data: {
                             items: components["schemas"]["TranscriptMatch"][];
                             total: number;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBotsByIdWakeups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            wakeups: {
+                                /** Format: date-time */
+                                createdAt: string;
+                                /** Format: uuid */
+                                id: string;
+                                jobId: string | null;
+                                modelCalled: boolean;
+                                reason: string | null;
+                                routineId: string | null;
+                                /** Format: date-time */
+                                scheduledFor: string;
+                                slotKey: string;
+                                /** @enum {string} */
+                                source: "routine" | "event";
+                                /** @enum {string} */
+                                status: "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
+                            }[];
                         };
                     };
                 };
@@ -11564,7 +12208,7 @@ export interface operations {
                      * @description SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting
                      * @enum {string}
                      */
-                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "SUGGEST" | "CONFIRM_ACTIONS";
+                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY" | "SUGGEST" | "CONFIRM_ACTIONS";
                     ai?: {
                         /**
                          * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -11660,7 +12304,7 @@ export interface operations {
                      * @description SUGGEST maps to AUTO, CONFIRM_ACTIONS to ALWAYS_ASK; defaults to the saved user setting
                      * @enum {string}
                      */
-                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "SUGGEST" | "CONFIRM_ACTIONS";
+                    accessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY" | "SUGGEST" | "CONFIRM_ACTIONS";
                     ai?: {
                         /**
                          * @description Ignored. The plan sets it: personal FREE LOW, PRO MEDIUM, ULTRA HIGH; employer BASIC MEDIUM, PRO HIGH, ULTRA MAX.
@@ -12982,6 +13626,120 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postIntegrationsDriveImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    fileId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            sourceId: string;
+                            text: string;
+                            title: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            configured: boolean;
+                            createdAt: string | null;
+                            domain: string | null;
+                            hasAlias: boolean;
+                            rotatedAt: string | null;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            address: string;
+                            domain: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsEmailAlias: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getIntegrationsGithub: {
         parameters: {
             query?: never;
@@ -13074,6 +13832,40 @@ export interface operations {
                             /** Format: date-time */
                             expiresAt: string;
                             state: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGithubContents: {
+        parameters: {
+            query?: {
+                /** @description owner/name */
+                repo?: string;
+                /** @description File path inside the repository */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            kind: "file" | "dir";
+                            path: string;
+                            size: number;
+                            text: string;
                         };
                     };
                 };
@@ -13205,6 +13997,61 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postIntegrationsGoogleCalendarWatch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            channelId: string;
+                            expiresAt: string | null;
+                            resourceId: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsGoogleCalendarWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            received: boolean;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getIntegrationsGoogleCallback: {
         parameters: {
             query?: {
@@ -13313,6 +14160,8 @@ export interface operations {
                 from?: string;
                 /** @description startsAt upper bound */
                 to?: string;
+                /** @description Case-insensitive title filter */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -13343,6 +14192,9 @@ export interface operations {
                 /** @description Opaque cursor from page.nextCursor */
                 cursor?: string;
                 applicationId?: string;
+                /** @description Search sender, subject and snippet */
+                q?: string;
+                category?: "RECRUITING" | "INTERVIEW" | "RESULT" | "OTHER";
             };
             header?: never;
             path?: never;
@@ -13359,6 +14211,31 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["CareerGoogleMessage"][];
                         page: components["schemas"]["Page"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsGoogleMessagesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CareerGoogleMessageBody"];
                     };
                 };
             };
@@ -13459,6 +14336,62 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsNotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsNotionImport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    pageId: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            sourceId: string;
+                            text: string;
+                            title: string;
+                        };
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -14255,6 +15188,36 @@ export interface operations {
                                 title: string;
                             }[];
                         };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeCheckFeedback: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CheckFeedback"];
                     };
                 };
             };
@@ -15082,6 +16045,75 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postMeMessageReports: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    botId: string;
+                    /** Format: uuid */
+                    messageId: string;
+                    note?: string;
+                    /** @enum {string} */
+                    reason: "harmful" | "wrong" | "other";
+                };
+            };
+        };
+        responses: {
+            /** @description Already reported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: bad reason, messageId or botId, or note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: the message is not in the caller's conversation with that bot */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMeNotice: {
         parameters: {
             query?: never;
@@ -15762,7 +16794,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    aiAccessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS";
+                    aiAccessMode?: "ALWAYS_ASK" | "AUTO" | "BYPASS" | "READ_ONLY";
                     allowAiReadMyFiles?: boolean;
                     /** @enum {string} */
                     careerStatusVisibility?: "everyone" | "followers" | "private";
@@ -15823,6 +16855,72 @@ export interface operations {
                                 sub: string;
                                 title: string;
                             }[];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeSuggestionsByIdDismiss: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            status: "dismissed";
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeSuggestionsByIdDone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            status: "done";
                         };
                     };
                 };
@@ -17481,6 +18579,80 @@ export interface operations {
                         data: {
                             blueprint: components["schemas"]["Project"];
                             manifest: components["schemas"]["CareerProjectManifest"];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteRoutinesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: boolean;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchRoutinesById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @enum {string} */
+                    intervalMinutes: 240 | 720 | 1440;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            botId: string;
+                            consecutiveFailures: number;
+                            disabledReason: string | null;
+                            enabled: boolean;
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            intervalMinutes: 240 | 720 | 1440;
+                            /** @enum {string} */
+                            kind: "look_around" | "check";
+                            lastRunAt: string | null;
+                            nextRunAt: string | null;
                         };
                     };
                 };

@@ -174,7 +174,7 @@ async def test_gaps_without_analysis_lists_the_gaps_in_the_chat():
         saved = rows.conversation["resume_state"]
         saved = json.loads(saved) if isinstance(saved, str) else saved
         assert (saved or {}).get("status") != "active"
-        system = str(_SeeingLC.seen[0][0].content)
+        system = "\n".join(str(message.content) for message in _SeeingLC.seen[0])
         assert "빠른 시작은 부족한 점 찾기예요" in system
         assert "부족한 점을 급한 순서로 3~5개 목록으로" in system
         assert '"posting": "모아페이 백엔드 엔지니어"' in system

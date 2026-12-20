@@ -1,5 +1,5 @@
 from __future__ import annotations
-from app.clock import utcnow
+
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,22 +7,27 @@ from typing import Optional
 from uuid import UUID, uuid4, uuid5
 
 from app.claimctx import LostClaim
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
-from app.domain.errors import (
-    DomainError, feature_disabled, internal, not_configured,
-    not_found, provider_error, validation_field,
-)
 from app.domain.employer_chat import current_employer_plan
+from app.domain.errors import (
+    DomainError,
+    feature_disabled,
+    internal,
+    not_configured,
+    not_found,
+    provider_error,
+    validation_field,
+)
 from app.domain.plan_levers import PlanLevers, levers_for
-from app.framework.provider_failure import provider_failure
 from app.domain.validators import code_point_len
-from app.jobs import queue_backend
+from app.framework.provider_failure import category_of, provider_failure, provider_request_id
 from app.infrastructure.store_ai import AiUsageStore
-from app.infrastructure.store_auth import UserStore
 from app.infrastructure.store_applications import ApplicationStore
+from app.infrastructure.store_auth import UserStore
 from app.infrastructure.store_operations import OperationStore
-
+from app.jobs import queue_backend
 
 _SEARCH_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 _USAGE_NS = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
@@ -244,6 +249,20 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage release failed id=%s", usage_id)
 
+    async def _fail_usage(self, usage_id: Optional[UUID], user_id: Optional[UUID],
+                          model: str, err: BaseException,
+                          generation: int | None = None) -> None:
+        cause = category_of(err)
+        request_id = provider_request_id(err)
+        try:
+            if usage_id is not None:
+                await self.usage.fail(usage_id, cause, request_id, generation)
+            elif user_id is not None:
+                await self.usage.record_failure(user_id, model, cause, request_id)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "usage failure record failed id=%s", usage_id)
+
     async def _search_context(self, user_id: UUID, ai: ent.AiOptions,
                               user: str, job_id=None) -> str:
         if not ai.web_search:
@@ -334,6 +353,7 @@ class AIGate:
             if c is None:
                 c = await chat.chat(key, model, system, user, reasoning, headers)
         except Exception as err:
+            await self._fail_usage(usage_id, user_id, model, err, generation)
             await self._release(usage_id, generation)
             raise provider_failure(err, ai.provider, model) from None
         except BaseException:
@@ -395,9 +415,14 @@ class AIGate:
                                usage.get("input_tokens", 0),
                                usage.get("output_tokens", 0), generation)
             settled = True
-        except (DomainError, LostClaim):
+        except DomainError as err:
+            if err.code == "PROVIDER_ERROR":
+                await self._fail_usage(usage_id, user_id, model, err, generation)
+            raise
+        except LostClaim:
             raise
         except Exception as err:
+            await self._fail_usage(usage_id, user_id, model, err, generation)
             raise provider_failure(err, ai.provider, model) from None
         finally:
             if not settled:

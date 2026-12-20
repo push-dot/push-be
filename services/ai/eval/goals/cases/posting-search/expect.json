@@ -1,0 +1,14 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "search_postings": 1
+ },
+ "world": {
+  "searches": [
+   "백엔드"
+  ],
+  "writes": 0
+ }
+}

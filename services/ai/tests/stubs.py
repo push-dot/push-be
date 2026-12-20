@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 from uuid import UUID, uuid4
 
+from app.clock import utcnow
 from app.db import NotFoundError
 from app.domain import entities as ent
 
@@ -289,6 +290,28 @@ class StubAiUsageStore:
                     generation is None or getattr(u, "reservation_gen", generation) == generation):
                 u.cost_micro_credits = 0
                 u.status = ent.USAGE_RELEASED
+
+    async def fail(self, id_, error_cause, provider_request_id, generation=None):
+        for u in self.items:
+            if u.id == id_ and u.status == ent.USAGE_RESERVED and (
+                    generation is None
+                    or getattr(u, "reservation_gen", generation) == generation):
+                u.cost_micro_credits = 0
+                u.status = ent.USAGE_FAILED
+                u.error_cause = error_cause
+                u.provider_request_id = provider_request_id
+                return True
+        return False
+
+    async def record_failure(self, user_id, model, error_cause,
+                             provider_request_id, provider="OPENAI"):
+        u = ent.AiUsage(
+            id=uuid4(), user_id=user_id, provider=provider, model=model,
+            managed=True, input_tokens=0, output_tokens=0,
+            cost_micro_credits=0, status=ent.USAGE_FAILED, created_at=utcnow(),
+            error_cause=error_cause, provider_request_id=provider_request_id)
+        self.items.append(u)
+        return u.id
 
     async def attach_operations(self, op_id, usage_ids):
         n = 0

@@ -11,7 +11,7 @@ import pytest
 import app.harness.personal.tools as tools
 from app.harness.policy import Exposure
 from app.harness.tools import ToolContext
-from tests.kstyle_fakes import RoleModel
+from tests.evidence_loop_fakes import RoleModel
 
 USER = "99999999-9999-4999-8999-999999999999"
 CONV = "77777777-7777-4777-8777-777777777777"

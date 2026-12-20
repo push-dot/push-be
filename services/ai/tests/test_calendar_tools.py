@@ -1,0 +1,166 @@
+"""N-69/N-70: calendar reads refresh a stale sync and free slots avoid busy events."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import httpx
+
+from app.harness.core_client import CoreClient
+from app.harness.personal.tools import PERSONAL_TOOLS, free_slots
+from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
+from app.harness.tools import ToolContext
+
+USER = "99999999-9999-4999-8999-999999999999"
+
+
+def _tool(name):
+    return next(tool for tool in PERSONAL_TOOLS if tool.name == name)
+
+
+def _ctx(handler) -> ToolContext:
+    return ToolContext(
+        user_id=USER,
+        company_id=None,
+        conversation_id="77777777-7777-4777-8777-777777777777",
+        job_id="job-1",
+        tool_call_id="call-1",
+        db=None,
+        core=CoreClient("http://core.test", "secret", transport=httpx.MockTransport(handler)),
+        access_mode="AUTO",
+    )
+
+
+def test_free_slots_skips_busy_time_and_weekends():
+    events = [
+        {
+            "startsAt": "2026-12-21T01:00:00+00:00",
+            "endsAt": "2026-12-21T02:00:00+00:00",
+        }
+    ]
+    start = datetime(2026, 12, 21, 0, 0, tzinfo=UTC)  # Monday 09:00 KST
+    end = datetime(2026, 12, 21, 3, 0, tzinfo=UTC)  # Monday 12:00 KST
+    slots = free_slots(events, start, end, duration_minutes=60, day_start="09:00", day_end="12:00")
+    assert [slot["startsAt"] for slot in slots] == [
+        "2026-12-21T09:00:00+09:00",
+        "2026-12-21T11:00:00+09:00",
+    ]
+
+    saturday = datetime(2026, 12, 26, 0, 0, tzinfo=UTC)
+    assert free_slots([], saturday, saturday.replace(hour=3), duration_minutes=60) == []
+    assert (
+        len(
+            free_slots(
+                [], saturday, saturday.replace(hour=3), duration_minutes=60, include_weekends=True
+            )
+        )
+        == 3
+    )
+
+
+async def test_find_free_slots_syncs_stale_calendar_first(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.url.path == "/api/v1/integrations/google":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "connected": True,
+                        "calendarStatus": "CONNECTED",
+                        "lastSyncedAt": "2026-12-18T00:00:00Z",
+                    }
+                },
+            )
+        if request.url.path == "/api/v1/integrations/google/sync":
+            assert request.headers["idempotency-key"]
+            return httpx.Response(200, json={"data": {}})
+        if request.url.path == "/api/v1/integrations/google/events":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "e1",
+                            "title": "면접",
+                            "startsAt": "2026-12-21T01:00:00Z",
+                            "endsAt": "2026-12-21T02:00:00Z",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+
+    tool = _tool("find_free_slots")
+    result = await tool.run(
+        _ctx(handler),
+        tool.args_model.model_validate(
+            {
+                "start": "2026-12-21T00:00:00+00:00",
+                "end": "2026-12-21T03:00:00+00:00",
+                "duration_minutes": 60,
+            }
+        ),
+    )
+
+    assert [step[1] for step in seen] == [
+        "/api/v1/integrations/google",
+        "/api/v1/integrations/google/sync",
+        "/api/v1/integrations/google/events",
+    ]
+    assert result["count"] == 2
+    assert result["text"].startswith('<data source="google_calendar">')
+
+
+async def test_search_calendar_events_filters_by_title(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
+    now = datetime.now(UTC).isoformat()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/integrations/google":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "connected": True,
+                        "calendarStatus": "CONNECTED",
+                        "lastSyncedAt": now,
+                    }
+                },
+            )
+        if request.url.path == "/api/v1/integrations/google/events":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "e1",
+                            "title": "면접",
+                            "startsAt": "2026-12-21T01:00:00Z",
+                            "endsAt": "2026-12-21T02:00:00Z",
+                        },
+                        {
+                            "id": "e2",
+                            "title": "점심",
+                            "startsAt": "2026-12-21T03:00:00Z",
+                            "endsAt": "2026-12-21T04:00:00Z",
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+
+    tool = _tool("search_calendar_events")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({"query": "면접"}))
+    assert result["count"] == 1
+    assert "면접" in result["text"] and "점심" not in result["text"]
+
+
+def test_calendar_tools_are_flag_gated_and_watch_always_asks():
+    assert _tool("search_calendar_events").tier is Tier.READ
+    assert _tool("find_free_slots").tier is Tier.READ
+    assert _tool("watch_calendar").tier is Tier.RISKY_WRITE
+    assert "watch_calendar" in ALWAYS_ASK_TOOLS

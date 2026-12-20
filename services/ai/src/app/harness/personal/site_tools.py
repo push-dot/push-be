@@ -8,23 +8,36 @@ A captcha or extra-auth step stops the run, and a page that leaves the site is n
 from __future__ import annotations
 
 import contextlib
+import json
 import mimetypes
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any, Literal, cast
-from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.browser.gateway import (
+    _CLASSIFY,
+    BrowserGateway,
+    _forbidden,
+    _forbidden_path,
+    _google_login,
+    _label_text,
+    _login_submit,
+    _submit_like,
+    sanitize_form,
+)
 from app.browser.site_session import (
-    _MAX_LABEL,
-    BrowserBusy,
+    _CHECKED_LABEL,
+    _TYPE_REFUSED,
+    _UNCHECKED_LABEL,
     SiteBrowser,
     SiteSession,
     _is_site_host,
 )
-from app.harness.approval import approval_conversation_id
+from app.browser.worker_client import gateway_for
+from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
 from app.harness.personal.vault import SiteArg, _site, is_google
 from app.harness.policy import Tier
@@ -39,46 +52,12 @@ _MARK_FORM = """el => {
   if (!f.dataset.pushVault) f.dataset.pushVault = Math.random().toString(36).slice(2);
   return f.dataset.pushVault;
 }"""
-_CLASSIFY = """el => {
-  const pick = value => typeof value === 'string' && value.trim() ? value : '';
-  const tag = el.tagName.toLowerCase();
-  const named = pick(el.getAttribute('aria-label')) || pick(el.getAttribute('placeholder'))
-    || pick(el.getAttribute('name'));
-  const label = (tag === 'input' || tag === 'textarea' || tag === 'select')
-    ? named
-    : pick(el.getAttribute('aria-label')) || pick(el.innerText)
-      || pick(el.getAttribute('placeholder')) || pick(el.getAttribute('name'));
-  const form = el.form || (el.closest ? el.closest('form') : null);
-  return {
-    tag: tag,
-    type: (el.getAttribute('type') || '').toLowerCase(),
-    label: label,
-    href: el.tagName.toLowerCase() === 'a' ? (el.getAttribute('href') || '') : '',
-    formId: form && form.dataset.pushVault ? form.dataset.pushVault : '',
-    inForm: !!form,
-  };
-}"""
-_SUBMIT_WORDS = (
-    "지원", "제출", "신청", "삭제", "저장", "보내기", "전송", "등록",
-    "submit", "apply", "send", "delete", "remove", "save", "confirm",
-)
-_LOGIN_WORDS = ("로그인", "login", "sign in")
-_GOOGLE_LOGIN_WORDS = ("google", "구글")
 _GUARDED_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-_FORBIDDEN_WORDS = (
-    "탈퇴", "회원탈퇴", "해지", "결제", "구매", "주문", "충전",
-    "pay", "buy", "purchase", "order", "checkout", "withdraw", "unsubscribe",
-)
-_TYPE_REFUSED = frozenset({"file", "checkbox", "radio", "hidden", "submit", "image"})
 _UPLOAD_SUFFIXES = (".pdf", ".doc", ".docx", ".hwp", ".png", ".jpg", ".jpeg")
 _MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 _USERNAME_WORDS = ("user", "login")
-_CHECKED_LABEL = "선택함"
-# Kept as two literals: the Korean style check rejects a noun-form ending on a long literal.
-_UNCHECKED_LABEL = "선택 " + "안 함"
 _SUBMIT_NEXT = (
-    "아직 승인 카드는 없어요. "
-    "같은 버튼을 site_submit으로 불러야 사용자에게 승인 카드가 열려요."
+    "아직 승인 카드는 없어요. 같은 버튼을 site_submit으로 불러야 사용자에게 승인 카드가 열려요."
 )
 _SUBMIT_NOTES = {
     "no_session": "제출하지 않았어요. 열린 사이트가 없어요.",
@@ -94,41 +73,6 @@ _NOT_SUBMITTED = "제출하지 않았어요."
 
 class _BadElement(Exception):
     """The element cannot take this value."""
-
-
-def _label_text(raw: object) -> str:
-    """The label as the snapshot shows it, so the AI can pass it back to site_submit."""
-    return re.sub(r"\s+", " ", str(raw or "")).strip()[:_MAX_LABEL]
-
-
-def _forbidden(label: str) -> bool:
-    """An action the owner never delegates: paying, buying, ordering, leaving, withdrawing."""
-    low = re.sub(r"\s+", " ", label).strip().lower()
-    return any(word in low for word in _FORBIDDEN_WORDS)
-
-
-def _google_login(label: str) -> bool:
-    """A 'Sign in with Google' control. Google login is never automated."""
-    low = re.sub(r"\s+", " ", label).strip().lower()
-    return any(word in low for word in _GOOGLE_LOGIN_WORDS) and any(
-        word in low for word in _LOGIN_WORDS
-    )
-
-
-def _forbidden_path(url: str) -> bool:
-    """A destination path for an action the owner never delegates: /checkout, /payment, ..."""
-    text = (url or "").strip()
-    if not text:
-        return False
-    try:
-        if text.startswith("/"):
-            path = urlsplit(text).path
-        else:
-            path = urlsplit(text if "://" in text else f"//{text}").path
-    except ValueError:
-        return False
-    low = path.lower()
-    return any(word in low for word in _FORBIDDEN_WORDS)
 
 
 def _filled_fields(session: SiteSession) -> list[dict[str, str]]:
@@ -236,39 +180,6 @@ async def _load_user_file(ctx: ToolContext, file_id: UUID) -> dict[str, Any] | N
     return {"name": name, "mime": mime, "size": size, "data": data}
 
 
-def _navigation_link(info: dict[str, Any]) -> bool:
-    """A real link navigation is a GET, so its words never make it submit-like."""
-    href = str(info.get("href") or "").strip()
-    if not href or href.startswith("#"):
-        return False
-    return not href.lower().startswith("javascript:")
-
-
-def _submit_like(info: dict[str, Any], label: str) -> bool:
-    tag = info.get("tag")
-    kind = info.get("type") or ""
-    if tag == "button" and kind in ("", "submit") and info.get("inForm"):
-        return True
-    if tag == "input" and kind in ("submit", "image"):
-        return True
-    if tag == "a" and _navigation_link(info):
-        return False
-    low = label.lower()
-    return any(word in low for word in _SUBMIT_WORDS)
-
-
-def _login_submit(
-    submit_like: bool, info: dict[str, Any], label: str, login_forms: set[str]
-) -> bool:
-    """The login button of a form the vault just filled. Everything else is a real submit."""
-    if not (submit_like and info.get("inForm") and info.get("formId") in login_forms):
-        return False
-    low = label.lower()
-    for word in _LOGIN_WORDS:
-        low = low.replace(word, "")
-    return not any(word in low for word in _SUBMIT_WORDS)
-
-
 class SiteOpenArgs(BaseModel):
     site: SiteArg
 
@@ -315,6 +226,25 @@ class SiteCloseArgs(BaseModel):
     pass
 
 
+class FillFormArgs(BaseModel):
+    snapshot_id: str = Field(min_length=8, max_length=80)
+    fields: dict[str, str]
+
+
+class SubmitFormArgs(BaseModel):
+    snapshot_id: str = Field(min_length=8, max_length=80)
+    label: str = Field(min_length=1, max_length=80)
+    form_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ViewPageArgs(BaseModel):
+    pass
+
+
+class LiveViewArgs(BaseModel):
+    pass
+
+
 async def _view(session: SiteSession) -> dict[str, Any]:
     blocker = await session.blocker()
     if blocker:
@@ -323,29 +253,15 @@ async def _view(session: SiteSession) -> dict[str, Any]:
 
 
 async def _refuse_page(session: SiteSession) -> dict[str, Any] | None:
-    """No element is touched off the site, on a Google page or on a captcha/extra-auth step."""
-    if not session.on_site():
-        return {"status": "left_site"}
-    if is_google(str(session.page.url)):
-        return {"status": "blocked", "reason": "extra_auth"}
-    blocker = await session.blocker()
-    if blocker is not None:
-        return {"status": "blocked", "reason": blocker}
-    return None
+    """Every legacy tool passes the same gateway gate as the high-level tools."""
+    return await BrowserGateway(BROWSER).guard(session)
 
 
 async def site_open(ctx: ToolContext, args: SiteOpenArgs) -> dict[str, Any]:
     site = _site(args.site)
     if site is None or is_google(site["domain"]) or _forbidden_path(args.site.domain):
         return {"status": "refused"}
-    existing = BROWSER.session_of(ctx.user_id)
-    if existing is not None:
-        await existing.close()
-    try:
-        session = await BROWSER.open(ctx.user_id, site["domain"], ctx.core)
-    except BrowserBusy:
-        return {"status": "busy"}
-    return await _view(session)
+    return await gateway_for(BROWSER).open(ctx, site["domain"])
 
 
 async def site_click(ctx: ToolContext, args: SiteClickArgs) -> dict[str, Any]:
@@ -567,11 +483,7 @@ async def site_upload(ctx: ToolContext, args: SiteUploadArgs) -> dict[str, Any]:
         props = await locator.evaluate(_PROPS)
     except Exception:
         return {"status": "bad_element"}
-    if (
-        not isinstance(props, dict)
-        or props.get("tag") != "input"
-        or props.get("type") != "file"
-    ):
+    if not isinstance(props, dict) or props.get("tag") != "input" or props.get("type") != "file":
         return {"status": "bad_element"}
     loaded = await _load_user_file(ctx, args.file_id)
     if loaded is None:
@@ -773,11 +685,182 @@ async def site_submit(ctx: ToolContext, args: SiteSubmitArgs) -> dict[str, Any]:
 
 
 async def site_close(ctx: ToolContext, _args: SiteCloseArgs) -> dict[str, Any]:
-    session = BROWSER.session_of(ctx.user_id)
+    return await gateway_for(BROWSER).close(ctx)
+
+
+async def _card_session(db: Any) -> SiteSession | None:
+    conversation_id = approval_conversation_id.get()
+    if db is None or not conversation_id:
+        return None
+    try:
+        row = await db.q().fetchrow(
+            "SELECT user_id FROM conversations WHERE id = $1", UUID(str(conversation_id))
+        )
+    except Exception:
+        return None
+    if row is None:
+        return None
+    return BROWSER.session_of(str(row["user_id"]))
+
+
+async def _submit_form_rows(args: SubmitFormArgs, db: Any) -> list[dict[str, str]]:
+    """The approval card: page, button, and every field with secrets masked."""
+    session = await _card_session(db)
+    rows = [
+        {"label": "누를 버튼", "value": args.label},
+        {"label": "폼 해시", "value": args.form_hash[:12] + "…"},
+    ]
+    if session is not None:
+        form = sanitize_form(await session.form_state())
+        for field in form["fields"]:
+            rows.append({"label": field["label"], "value": field["value"]})
+    rows.append(
+        {
+            "label": "되돌릴 수 없어요",
+            "value": "누르면 사이트에 바로 보내져요. 보낸 뒤에는 여기서 취소할 수 없어요.",
+        }
+    )
+    return rows
+
+
+async def _submit_form_screenshot(args: SubmitFormArgs, db: Any) -> bytes | None:
+    """H-23: the page with password/OTP/card fields masked, for the approval card."""
+    session = await _card_session(db)
     if session is None:
-        return {"status": "no_session"}
-    await session.close()
-    return {"status": "closed"}
+        return None
+    try:
+        jpeg, _text = await session.screenshot_for_ai()
+    except Exception:
+        return None
+    return jpeg
+
+
+async def _approved_submit(ctx: ToolContext, args: SubmitFormArgs, approval_id: str) -> bool:
+    """The card must exist, be approved for this exact snapshot and form hash."""
+    if ctx.db is None:
+        return True
+    try:
+        row = await ctx.db.q().fetchrow(
+            "SELECT status, tool_name, tool_args FROM approvals WHERE id = $1 AND user_id = $2",
+            UUID(approval_id),
+            UUID(str(ctx.user_id)),
+        )
+    except Exception:
+        return False
+    if row is None or row["status"] != "APPROVED" or row["tool_name"] != "submit_form":
+        return False
+    payload = row["tool_args"]
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return False
+    if not isinstance(payload, dict):
+        return False
+    return (
+        payload.get("snapshot_id") == args.snapshot_id
+        and payload.get("form_hash") == args.form_hash
+        and payload.get("label") == args.label
+    )
+
+
+async def fill_form(ctx: ToolContext, args: FillFormArgs) -> dict[str, Any]:
+    return await gateway_for(BROWSER).fill_form(ctx, args.snapshot_id, args.fields)
+
+
+async def submit_form(ctx: ToolContext, args: SubmitFormArgs) -> dict[str, Any]:
+    approval_id = approval_id_for(str(ctx.job_id), str(ctx.tool_call_id))
+    if not await _approved_submit(ctx, args, approval_id):
+        return {"status": "refused", "reason": "APPROVAL_REQUIRED"}
+    return await gateway_for(BROWSER).submit_form(
+        ctx,
+        snapshot_id=args.snapshot_id,
+        label=args.label,
+        expected_form_hash=args.form_hash,
+        approval_id=approval_id,
+    )
+
+
+async def view_page(ctx: ToolContext, _args: ViewPageArgs) -> dict[str, Any]:
+    gateway = gateway_for(BROWSER)
+    if isinstance(gateway, BrowserGateway):
+        return await gateway.view(BROWSER.session_of(ctx.user_id))
+    return await gateway.view(ctx)
+
+
+async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, Any]:
+    gateway = gateway_for(BROWSER)
+    if isinstance(gateway, BrowserGateway):
+        return {"status": "unsupported", "reason": "CLOUDFLARE_NOT_CONFIGURED"}
+    return await gateway.live_view(ctx)
+
+
+_AUDIT_OUTCOMES = {
+    "ok": "ok",
+    "submitted": "submitted",
+    "needs_approval": "ok",
+    "not_allowed": "refused",
+    "refused": "refused",
+    "bad_element": "refused",
+    "no_session": "refused",
+    "click_failed": "error",
+    "left_site": "left_site",
+    "blocked": "blocked",
+    "changed": "changed",
+}
+_AUDIT_REFUSALS = {
+    "captcha": "CAPTCHA",
+    "extra_auth": "EXTRA_AUTH",
+    "not_allowed": "NOT_ALLOWED",
+    "bad_element": "BAD_ELEMENT",
+    "no_session": "NO_SESSION",
+    "click_failed": "CLICK_FAILED",
+    "FORBIDDEN_ACTION": "FORBIDDEN_ACTION",
+}
+
+
+def _audit_site(action: str) -> Callable[[ToolContext, BaseModel, dict], Awaitable[None]]:
+    """I-10 for the legacy site tools: action, label and outcome only, never input values."""
+
+    async def audit(ctx: ToolContext, args: BaseModel, result: dict) -> None:
+        from app.browser.gateway import record_action
+
+        status = str(result.get("status") or "")
+        if action == "submit" and result.get("submitted"):
+            outcome = "submitted"
+        elif action == "fill_secret":
+            outcome = "ok" if result.get("filled") else "refused"
+        else:
+            outcome = _AUDIT_OUTCOMES.get(status, "error")
+        reason = result.get("reason")
+        refusal = _AUDIT_REFUSALS.get(str(reason))
+        if outcome == "refused" and refusal is None:
+            refusal = _AUDIT_REFUSALS.get(status, "REFUSED")
+        session = BROWSER.session_of(ctx.user_id)
+        url = result.get("url")
+        if not isinstance(url, str) and session is not None:
+            url = str(session.page.url)
+        label = getattr(args, "label", None)
+        if not label:
+            label = result.get("label")
+        fields = getattr(args, "fields", None)
+        field_labels = [field.label for field in fields] if isinstance(fields, list) else None
+        approval_id = (
+            approval_id_for(str(ctx.job_id), str(ctx.tool_call_id)) if action == "submit" else None
+        )
+        await record_action(
+            ctx,
+            action=action,
+            session=session,
+            url=url if isinstance(url, str) else None,
+            element_label=label if isinstance(label, str) else None,
+            outcome=outcome,
+            refusal_reason=refusal,
+            approval_id=approval_id,
+            field_labels=field_labels,
+        )
+
+    return audit
 
 
 ToolRun = Callable[[ToolContext, BaseModel], Awaitable[dict[Any, Any]]]
@@ -796,6 +879,7 @@ SITE_TOOLS = [
         SiteClickArgs,
         cast(ToolRun, site_click),
         lambda _args: "사이트에서 눌러요",
+        audit=_audit_site("click"),
     ),
     ToolSpec(
         "site_type",
@@ -803,6 +887,7 @@ SITE_TOOLS = [
         SiteTypeArgs,
         cast(ToolRun, site_type),
         lambda _args: "사이트에 입력해요",
+        audit=_audit_site("type"),
     ),
     ToolSpec(
         "site_select",
@@ -810,6 +895,7 @@ SITE_TOOLS = [
         SiteSelectArgs,
         cast(ToolRun, site_select),
         lambda _args: "사이트에서 골라요",
+        audit=_audit_site("select"),
     ),
     ToolSpec(
         "site_upload",
@@ -817,6 +903,7 @@ SITE_TOOLS = [
         SiteUploadArgs,
         cast(ToolRun, site_upload),
         lambda _args: "사이트에 파일을 올려요",
+        audit=_audit_site("upload"),
     ),
     ToolSpec(
         "site_submit",
@@ -825,6 +912,7 @@ SITE_TOOLS = [
         cast(ToolRun, site_submit),
         lambda _args: "사이트에서 제출해요",
         display=_site_submit_rows,
+        audit=_audit_site("submit"),
     ),
     ToolSpec(
         "site_fill_secret",
@@ -832,6 +920,7 @@ SITE_TOOLS = [
         SiteFillSecretArgs,
         cast(ToolRun, site_fill_secret),
         lambda _args: "저장한 정보를 넣어요",
+        audit=_audit_site("fill_secret"),
     ),
     ToolSpec(
         "site_close",
@@ -839,5 +928,40 @@ SITE_TOOLS = [
         SiteCloseArgs,
         cast(ToolRun, site_close),
         lambda _args: "사이트를 닫아요",
+    ),
+    ToolSpec(
+        "fill_form",
+        Tier.SAFE_WRITE,
+        FillFormArgs,
+        cast(ToolRun, fill_form),
+        lambda _args: "사이트 양식을 채워요",
+    ),
+    ToolSpec(
+        "submit_form",
+        Tier.RISKY_WRITE,
+        SubmitFormArgs,
+        cast(ToolRun, submit_form),
+        lambda _args: "사이트에서 제출해요",
+        display=_submit_form_rows,
+        card_args=lambda args: {
+            "snapshot_id": args.snapshot_id,
+            "label": args.label,
+            "form_hash": args.form_hash,
+        },
+        card_screenshot=_submit_form_screenshot,
+    ),
+    ToolSpec(
+        "view_page",
+        Tier.READ,
+        ViewPageArgs,
+        cast(ToolRun, view_page),
+        lambda _args: "사이트 본문을 읽어요",
+    ),
+    ToolSpec(
+        "request_live_view",
+        Tier.READ,
+        LiveViewArgs,
+        cast(ToolRun, request_live_view),
+        lambda _args: "화면 넘겨받기를 준비해요",
     ),
 ]

@@ -14,7 +14,7 @@ export type ResumeJob = {
   idempotencyKey?: string;
 };
 
-const CARRIED = ["ai", "access_mode", "accessMode", "intent"] as const;
+const CARRIED = ["ai", "access_mode", "accessMode", "intent", "origin"] as const;
 
 const CONVERSATION = `SELECT c.company_id, co.plan AS company_plan, u.plan AS user_plan,
     (SELECT payload FROM ai_jobs WHERE conversation_id = c.id AND type IN ('chat', 'employer_ai') ORDER BY created_at DESC LIMIT 1) AS last
@@ -32,7 +32,14 @@ const LEGACY_INSERT = `WITH job AS (
  * as the bot state defines it (bot_state_v.job_ahead, 0054), so the stream and the bot list say the
  * same number. Outside a bot thread, and once the job runs, it is 0.
  */
-export const QUEUED_STATUS = `jsonb_build_object('text', '대기 중', 'phase', 'queued',
+export const QUEUED_STATUS = `jsonb_build_object(
+    'text', CASE WHEN j.run_after > now()
+      AND COALESCE((SELECT v.job_ahead FROM bot_state_v v
+        WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id), 0) > 0
+      THEN '앞에 ' || (SELECT v.job_ahead FROM bot_state_v v
+        WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id) || '개 대기'
+      ELSE '대기 중' END,
+    'phase', 'queued',
     'since', to_char(j.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'ahead', COALESCE((SELECT v.job_ahead FROM bot_state_v v
       WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id), 0))`;
@@ -76,6 +83,6 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
     conversationId: job.conversationId,
   }, ctx.deps.transaction);
   await one(ctx.deps.query, STATUS, [jobId]);
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   return jobId;
 };

@@ -10,6 +10,7 @@ import { handle } from "../src/handler.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import type { JsonObject } from "../src/json.ts";
 import { purgeEphemeral } from "../src/routes/vault.ts";
+import { dataKeyOf, openFields, rewrapDataKey, sealFields, secretAad } from "../src/vault/crypto.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
 
@@ -268,24 +269,30 @@ test("an ephemeral secret is shown once and then gone, and an unused one expires
   const secretRef = String(saved.data.secretRef);
   const [row] = await rows("SELECT extract(epoch FROM expires_at - created_at) AS ttl FROM vault_secrets WHERE id = $1::uuid", [secretRef]);
   assert.equal(Number(row.ttl), 600);
+  await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, 'saramin.co.kr', decode('01', 'hex'), decode('02', 'hex'))", [s.user.id]);
   await approveUse(s, secretRef);
   const shown = await reveal(s, secretRef, "https://saramin.co.kr/otp");
   assert.deepEqual(shown.data, { fields: { code: CODE } });
   assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE id = $1::uuid", [secretRef]), []);
+  assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), [], "the one look took its cookies too");
   assert.equal((await reveal(s, secretRef)).error?.code, "SECRET_NOT_FOUND");
 
-  const second = await call(s.user, "POST", "/vault/secrets", { requestId: await secureCard(s, { kind: "otp", label: "코드", mode: "ephemeral" }), kind: "otp", mode: "ephemeral", fields: { code: CODE } }, { key: null });
+  const second = await call(s.user, "POST", "/vault/secrets", { requestId: await secureCard(s, { kind: "otp", label: "코드", site: { domain: "saramin.co.kr" }, mode: "ephemeral" }), kind: "otp", site: { domain: "saramin.co.kr" }, mode: "ephemeral", fields: { code: CODE } }, { key: null });
   const ref = String(second.data.secretRef);
   await approveUse(s, ref);
+  await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, 'saramin.co.kr', decode('01', 'hex'), decode('02', 'hex'))", [s.user.id]);
   await rows("UPDATE vault_secrets SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid", [ref]);
   assert.equal((await call(s.user, "GET", `/internal/vault/secrets/${ref}/status`, undefined, AI(s.user))).data.exists, false);
   assert.deepEqual((await call(s.user, "GET", "/vault/secrets")).data.items, []);
   assert.equal((await reveal(s, ref)).error?.code, "SECRET_EXPIRED");
+  assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), [], "expiry took the cookies");
 
-  const third = await call(s.user, "POST", "/vault/secrets", { requestId: await secureCard(s, { kind: "otp", label: "코드", mode: "ephemeral" }), kind: "otp", mode: "ephemeral", fields: { code: CODE } }, { key: null });
+  const third = await call(s.user, "POST", "/vault/secrets", { requestId: await secureCard(s, { kind: "otp", label: "코드", site: { domain: "saramin.co.kr" }, mode: "ephemeral" }), kind: "otp", site: { domain: "saramin.co.kr" }, mode: "ephemeral", fields: { code: CODE } }, { key: null });
+  await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, 'saramin.co.kr', decode('01', 'hex'), decode('02', 'hex'))", [s.user.id]);
   await rows("UPDATE vault_secrets SET expires_at = now() - interval '1 minute' WHERE id = $1::uuid", [String(third.data.secretRef)]);
   await purgeEphemeral(db.pg.query, new Date());
   assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]), [], "the hourly sweep removed it");
+  assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), [], "the sweep took the cookies");
 });
 
 test("a 주민등록번호 or a card number is refused at the API, in every field, and nothing is stored", async (t) => {
@@ -683,4 +690,36 @@ test("site session routes are act-as only and refuse the wrong method", async (t
   assert.equal((await asUser("DELETE")).status, 401);
   const post = await call(s.user, "POST", "/internal/vault/site-sessions/saramin.co.kr", { cookies: [] }, AI(s.user));
   assert.equal(post.status, 403, "the AI's act-as list names the exact methods");
+});
+
+test("K-28 rotation re-wraps the data key and the secret still opens", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await saveLogin(s);
+  const before = await dataKeyOf(db.pg.query, MASTER, s.user.id, false);
+  assert.ok(before);
+  const aad = secretAad(s.user.id, "rotation-check", "secret", null);
+  const sealed = await sealFields(before.key, before.version, aad, { value: "unchanged" });
+  const other = Buffer.alloc(32, 9).toString("base64");
+  const ring = { current: 2, keys: [{ version: 1, raw: MASTER }, { version: 2, raw: other }] };
+  assert.equal(await rewrapDataKey(db.pg.query, ring, s.user.id, 2), true);
+  assert.equal(await rewrapDataKey(db.pg.query, ring, s.user.id, 2), false, "already on v2");
+  const [row] = await rows("SELECT kek_version, key_version FROM vault_keys WHERE user_id = $1::uuid", [s.user.id]);
+  assert.equal(Number(row.kek_version), 2);
+  assert.equal(Number(row.key_version), 1, "the data key itself is unchanged");
+  const after = await dataKeyOf(db.pg.query, ring, s.user.id, false);
+  assert.ok(after);
+  assert.deepEqual(await openFields(after.key, aad, sealed.ciphertext, sealed.nonce), { value: "unchanged" });
+});
+
+test("requesting account deletion clears the vault at once", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await saveLogin(s);
+  await rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, 'saramin.co.kr', decode('01', 'hex'), decode('02', 'hex'))", [s.user.id]);
+  const deleted = await call(s.user, "DELETE", "/me");
+  assert.equal(deleted.status, 204, deleted.text);
+  for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {
+    assert.deepEqual(await rows(`SELECT user_id FROM ${table} WHERE user_id = $1::uuid`, [s.user.id]), [], table);
+  }
 });

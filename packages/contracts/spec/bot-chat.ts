@@ -13,7 +13,7 @@ const sendBody = closed({
   text: messageText,
   attachments: { ...arr(attachmentRef), maxItems: 10, description: "Each is a material of the caller, or any posting that is not a draft. The message stores each with its title at send time." },
   intent: enumOf(...PERSONAL_INTENTS),
-  accessMode: { ...enumOf("ALWAYS_ASK", "AUTO", "BYPASS"), description: "Defaults to the saved user setting" },
+  accessMode: { ...enumOf("ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"), description: "Defaults to the saved user setting" },
   ai: aiOptions,
 }, ["text"]);
 

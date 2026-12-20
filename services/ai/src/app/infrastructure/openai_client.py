@@ -1,6 +1,7 @@
 from __future__ import annotations
+
 import json
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -27,6 +28,35 @@ def stream_body(model: str, messages: list, reasoning: str, max_tokens: int = 81
     return body
 
 
+async def probe_managed_completion(
+    config: Any, transport: httpx.AsyncBaseTransport | None = None
+) -> bool:
+    """One-token health probe for the circuit breaker (B-28), through the same pin."""
+    key = getattr(config, "managed_ai_key", "")
+    if not key:
+        return False
+    body = completion_body(
+        str(getattr(config, "model_free", "")),
+        [{"role": "user", "content": "ping"}],
+    )
+    body["max_tokens"] = 1
+    base = str(getattr(config, "ai_base_url", "")).rstrip("/")
+    async with httpx.AsyncClient(transport=transport, timeout=10) as client:
+        response = await client.post(
+            base + "/chat/completions",
+            json=body,
+            headers={"Authorization": "Bearer " + key},
+        )
+    return response.status_code == 200
+
+
+def _request_id(resp) -> str | None:
+    headers = getattr(resp, "headers", None)
+    if headers is None:
+        return None
+    return headers.get("x-request-id") or headers.get("x-openrouter-request-id")
+
+
 class OpenAIClient:
     def __init__(self, base_url: str = "https://openrouter.ai/api/v1", config=None):
         self._client = httpx.AsyncClient(timeout=60)
@@ -50,7 +80,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"openai status {resp.status_code}"
-            raise ProviderHttpError(resp.status_code, msg)
+            raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
         if not body.get("choices"):
             raise ValueError("openai returned no choices")
         return ent.AICompletion(
@@ -82,7 +112,7 @@ class OpenAIClient:
                 body = resp.json()
                 msg = (body.get("error") or {}).get("message") or \
                     f"openai status {resp.status_code}"
-                raise ProviderHttpError(resp.status_code, msg)
+                raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
             async for line in resp.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -111,7 +141,7 @@ class OpenAIClient:
         if resp.status_code != 200:
             msg = (body.get("error") or {}).get("message") or \
                 f"embeddings status {resp.status_code}"
-            raise ProviderHttpError(resp.status_code, msg)
+            raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
         data = sorted(body.get("data") or [], key=lambda d: d["index"])
         return [d["embedding"] for d in data]
 

@@ -4,9 +4,10 @@ import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
-import { HttpError, asBool, codePoints, data, noContent, requireUuid, uuid5Url } from "../http.ts";
+import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
+import { nextMonthlyReset } from "../jobs/credits.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
@@ -52,6 +53,7 @@ export const CANONICAL_ACCESS: AccessModes = {
   ALWAYS_ASK: "ALWAYS_ASK",
   AUTO: "AUTO",
   BYPASS: "BYPASS",
+  READ_ONLY: "READ_ONLY",
   SUGGEST: "AUTO",
   CONFIRM_ACTIONS: "ALWAYS_ASK",
 };
@@ -315,7 +317,9 @@ export async function allowChat(ctx: Ctx, ai: JsonObject | null): Promise<void> 
   const raw = (user.plan === null || user.plan === undefined) ? "" : String(user.plan).trim();
   const plan = raw === "" ? "FREE" : raw;
   if (Number(spent?.spent || 0) >= (CREDITS.get(plan) ?? 0)) {
-    throw new HttpError(403, "FEATURE_DISABLED", "monthly managed AI usage limit reached for plan " + plan);
+    throw new HttpError(403, "FEATURE_DISABLED", "monthly managed AI usage limit reached for plan " + plan, {
+      resetAt: nextMonthlyReset(ctx.now),
+    });
   }
   if (!flag(ctx.env.MANAGED_AI)) {
     throw new HttpError(503, "NOT_CONFIGURED", "managed AI is not configured");
@@ -356,9 +360,9 @@ export const enqueueChatMessage = async (
   const audience = companyId ? "EMPLOYER" : "PERSONAL";
   const queue = queueFor(type, plan, audience);
   const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id, companyId });
-  if (!pressure.ok) {
-    throw new HttpError(429, "QUEUE_BUSY", "queue is busy", { retryAfterSec: pressure.retryAfterSec, ahead: pressure.ahead });
-  }
+  // O-76: over the depth gate the turn still queues; the dispatcher holds it in
+  // q:delayed instead of rejecting it, and the queued status shows `ahead`.
+  const delayed = !pressure.ok;
   const headerKey = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
@@ -370,6 +374,7 @@ export const enqueueChatMessage = async (
     idempotencyKey: headerKey || undefined,
     conversationId,
     liveOwner,
+    runAfter: delayed ? new Date(ctx.now.getTime() + pressure.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
@@ -379,7 +384,7 @@ export const enqueueChatMessage = async (
     [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
-  const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
+  const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
   else {await kick;}
   const now = ts(ctx.now);
@@ -388,7 +393,11 @@ export const enqueueChatMessage = async (
     type: "CHAT_MESSAGE",
     applicationId: null,
     status: "QUEUED",
-    progress: null,
+    progress: pressure.ok ? null : {
+      phase: "queued",
+      ahead: pressure.ahead,
+      text: `앞에 ${pressure.ahead}개 대기`,
+    },
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
     inputRequest: null,
@@ -407,7 +416,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const access = typeof body.accessMode === "string" ? body.accessMode : "";
   if (access && !CANONICAL_ACCESS[access]) {
-    throw new HttpError(400, "VALIDATION_ERROR", "must be ALWAYS_ASK, AUTO, BYPASS, SUGGEST, or CONFIRM_ACTIONS", { field: "accessMode" });
+    throw new HttpError(400, "VALIDATION_ERROR", "must be ALWAYS_ASK, AUTO, BYPASS, READ_ONLY, SUGGEST, or CONFIRM_ACTIONS", { field: "accessMode" });
   }
   let context: JsonObject = {};
   const rawContext = body.context;
@@ -687,13 +696,6 @@ export const withApprovalAnswerKey = async (ctx: Ctx, path: string): Promise<Ctx
   return { ...ctx, request: new Request(ctx.request, { headers }) };
 };
 
-const ARTIFACT_TYPES = new Map([
-  ["pdf", "application/pdf"],
-  ["md", "text/markdown; charset=utf-8"],
-  ["json", "application/json; charset=utf-8"],
-  ["txt", "text/plain; charset=utf-8"],
-]);
-
 const artifactName = (raw: string): string => {
   let name: string;
   try { name = decodeURIComponent(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid artifact name"); }
@@ -716,15 +718,8 @@ export const getArtifact = async (ctx: Ctx, idRaw: string, nameRaw: string): Pro
   const stored = key ? await readFile(ctx.env.FILES, key) : null;
   const bytes = stored ?? (typeof row?.body === "string" ? new TextEncoder().encode(row.body) : null);
   if (!bytes) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
-  const ascii = name.replaceAll(/[^\u0020-\u007e]|["\\]/g, "_");
   return new Response(new Uint8Array(bytes), {
     status: 200,
-    headers: {
-      "content-type": ARTIFACT_TYPES.get(ext) ?? "application/octet-stream",
-      "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`,
-      "x-content-type-options": "nosniff",
-      "x-request-id": ctx.rid,
-    },
+    headers: { ...downloadHeaders(name), "x-request-id": ctx.rid },
   });
 };

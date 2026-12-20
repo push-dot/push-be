@@ -1,12 +1,15 @@
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
-import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex } from "../http.ts";
+import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
 import type { Ctx } from "../types.ts";
 import { plainLine } from "./bots.ts";
-import { readObject } from "./recruiting-shared.ts";
+import { isJsonObject, readObject } from "./recruiting-shared.ts";
+import { runEventTriggers } from "./event-wakeups.ts";
+import { routineJobOutcome } from "./routine-outcomes.ts";
+import { runRoutines } from "./routines.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -94,7 +97,8 @@ const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.i
 
 // One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
 // the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
-const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, pb.id AS bot_id, c.id AS conversation_id
+const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, p.id::text AS source_id, 'posting' AS source_kind,
+      pb.id AS bot_id, c.id AS conversation_id
     FROM (
       SELECT bk.user_id, bk.posting_id FROM users u0 JOIN bookmarks bk ON bk.user_id = u0.id
       UNION
@@ -109,9 +113,11 @@ const BRIEFING_DEADLINES = `SELECT x.user_id, p.id, p.title, pb.id AS bot_id, c.
     LEFT JOIN LATERAL (
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
-    WHERE COALESCE(s.notify_deadline, true)`;
+    WHERE COALESCE(s.notify_deadline, true)
+      AND EXISTS (SELECT 1 FROM job_postings src WHERE src.id = p.id)`;
 
-const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id AS bot_id, c.id AS conversation_id
+const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id::text AS source_id,
+      'calendar_event' AS source_kind, pb.id AS bot_id, c.id AS conversation_id
     FROM users u
     JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
       AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
@@ -120,7 +126,8 @@ const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, pb.id
     LEFT JOIN LATERAL (
       SELECT id FROM conversations WHERE bot_id = pb.id ORDER BY created_at LIMIT 1
     ) c ON true
-    WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)`;
+    WHERE u.deletion_requested_at IS NULL AND COALESCE(s.notify_deadline, true)
+      AND EXISTS (SELECT 1 FROM calendar_events src WHERE src.id = e.id)`;
 
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 
@@ -129,11 +136,60 @@ const kstClock = (value: unknown): string => {
   return new Date(at.getTime() + KST_OFFSET_MS).toISOString().slice(11, 16);
 };
 
+type BriefingFact = {
+  sourceKind: "posting" | "calendar_event";
+  sourceId: string;
+  title: string;
+  line: string;
+};
+
 type Briefing = {
   botId: string;
   conversationId: string | null;
-  deadlines: Array<{ id: string; title: string }>;
-  interviews: Array<string>;
+  facts: Array<BriefingFact>;
+};
+
+const sourceKey = (kind: string, id: string): string => `${kind}:${id}`;
+
+/** N-56: a fact only reaches the card when its source row still exists. */
+export const verifyBriefingSources = async (
+  q: Query,
+  facts: ReadonlyArray<BriefingFact>,
+): Promise<Array<BriefingFact>> => {
+  const postingIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "posting" ? [f.sourceId] : [])))];
+  const eventIds = [...new Set(facts.flatMap((f) => (f.sourceKind === "calendar_event" ? [f.sourceId] : [])))];
+  const rows = await query(q,
+    `SELECT id::text AS id, 'posting' AS kind FROM job_postings WHERE id = ANY($1::uuid[])
+     UNION ALL
+     SELECT id::text AS id, 'calendar_event' AS kind FROM calendar_events WHERE id = ANY($2::uuid[])`,
+    [postingIds, eventIds]);
+  const found = new Set(rows.rows.map((row) => sourceKey(String(row.kind), String(row.id))));
+  return facts.filter((fact) => fact.sourceId && found.has(sourceKey(fact.sourceKind, fact.sourceId)));
+};
+
+export type BriefingCard = {
+  type: "result";
+  source: "briefing";
+  heading: string;
+  title: string;
+  summary: string;
+  bullets: Array<string>;
+  sid: string;
+  sources: Array<{ kind: string; id: string }>;
+};
+
+export const briefingResultCard = (facts: ReadonlyArray<BriefingFact>): BriefingCard => {
+  const first = facts[0]?.title ?? "";
+  return {
+    type: "result",
+    source: "briefing",
+    heading: "오늘 챙길 일이 있어요",
+    title: first,
+    summary: `${facts.length}건`,
+    bullets: facts.map((fact) => fact.line),
+    sid: crypto.randomUUID(),
+    sources: facts.map((fact) => ({ kind: fact.sourceKind, id: fact.sourceId })),
+  };
 };
 
 export const runBriefings = async (ctx: Ctx): Promise<number> => {
@@ -155,17 +211,28 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
     const created: Briefing = {
       botId: String(row.bot_id),
       conversationId: row.conversation_id === null || row.conversation_id === undefined ? null : String(row.conversation_id),
-      deadlines: [],
-      interviews: [],
+      facts: [],
     };
     byUser.set(userId, created);
     return created;
   };
   for (const row of deadlines.rows) {
-    bucketFor(row).deadlines.push({ id: String(row.id), title: plainLine(String(row.title ?? "")) });
+    const title = plainLine(String(row.title ?? ""));
+    bucketFor(row).facts.push({
+      sourceKind: "posting",
+      sourceId: String(row.source_id ?? row.id),
+      title,
+      line: `- ${title}`,
+    });
   }
   for (const row of interviews.rows) {
-    bucketFor(row).interviews.push(`${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`);
+    const title = `${kstClock(row.starts_at)} ${plainLine(String(row.title ?? ""))}`;
+    bucketFor(row).facts.push({
+      sourceKind: "calendar_event",
+      sourceId: String(row.source_id ?? row.id),
+      title,
+      line: `- ${title}`,
+    });
   }
   if (!byUser.size) {return 0;}
   return claimedSend(ctx, async (scoped) => {
@@ -174,23 +241,38 @@ export const runBriefings = async (ctx: Ctx): Promise<number> => {
     for (const [userId, briefing] of byUser) {
       const claim = await one(q, CLAIM, [`briefing:${userId}:${kstDay}`, nowIso]);
       if (!claim) {continue;}
-      for (const posting of briefing.deadlines) {
-        await one(q, CLAIM, [`deadline:${userId}:${posting.id}:${deadlineDay}`, nowIso]);
+      const facts = await verifyBriefingSources(q, briefing.facts);
+      if (facts.length === 0) {continue;}
+      const deadlineFacts = facts.filter((fact) => fact.sourceKind === "posting");
+      const interviewFacts = facts.filter((fact) => fact.sourceKind === "calendar_event");
+      for (const fact of deadlineFacts) {
+        await one(q, CLAIM, [`deadline:${userId}:${fact.sourceId}:${deadlineDay}`, nowIso]);
       }
       const parts: Array<string> = [];
-      if (briefing.deadlines.length) {
-        parts.push(["마감 3일 전", ...briefing.deadlines.map((posting) => `- ${posting.title}`)].join("\n"));
+      if (deadlineFacts.length) {
+        parts.push(["마감 3일 전", ...deadlineFacts.map((fact) => fact.line)].join("\n"));
       }
-      if (briefing.interviews.length) {
-        parts.push(["내일 면접", ...briefing.interviews.map((interview) => `- ${interview}`)].join("\n"));
+      if (interviewFacts.length) {
+        parts.push(["내일 면접", ...interviewFacts.map((fact) => fact.line)].join("\n"));
       }
+      const items = facts.map((fact) => fact.title);
+      const first = items[0] ?? "";
       if (briefing.conversationId) {
+        const jobId = await uuid5Url(`briefing:${userId}:${kstDay}`);
+        const messageId = await uuid5Url(`push:chat:${jobId}:assistant`);
+        const card = briefingResultCard(facts);
+        await query(q,
+          `INSERT INTO chat_jobs (id, user_id, conversation_id, payload, status, created_at, updated_at)
+           VALUES ($1, $2, $3, $4::jsonb, 'DONE', $5, $5)`,
+          [jobId, userId, briefing.conversationId,
+            JSON.stringify({ origin: "briefing", sourceIds: card.sources }), nowIso]);
+        await query(q,
+          "INSERT INTO chat_events (job_id, type, payload, created_at) VALUES ($1, 'result', $2::jsonb, $3)",
+          [jobId, JSON.stringify(card), nowIso]);
         await query(q,
           "INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) VALUES ($1, $2, $3, 'ASSISTANT', $4, '[]'::jsonb, NULL, $5::timestamptz)",
-          [crypto.randomUUID(), userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
+          [messageId, userId, briefing.conversationId, `오늘 챙길 일이에요.\n\n${parts.join("\n\n")}`, nowIso]);
       }
-      const items = [...briefing.deadlines.map((posting) => posting.title), ...briefing.interviews];
-      const first = items[0] ?? "";
       await sendNotification(scoped, {
         userId,
         type: "AI_DONE",
@@ -279,6 +361,37 @@ export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.ma
   };
 });
 
+const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tasks
+  WHERE status = 'waiting' AND waiting_since IS NOT NULL
+    AND waiting_since <= $1::timestamptz - interval '3 days'
+  ORDER BY waiting_since LIMIT 500`;
+
+/**
+ * O-92: one re-check push per waiting episode. The key carries waiting_since, so
+ * leaving and re-entering waiting starts a new episode; hourly reruns do not repeat.
+ */
+export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
+  const due = await query(ctx.deps.query, DUE_WAITING_TASKS, [ctx.now.toISOString()]);
+  let sent = 0;
+  for (const row of due.rows) {
+    const waitingSince = new Date(String(row.waiting_since)).getTime();
+    const key = `task-waiting:${String(row.id)}:${waitingSince}`;
+    const id = await claimedSend(ctx, async (scoped) => {
+      const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
+      if (!claim) {return null;}
+      return sendNotification(scoped, {
+        userId: String(row.user_id),
+        type: "AI_DONE",
+        title: "할 일을 확인해 주세요",
+        body: String(row.title ?? ""),
+        target: { kind: "bot_task", id: String(row.id) },
+      });
+    });
+    if (id) {sent += 1;}
+  }
+  return sent;
+};
+
 const utcDay = (moment: Date, shiftDays: number): string => {
   const day = new Date(Date.UTC(moment.getUTCFullYear(), moment.getUTCMonth(), moment.getUTCDate() + shiftDays));
   return day.toISOString().slice(0, 10);
@@ -291,6 +404,10 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const conversationId = requireUuid(String(body.conversationId ?? ""), "conversationId");
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const outcome = outcomeOf(body.outcome);
+  if (outcome !== "waiting") {
+    const suppress = await routineJobOutcome(ctx, jobId, outcome);
+    if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
+  }
   const row = await one(ctx.deps.query, THREAD, [conversationId, userId]);
   // A failure adds no message, so the read marker cannot tell whether the user saw it.
   const seen = outcome !== "failed" && alreadyRead(row?.unread);
@@ -317,6 +434,38 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [key, ctx.now.toISOString()]);
     return claim ? sendNotification(scoped, notice) : null;
+  });
+  return data(201, { id }, ctx.rid);
+};
+
+/**
+ * O-107: the ai worker already wrote the notification row in its completion
+ * transaction. Claim doc-done:<job> and enqueue the push for that same row;
+ * the notify worker sees the id and only delivers it.
+ */
+export const recordDocDone = async (ctx: Ctx): Promise<Response> => {
+  await requireJob(ctx);
+  const body = await readObject(ctx.request);
+  const userId = requireUuid(String(body.userId ?? ""), "userId");
+  const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
+  const notificationId = requireUuid(String(body.notificationId ?? ""), "notificationId");
+  const title = String(body.title ?? "").trim();
+  if (!title || title.length > 200) {throw fieldError("title", "must be 1 to 200 characters");}
+  const text = String(body.body ?? "");
+  if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
+  const target = body.target;
+  if (!isJsonObject(target)) {throw fieldError("target", "must be an object");}
+  const id = await claimedSend(ctx, async (scoped) => {
+    const claim = await one(scoped.deps.query, CLAIM, [`doc-done:${jobId}`, ctx.now.toISOString()]);
+    if (!claim) {return null;}
+    return sendNotification(scoped, {
+      id: notificationId,
+      userId,
+      type: "AI_DONE",
+      title,
+      body: text,
+      target,
+    });
   });
   return data(201, { id }, ctx.rid);
 };
@@ -363,12 +512,36 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
-  return data(200, { briefings, deadlines, reminders, watched }, ctx.rid);
+  let taskReminders = 0;
+  try {
+    taskReminders = await runTaskReminders(ctx);
+  } catch (error) {
+    // Before migration 0130 the table is absent; the rest of the hourly run still counts.
+    console.error(JSON.stringify({ taskReminderError: String(error instanceof Error ? error.message : error) }));
+  }
+  let routines = 0;
+  try {
+    routines = await runRoutines(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
+  }
+  let eventWakes = 0;
+  try {
+    eventWakes = await runEventTriggers(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ eventTriggerError: String(error instanceof Error ? error.message : error) }));
+  }
+  const counts = { briefings, deadlines, reminders, watched };
+  if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
+  if (routines > 0) {Object.assign(counts, { routines });}
+  if (eventWakes > 0) {Object.assign(counts, { eventWakes });}
+  return data(200, counts, ctx.rid);
 };
 
 export const dispatchNotificationJobs = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === "/api/v1/internal/notifications/ai-done") {return recordAiDone(ctx);}
+  if (path === "/api/v1/internal/notifications/doc-done") {return recordDocDone(ctx);}
   if (path === "/api/v1/internal/notifications/run") {return runNotificationJobs(ctx);}
   return null;
 };

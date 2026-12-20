@@ -1,0 +1,42 @@
+{
+ "surface": "personal",
+ "name": "calendar-free-slots",
+ "domain": "일정",
+ "text": "이번 주 면접 빈 시간 찾아 줘",
+ "max_turns": 3,
+ "flags": {
+  "GOOGLE_CALENDAR_ENABLED": "true"
+ },
+ "world": {
+  "events": [
+   {
+    "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "revision": 1,
+    "type": "INTERVIEW",
+    "title": "면접",
+    "startsAt": "2026-12-21T01:00:00Z",
+    "endsAt": "2026-12-21T02:00:00Z"
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "find_free_slots",
+      "id": "call-free",
+      "args": {
+       "start": "2026-12-21T00:00:00+00:00",
+       "end": "2026-12-21T03:00:00+00:00",
+       "duration_minutes": 60,
+       "day_start": "09:00",
+       "day_end": "12:00"
+      }
+     }
+    ]
+   },
+   "빈 시간 두 곳을 찾았어요."
+  ]
+ }
+}

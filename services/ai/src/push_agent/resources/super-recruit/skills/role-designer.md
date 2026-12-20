@@ -16,7 +16,7 @@ description: 이번에 뽑을 사람을 담당자와 함께 정한다. 회사 �
 ## 출력 `RoleSpec`
 ```json
 {"need": "결제 승인 API를 키울 사람", "careerMin": 4, "careerMax": 6,
- "mustSkills": ["Kotlin 또는 Java"], "niceSkills": ["Kafka"], "workStyle": "주 3일 출근", "notes": ""}
+ "mustSkills": ["Kotlin 또는 Java"], "niceSkills": ["Kafka"], "workMode": "주 3일 출근", "notes": ""}
 ```
 
 ## 하지 않는 것

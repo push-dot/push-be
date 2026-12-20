@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from app.domain.errors import unreadable_source
 from app.framework.fit_judge import judge_fit
 from app.harness.approval import site_host
-from app.harness.kstyle.workspace import put_body
+from app.harness.evidence_loop.workspace import put_body
 from app.harness.personal.resume.subject import github_links
 from app.harness.policy import Tier
 from app.infrastructure import files

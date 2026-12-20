@@ -8,6 +8,7 @@ import type { Ctx } from "../types.ts";
 import { readObject, rejectFields, textOf, httpsUrl } from "./recruiting-shared.ts";
 import { requireAgentConsent } from "./conversations.ts";
 import { materialCountOf } from "./materials.ts";
+import { dispatchBotServices } from "./bot-services.ts";
 
 /** Mirrors bots_color_chk (migration 0053). */
 export const BOT_COLORS = ["teal", "sky", "blue", "violet", "pink", "red", "coral", "amber", "green", "brown", "gray"] as const;
@@ -462,6 +463,8 @@ export const dispatchBots = async (ctx: Ctx, path: string): Promise<Response | n
   if (method === "POST" && path === "/api/v1/bots") {return createBot(ctx);}
   if (method === "POST" && path === "/api/v1/bots/link-preview") {return linkPreview(ctx);}
   if (method === "GET" && path === "/api/v1/bots/search") {return searchBots(ctx);}
+  const services = await dispatchBotServices(ctx, path);
+  if (services) {return services;}
   const oneBot = path.match(/^\/api\/v1\/bots\/([^/]+)$/);
   if (method === "GET" && oneBot) {return getBot(ctx, oneBot[1]);}
   if (method === "PATCH" && oneBot) {return patchBot(ctx, oneBot[1]);}

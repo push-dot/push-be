@@ -1,12 +1,19 @@
 import type { Route } from "./shared.ts";
-import { get, patch, del, ref, obj, closed, arr, str, uuid, dateTime, body, ok, noContent, pathParam } from "./shared.ts";
+import { get, post, patch, del, ref, obj, closed, arr, str, uuid, dateTime, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
 
 const id = pathParam("id");
 const text = { ...str, minLength: 1, maxLength: 300, description: "One fact the bots keep about the user, in Korean. Outer spaces are dropped." };
 
+const feedbackAction = enumOf("hide", "not_useful");
+
 export const schemas = {
   UserMemory: obj({ id: uuid, text: str, createdAt: dateTime, updatedAt: dateTime }),
-  UpdateUserMemoryBody: closed({ text }, ["text"]),
+  UpdateUserMemoryBody: closed({ text, expectedUpdatedAt: dateTime }, ["text"]),
+  CheckFeedbackBody: closed({
+    itemKey: { ...str, minLength: 1, maxLength: 200 },
+    action: feedbackAction,
+  }),
+  CheckFeedback: obj({ itemKey: str, action: feedbackAction, expiresAt: dateTime }),
 };
 
 export const routes: Array<Route> = [
@@ -39,5 +46,12 @@ export const routes: Array<Route> = [
     summary: "Forget one memory",
     params: [id],
     responses: { 204: noContent },
+  }),
+  post("core", "/api/v1/me/check-feedback", {
+    tag: "me",
+    summary: "Hide a check suggestion for 30 days",
+    description: "action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.",
+    body: body(ref("CheckFeedbackBody")),
+    responses: { 200: ok(ref("CheckFeedback")) },
   }),
 ];

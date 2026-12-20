@@ -146,3 +146,47 @@ test("google sync rejects an unknown body field", async () => {
   }), { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: "k" }, { query, now: () => NOW, fetch: async () => new Response("{}") });
   assert.equal(res.status, 400);
 });
+
+const invalidGrantFetch: typeof fetch = async (input) => {
+  const url = String(input);
+  if (url.includes("oauth2.googleapis.com/token")) {return Response.json({ error: "invalid_grant" }, { status: 400 });}
+  return new Response("{}", { status: 404 });
+};
+
+test("an invalid_grant refresh marks the integration as needing reauthorization, not a retry", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const { bytesToBase64, encryptAes, masterKey } = await import("../src/crypto.ts");
+  const master = "reauth-master-key";
+  const key = await masterKey(master);
+  const access = await encryptAes(key, "access-token", USER, "google");
+  const refresh = await encryptAes(key, "refresh-token", USER, "google");
+  const integrationRow = (needsReauth: boolean) => ({
+    user_id: USER, access_ciphertext: bytesToBase64(access.ciphertext), access_nonce: bytesToBase64(access.nonce),
+    refresh_ciphertext: bytesToBase64(refresh.ciphertext), refresh_nonce: bytesToBase64(refresh.nonce),
+    token_expires_at: "2026-01-01T00:00:00Z", created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+    scopes: [GMAIL, CALENDAR], needs_reauth: needsReauth,
+  });
+  const { calls, query } = recorder((sql) => {
+    if (sql.includes("FROM google_integrations")) {return [integrationRow(false)];}
+    return null;
+  });
+  const env = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "test-client-secret", TOKEN_ENCRYPTION_KEY: master, GOOGLE_GMAIL_BETA_ENABLED: "true" };
+  const res = await handle(new Request("https://core.example/api/v1/integrations/google/sync", {
+    method: "POST", headers: { authorization: "Bearer t", "idempotency-key": "00000000-0000-4000-8000-0000000000aa" },
+  }), env, { query, now: () => NOW, fetch: invalidGrantFetch });
+  assert.equal(res.status, 502);
+  assert.ok(calls.some((c) => c.sql.includes("UPDATE google_integrations SET needs_reauth = true")), "marked for reauthorization");
+  const failed = calls.find((c) => c.sql.includes("UPDATE operations SET status = 'FAILED'"));
+  assert.ok(failed);
+  assert.match(String(failed.params[1]), /NEEDS_REAUTH/);
+
+  const statusQuery = recorder((sql) => (sql.includes("FROM google_integrations") ? [integrationRow(true)] : null)).query;
+  const status = await handle(new Request("https://core.example/api/v1/integrations/google", {
+    headers: { authorization: "Bearer t" },
+  }), env, { query: statusQuery, now: () => NOW, fetch: invalidGrantFetch });
+  const body = parseJson<{ data: { connected: boolean; needsReauth: boolean; gmailStatus: string; calendarStatus: string } }>(await status.text());
+  assert.equal(body.data.connected, false);
+  assert.equal(body.data.needsReauth, true);
+  assert.equal(body.data.gmailStatus, "NEEDS_REAUTH");
+  assert.equal(body.data.calendarStatus, "NEEDS_REAUTH");
+});

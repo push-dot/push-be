@@ -1,0 +1,35 @@
+{
+ "surface": "personal",
+ "name": "application-stage",
+ "domain": "지원",
+ "text": "지원 단계를 면접으로 바꿔 줘",
+ "max_turns": 4,
+ "world": {
+  "applications": [
+   {
+    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    "postingId": "11111111-1111-4111-8111-111111111111",
+    "stage": "APPLIED",
+    "revision": 1,
+    "notes": ""
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "update_application_stage",
+      "id": "call-stage",
+      "args": {
+       "application_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+       "stage": "INTERVIEW"
+      }
+     }
+    ]
+   },
+   "지원 단계를 바꿨어요."
+  ]
+ }
+}

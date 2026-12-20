@@ -21,8 +21,8 @@ from app.domain import a2ui
 from app.graphs.resume_prompt import phase_prompt_for_harness
 from app.harness import approval, status
 from app.harness import graph as chat_graph
-from app.harness.kstyle import ask as kask
-from app.harness.kstyle import final as kfinal
+from app.harness.evidence_loop import ask as evidence_ask
+from app.harness.evidence_loop import final as evidence_final
 from app.harness.personal import code_session, interview_prep
 from app.harness.personal import tools as personal_tools
 from app.harness.personal.resume import graph as resume_graph
@@ -176,8 +176,15 @@ def fixed_strings() -> dict[str, str]:
     _add(bag, "chat_graph", [chat_graph._CAP_NOTE, chat_graph._FLOW_DONE])
     _add(
         bag,
-        "kstyle",
-        [kask._HEAD, kask.ask_options(), kfinal._MADE, kfinal._DECIDED, kfinal._LEFT, kfinal._NEXT],
+        "evidence_loop",
+        [
+            evidence_ask._HEAD,
+            evidence_ask.ask_options(),
+            evidence_final._MADE,
+            evidence_final._DECIDED,
+            evidence_final._LEFT,
+            evidence_final._NEXT,
+        ],
     )
     _add(bag, "employer", [employer_flows._LABELS])
     for spec in [
@@ -357,7 +364,7 @@ def test_button_labels_are_short_actions():
     for card in [approval.DEFAULT_CARD, *approval.CARDS.values()]:
         labels.extend(option["label"] for option in card.options)
     labels.extend(option["label"] for option in code_session.OPEN_CODE_OPTIONS)
-    labels.extend(option["label"] for option in kask.ask_options())
+    labels.extend(option["label"] for option in evidence_ask.ask_options())
     labels.extend(
         [a2ui.MULTI_PICK_SUBMIT, a2ui.UNDO_LABEL, a2ui.APPLY_LABEL, a2ui.SAVE_RETRY["label"]]
     )

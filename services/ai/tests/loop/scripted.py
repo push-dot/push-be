@@ -1,4 +1,4 @@
-"""The scripted world the k-style loop runs in: an in-memory service, a model that answers by role or by
+"""The scripted world the eval loop runs in: an in-memory service, a model that answers by role or by
 structured-output schema, and the interview rows a case seeds. Nothing here calls a provider."""
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ from langchain_core.messages import AIMessage
 from app.domain import entities as ent
 from app.harness.approval import _SUPPLIED
 from app.infrastructure.posting_fit_cache import _PLAN
-from app.harness.kstyle.subagent import LIGHT_MODEL
+from app.harness.evidence_loop.subagent import LIGHT_MODEL
 from app.ingest.web_page import Page
 from tests import harness_fakes as hf
 from tests import test_cov_svc_fakes as f
-from tests.kstyle_fakes import RoleModel
+from tests.evidence_loop_fakes import RoleModel
 
 # astructured_reply appends this rule to the system prompt; the schema name keys a structured reply.
 _SCHEMA = re.compile(r"답은 반드시 `(\w+)` 도구")

@@ -374,3 +374,28 @@ async def test_idle_close_saves_then_closes():
         assert browser._sessions == {}
     finally:
         await browser.close()
+
+
+async def test_form_state_and_screenshot_mask_rrn_and_account_labels(site_browser, page):
+    await page.set_content(
+        '<input id=rrn aria-label="주민등록번호" value="900101-1234567">'
+        '<input id=acct aria-label="계좌번호" value="123-456-789">'
+        '<input id=name aria-label="이름" value="홍길동">'
+    )
+    session = session_for(site_browser, page)
+    form = await session.form_state()
+    fields = {field["label"]: field for field in form["fields"]}
+    assert fields["주민등록번호"]["kind"] == "secret"
+    assert fields["주민등록번호"]["value"] == "••••"
+    assert fields["주민등록번호"]["length"] == 14
+    assert fields["계좌번호"]["kind"] == "secret"
+    assert fields["이름"]["value"] == "홍길동"
+    assert "900101" not in str(form) and "123-456-789" not in str(form)
+
+    masked_ids = set()
+    for locator in await session._mask_locators():
+        masked_ids.update(await locator.evaluate_all("els => els.map(el => el.id)"))
+    assert {"rrn", "acct"} <= masked_ids
+
+    _jpeg, text = await session.screenshot_for_ai()
+    assert "900101" not in text and "123-456-789" not in text

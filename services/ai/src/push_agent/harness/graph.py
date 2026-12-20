@@ -10,10 +10,10 @@ from langgraph.graph import END, START, StateGraph
 
 from app.harness.approval import approval_id_for
 from app.harness.binding import bound_services
-from app.harness.graph import turn_model
 from app.harness.memory import memory_update, merge_memory
 from app.harness.status import acting_user, job_of
 from app.harness.tools import ToolContext, call_structured, emit
+from app.harness.turn import turn_model
 
 
 _GATE = ("SELECT 1 FROM approvals WHERE id = $1 AND conversation_id = $2 "
@@ -60,7 +60,7 @@ def flow_generate(chat):
     """The flows' structured ``generate``: the turn's model, never above HIGH effort. Ultra's MAX
     made one structured call (posting role step, review match) outrun the 180-second call limit
     on staging, where HIGH answered the same call in 12 seconds. Lower plans keep their effort."""
-    from app.harness.kstyle.subagent import capped_model
+    from app.harness.evidence_loop.subagent import capped_model
     from push_agent.harness.llm import gate_generate
 
     return gate_generate(capped_model(chat))

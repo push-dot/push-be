@@ -1,0 +1,41 @@
+{
+ "surface": "personal",
+ "name": "posting-apply",
+ "domain": "백엔드",
+ "text": "이 공고에 지원해 줘",
+ "max_turns": 4,
+ "world": {
+  "postings": [
+   {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "title": "백엔드 엔지니어",
+    "company": "ACME",
+    "description": "Python 백엔드 개발",
+    "deadline": "2026-12-31"
+   },
+   {
+    "id": "22222222-2222-4222-8222-222222222222",
+    "title": "프론트엔드 엔지니어",
+    "company": "Beta",
+    "description": "React 개발",
+    "deadline": "2026-12-30"
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "apply_to_posting",
+      "id": "call-apply",
+      "args": {
+       "posting_id": "11111111-1111-4111-8111-111111111111"
+      }
+     }
+    ]
+   },
+   "지원을 마쳤어요."
+  ]
+ }
+}

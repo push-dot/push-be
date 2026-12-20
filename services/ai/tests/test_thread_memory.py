@@ -42,10 +42,11 @@ def _ai(text: str, mid: str, calls: list | None = None) -> AIMessage:
 
 
 def _over_budget() -> list:
+    # 4000 tokens a message (4705 Korean characters at HANGUL_TOKENS 0.85).
     messages = []
     for index in range(8):
-        messages.append(_human(_bulk(8000), f"h{index}"))
-        messages.append(_ai(_bulk(8000), f"a{index}"))
+        messages.append(_human(_bulk(4705), f"h{index}"))
+        messages.append(_ai(_bulk(4705), f"a{index}"))
     return messages
 
 
@@ -79,19 +80,20 @@ def test_thread_memory_state_has_summary():
 
 
 def test_plan_is_none_at_the_budget():
-    messages = [_human(_bulk(COMPACT_ABOVE * 2), "h0")]
+    # 28235 Korean characters are exactly COMPACT_ABOVE tokens at HANGUL_TOKENS 0.85.
+    messages = [_human(_bulk(28235), "h0")]
     assert estimate_tokens(message_text(messages[0])) == COMPACT_ABOVE
     assert plan_compaction(messages, "") is None
 
 
 def test_plan_counts_the_running_summary_toward_the_budget():
-    body = _bulk((COMPACT_ABOVE - 4) * 2)
+    body = _bulk(28229)
     messages = [_human(body, "h0"), _human("다음", "h1")]
     assert _held(messages) == COMPACT_ABOVE - 3
-    assert plan_compaction(messages, _bulk(6)) is None
-    cut = plan_compaction(messages, _bulk(6) + "가가")
+    assert plan_compaction(messages, _bulk(3)) is None
+    cut = plan_compaction(messages, _bulk(4))
     assert cut is not None and [message.id for message in cut] == ["h0"]
-    wide = [_human(_bulk(COMPACT_ABOVE * 2), "h0"), _human("다음", "h1")]
+    wide = [_human(_bulk(28235), "h0"), _human("다음", "h1")]
     assert [message.id for message in plan_compaction(wide, "")] == ["h0"]
 
 
@@ -183,6 +185,15 @@ async def test_summary_is_capped():
     done = await compact(_over_budget(), "", _SummaryModel(_bulk(SUMMARY_MAX * 4)))
     assert done is not None
     assert estimate_tokens(done.summary) <= SUMMARY_MAX
+
+
+async def test_korean_summary_is_capped():
+    text = "사용자는 원격 근무를 원하고 연봉은 6천 이상을 바라요. "
+    text *= SUMMARY_MAX * 4 // len(text) + 1
+    done = await compact(_over_budget(), "", _SummaryModel(text))
+    assert done is not None
+    assert estimate_tokens(done.summary) <= SUMMARY_MAX
+    assert done.summary.endswith("요.")
 
 
 async def test_compact_skips_messages_without_ids():
@@ -481,3 +492,19 @@ async def test_huge_thread_without_summary_drops_oldest_turns():
     assert removed[0] == "h0"
     assert removed == [message.id for message in messages[: len(removed)]]
     assert result["summary"] == "기존 요약"
+
+
+def test_shortened_tool_result_keeps_its_data_boundary():
+    wrapped = as_data("가" * 60_000, "search", limit=None)
+    messages = [
+        ToolMessage(content=wrapped, tool_call_id="c1", id="t1"),
+        ToolMessage(content="ok", tool_call_id="c2", id="t2"),
+    ]
+    replaced = memory.shorten_tool_results(messages)
+    assert [m.id for m in replaced] == ["t1"]
+    text = replaced[0].content
+    assert text.startswith('<data source="search">')
+    assert text.count("</data>") == 1
+    assert text.endswith("</data>")
+    assert "길이 제한으로 잘림" in text
+    assert "원문 60000자" in text

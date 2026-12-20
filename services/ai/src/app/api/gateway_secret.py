@@ -16,7 +16,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.errors import error_body
 
-_OPEN: Final = frozenset({"/healthz", "/api/v1/healthz"})
+_OPEN: Final = frozenset({"/healthz", "/api/v1/healthz", "/readyz"})
 
 
 def secrets_match(got: str | bytes, expected: str) -> bool:

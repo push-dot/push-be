@@ -82,11 +82,15 @@ test("enqueue rejects when reservation exceeds balance with 402 INSUFFICIENT_CRE
       userId: USER,
       plan: "FREE",
       payload: {},
+      now: new Date("2026-10-22T00:00:00Z"),
     }),
     (err: unknown) => {
       assert.ok(err instanceof HttpError);
       assert.equal(err.status, 402);
       assert.equal(err.code, "INSUFFICIENT_CREDITS");
+      const details = err.details;
+      assert.ok(typeof details === "object" && details !== null && "resetAt" in details);
+      assert.equal(details.resetAt, "2026-11-01T00:00:00.000Z");
       return true;
     },
   );

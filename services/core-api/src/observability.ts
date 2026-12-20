@@ -85,6 +85,7 @@ export function reportError(
   request: Request,
   rid: string,
   opts: { capture?: CaptureError; waitUntil?: (promise: Promise<unknown>) => void } = {},
+  traceId = "",
 ): void {
   const detail = errorDetail(error);
   const fields = {
@@ -96,6 +97,7 @@ export function reportError(
     path: pathOf(request),
     error: detail,
   };
+  if (traceId) {Object.assign(fields, { trace_id: traceId });}
   console.error(JSON.stringify(fields));
   (opts.capture ?? captureToSentry)(error, { request_id: rid, service: config.service });
   shipLogs(config, fields, opts.waitUntil);
@@ -109,6 +111,7 @@ export function logRequest(
   rid: string,
   startedAt: number,
   waitUntil?: (promise: Promise<unknown>) => void,
+  traceId = "",
 ): void {
   const fields = {
     event: "http_request",
@@ -120,6 +123,7 @@ export function logRequest(
     status: response.status,
     duration_ms: Date.now() - startedAt,
   };
+  if (traceId) {Object.assign(fields, { trace_id: traceId });}
   console.info(JSON.stringify(fields));
   shipLogs(config, fields, waitUntil);
 }

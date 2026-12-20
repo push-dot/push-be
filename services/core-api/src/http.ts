@@ -22,6 +22,24 @@ export function requestIdOf(request: Request): string {
   return rid;
 }
 
+export function traceIdOf(request: Request): string {
+  const trace = request.headers.get("x-trace-id") || "";
+  if (!trace || trace.length > 128) {return "";}
+  return trace;
+}
+
+/** Adds the request's trace id to an outbound call, keeping headers already on a Request input. */
+export const withTrace = (traceId: string, fetchImpl: typeof fetch): typeof fetch =>
+  async (input, init) => {
+    if (!traceId) {return fetchImpl(input, init);}
+    const headers = new Headers(input instanceof Request ? input.headers : undefined);
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+    }
+    if (!headers.has("x-trace-id")) {headers.set("x-trace-id", traceId);}
+    return fetchImpl(input, { ...init, headers });
+  };
+
 export function jsonResponse(status: number, body: unknown, rid: string, contentType = "application/json"): Response {
   const text = pyJson(body);
   return new Response(text, {
@@ -51,6 +69,23 @@ export function pageBody(
 
 export function noContent(rid: string): Response {
   return new Response(null, { status: 204, headers: { "x-request-id": rid } });
+}
+
+export function downloadHeaders(filename: string) {
+  const stripped = filename.split("").filter((ch) => {
+    const code = ch.charCodeAt(0);
+    return code >= 0x20 && code !== 0x7f;
+  }).join("");
+  const fallback = stripped.replaceAll(/[/\\"]/g, "_").replaceAll(/[^ -~]/g, "_") || "download";
+  const name = stripped.replaceAll(/[/\\]/g, "") || "download";
+  const encoded = encodeURIComponent(name).replaceAll(/['()*]/g, (ch) =>
+    "%" + ch.charCodeAt(0).toString(16).toUpperCase());
+  return {
+    "content-type": "application/octet-stream",
+    "content-disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`,
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+  };
 }
 
 export function errorResponse(status: number, code: string, message: string, rid: string, details: unknown = null): Response {

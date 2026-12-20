@@ -1,0 +1,8 @@
+{
+  "status": "done",
+  "turns": 1,
+  "tools": { "read_sources": { "min": 1 } },
+  "tiers": { "main": { "min": 1 }, "light": { "min": 2 } },
+  "reply_contains": ["만든 것"],
+  "max_cost_usd": 1.0
+}

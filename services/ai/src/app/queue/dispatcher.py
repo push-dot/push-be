@@ -38,8 +38,10 @@ class PgJobs(AdminJobs):
 
     async def pending_outbox(self):
         rows = await self.conn.fetch(
-            "SELECT id, job_id, queue FROM outbox WHERE dispatched_at IS NULL ORDER BY id LIMIT $1", BATCH)
-        return [_row(row, "id", "job_id", "queue") for row in rows]
+            "SELECT o.id, o.job_id, o.queue, j.run_after FROM outbox o "
+            "JOIN ai_jobs j ON j.id = o.job_id "
+            "WHERE o.dispatched_at IS NULL ORDER BY o.id LIMIT $1", BATCH)
+        return [_row(row, "id", "job_id", "queue", "run_after") for row in rows]
 
     async def mark_dispatched(self, ids, at) -> None:
         await self.conn.execute(
@@ -234,7 +236,13 @@ class Dispatcher:
     async def _dispatch_outbox(self, db, now) -> int:
         rows = await db.pending_outbox()
         for row in rows:
-            await self.queue.add(row["queue"], UUID(str(row["job_id"])))
+            job_id = UUID(str(row["job_id"]))
+            run_after = row.get("run_after")
+            if run_after is not None and run_after > now:
+                # O-76: a congested queue waits in q:delayed, not on the stream.
+                await self.queue.delay(row["queue"], job_id, run_after)
+            else:
+                await self.queue.add(row["queue"], job_id)
         if rows:
             await db.mark_dispatched([row["id"] for row in rows], now)
         return len(rows)

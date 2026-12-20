@@ -2370,7 +2370,8 @@
             "enum": [
               "ALWAYS_ASK",
               "AUTO",
-              "BYPASS"
+              "BYPASS",
+              "READ_ONLY"
             ],
             "type": "string"
           },
@@ -3789,6 +3790,17 @@
               }
             ]
           },
+          "classifiedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -3796,6 +3808,22 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "mailCategory": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RECRUITING",
+                  "INTERVIEW",
+                  "RESULT",
+                  "OTHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "receivedAt": {
             "anyOf": [
@@ -3829,7 +3857,103 @@
           "subject",
           "snippet",
           "receivedAt",
+          "mailCategory",
+          "classifiedAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "CareerGoogleMessageBody": {
+        "properties": {
+          "applicationId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "body": {
+            "type": "string"
+          },
+          "bodyAvailable": {
+            "type": "boolean"
+          },
+          "classifiedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "mailCategory": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RECRUITING",
+                  "INTERVIEW",
+                  "RESULT",
+                  "OTHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "receivedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sender": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "threadId",
+          "applicationId",
+          "sender",
+          "subject",
+          "snippet",
+          "receivedAt",
+          "mailCategory",
+          "classifiedAt",
+          "createdAt",
+          "body",
+          "bodyAvailable"
         ],
         "type": "object"
       },
@@ -4205,6 +4329,52 @@
           "confirmedSubmitted",
           "payloadHash",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "CheckFeedback": {
+        "properties": {
+          "action": {
+            "enum": [
+              "hide",
+              "not_useful"
+            ],
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "itemKey": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemKey",
+          "action",
+          "expiresAt"
+        ],
+        "type": "object"
+      },
+      "CheckFeedbackBody": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "hide",
+              "not_useful"
+            ],
+            "type": "string"
+          },
+          "itemKey": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "itemKey",
+          "action"
         ],
         "type": "object"
       },
@@ -7257,7 +7427,8 @@
           "calendarStatus": {
             "enum": [
               "CONNECTED",
-              "DISCONNECTED"
+              "DISCONNECTED",
+              "NEEDS_REAUTH"
             ],
             "type": "string"
           },
@@ -7272,7 +7443,8 @@
             "enum": [
               "CONNECTED",
               "DISCONNECTED",
-              "DISABLED"
+              "DISABLED",
+              "NEEDS_REAUTH"
             ],
             "type": "string"
           },
@@ -7287,6 +7459,9 @@
               }
             ]
           },
+          "needsReauth": {
+            "type": "boolean"
+          },
           "scopes": {
             "items": {
               "type": "string"
@@ -7300,6 +7475,7 @@
           "scopes",
           "gmailStatus",
           "calendarStatus",
+          "needsReauth",
           "lastSyncedAt"
         ],
         "type": "object"
@@ -11465,6 +11641,10 @@
       "UpdateUserMemoryBody": {
         "additionalProperties": false,
         "properties": {
+          "expectedUpdatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
           "text": {
             "description": "One fact the bots keep about the user, in Korean. Outer spaces are dropped.",
             "maxLength": 300,
@@ -11605,7 +11785,8 @@
             "enum": [
               "ALWAYS_ASK",
               "AUTO",
-              "BYPASS"
+              "BYPASS",
+              "READ_ONLY"
             ],
             "type": "string"
           },
@@ -15823,6 +16004,208 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/bots/{id}/event-triggers": {
+      "get": {
+        "description": "F-10 registers INTERNAL, Gmail, Google Calendar, Google Drive and inbound email. A target whose feature flag is off stays registered and reports active=false.",
+        "operationId": "getBotsByIdEventTriggers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "triggers": {
+                          "items": {
+                            "properties": {
+                              "active": {
+                                "type": "boolean"
+                              },
+                              "connected": {
+                                "type": "boolean"
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "eventType": {
+                                "type": "string"
+                              },
+                              "featureEnabled": {
+                                "type": "boolean"
+                              },
+                              "lastCheckedAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "service": {
+                                "enum": [
+                                  "INTERNAL",
+                                  "GMAIL",
+                                  "GOOGLE_CALENDAR",
+                                  "GOOGLE_DRIVE",
+                                  "EMAIL"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "service",
+                              "eventType",
+                              "enabled",
+                              "featureEnabled",
+                              "connected",
+                              "active",
+                              "lastCheckedAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "triggers"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's event wake targets",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "put": {
+        "operationId": "putBotsByIdEventTriggers",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "eventType": {
+                    "type": "string"
+                  },
+                  "service": {
+                    "enum": [
+                      "INTERNAL",
+                      "GMAIL",
+                      "GOOGLE_CALENDAR",
+                      "GOOGLE_DRIVE",
+                      "EMAIL"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service",
+                  "eventType",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "eventType": {
+                          "type": "string"
+                        },
+                        "service": {
+                          "enum": [
+                            "INTERNAL",
+                            "GMAIL",
+                            "GOOGLE_CALENDAR",
+                            "GOOGLE_DRIVE",
+                            "EMAIL"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "eventType",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Turn one event wake target on or off",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/bots/{id}/messages/stream": {
       "post": {
         "description": "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. The frames of the conversation stream (POST /conversations/{id}/messages/stream), addressed by bot. No frame holds the id of the conversation that stores the thread. turn equals the id of the turn in GET /bots/{id}/transcript. Every status has a phase: a stored status row without one, from before phases or from a run of the AI service that does not write them yet, is not sent here. The conversation stream sends that row with text only. The newest status is the run's phase. done, error, and cancelled end every phase but waiting, which ends when its card is answered or expires. The stream closes after done, error, or cancelled, and every run ends with one of them. If the connection drops first, follow GET /bots/{id}/stream with ?after=<last seq>.",
@@ -16655,6 +17038,457 @@
         "summary": "Mark a bot read",
         "tags": [
           "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/bots/{id}/routines": {
+      "get": {
+        "operationId": "getBotsByIdRoutines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "routines": {
+                          "items": {
+                            "properties": {
+                              "botId": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "consecutiveFailures": {
+                                "type": "integer"
+                              },
+                              "disabledReason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "id": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "intervalMinutes": {
+                                "enum": [
+                                  240,
+                                  720,
+                                  1440
+                                ],
+                                "type": "string"
+                              },
+                              "kind": {
+                                "enum": [
+                                  "look_around",
+                                  "check"
+                                ],
+                                "type": "string"
+                              },
+                              "lastRunAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "nextRunAt": {
+                                "anyOf": [
+                                  {
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "botId",
+                              "kind",
+                              "intervalMinutes",
+                              "enabled",
+                              "consecutiveFailures",
+                              "disabledReason",
+                              "lastRunAt",
+                              "nextRunAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "routines"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's scheduled routines",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "operationId": "postBotsByIdRoutines",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "intervalMinutes": {
+                    "enum": [
+                      240,
+                      720,
+                      1440
+                    ],
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "look_around",
+                      "check"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "intervalMinutes"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "botId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        },
+                        "disabledReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "intervalMinutes": {
+                          "enum": [
+                            240,
+                            720,
+                            1440
+                          ],
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "look_around",
+                            "check"
+                          ],
+                          "type": "string"
+                        },
+                        "lastRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "botId",
+                        "kind",
+                        "intervalMinutes",
+                        "enabled",
+                        "consecutiveFailures",
+                        "disabledReason",
+                        "lastRunAt",
+                        "nextRunAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Create or re-enable one routine for a Bot",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/bots/{id}/services": {
+      "get": {
+        "description": "F-10 targets: GMAIL, GOOGLE_CALENDAR, GOOGLE_DRIVE and EMAIL. Event triggers arrive in P9.",
+        "operationId": "getBotsByIdServices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "services": {
+                          "items": {
+                            "properties": {
+                              "connected": {
+                                "type": "boolean"
+                              },
+                              "enabled": {
+                                "type": "boolean"
+                              },
+                              "featureEnabled": {
+                                "type": "boolean"
+                              },
+                              "service": {
+                                "enum": [
+                                  "GMAIL",
+                                  "GOOGLE_CALENDAR",
+                                  "GOOGLE_DRIVE",
+                                  "EMAIL"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "service",
+                              "featureEnabled",
+                              "connected",
+                              "enabled"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "services"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's external service connections",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "put": {
+        "operationId": "putBotsByIdServices",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "service": {
+                    "enum": [
+                      "GMAIL",
+                      "GOOGLE_CALENDAR",
+                      "GOOGLE_DRIVE",
+                      "EMAIL"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "service",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "service": {
+                          "enum": [
+                            "GMAIL",
+                            "GOOGLE_CALENDAR",
+                            "GOOGLE_DRIVE",
+                            "EMAIL"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "service",
+                        "enabled"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Turn one external service connection on or off for a Bot",
+        "tags": [
+          "integrations"
         ],
         "x-owner": "core"
       }
@@ -17765,6 +18599,142 @@
           }
         },
         "summary": "Find text in a bot's chat",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/bots/{id}/wakeups": {
+      "get": {
+        "operationId": "getBotsByIdWakeups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "wakeups": {
+                          "items": {
+                            "properties": {
+                              "createdAt": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "id": {
+                                "format": "uuid",
+                                "type": "string"
+                              },
+                              "jobId": {
+                                "anyOf": [
+                                  {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "modelCalled": {
+                                "type": "boolean"
+                              },
+                              "reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "routineId": {
+                                "anyOf": [
+                                  {
+                                    "format": "uuid",
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "scheduledFor": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "slotKey": {
+                                "type": "string"
+                              },
+                              "source": {
+                                "enum": [
+                                  "routine",
+                                  "event"
+                                ],
+                                "type": "string"
+                              },
+                              "status": {
+                                "enum": [
+                                  "QUEUED",
+                                  "RUNNING",
+                                  "DONE",
+                                  "SKIPPED",
+                                  "FAILED"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "routineId",
+                              "source",
+                              "slotKey",
+                              "scheduledFor",
+                              "status",
+                              "reason",
+                              "modelCalled",
+                              "jobId",
+                              "createdAt"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "wakeups"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List a Bot's recent routine and event wakeups",
         "tags": [
           "bots"
         ],
@@ -20767,6 +21737,7 @@
                       "ALWAYS_ASK",
                       "AUTO",
                       "BYPASS",
+                      "READ_ONLY",
                       "SUGGEST",
                       "CONFIRM_ACTIONS"
                     ],
@@ -21077,6 +22048,7 @@
                       "ALWAYS_ASK",
                       "AUTO",
                       "BYPASS",
+                      "READ_ONLY",
                       "SUGGEST",
                       "CONFIRM_ACTIONS"
                     ],
@@ -25724,6 +26696,227 @@
         "x-owner": "gateway"
       }
     },
+    "/api/v1/integrations/drive/import": {
+      "post": {
+        "description": "K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.",
+        "operationId": "postIntegrationsDriveImport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "sourceId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sourceId",
+                        "title",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Import a user-picked Drive file into RAG",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/email/alias": {
+      "delete": {
+        "operationId": "deleteIntegrationsEmailAlias",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete the inbound email alias",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "get": {
+        "description": "The address itself is returned only once by POST; afterwards only its hash is stored (F-36).",
+        "operationId": "getIntegrationsEmailAlias",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "configured": {
+                          "type": "boolean"
+                        },
+                        "createdAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "domain": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "hasAlias": {
+                          "type": "boolean"
+                        },
+                        "rotatedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "configured",
+                        "domain",
+                        "hasAlias",
+                        "createdAt",
+                        "rotatedAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get the caller's inbound email alias status",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "post": {
+        "description": "Returns the random address once; the database keeps only its SHA-256 hash.",
+        "operationId": "postIntegrationsEmailAlias",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "address": {
+                          "type": "string"
+                        },
+                        "domain": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "address",
+                        "domain"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Create or rotate the inbound email alias",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/integrations/github": {
       "delete": {
         "description": "Revokes the user's GitHub App user token at GitHub (a failed revoke does not block), deletes the stored user tokens, and marks the installation disconnected. The installation row stays so a later install of the same installation revives it.",
@@ -25893,6 +27086,84 @@
           }
         },
         "summary": "Start GitHub App user authorization",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/github/contents": {
+      "get": {
+        "description": "O-191: read-only contents API. 403 FEATURE_DISABLED unless GitHub read tools are enabled.",
+        "operationId": "getIntegrationsGithubContents",
+        "parameters": [
+          {
+            "description": "owner/name",
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "File path inside the repository",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "file",
+                            "dir"
+                          ],
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "kind",
+                        "text",
+                        "size"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read one file from a connected GitHub repository",
         "tags": [
           "integrations"
         ],
@@ -26093,6 +27364,112 @@
           }
         },
         "summary": "Get Google integration status",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/google/calendar/watch": {
+      "post": {
+        "description": "External write: the AI tool always asks first. 403 FEATURE_DISABLED unless Google Calendar is enabled. 503 NOT_CONFIGURED without GOOGLE_CALENDAR_WEBHOOK_URL.",
+        "operationId": "postIntegrationsGoogleCalendarWatch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "channelId": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "resourceId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "channelId",
+                        "resourceId",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Register a Google Calendar webhook channel",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/google/calendar/webhook": {
+      "post": {
+        "description": "Google calls this with X-Goog-Channel-Id/Token. Verified changes are stored for the P9 event triggers.",
+        "operationId": "postIntegrationsGoogleCalendarWebhook",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "received": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "received"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Receive Google Calendar push notifications",
         "tags": [
           "integrations"
         ],
@@ -26339,6 +27716,15 @@
               "description": "RFC3339 timestamp; naive values are treated as UTC",
               "type": "string"
             }
+          },
+          {
+            "description": "Case-insensitive title filter",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26380,7 +27766,7 @@
     },
     "/api/v1/integrations/google/messages": {
       "get": {
-        "description": "503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.",
+        "description": "q searches sender, subject and snippet; category filters the recruiting classification. 503 NOT_CONFIGURED when Google is not configured, then 403 FEATURE_DISABLED unless Gmail beta is enabled, then 409 INTEGRATION_REQUIRED when not connected.",
         "operationId": "getIntegrationsGoogleMessages",
         "parameters": [
           {
@@ -26410,6 +27796,29 @@
             "required": false,
             "schema": {
               "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search sender, subject and snippet",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "enum": [
+                "RECRUITING",
+                "INTERVIEW",
+                "RESULT",
+                "OTHER"
+              ],
               "type": "string"
             }
           }
@@ -26445,6 +27854,51 @@
           }
         },
         "summary": "List synced Gmail messages",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/google/messages/{id}": {
+      "get": {
+        "description": "Returns the stored metadata and the plain-text body fetched from Gmail. 403 FEATURE_DISABLED unless Gmail beta is enabled. 404 when the message is not the caller's.",
+        "operationId": "getIntegrationsGoogleMessagesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CareerGoogleMessageBody"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read one synced Gmail message",
         "tags": [
           "integrations"
         ],
@@ -26613,6 +28067,99 @@
           "ai"
         ],
         "x-owner": "gateway"
+      }
+    },
+    "/api/v1/integrations/notion": {
+      "delete": {
+        "operationId": "deleteIntegrationsNotion",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Disconnect Notion and delete its imported sources",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/notion/import": {
+      "post": {
+        "description": "K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.",
+        "operationId": "postIntegrationsNotionImport",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "pageId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pageId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "sourceId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "sourceId",
+                        "title",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Import a user-picked Notion page into RAG",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
       }
     },
     "/api/v1/interviews": {
@@ -28388,6 +29935,55 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/check-feedback": {
+      "post": {
+        "description": "action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.",
+        "operationId": "postMeCheckFeedback",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckFeedbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CheckFeedback"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Hide a check suggestion for 30 days",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/commented-posts": {
       "get": {
         "description": "sort works as on /me/posts.",
@@ -29923,6 +31519,125 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/message-reports": {
+      "post": {
+        "description": "Reports one message of the caller's conversation with the given bot. 201 with the new report id. The same user and message again is 200 with the first id, and no second row is written. 400 VALIDATION_ERROR for a missing or non-UUID messageId or botId, a reason outside harmful, wrong and other, or a note that is not a string of at most 500 characters. 404 NOT_FOUND when the message is not in the caller's conversation with that bot.",
+        "operationId": "postMeMessageReports",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "botId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "messageId": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "note": {
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "reason": {
+                    "enum": [
+                      "harmful",
+                      "wrong",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "messageId",
+                  "botId",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Already reported"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: bad reason, messageId or botId, or note"
+          },
+          "404": {
+            "description": "NOT_FOUND: the message is not in the caller's conversation with that bot"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Report an AI answer",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/notice": {
       "get": {
         "description": "The newest operator notice sent to me whose effective day (Asia/Seoul) has not come yet, or null. A client hides it once the user closes it.",
@@ -31381,7 +33096,8 @@
                     "enum": [
                       "ALWAYS_ASK",
                       "AUTO",
-                      "BYPASS"
+                      "BYPASS",
+                      "READ_ONLY"
                     ],
                     "type": "string"
                   },
@@ -31560,6 +33276,132 @@
         "summary": "Suggested experiences from gap analyses",
         "tags": [
           "social"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/suggestions/{id}/dismiss": {
+      "post": {
+        "operationId": "postMeSuggestionsByIdDismiss",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "dismissed"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Dismiss a routine suggestion for 30 days",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/suggestions/{id}/done": {
+      "post": {
+        "operationId": "postMeSuggestionsByIdDone",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "done"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Mark a routine suggestion done",
+        "tags": [
+          "bots"
         ],
         "x-owner": "core"
       }
@@ -35509,6 +37351,202 @@
         "summary": "Select a project blueprint",
         "tags": [
           "projects"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/routines/{id}": {
+      "delete": {
+        "operationId": "deleteRoutinesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete a routine",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core"
+      },
+      "patch": {
+        "operationId": "patchRoutinesById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "intervalMinutes": {
+                    "enum": [
+                      240,
+                      720,
+                      1440
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "intervalMinutes",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "botId": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "consecutiveFailures": {
+                          "type": "integer"
+                        },
+                        "disabledReason": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "intervalMinutes": {
+                          "enum": [
+                            240,
+                            720,
+                            1440
+                          ],
+                          "type": "string"
+                        },
+                        "kind": {
+                          "enum": [
+                            "look_around",
+                            "check"
+                          ],
+                          "type": "string"
+                        },
+                        "lastRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "nextRunAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "botId",
+                        "kind",
+                        "intervalMinutes",
+                        "enabled",
+                        "consecutiveFailures",
+                        "disabledReason",
+                        "lastRunAt",
+                        "nextRunAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Change a routine interval or turn it on/off",
+        "tags": [
+          "bots"
         ],
         "x-owner": "core"
       }

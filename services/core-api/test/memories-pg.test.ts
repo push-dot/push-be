@@ -28,8 +28,8 @@ test("a user lists, corrects and forgets what the bots remember, and nobody else
   const listed = await db.call(user, "GET", "/me/memories");
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.data, [
-    { id: salary, text: "희망 연봉은 6천만 원 이상", createdAt: "2026-11-21T01:00:00Z", updatedAt: "2026-11-21T01:00:00Z" },
-    { id: remote, text: "원격 근무를 원해요", createdAt: "2026-11-20T01:00:00Z", updatedAt: "2026-11-20T01:00:00Z" },
+    { id: salary, text: "희망 연봉은 6천만 원 이상", createdAt: "2026-11-21T01:00:00Z", updatedAt: "2026-11-21T01:00:00Z", archivedAt: null },
+    { id: remote, text: "원격 근무를 원해요", createdAt: "2026-11-20T01:00:00Z", updatedAt: "2026-11-20T01:00:00Z", archivedAt: null },
   ]);
 
   const fixed = await db.call(user, "PATCH", `/me/memories/${remote}`, { text: "  주 2일 재택이면 괜찮아요 " });
@@ -50,6 +50,19 @@ test("a user lists, corrects and forgets what the bots remember, and nobody else
   assert.deepEqual((await db.call(user, "GET", "/me/memories")).body.data, []);
   const left: unknown = (await db.call(stranger, "GET", "/me/memories")).body.data;
   assert.equal(Array.isArray(left) ? left.length : 0, 1, "forgetting everything is one user's rows only");
+});
+
+test("an archived memory is still listed, and editing it restores it", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const old = await remember(user.id, "재택 근무를 원해요", "2026-11-20T01:00:00Z");
+  await db.pg.query("UPDATE user_memories SET archived_at = now() WHERE id = $1", [old]);
+  const listed: unknown = (await db.call(user, "GET", "/me/memories")).body.data;
+  const archived = Array.isArray(listed) ? listed.find((row: { id: string }) => row.id === old) : undefined;
+  assert.ok(archived && typeof archived.archivedAt === "string");
+  const fixed = await db.call(user, "PATCH", `/me/memories/${old}`, { text: "재택 근무를 원해요" });
+  assert.equal(fixed.status, 200);
+  assert.equal(fixed.data.archivedAt, null);
 });
 
 test("correcting a memory into one the user already has keeps one row", async (t) => {

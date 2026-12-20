@@ -424,7 +424,7 @@ async def test_cache_hit_writes_no_usage_row(monkeypatch):
     assert gate.usage.items == []
 
 
-async def test_cache_miss_releases_the_reservation_when_the_judge_fails(monkeypatch):
+async def test_cache_miss_records_the_failed_judge_call(monkeypatch):
     from app.domain import entities as ent
 
     _real_judge(monkeypatch)
@@ -434,7 +434,7 @@ async def test_cache_miss_releases_the_reservation_when_the_judge_fails(monkeypa
             _Db(_posting(), _document(), "PRO"), USER_ID, POSTING_ID, DOC_ID,
             gate=gate, job_id="fit-job-fail", cls=_Boom)
     assert len(gate.usage.items) == 1
-    assert gate.usage.items[0].status == ent.USAGE_RELEASED
+    assert gate.usage.items[0].status == ent.USAGE_FAILED
 
 
 def test_fit_inputs_keep_the_posting_description_beside_requirements():

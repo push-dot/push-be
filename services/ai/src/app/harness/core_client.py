@@ -9,6 +9,8 @@ from uuid import NAMESPACE_URL, uuid5
 
 import httpx
 
+from app.framework.trace import trace_headers
+
 
 class CoreError(Exception):
     def __init__(self, status: int, code: str, message: str):
@@ -64,7 +66,8 @@ class CoreClient:
         ts = str(int(time.time()))
         body = b"" if json is None else jsonlib.dumps(json, separators=(",", ":")).encode()
         # The gateway checks the HMAC over headers before it reads any body, so the body hash travels as a header.
-        headers = {"x-push-act-as": user_id, "x-push-internal-ts": ts, "x-push-body-sha256": hashlib.sha256(body).hexdigest()}
+        headers = {"x-push-act-as": user_id, "x-push-internal-ts": ts, "x-push-body-sha256": hashlib.sha256(body).hexdigest(),
+                   **trace_headers()}
         if json is not None:
             headers["content-type"] = "application/json"
         if company_id:

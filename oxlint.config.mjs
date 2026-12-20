@@ -43,5 +43,12 @@ export default defineConfig({
         ],
       },
     },
+    {
+      // The Worker parses untyped JSON at its boundary; tests read it back dynamically.
+      files: ['services/browser-worker/test/**'],
+      rules: {
+        'typescript/no-unsafe-return': 'off',
+      },
+    },
   ],
 });

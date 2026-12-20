@@ -207,6 +207,6 @@ def test_lifespan_and_healthz(monkeypatch, worker, shut):
     with TestClient(main.create_app(Config())) as c:
         for path in ("/healthz", "/api/v1/healthz"):
             r = c.get(path)
-            assert r.status_code == 200 and r.json() == {"data": {"status": "ok"}}
+            assert r.status_code == 200 and r.json() == {"ok": True}
             assert r.headers["x-request-id"].startswith("req_")
     assert seen == {"ready": 1, "shut": shut}

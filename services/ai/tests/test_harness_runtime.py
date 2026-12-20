@@ -1570,8 +1570,12 @@ async def test_new_request_at_the_strategy_card_closes_it_and_runs_as_a_new_turn
     # The fake graph's state never changes, so its own save at the end of the turn is not checked.
     cancels = [args[1] for sql, args in rows.executed if "UPDATE conversations SET resume_state" in sql]
     assert json.loads(cancels[0]) == {"status": "cancelled"}
-    rejected = [args for sql, args in rows.executed if "UPDATE approvals SET status = 'REJECTED'" in sql and "WHERE id = $1" in sql]
-    assert [str(args[0]) for args in rejected] == [_CARD_ID]
+    superseded = [
+        args
+        for sql, args in rows.executed
+        if "SUPERSEDED" in sql and "WHERE id = $1" in sql
+    ]
+    assert [str(args[0]) for args in superseded] == [_CARD_ID]
 
 
 @pytest.mark.parametrize("text", ["피드백만 볼게요", "그만할래요", "취소"])
@@ -1681,3 +1685,9 @@ async def test_queue_turn_cancel_stores_no_fallback_reply():
         await jobs.run_queue_turn(svc, ctx, cancelled)
     assert ctx.events == []
     assert svc.messages == []
+
+
+def test_decline_counters_reset_each_turn():
+    state = runtime_module._state(_payload(), {})
+    assert state["declines"] == 0
+    assert state["declined_tools"] == []

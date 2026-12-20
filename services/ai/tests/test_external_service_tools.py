@@ -1,0 +1,140 @@
+"""K-06/K-07/O-191: Drive, Notion and GitHub tools are flagged and wrap external text."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from app.harness.core_client import CoreClient
+from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools
+from app.harness.tools import ToolContext
+
+USER = "99999999-9999-4999-8999-999999999999"
+
+
+def _tool(name):
+    return next(tool for tool in PERSONAL_TOOLS if tool.name == name)
+
+
+def _ctx(handler) -> ToolContext:
+    return ToolContext(
+        user_id=USER,
+        company_id=None,
+        conversation_id="77777777-7777-4777-8777-777777777777",
+        job_id="job-1",
+        tool_call_id="call-1",
+        db=None,
+        core=CoreClient("http://core.test", "secret", transport=httpx.MockTransport(handler)),
+        access_mode="AUTO",
+    )
+
+
+async def test_drive_and_notion_imports_wrap_text(monkeypatch):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    seen: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode() or "{}")
+        seen.append((request.url.path, body))
+        if request.url.path == "/api/v1/integrations/drive/import":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "sourceId": "s1",
+                        "title": "이력서",
+                        "text": "원격 근무 경험",
+                    }
+                },
+            )
+        if request.url.path == "/api/v1/integrations/notion/import":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "sourceId": "s2",
+                        "title": "포트폴리오",
+                        "text": "결제 시스템",
+                    }
+                },
+            )
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+
+    drive = _tool("drive_import_file")
+    drive_out = await drive.run(
+        _ctx(handler), drive.args_model.model_validate({"file_id": "file123"})
+    )
+    assert seen[0] == ("/api/v1/integrations/drive/import", {"fileId": "file123"})
+    assert drive_out["text"].startswith('<data source="google_drive">')
+    assert "원격 근무 경험" in drive_out["text"]
+
+    notion = _tool("notion_import_page")
+    notion_out = await notion.run(
+        _ctx(handler), notion.args_model.model_validate({"page_id": "page-1234"})
+    )
+    assert seen[1] == ("/api/v1/integrations/notion/import", {"pageId": "page-1234"})
+    assert notion_out["text"].startswith('<data source="notion">')
+    assert "결제 시스템" in notion_out["text"]
+
+
+async def test_github_tools_wrap_repository_text(monkeypatch):
+    monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/integrations/github/repo-files":
+            assert request.url.params["repo"] == "acme/repo"
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {"path": "README.md", "kind": "file"},
+                    ]
+                },
+            )
+        if request.url.path == "/api/v1/integrations/github/contents":
+            assert request.url.params["path"] == "README.md"
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "path": "README.md",
+                        "kind": "file",
+                        "text": "hello",
+                    }
+                },
+            )
+        return httpx.Response(404, json={"error": {"code": "NOT_FOUND"}})
+
+    files = _tool("github_list_files")
+    files_out = await files.run(
+        _ctx(handler), files.args_model.model_validate({"repo": "acme/repo"})
+    )
+    assert "README.md" in files_out["text"]
+
+    read = _tool("github_read_file")
+    read_out = await read.run(
+        _ctx(handler),
+        read.args_model.model_validate({"repo": "acme/repo", "path": "README.md"}),
+    )
+    assert read_out["text"].startswith('<data source="github">')
+    assert "hello" in read_out["text"]
+
+
+async def test_external_service_tools_are_off_without_flags(monkeypatch):
+    for flag in ("GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED"):
+        monkeypatch.delenv(flag, raising=False)
+    drive = _tool("drive_import_file")
+    assert await drive.run(
+        _ctx(lambda _request: httpx.Response(500)),
+        drive.args_model.model_validate({"file_id": "file123"}),
+    ) == {"error": "FEATURE_DISABLED"}
+    names = {tool.name for tool in enabled_personal_tools()}
+    assert not {"drive_import_file", "notion_import_page", "github_read_file"} & names
+
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
+    names = {tool.name for tool in enabled_personal_tools()}
+    assert {"drive_import_file", "notion_import_page", "github_read_file"} <= names

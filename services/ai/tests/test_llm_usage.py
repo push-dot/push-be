@@ -122,7 +122,7 @@ async def test_callback_settles_with_the_generation_the_attempt_reserved():
     assert store.args[-1] == 4
 
 
-async def test_exception_mid_stream_releases_reservation_and_writes_no_settled_row():
+async def test_exception_mid_stream_records_the_failed_call():
     from app.framework.llm import AiUsageCallback
 
     user_id = uuid4()
@@ -132,14 +132,30 @@ async def test_exception_mid_stream_releases_reservation_and_writes_no_settled_r
     callback = AiUsageCallback(store, user_id, "job-1", row.id, model=row.model)
     with pytest.raises(RuntimeError, match="mid-stream"):
         await _stream(_StreamModel(fail=True), callback)
-    assert store.settles == 0 and store.releases == 1
+    assert store.settles == 0 and store.releases == 0
     assert len(store.items) == 1
-    released = store.items[0]
-    assert released.status == ent.USAGE_RELEASED
-    assert released.cost_micro_credits == 0
+    failed = store.items[0]
+    assert failed.status == ent.USAGE_FAILED
+    assert failed.cost_micro_credits == 0
+    assert failed.error_cause == "upstream"
     assert not any(item.status == ent.USAGE_SETTLED for item in store.items)
     await callback.on_llm_error(RuntimeError("again"), run_id=next(iter(callback._runs)))
+    assert store.releases == 0
+
+
+async def test_cancelled_callback_releases_the_reservation():
+    import asyncio
+
+    from app.framework.llm import AiUsageCallback
+
+    user_id = uuid4()
+    store = _CountingUsage()
+    row = _reserved(user_id)
+    await store.create(row)
+    callback = AiUsageCallback(store, user_id, "job-1", row.id, model=row.model)
+    await callback.on_llm_error(asyncio.CancelledError(), run_id=uuid4())
     assert store.releases == 1
+    assert store.items[0].status == ent.USAGE_RELEASED
 
 
 class _Recording:

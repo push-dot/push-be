@@ -693,3 +693,30 @@ def test_a_row_stored_before_surfaces_gets_a_stable_surface_id_on_replay():
     first = [event["surfaceId"] for event in bot_turn_events(rows, {}, active=True)]
     assert first == ["fit:4", f"todo:analyze:{JOB}"]
     assert [event["surfaceId"] for event in bot_turn_events(rows, {}, active=True)] == first
+
+
+def test_memory_result_card_says_it_remembered_and_offers_undo():
+    projection = to_a2ui("result", {
+        "sid": "memory:1",
+        "source": "memory",
+        "heading": "기억했어요",
+        "title": "원격 근무를 원해요",
+        "memoryId": "00000000-0000-4000-8000-00000000c0de",
+        "actions": [{
+            "id": "undo_memory",
+            "label": "되돌리기",
+            "method": "DELETE",
+            "path": "/api/v1/me/memories/00000000-0000-4000-8000-00000000c0de",
+        }],
+    })
+    assert projection is not None
+    document = _by_type(projection, "PushDocument")
+    assert document["title"] == "기억했어요"
+    assert document["name"] == "원격 근무를 원해요"
+    assert document["memoryId"] == "00000000-0000-4000-8000-00000000c0de"
+    assert document["actions"] == [{
+        "id": "undo_memory",
+        "label": "되돌리기",
+        "method": "DELETE",
+        "path": "/api/v1/me/memories/00000000-0000-4000-8000-00000000c0de",
+    }]

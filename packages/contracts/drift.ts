@@ -61,6 +61,8 @@ export const INTERNAL_ROUTES: Array<[string, string]> = [
   ["POST", "/api/v1/billing/webhook/google-play"],
   ["POST", "/api/v1/webhooks/github"],
   ["POST", "/api/v1/documents/{id}/edits"],
+  // J-31: the one-time live-view URL authenticates itself, so it is not a bearer-token route.
+  ["GET", "/api/v1/browser/viewer"],
 ];
 
 export const isInternal = (method: string, path: string): boolean =>

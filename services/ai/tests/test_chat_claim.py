@@ -208,7 +208,8 @@ async def test_cron_and_second_workflow_cannot_steal_a_live_job():
             "input_tokens int NOT NULL, output_tokens int NOT NULL, "
             "cost_micro_credits int NOT NULL, status text NOT NULL, "
             "created_at timestamptz NOT NULL, "
-            "reservation_gen bigint NOT NULL DEFAULT 1)")
+            "reservation_gen bigint NOT NULL DEFAULT 1, "
+            "error_cause text, provider_request_id text)")
         uid = uuid4()
         fresh = uuid4()
         aged = uuid4()

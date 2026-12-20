@@ -15,6 +15,7 @@ def chat_model_for(
     temperature: float | None = None,
     vision: bool = False,
     max_tokens: int | None = None,
+    http_async_client=None,
 ):
     from app.framework.models import chat_model
 
@@ -31,6 +32,7 @@ def chat_model_for(
         temperature=temperature,
         max_tokens=max_tokens or config.chat_max_output_tokens,
         vision=vision,
+        http_async_client=http_async_client,
     )
     extra = getattr(chat, "extra_body", None)
     if model.startswith("anthropic/") and isinstance(extra, dict):
@@ -142,7 +144,7 @@ def _callback_type():
             if run_id in self._runs:
                 return False
             self._runs[run_id] = status
-            return self.reservation_id is not None and self.store is not None
+            return self.store is not None
 
         async def _release(self) -> None:
             try:
@@ -152,8 +154,30 @@ def _callback_type():
                     "usage release failed id=%s", self.reservation_id
                 )
 
+        async def _fail(self, error) -> None:
+            from app.framework.provider_failure import category_of, provider_request_id
+
+            cause = category_of(error)
+            request_id = provider_request_id(error)
+            try:
+                if self.reservation_id is not None:
+                    fail = getattr(self.store, "fail", None)
+                    if fail is None:
+                        await self._release()
+                        return
+                    await fail(self.reservation_id, cause, request_id, self.generation)
+                elif self.user_id is not None:
+                    record_failure = getattr(self.store, "record_failure", None)
+                    if record_failure is not None:
+                        await record_failure(
+                            self.user_id, self.model, cause, request_id)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "usage failure record failed id=%s", self.reservation_id
+                )
+
         async def on_llm_end(self, response, *, run_id, **kwargs):
-            if not await self._finish(run_id, "settled"):
+            if not await self._finish(run_id, "settled") or self.reservation_id is None:
                 return
             incoming, outgoing = _usage_tokens(response)
             try:
@@ -183,9 +207,12 @@ def _callback_type():
                 )
 
         async def on_llm_error(self, error, *, run_id, **kwargs):
-            if not await self._finish(run_id, "released") or not self.release_on_error:
+            if not await self._finish(run_id, "failed") or not self.release_on_error:
                 return
-            await self._release()
+            if not isinstance(error, Exception):
+                await self._release()
+                return
+            await self._fail(error)
 
     _CALLBACK = _AiUsageCallback
     return _CALLBACK

@@ -1,0 +1,8 @@
+{
+  "status": "done",
+  "turns": { "min": 1, "max": 8 },
+  "tools": { "posting_agent": { "min": 1 }, "analyze_posting": { "min": 1 } },
+  "tiers": { "main": { "min": 1 }, "light": { "min": 1 }, "mid": { "min": 1 } },
+  "reply_contains": ["만든 것"],
+  "max_cost_usd": 1.0
+}

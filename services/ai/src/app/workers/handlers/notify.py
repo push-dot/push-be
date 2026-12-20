@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -7,6 +8,8 @@ from urllib.parse import quote
 from uuid import UUID
 
 import httpx
+
+from app.framework.trace import current_trace_id, trace_headers
 
 EXPO_PUSH = "https://exp.host/--/api/v2/push/send"
 EXPO_RECEIPTS = "https://exp.host/--/api/v2/push/getReceipts"
@@ -17,6 +20,10 @@ RECEIPT_KEEP = 24 * 60 * 60
 RECEIPT_BATCH = 1000
 
 logger = logging.getLogger(__name__)
+
+
+class ExpoUnavailable(Exception):
+    """Expo could not take the push now; the job retries."""
 
 
 def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
@@ -72,7 +79,7 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
     tokens = {ticket: to for ticket, _, to in due.values()}
     try:
         res = await client.post(EXPO_RECEIPTS, json={"ids": list(tokens)}, headers={
-            "authorization": "Bearer " + token, "accept": "application/json"})
+            "authorization": "Bearer " + token, "accept": "application/json", **trace_headers()})
         receipts = res.json().get("data") if res.status_code == 200 else None
     except (httpx.HTTPError, ValueError, AttributeError):
         return 0
@@ -109,14 +116,31 @@ def expo_push(token: str, client: httpx.AsyncClient,
     async def push(messages: list[dict]) -> int:
         if not token:
             return 0
+        trace_id = current_trace_id()
+        if trace_id:
+            logger.info(json.dumps(
+                {"event": "expo.push", "trace_id": trace_id, "messages": len(messages)},
+                ensure_ascii=False,
+            ))
         try:
-            res = await client.post(EXPO_PUSH, json=messages, headers={
-                "authorization": "Bearer " + token, "accept": "application/json"})
+            res = await client.post(
+                EXPO_PUSH,
+                json=messages,
+                headers={
+                    "authorization": "Bearer " + token,
+                    "accept": "application/json",
+                    **trace_headers(),
+                },
+            )
             tickets = res.json().get("data") if res.status_code == 200 else None
-        except (httpx.HTTPError, ValueError, AttributeError):
+        except httpx.HTTPError as err:
+            raise ExpoUnavailable(type(err).__name__) from err
+        except (ValueError, AttributeError):
             return 0
+        if res.status_code == 429 or res.status_code >= 500:
+            raise ExpoUnavailable(str(res.status_code))
         if res.status_code != 200:
-            logger.warning("expo push rejected: %s", res.status_code)
+            logger.warning("expo push rejected: %s", res.status_code, extra={"trace_id": trace_id})
             return 0
         dead = dead_tokens(messages, tickets)
         if dead and prune is not None:
@@ -132,7 +156,8 @@ def expo_push(token: str, client: httpx.AsyncClient,
                 logger.exception("expo ticket save failed")
         failed = sum(1 for t in tickets or [] if isinstance(t, dict) and t.get("status") == "error")
         if failed:
-            logger.warning("expo push: %d of %d tickets failed", failed, len(messages))
+            logger.warning("expo push: %d of %d tickets failed", failed, len(messages),
+                           extra={"trace_id": trace_id})
         return len(messages) - failed
     return push
 
@@ -190,7 +215,10 @@ def make_notify(query, push):
                 raise
             return {"notificationId": str(note_id), "pushed": 0}
         if inserted is None:
-            return {"notificationId": str(note_id), "pushed": 0}
+            pushed_at = await query().fetchval(
+                "SELECT pushed_at FROM notifications WHERE id = $1", note_id)
+            if pushed_at is not None:
+                return {"notificationId": str(note_id), "pushed": 0}
         # No push during the 30-day deletion grace period.
         rows = await query().fetch(
             "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id "
@@ -201,5 +229,7 @@ def make_notify(query, push):
              "data": data_for(row.get("app"), target)}
             for row in rows]
         pushed = await push(messages) if messages else 0
+        await query().execute(
+            "UPDATE notifications SET pushed_at = now() WHERE id = $1 AND pushed_at IS NULL", note_id)
         return {"notificationId": str(note_id), "pushed": pushed}
     return notify

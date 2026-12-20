@@ -13,6 +13,7 @@ from langgraph.errors import GraphBubbleUp
 from pydantic import BaseModel, BeforeValidator
 
 from app.domain.errors import DomainError
+from app.framework.log_event import TOOL_RETRIED, log_event
 from app.harness.core_client import CoreError
 from app.harness.policy import Exposure, Tier
 
@@ -39,12 +40,22 @@ class ToolContext:
     exposure: Exposure = Exposure.NONE
     # Every user message of the thread, so a tool can check its output against what the user said.
     user_text: str = ""
+    # The conversation's Bot. Memory writes use a company Bot's id; the Push Bot writes
+    # public memory.
+    bot_id: str | None = None
+    bot_kind: str | None = None
+    # Guides this thread already read, and full tool results replaced by shorten_tool_results.
+    read_guides: frozenset[str] = frozenset()
+    original_results: dict[str, str] = field(default_factory=dict)
+    # user_turn / check / briefing / routine. Added last so positional callers keep their slots.
+    origin: str = "user_turn"
 
     @property
     def usage_job_id(self) -> str:
         """The job to bill.
 
-        `job_id` stays the one that opened the gate, which keys the approval and the idempotency of a call.
+        `job_id` stays the one that opened the gate, which keys the approval and the
+        idempotency of a call.
         """
         # status imports emit from this module, so a top-level import would be circular.
         from app.harness.status import job_of
@@ -57,13 +68,17 @@ class HarnessSpec:
     id: str
     prompt: str
     tools: list[ToolSpec]
-    # build_graph(agent, tools, after_agent, checkpointer, *, db, core, tools_by_name): the service's own
+    # build_graph(agent, tools, after_agent, checkpointer, *, db, core, tools_by_name):
+    # the service's own
     # graph around the shared agent and tools nodes. None builds the default one.
     build_graph: Callable[..., Any] | None = None
     # start_flow(payload, conversation) -> the flow this turn opens, or None for plain chat.
     start_flow: Callable[[dict, dict], dict | None] | None = None
     # context(state) -> a system line about this conversation, placed after the fixed prompt.
     context: Callable[[dict], str | None] | None = None
+    # identity(bot) -> the variable identity/plan block of a personal thread,
+    # placed after the fixed prompt.
+    identity: Callable[[dict[str, Any] | None], str | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +94,11 @@ class ToolSpec:
     # card_args(args) -> the tool_args stored with the approval card, when its keys differ from the
     # model's field names (core binds the request body keys). Defaults to the model dump.
     card_args: Callable[[Any], dict] | None = None
+    # card_screenshot(args, db) -> a masked JPEG for the approval card, when the tool has one.
+    card_screenshot: Callable[[Any, Any], Awaitable[bytes | None]] | None = None
+    # audit(ctx, args, result) -> I-10 browser action row. Runs after the tool,
+    # never with its input values.
+    audit: Callable[[ToolContext, Any, dict], Awaitable[None]] | None = None
 
 
 def emit(event: dict) -> None:
@@ -91,7 +111,15 @@ def emit(event: dict) -> None:
 async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[dict, bool]:
     """Every failure becomes a result, so no tool call is left without a ToolMessage."""
     try:
-        return await tool.run(ctx, args), True
+        result = await tool.run(ctx, args)
+        if tool.audit is not None:
+            try:
+                await tool.audit(ctx, args, result)
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "tool %s audit failed", tool.name, exc_info=True
+                )
+        return result, True
     except GraphBubbleUp:
         raise
     except (CoreError, DomainError) as err:
@@ -155,5 +183,13 @@ async def call_retrying(
     result, ok = await call_structured(spec, args, ctx)
     if ok or spec.tier is not Tier.READ or result.get("error") != "TOOL_FAILED":
         return result, ok, False
+    log_event(
+        TOOL_RETRIED,
+        tool=spec.name,
+        user_id=str(ctx.user_id or ""),
+        conversation_id=str(ctx.conversation_id or ""),
+        attempt=2,
+        reason="TOOL_FAILED",
+    )
     result, ok = await call_structured(spec, args, ctx)
     return result, ok, True

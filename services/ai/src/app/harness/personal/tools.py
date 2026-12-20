@@ -2,15 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from typing import Literal
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+from typing import Any, Literal, cast
 from urllib.parse import urlencode
 from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from langgraph.types import interrupt
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 from app.domain.access_mode import AccessMode
@@ -18,27 +21,34 @@ from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
+from app.framework.untrusted import as_data, page_text
 from app.harness.approval import (
-    approval_conversation_id, approval_id_for, site_granted, site_host, user_supplied)
+    approval_conversation_id,
+    approval_id_for,
+    site_granted,
+    site_host,
+    user_supplied,
+)
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_services, current_ai_gate
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
-from app.harness.graph import _dictated, drop_flow_notes, enter_flow, turn_model
-from app.harness.kstyle.ledger import add_evidence, empty_notes
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import Corpus, light_model, single_call
-from app.harness.kstyle.verify import unsupported_numbers
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Tier, decide
-from app.harness.source_text import read_source_text
-from app.harness.status import waiting
+from app.harness.evidence_loop.ledger import add_evidence, empty_notes
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
+from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
+from app.harness.source_text import read_source_text
+from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
+from app.harness.turn import _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.posting_fit_cache import load_fit, read_plan
 from app.ingest.web_page import LeftSite, fetch_page
 from app.jsonutil import to_jsonable
+
 
 class EmptyArgs(BaseModel):
     pass
@@ -102,6 +112,44 @@ class CalendarRange(BaseModel):
         default=None,
         description="조회 끝 시각, RFC3339, start보다 뒤. "
                     "없으면 start에서 14일 뒤")
+
+
+class GmailSearchArgs(BaseModel):
+    query: str = Field(default="", max_length=200, description="보낸 사람·제목·미리보기 검색어")
+    category: Literal["RECRUITING", "INTERVIEW", "RESULT", "OTHER"] | None = None
+    limit: int = Field(default=10, ge=1, le=25)
+
+
+class GmailReadArgs(BaseModel):
+    message_id: UUID
+
+
+class CalendarSearchArgs(CalendarRange):
+    query: str = Field(default="", max_length=200, description="일정 제목 검색어")
+
+
+class FreeSlotsArgs(CalendarRange):
+    duration_minutes: int = Field(default=30, ge=15, le=480)
+    day_start: str = Field(default="09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    day_end: str = Field(default="18:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    include_weekends: bool = False
+
+
+class DriveImportArgs(_Camel):
+    file_id: str = Field(min_length=5, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class NotionImportArgs(_Camel):
+    page_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9-]+$")
+
+
+class GitHubFilesArgs(BaseModel):
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    query: str = Field(default="", max_length=200)
+
+
+class GitHubReadArgs(GitHubFilesArgs):
+    path: str = Field(min_length=1, max_length=500)
 
 
 KST = ZoneInfo("Asia/Seoul")
@@ -210,6 +258,8 @@ class ProfilePatch(_Camel):
 
 class DocumentId(BaseModel):
     document_id: UUID
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=6_000, ge=1, le=20_000)
 
 
 class EditDocumentArgs(BaseModel):
@@ -261,6 +311,93 @@ class RememberArgs(BaseModel):
     text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
+    kind: Literal["fact", "preference", "rule"] = "fact"
+    pinned: bool = False
+
+
+class RecallMemoriesArgs(BaseModel):
+    memory_id: OptionalId = None
+    query: str = Field(default="", max_length=100)
+    scope: Literal["current", "all_bots", "bot"] = "current"
+    target_bot_id: OptionalId = None
+
+
+class RecallResultArgs(BaseModel):
+    call_id: str = Field(min_length=1)
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=6_000, ge=1, le=20_000)
+
+
+class ReadGuideArgs(BaseModel):
+    name: Literal["site_apply", "documents", "job_search"]
+
+
+class ForgetMemoryArgs(BaseModel):
+    memory_id: UUID
+
+
+class ReadMemoryTopicArgs(BaseModel):
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+
+
+class WriteMemoryTopicArgs(BaseModel):
+    slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
+    title: str = Field(min_length=1, max_length=120)
+    body: str = Field(min_length=1, max_length=20000)
+
+
+class RecentOutcomesArgs(BaseModel):
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class SuggestArgs(BaseModel):
+    item_key: str = Field(min_length=1, max_length=200, description="제안을 구분하는 키")
+    title: str = Field(min_length=1, max_length=300)
+    body: str = Field(default="", max_length=2000)
+    source_kind: str | None = Field(default=None, max_length=40)
+    source_id: str | None = Field(default=None, max_length=200)
+
+
+class OfferCheckArgs(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    question: str = Field(default="", max_length=300)
+
+
+TaskStatus = Literal["open", "waiting", "done", "canceled"]
+
+
+class ListTasksArgs(BaseModel):
+    status: TaskStatus | None = None
+    include_done: bool = False
+    limit: int = Field(default=50, ge=1, le=100)
+
+
+class UpsertTaskArgs(_Camel):
+    task_id: OptionalId = None
+    title: str | None = Field(default=None, max_length=500)
+    status: TaskStatus | None = None
+    due_at: datetime | None = None
+    expected_revision: int | None = Field(default=None, ge=1)
+    application_id: OptionalId = None
+    calendar_event_id: OptionalId = None
+
+    @model_validator(mode="after")
+    def _rules(self) -> UpsertTaskArgs:
+        if self.title is not None and not self.title.strip():
+            raise ValueError("title must not be blank")
+        if self.due_at is not None and self.due_at.tzinfo is None:
+            raise ValueError("due_at must include a timezone")
+        if self.task_id is None:
+            if self.title is None:
+                raise ValueError("title is required for a new task")
+            if self.expected_revision is not None:
+                raise ValueError("expected_revision is only for an existing task")
+        else:
+            if self.expected_revision is None:
+                raise ValueError("expected_revision is required to update a task")
+            if self.title is None and self.status is None and self.due_at is None:
+                raise ValueError("nothing to update")
+        return self
 
 
 class PageArgs(BaseModel):
@@ -317,6 +454,357 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
+
+
+def _flag_on(name: str) -> bool:
+    return os.environ.get(name) == "true"
+
+
+async def _audit_read(ctx: ToolContext, event_code: str, step: str, target_id: str | None,
+                     args: dict[str, Any]) -> None:
+    """Read tools leave an audit row when the run has a database; values never leave args."""
+    if ctx.db is None:
+        return
+    from app.audit import AuditActor, record_audit_event
+
+    try:
+        await record_audit_event(
+            ctx.db,
+            event_code=event_code,
+            trigger="bot_turn",
+            step=step,
+            actor=AuditActor("bot_turn", user_id=ctx.user_id),
+            target_id=target_id,
+            args=args,
+        )
+    except Exception:
+        return
+
+
+def _gmail_message_line(message: dict[str, Any]) -> str:
+    category = str(message.get("mailCategory") or "미분류")
+    sender = str(message.get("sender") or "")
+    subject = str(message.get("subject") or "")
+    received = str(message.get("receivedAt") or "")
+    snippet = str(message.get("snippet") or "")
+    return (
+        f"- id={message.get('id')} [{category}] {sender} · {subject} · {received}\n"
+        f"  {snippet}"
+    )
+
+
+async def _gmail_search(ctx: ToolContext, args: GmailSearchArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_GMAIL_BETA_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    params = {"limit": str(args.limit)}
+    if args.query:
+        params["q"] = args.query
+    if args.category:
+        params["category"] = args.category
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/google/messages?" + urlencode(params),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    messages = [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+    text = "\n".join(_gmail_message_line(message) for message in messages) or "메일이 없어요."
+    await _audit_read(ctx, "gmail.search", "gmail_search", None,
+                      {"query": args.query, "category": args.category, "limit": args.limit})
+    return {"text": as_data(text, "gmail"), "count": len(messages)}
+
+
+async def _gmail_read(ctx: ToolContext, args: GmailReadArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_GMAIL_BETA_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    message = await ctx.core.call(
+        "GET",
+        f"/api/v1/integrations/google/messages/{args.message_id}",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    header = (
+        f"보낸 사람: {message.get('sender') or ''}\n"
+        f"제목: {message.get('subject') or ''}\n"
+        f"받은 시각: {message.get('receivedAt') or ''}\n\n"
+    )
+    body = str(message.get("body") or message.get("snippet") or "")
+    await _audit_read(ctx, "gmail.read", "gmail_read", str(args.message_id),
+                      {"message_id": str(args.message_id)})
+    return {"text": as_data(header + body, "gmail"), "message_id": str(args.message_id)}
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+async def _ensure_calendar_sync(ctx: ToolContext) -> bool:
+    """N-69: a calendar read refreshes a stale sync first, so free slots see recent changes."""
+    status = await ctx.core.call(
+        "GET", "/api/v1/integrations/google",
+        user_id=ctx.user_id, company_id=ctx.company_id,
+    )
+    if not status.get("connected"):
+        return False
+    calendar_status = status.get("calendarStatus")
+    if calendar_status is not None and calendar_status != "CONNECTED":
+        return False
+    last = _parse_iso(status.get("lastSyncedAt"))
+    stale = last is None or datetime.now(UTC) - last > timedelta(minutes=15)
+    if stale:
+        await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/google/sync",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id + ":calendar-sync"),
+        )
+    return True
+
+
+async def _calendar_events(ctx: ToolContext, start: str, end: str) -> list[dict[str, Any]]:
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/google/events?"
+        + urlencode({"from": start, "to": end, "limit": "100"}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def _subtract_busy(
+    busy: list[tuple[datetime, datetime]], start: datetime, end: datetime
+) -> list[tuple[datetime, datetime]]:
+    free = [(start, end)]
+    for busy_start, busy_end in sorted(busy):
+        if busy_end <= busy_start:
+            continue
+        nxt: list[tuple[datetime, datetime]] = []
+        for slot_start, slot_end in free:
+            if busy_end <= slot_start or busy_start >= slot_end:
+                nxt.append((slot_start, slot_end))
+                continue
+            if slot_start < busy_start:
+                nxt.append((slot_start, min(busy_start, slot_end)))
+            if busy_end < slot_end:
+                nxt.append((max(busy_end, slot_start), slot_end))
+        free = nxt
+    return free
+
+
+def free_slots(
+    events: list[dict[str, Any]],
+    start: datetime,
+    end: datetime,
+    *,
+    duration_minutes: int = 30,
+    day_start: str = "09:00",
+    day_end: str = "18:00",
+    include_weekends: bool = False,
+    limit: int = 20,
+) -> list[dict[str, str]]:
+    """Working-hour gaps between busy events, in KST, at most `limit` slots."""
+    start = start.astimezone(UTC)
+    end = end.astimezone(UTC)
+    if end <= start:
+        return []
+    duration = timedelta(minutes=duration_minutes)
+    busy: list[tuple[datetime, datetime]] = []
+    for event in events:
+        starts = _parse_iso(event.get("startsAt"))
+        ends = _parse_iso(event.get("endsAt"))
+        if starts is None or ends is None or ends <= starts:
+            continue
+        busy.append((starts.astimezone(KST), ends.astimezone(KST)))
+    start_local = start.astimezone(KST)
+    end_local = end.astimezone(KST)
+    day = start_local.date()
+    start_hour, start_minute = (int(part) for part in day_start.split(":"))
+    end_hour, end_minute = (int(part) for part in day_end.split(":"))
+    slots: list[dict[str, str]] = []
+    while day <= end_local.date() and len(slots) < limit:
+        if include_weekends or day.weekday() < 5:
+            work_start = datetime.combine(day, time(start_hour, start_minute), tzinfo=KST)
+            work_end = datetime.combine(day, time(end_hour, end_minute), tzinfo=KST)
+            window_start = max(work_start, start_local)
+            window_end = min(work_end, end_local)
+            if window_start < window_end:
+                todays = [
+                    (max(busy_start, window_start), min(busy_end, window_end))
+                    for busy_start, busy_end in busy
+                    if busy_end > window_start and busy_start < window_end
+                ]
+                for free_start, free_end in _subtract_busy(todays, window_start, window_end):
+                    cursor = free_start
+                    while cursor + duration <= free_end and len(slots) < limit:
+                        slots.append({
+                            "startsAt": cursor.isoformat(),
+                            "endsAt": (cursor + duration).isoformat(),
+                        })
+                        cursor += duration
+        day += timedelta(days=1)
+    return slots
+
+
+def _calendar_event_line(event: dict[str, Any]) -> str:
+    return (
+        f"- id={event.get('id')} {event.get('startsAt') or ''} ~ {event.get('endsAt') or ''} "
+        f"{event.get('title') or ''}"
+    )
+
+
+async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    if not await _ensure_calendar_sync(ctx):
+        return {"error": "INTEGRATION_REQUIRED"}
+    start, end = calendar_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start, end)
+    query = args.query.strip().casefold()
+    if query:
+        events = [event for event in events if query in str(event.get("title") or "").casefold()]
+    text = "\n".join(_calendar_event_line(event) for event in events) or "일정이 없어요."
+    await _audit_read(ctx, "calendar.search", "search_calendar_events", None,
+                      {"start": args.start, "end": args.end, "query": args.query})
+    return {"text": as_data(text, "google_calendar"), "count": len(events)}
+
+
+async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    if not await _ensure_calendar_sync(ctx):
+        return {"error": "INTEGRATION_REQUIRED"}
+    start_text, end_text = calendar_window(args.start, args.end, datetime.now(UTC))
+    start = _parse_iso(start_text)
+    end = _parse_iso(end_text)
+    if start is None or end is None:
+        return {"error": "INVALID_ARGS"}
+    events = await _calendar_events(ctx, start_text, end_text)
+    slots = free_slots(
+        events,
+        start,
+        end,
+        duration_minutes=args.duration_minutes,
+        day_start=args.day_start,
+        day_end=args.day_end,
+        include_weekends=args.include_weekends,
+    )
+    text = "\n".join(
+        f"- {slot['startsAt']} ~ {slot['endsAt']}" for slot in slots
+    ) or "빈 시간이 없어요."
+    await _audit_read(ctx, "calendar.free_slots", "find_free_slots", None, {
+        "start": args.start, "end": args.end,
+        "duration_minutes": args.duration_minutes,
+    })
+    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots)}
+
+
+async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    return await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/google/calendar/watch",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+    )
+
+
+async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/drive/import",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={"fileId": args.file_id},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+    return {
+        "text": as_data(str(result.get("text") or ""), "google_drive"),
+        "sourceId": result.get("sourceId"),
+        "title": result.get("title"),
+    }
+
+
+async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
+    if not _flag_on("NOTION_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "POST",
+        "/api/v1/integrations/notion/import",
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+        json={"pageId": args.page_id},
+        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+    )
+    return {
+        "text": as_data(str(result.get("text") or ""), "notion"),
+        "sourceId": result.get("sourceId"),
+        "title": result.get("title"),
+    }
+
+
+def _items(result: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = result.get("data") if isinstance(result.get("data"), list) else result.get("items")
+    return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[str, Any]:
+    if not _flag_on("GITHUB_READ_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/github/repo-files?"
+        + urlencode({"repo": args.repo, "query": args.query}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    files = _items(result)
+    text = "\n".join(
+        f"- [{item.get('kind') or ''}] {item.get('path') or ''}" for item in files
+    ) or "파일이 없어요."
+    await _audit_read(ctx, "github.files", "github_list_files", None,
+                      {"repo": args.repo, "query": args.query})
+    return {"text": as_data(text, "github"), "count": len(files)}
+
+
+async def _github_read_file(ctx: ToolContext, args: GitHubReadArgs) -> dict[str, Any]:
+    if not _flag_on("GITHUB_READ_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/github/contents?"
+        + urlencode({"repo": args.repo, "path": args.path}),
+        user_id=ctx.user_id,
+        company_id=ctx.company_id,
+    )
+    if result.get("kind") == "dir":
+        raw_entries = result.get("entries")
+        entries: list[Any] = raw_entries if isinstance(raw_entries, list) else []
+        body = "\n".join(f"- {name}" for name in entries if isinstance(name, str))
+    else:
+        body = str(result.get("text") or "")
+    await _audit_read(ctx, "github.read", "github_read_file", None,
+                      {"repo": args.repo, "path": args.path})
+    return {
+        "text": as_data(f"{args.repo}/{args.path}\n\n{body}", "github"),
+        "path": args.path,
+    }
 
 
 _PROFILE_NOW = (
@@ -479,13 +967,35 @@ async def _list_documents(ctx: ToolContext, _args: EmptyArgs) -> dict:
     return {"items": [item for item in items if not _markdown_library_item(item)]}
 
 
+def _paged_document(
+    result: dict[str, Any], offset: int, limit: int
+) -> dict[str, Any]:
+    """B-30: a long document pages on paragraph/sentence boundaries with next_offset."""
+    text = result.get("text")
+    if not isinstance(text, str) or (offset == 0 and len(text) <= limit):
+        return result
+    page = page_text(text, offset, limit)
+    return {
+        **result,
+        "text": page["text"],
+        "offset": page["offset"],
+        "next_offset": page["next_offset"],
+        "total": page["total"],
+    }
+
+
 async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     svc = _svc()
     document_svc = getattr(svc, "document_svc", None) if svc else None
     failure = None
     if document_svc is not None:
         try:
-            return to_jsonable(await document_svc.get(UUID(ctx.user_id), args.document_id))
+            found = to_jsonable(
+                await document_svc.get(UUID(ctx.user_id), args.document_id)
+            )
+            if isinstance(found, dict):
+                return _paged_document(found, args.offset, args.limit)
+            return cast(dict[str, Any], found)
         except DomainError as err:
             failure = err
     found = await read_source_text(ctx.db, ctx.user_id, args.document_id)
@@ -497,11 +1007,15 @@ async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
         raise unreadable_source()
     if found.get("error"):
         return {"error": found["error"]}
-    return {
-        "id": str(args.document_id),
-        "title": found.get("title") or "",
-        "text": found.get("text") or "",
-    }
+    return _paged_document(
+        {
+            "id": str(args.document_id),
+            "title": found.get("title") or "",
+            "text": found.get("text") or "",
+        },
+        args.offset,
+        args.limit,
+    )
 
 
 def _diff(args: EditDocumentArgs) -> dict:
@@ -598,7 +1112,7 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
     if invented:
         return {"error": "UNSUPPORTED_NUMBER", "detail": invented}
     if decide(AccessMode(ctx.access_mode), Tier.SAFE_WRITE, "edit_document",
-              exposure=ctx.exposure) is Decision.ASK:
+              exposure=ctx.exposure, origin=Origin(ctx.origin)) is Decision.ASK:
         event = _document_event(
             ctx.job_id, ctx.tool_call_id, str(args.document_id),
             await _page_hunks(ctx, args, _diff(args)["hunks"]))
@@ -778,9 +1292,142 @@ async def _list_bookmarks(ctx: ToolContext, _args: EmptyArgs) -> dict:
     )
 
 
+def _memory_scope(ctx: ToolContext):
+    from app.harness.personal.memories import memory_bot_id
+    return memory_bot_id({"kind": ctx.bot_kind, "id": ctx.bot_id})
+
+
 async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
     from app.harness.personal.memories import remember
-    return await remember(ctx.db, ctx.user_id, args.text)
+    result = await remember(
+        ctx.db, ctx.user_id, args.text,
+        bot_id=_memory_scope(ctx), kind=args.kind, pinned=args.pinned,
+        origin="bot", source_job_id=ctx.job_id,
+        source_conversation_id=ctx.conversation_id,
+        source_exposure=ctx.exposure.value, model=turn_model.get(),
+    )
+    if result.get("saved") and result.get("memory_id"):
+        memory_id = result["memory_id"]
+        emit({
+            "type": "result",
+            "source": "memory",
+            "heading": "기억했어요",
+            "title": result["text"],
+            "memoryId": memory_id,
+            "actions": [{
+                "id": "undo_memory",
+                "label": "되돌리기",
+                "method": "DELETE",
+                "path": f"/api/v1/me/memories/{memory_id}",
+            }],
+        })
+    return result
+
+
+async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
+    from app.audit import AuditActor, record_audit_event
+    from app.harness.personal.memories import recall
+
+    scope = args.scope
+    target = args.target_bot_id
+    if scope == "bot" and target is None:
+        return {"error": "TARGET_REQUIRED"}
+    bot_id = _memory_scope(ctx)
+    cross = scope == "all_bots" or (scope == "bot" and str(target) != str(bot_id))
+    if cross:
+        # Explicit cross-Bot reads only (D-02). Argument names only; memory text never enters
+        # the log.
+        await record_audit_event(
+            ctx.db,
+            event_code="memory.cross_bot_read",
+            trigger="bot_turn",
+            step="recall_memories",
+            actor=AuditActor("bot_turn", user_id=ctx.user_id),
+            target_id="all_bots" if scope == "all_bots" else str(target),
+            args={
+                "scope": scope,
+                "target_bot_id": str(target) if target else None,
+                "query": args.query,
+                "memory_id": str(args.memory_id) if args.memory_id else None,
+            },
+        )
+    items = await recall(
+        ctx.db, ctx.user_id, bot_id=bot_id, scope=scope, target_bot_id=target,
+        query=args.query, memory_id=args.memory_id,
+    )
+    result = {"items": items}
+    if cross:
+        result["text"] = as_data(
+            json.dumps(items, ensure_ascii=False), "cross_bot_memory", None)
+    return result
+
+
+async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
+    from app.harness.personal.memories import forget
+    return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
+
+
+async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
+    from app.harness.personal.memory_topics import read_topic
+    topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
+    return topic if topic is not None else {"error": "NOT_FOUND"}
+
+
+async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
+    from app.harness.personal.memory_topics import upsert_topic
+    return await upsert_topic(
+        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx))
+
+
+async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
+    from app.harness.personal.memory_topics import recent_outcomes
+    return {"items": await recent_outcomes(ctx.db, ctx.user_id, args.limit)}
+
+
+async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
+    from app.harness.personal.worker_notes import list_worker_notes
+    return {"items": await list_worker_notes(
+        ctx.db, ctx.user_id, bot_id=_memory_scope(ctx), limit=args.limit)}
+
+
+async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
+    from app.harness.personal.tasks import list_tasks
+    return {"items": await list_tasks(
+        ctx.db, ctx.user_id, _memory_scope(ctx),
+        status=args.status, include_done=args.include_done, limit=args.limit)}
+
+
+async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:
+    from app.harness.personal.tasks import upsert_task
+    return await upsert_task(
+        ctx.db, ctx.user_id, _memory_scope(ctx),
+        task_id=args.task_id,
+        title=args.title,
+        status=args.status,
+        due_at=args.due_at,
+        expected_revision=args.expected_revision,
+        conversation_id=ctx.conversation_id,
+        application_id=args.application_id,
+        calendar_event_id=args.calendar_event_id,
+        source_job_id=ctx.job_id,
+    )
+
+
+async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
+    from app.harness.personal.suggestions import create_suggestion
+    return await create_suggestion(
+        ctx,
+        item_key=args.item_key,
+        title=args.title,
+        body=args.body,
+        source_kind=args.source_kind,
+        source_id=args.source_id,
+    )
+
+
+async def _offer_check(ctx: ToolContext, args: OfferCheckArgs) -> dict[str, Any]:
+    from app.harness.personal.suggestions import offer_check
+    return await offer_check(ctx, title=args.title, question=args.question)
 
 
 async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
@@ -817,7 +1464,12 @@ async def _find_matching_postings(ctx: ToolContext, args: MatchArgs) -> dict:
     if args.document_id is not None:
         conditions["documentId"] = str(args.document_id)
     result = await run_quick_match(ctx.db, ctx.user_id, conditions, job_id=ctx.usage_job_id) or {}
-    return {"items": result.get("items") or [], "text": result.get("text") or ""}
+    from app.harness.personal.upcoming import with_days_left
+
+    return {
+        "items": with_days_left(list(result.get("items") or [])),
+        "text": result.get("text") or "",
+    }
 
 
 async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
@@ -834,7 +1486,7 @@ async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
     found = list(result.get("data") or [])
     words = [w for w in q.split() if len(w) >= 2]
     if found or len(words) < 2:
-        return result
+        return _with_days_left(result)
     seen, merged = set(), []
     for word in words:
         for item in (await search(word)).get("data") or []:
@@ -842,7 +1494,17 @@ async def _search_postings(ctx: ToolContext, args: SearchPostings) -> dict:
             if key not in seen:
                 seen.add(key)
                 merged.append(item)
-    return {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
+    return _with_days_left(
+        {"data": merged[:20], "note": f"'{q}' 전체로는 없어서 단어마다 찾았어요."}
+    )
+
+
+def _with_days_left(result: dict[str, Any]) -> dict[str, Any]:
+    from app.harness.personal.upcoming import with_days_left
+
+    if isinstance(result.get("data"), list):
+        return {**result, "data": with_days_left(result["data"])}
+    return result
 
 
 async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
@@ -856,6 +1518,44 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
         set(),
     )
     return {"text": text or ""}
+
+
+_GUIDES = Path(__file__).resolve().parents[1] / "guides"
+
+
+async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
+    """A-29: long procedures live in guides/.
+
+    A second read in one thread is a one-line reference.
+    """
+    if args.name in ctx.read_guides:
+        return {
+            "name": args.name,
+            "reference": (
+                f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
+            ),
+        }
+    try:
+        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "NOT_FOUND"}
+    return {"name": args.name, "text": text}
+
+
+async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:
+    """B-36: page the full result that shorten_tool_results replaced."""
+    from app.harness.memory import recall_tool_result
+
+    text = ctx.original_results.get(args.call_id)
+    if text is not None:
+        return {"call_id": args.call_id, **page_text(text, args.offset, args.limit)}
+    found = recall_tool_result(args.call_id, args.offset, args.limit)
+    if found is None:
+        return {
+            "error": "NOT_FOUND",
+            "note": "줄이기 전 원문이 이 대화에 없어요. 읽기 도구를 다시 불러 주세요.",
+        }
+    return found
 
 
 async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
@@ -1003,7 +1703,14 @@ def _apply_summary(args: ApplyArgs | None) -> str:
     return "이 공고에 지원해요"
 
 
-def _spec(name, tier, model, run, summary, approval_kind="TOOL_ACTION"):
+def _spec(
+    name: str,
+    tier: Tier,
+    model: type[BaseModel],
+    run: Callable[..., Awaitable[dict[str, Any]]],
+    summary: str,
+    approval_kind: str = "TOOL_ACTION",
+) -> ToolSpec:
     return ToolSpec(name, tier, model, run, lambda _args: summary, approval_kind)
 
 
@@ -1018,6 +1725,8 @@ CARD_LABEL = {
     "site_submit": "사이트에서 제출",
     "site_fill_secret": "저장한 정보 넣기",
     "site_close": "사이트 닫기",
+    "fill_form": "사이트 양식 채우기",
+    "submit_form": "사이트에서 제출",
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",
@@ -1026,6 +1735,9 @@ CARD_LABEL = {
     "start_document": "서류 작성",
     "prepare_interview": "면접 준비",
     "remember": "기억하기",
+    "forget_memory": "기억 지우기",
+    "write_memory_topic": "주제 메모 저장",
+    "upsert_task": "할 일 저장",
     "apply_to_posting": "지원하기",
     "update_application_stage": "지원 단계 변경",
     "accept_offer": "제안 수락",
@@ -1037,6 +1749,9 @@ CARD_LABEL = {
     "follow_user": "팔로우하기",
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
+    "watch_calendar": "캘린더 변경 알림",
+    "drive_import_file": "Drive 파일 가져오기",
+    "notion_import_page": "Notion 페이지 가져오기",
 }
 
 PERSONAL_TOOLS = [
@@ -1070,6 +1785,28 @@ PERSONAL_TOOLS = [
     ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
+    _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
+    _spec("gmail_search", Tier.READ, GmailSearchArgs, _gmail_search, "Gmail에서 메일을 찾아요"),
+    _spec("gmail_read", Tier.READ, GmailReadArgs, _gmail_read, "Gmail 메일을 읽어요"),
+    _spec("search_calendar_events", Tier.READ, CalendarSearchArgs,
+          _search_calendar_events, "Google 캘린더 일정을 찾아요"),
+    _spec("find_free_slots", Tier.READ, FreeSlotsArgs, _find_free_slots,
+          "캘린더에서 빈 시간을 찾아요"),
+    _spec("drive_import_file", Tier.RISKY_WRITE, DriveImportArgs, _drive_import_file,
+          "Drive 파일을 자료로 가져와요"),
+    _spec("notion_import_page", Tier.RISKY_WRITE, NotionImportArgs, _notion_import_page,
+          "Notion 페이지를 자료로 가져와요"),
+    _spec("github_list_files", Tier.READ, GitHubFilesArgs, _github_list_files,
+          "GitHub 저장소 파일을 찾아요"),
+    _spec("github_read_file", Tier.READ, GitHubReadArgs, _github_read_file,
+          "GitHub 파일을 읽어요"),
+    _spec(
+        "recall_result",
+        Tier.READ,
+        RecallResultArgs,
+        _recall_result,
+        "줄어든 도구 결과를 다시 읽어요",
+    ),
     _core("bookmark_posting", Tier.SAFE_WRITE, PostingId, "공고를 저장해요", "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/bookmark",
           write=True, drop=("posting_id",)),
@@ -1086,6 +1823,22 @@ PERSONAL_TOOLS = [
     _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
     _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
+    _spec("recall_memories", Tier.READ, RecallMemoriesArgs, _recall_memories,
+          "기억을 찾아요"),
+    _spec("forget_memory", Tier.RISKY_WRITE, ForgetMemoryArgs, _forget_memory,
+          "이 기억을 지워요"),
+    _spec("read_memory_topic", Tier.READ, ReadMemoryTopicArgs, _read_memory_topic,
+          "주제 메모를 읽어요"),
+    _spec("write_memory_topic", Tier.SAFE_WRITE, WriteMemoryTopicArgs, _write_memory_topic,
+          "주제 메모를 저장해요"),
+    _spec("list_recent_outcomes", Tier.READ, RecentOutcomesArgs, _list_recent_outcomes,
+          "최근 지원 결과를 봐요"),
+    _spec("list_worker_notes", Tier.READ, RecentOutcomesArgs, _list_worker_notes,
+          "워커 노트를 봐요"),
+    _spec("list_tasks", Tier.READ, ListTasksArgs, _list_tasks, "할 일을 봐요"),
+    _spec("upsert_task", Tier.SAFE_WRITE, UpsertTaskArgs, _upsert_task, "할 일을 저장해요"),
+    _spec("suggest", Tier.READ, SuggestArgs, _suggest, "챙겨볼 제안을 남겨요"),
+    _spec("offer_check", Tier.READ, OfferCheckArgs, _offer_check, "확인할지 선택 카드를 띄워요"),
     _core("apply_to_posting", Tier.RISKY_WRITE, ApplyArgs, _apply_summary, "POST",
           lambda args: f"/api/v1/postings/{args.posting_id}/apply",
           write=True, drop=("posting_id",), display=_apply_rows,
@@ -1117,6 +1870,30 @@ PERSONAL_TOOLS = [
     _core("delete_calendar_event", Tier.RISKY_WRITE, EventId, "일정을 삭제해요", "DELETE",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
+    _spec("watch_calendar", Tier.RISKY_WRITE, EmptyArgs, _watch_calendar,
+          "캘린더 변경 알림을 켜요"),
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]
+
+
+# Tools that only exist when their service flag is on. The full interface stays in PERSONAL_TOOLS
+# for tests and callers; the registry a run actually uses filters it.
+FLAG_TOOL_ENV = {
+    "gmail_search": "GOOGLE_GMAIL_BETA_ENABLED",
+    "gmail_read": "GOOGLE_GMAIL_BETA_ENABLED",
+    "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
+    "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
+    "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
+    "drive_import_file": "GOOGLE_DRIVE_ENABLED",
+    "notion_import_page": "NOTION_ENABLED",
+    "github_list_files": "GITHUB_READ_ENABLED",
+    "github_read_file": "GITHUB_READ_ENABLED",
+}
+
+
+def enabled_personal_tools() -> list[ToolSpec]:
+    return [
+        tool for tool in PERSONAL_TOOLS
+        if (flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag)
+    ]

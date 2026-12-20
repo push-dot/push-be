@@ -7,6 +7,8 @@ class AccessMode(StrEnum):
     ALWAYS_ASK = "ALWAYS_ASK"
     AUTO = "AUTO"
     BYPASS = "BYPASS"
+    # Reads run, every write is refused before a card can be opened (O-142).
+    READ_ONLY = "READ_ONLY"
 
 
 _LEGACY = {

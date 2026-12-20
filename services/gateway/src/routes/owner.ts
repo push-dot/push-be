@@ -133,9 +133,21 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/runs\/[^/]+\/(start|launch|recover|result)$/.test(path)) {return method === "POST";}
+  if (path === "/api/v1/integrations/email/alias") {
+    return method === "GET" || method === "POST" || method === "DELETE";
+  }
+  // The Email Worker posts here with its own shared secret.
+  if (path === "/api/v1/internal/email/inbound") {return method === "POST";}
+  if (path === "/api/v1/integrations/drive/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/notion/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/notion") {return method === "DELETE";}
+  if (path === "/api/v1/integrations/github/contents") {return method === "GET";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+$/.test(path)) {return method === "GET";}
+  if (path === "/api/v1/integrations/google/calendar/webhook") {return method === "POST";}
+  if (path === "/api/v1/integrations/google/calendar/watch") {return method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+\/link$/.test(path)) {return method === "POST";}
   if (path === "/api/v1/integrations/github") {return method === "GET" || method === "DELETE";}
   if (path === "/api/v1/integrations/github/install" || path === "/api/v1/integrations/github/authorize") {return method === "POST";}
@@ -164,6 +176,7 @@ function isCore(method: string, path: string): boolean {
     return method === "PUT" || method === "GET" || method === "DELETE";
   }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
+  if (/^\/api\/v1\/routines\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
   if (isRecruiting(path)) {return true;}
   return false;
 }

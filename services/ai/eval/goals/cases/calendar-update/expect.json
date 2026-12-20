@@ -1,0 +1,18 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 1,
+ "tools": {
+  "update_calendar_event": 1
+ },
+ "world": {
+  "events": [
+   {
+    "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "title": "ACME 최종 면접",
+    "revision": 2
+   }
+  ],
+  "writes": 1
+ }
+}

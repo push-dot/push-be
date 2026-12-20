@@ -10,6 +10,7 @@ import logging
 import os
 from uuid import UUID, uuid4
 
+from app.framework.log_event import MEMORY_SAVED, log_event
 from app.harness.memory import estimate_tokens
 from app.rag.fusion import reciprocal_rank_fusion
 from app.rag.store import vector_literal
@@ -110,7 +111,15 @@ async def remember_turn(
     tag = await db.q().execute(
         _INSERT, uid, cid, mid, uuid4(), text, vector_literal(vector), embedder.model
     )
-    return str(tag).endswith(" 1")
+    saved = str(tag).endswith(" 1")
+    if saved:
+        log_event(
+            MEMORY_SAVED,
+            user_id=str(uid),
+            conversation_id=str(cid),
+            count=1,
+        )
+    return saved
 
 
 def _budget(texts: list[str]) -> list[str]:

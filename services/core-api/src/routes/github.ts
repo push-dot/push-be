@@ -1,4 +1,5 @@
 import { usageFromArtifact } from "../artifact-usage.ts";
+import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { base64ToBytes, hmacSha256Hex } from "../crypto.ts";
 import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -470,6 +471,74 @@ export const githubRepoFiles = async (ctx: Ctx): Promise<Response> => {
 export const isGithubCallback = (method: string, path: string): boolean => method === "GET" && path === CALLBACK;
 export const isGithubWebhook = (method: string, path: string): boolean => method === "POST" && path === WEBHOOK;
 
+const MAX_CONTENT = 200_000;
+
+const printable = (value: string): boolean => {
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) {return false;}
+  }
+  return true;
+};
+
+const validContentPath = (path: string): boolean =>
+  path.length > 0 && path.length <= 500 && !path.includes("\\") && printable(path);
+
+/** O-191: one file from a repository the user's GitHub App installation can read. */
+export const githubContents = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.GITHUB_READ_ENABLED !== "true") {
+    throw new HttpError(403, "FEATURE_DISABLED", "github read tools are not enabled");
+  }
+  const repo = ctx.url.searchParams.get("repo") ?? "";
+  const path = ctx.url.searchParams.get("path") ?? "";
+  if (!REPO_NAME.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) {
+    throw new HttpError(400, "VALIDATION_ERROR", "repo must be owner/name", { field: "repo" });
+  }
+  if (!validContentPath(path) || path.split("/").some((part) => part === "." || part === "..")) {
+    throw new HttpError(400, "VALIDATION_ERROR", "path must be a file path", { field: "path" });
+  }
+  const installation = await one(ctx.deps.query, SELECT, [ctx.user.id]);
+  const installationId = Number(installation?.installation_id);
+  if (!installation || !Number.isSafeInteger(installationId) || installationId <= 0) {
+    throw new HttpError(409, "GITHUB_NOT_CONNECTED", "connect GitHub first");
+  }
+  const token = await installationToken(ctx, installationId, { repo, permissions: CONTENTS_READ });
+  const encoded = path.split("/").map((part) => encodeURIComponent(part)).join("/");
+  const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/contents/${encoded}`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: "application/vnd.github+json",
+      "user-agent": "push-core",
+      "x-github-api-version": "2022-11-28",
+    },
+  });
+  if (res.status === 404) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  if (!res.ok) {throw new HttpError(502, "GITHUB_API_ERROR", "could not read the repository file");}
+  const rawBody: unknown = await res.json();
+  if (Array.isArray(rawBody)) {
+    return data(200, {
+      path,
+      kind: "dir",
+      entries: rawBody.map((item) => String(asObject(item).name ?? "")).filter(Boolean).slice(0, 200),
+    }, ctx.rid);
+  }
+  const body = asObject(rawBody);
+  if (body.type !== "file" || typeof body.content !== "string") {
+    throw new HttpError(415, "UNSUPPORTED_FILE", "not a regular file");
+  }
+  const bytes = base64ToBytes(body.content.replaceAll(/\s+/g, ""));
+  const text = new TextDecoder().decode(bytes.slice(0, MAX_CONTENT));
+  const actor = auditActorFromRequest(ctx.request, ctx.user.id);
+  await recordAuditEvent(ctx.deps.query, {
+    eventCode: "github.contents",
+    trigger: actor.kind,
+    step: "githubContents",
+    actor,
+    targetId: repo,
+    args: { repo, path },
+  });
+  return data(200, { path, kind: "file", size: Number(body.size ?? bytes.length), text }, ctx.rid);
+};
+
 export const dispatchGithub = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === BASE && method === "GET") {return githubStatus(ctx);}
@@ -478,6 +547,7 @@ export const dispatchGithub = async (ctx: Ctx, path: string): Promise<Response |
   if (path === BASE + "/authorize" && method === "POST") {return githubAuthorize(ctx);}
   if (path === BASE + "/repos" && method === "GET") {return githubRepos(ctx);}
   if (path === BASE + "/repo-files" && method === "GET") {return githubRepoFiles(ctx);}
+  if (path === BASE + "/contents" && method === "GET") {return githubContents(ctx);}
   if (isGithubCallback(method, path)) {return githubCallback(ctx);}
   if (isGithubWebhook(method, path)) {return githubWebhook(ctx);}
   return null;

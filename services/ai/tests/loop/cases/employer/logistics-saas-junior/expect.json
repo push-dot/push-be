@@ -1,0 +1,9 @@
+{
+  "status": "done",
+  "turns": { "min": 2, "max": 6 },
+  "gates": ["pf_role", "pf_confirm_1"],
+  "tools": { "research_company": { "min": 1 } },
+  "tiers": { "main": { "min": 1 }, "mid": { "min": 2 } },
+  "reply_contains": ["만든 것", "```posting-draft"],
+  "max_cost_usd": 1.0
+}

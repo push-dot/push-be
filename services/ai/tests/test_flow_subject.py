@@ -360,7 +360,7 @@ async def test_gaps_about_a_new_posting_lists_gaps_in_the_chat_without_the_old_f
     sent, saved = await _quick_start(monkeypatch, conversation(), "gaps", text, context)
 
     assert sent == {}, "a new subject has no analysis yet, so no flow runs"
-    system = str(SeeingLC.seen[0][0].content)
+    system = "\n".join(str(message.content) for message in SeeingLC.seen[0])
     assert "빠른 시작은 부족한 점 찾기예요" in system
     assert "A사" not in system, "the finished flow about A does not reach the prompt"
     assert (saved or {}).get("status") != "active"

@@ -33,9 +33,23 @@ export interface CoreEnv {
   TOKEN_ENCRYPTION_KEY?: string;
   /** Wraps each user's vault data key. Separate from TOKEN_ENCRYPTION_KEY. Empty: the vault routes answer 503. */
   VAULT_MASTER_KEY?: string;
+  /** K-28: KEK version of VAULT_MASTER_KEY (default 1) and the one previous key for rotation. */
+  VAULT_KEK_VERSION?: string;
+  VAULT_MASTER_KEY_PREVIOUS?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_GMAIL_BETA_ENABLED?: string;
+  /** Calendar/Drive/Notion/GitHub read tools stay off until their OAuth apps exist. */
+  GOOGLE_CALENDAR_ENABLED?: string;
+  GOOGLE_CALENDAR_WEBHOOK_URL?: string;
+  GOOGLE_DRIVE_ENABLED?: string;
+  NOTION_ENABLED?: string;
+  NOTION_API_TOKEN?: string;
+  GITHUB_READ_ENABLED?: string;
+  /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
+  INBOUND_EMAIL_DOMAIN?: string;
+  EMAIL_INBOUND_SECRET?: string;
+  EMAIL_INBOUND_ENABLED?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
   GITHUB_APP_ID?: string;
@@ -54,6 +68,8 @@ export interface CoreEnv {
   TOSS_SECRET_KEY?: string;
   MAIL_FROM?: string;
   RESEND_API_KEY?: string;
+  /** O-149: provider/routine failures go here, never to the user's thread. */
+  ALERT_EMAIL_TO?: string;
   EXPO_ACCESS_TOKEN?: string;
   INTERNAL_JOB_TOKEN?: string;
   INTERNAL_API_SECRET?: string;
@@ -69,6 +85,14 @@ export interface CoreEnv {
   CODE_ORIGIN?: string;
   /** Shared HMAC secret for POST /internal/code/sessions. */
   CODE_HMAC_SECRET?: string;
+  /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
+  BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
+  BROWSER_WORKER_ORIGIN?: string;
+  BROWSER_WORKER_HMAC_SECRET?: string;
+  /** Public origin used in live-view links. Empty returns a relative API path. */
+  BROWSER_VIEWER_ORIGIN?: string;
+  /** Signs the 60s one-time live-view token. Falls back to INTERNAL_API_SECRET. */
+  BROWSER_VIEWER_SECRET?: string;
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
   PHONE_SMS_MODE?: string;
@@ -150,6 +174,8 @@ export interface Ctx {
   env: CoreEnv;
   deps: Deps;
   rid: string;
+  /** x-trace-id from the caller, or rid when the caller sent none. */
+  traceId?: string;
   url: URL;
   user: UserRow;
   now: Date;

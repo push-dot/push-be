@@ -1,0 +1,50 @@
+{
+ "surface": "personal",
+ "name": "gmail-interview-read",
+ "domain": "메일",
+ "text": "면접 메일 찾아서 읽어 줘",
+ "max_turns": 4,
+ "flags": {
+  "GOOGLE_GMAIL_BETA_ENABLED": "true"
+ },
+ "world": {
+  "messages": [
+   {
+    "id": "99999999-9999-4999-8999-999999999991",
+    "sender": "hr@acme.example",
+    "subject": "면접 안내",
+    "snippet": "내일 면접",
+    "body": "내일 오후 2시 면접입니다.",
+    "mailCategory": "INTERVIEW",
+    "receivedAt": "2026-12-19T00:00:00Z"
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "gmail_search",
+      "id": "call-gmail-search",
+      "args": {
+       "query": "면접"
+      }
+     }
+    ]
+   },
+   {
+    "tool_calls": [
+     {
+      "name": "gmail_read",
+      "id": "call-gmail-read",
+      "args": {
+       "message_id": "99999999-9999-4999-8999-999999999991"
+      }
+     }
+    ]
+   },
+   "면접 메일을 읽었어요."
+  ]
+ }
+}

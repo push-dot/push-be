@@ -160,7 +160,7 @@ def test_employer_start_reads_intent_and_conversation():
     assert employer_start({}, conv) is None
 
 
-# ---- k-style: stage one, reviewers, late research, final replies ---------------------------------
+# ---- evidence loop: stage one, reviewers, late research, final replies --------------------------
 import asyncio  # noqa: E402
 
 from langgraph.graph import START, StateGraph  # noqa: E402
@@ -168,7 +168,7 @@ from langgraph.graph import START, StateGraph  # noqa: E402
 from push_agent.harness import flows as flows_module  # noqa: E402
 from push_agent.harness.flows import Matches, build_flows  # noqa: E402
 from push_agent.harness.schemas import Flag, Match, ReviewReport  # noqa: E402
-from tests.kstyle_fakes import RoleModel  # noqa: E402
+from tests.evidence_loop_fakes import RoleModel  # noqa: E402
 
 DOCS = "회사 A에서 주문 API를 3년 운영했어요. 장애 대응 문서를 직접 만들었어요."
 

@@ -98,6 +98,7 @@ USAGE_RESERVED = "RESERVED"
 USAGE_SETTLED = "SETTLED"
 USAGE_RELEASED = "RELEASED"
 USAGE_EXPIRED = "EXPIRED"
+USAGE_FAILED = "FAILED"
 
 
 class AiUsage(Model):
@@ -112,6 +113,8 @@ class AiUsage(Model):
     cost_micro_credits: int
     status: str
     created_at: datetime
+    error_cause: Optional[str] = None
+    provider_request_id: Optional[str] = None
 
 
 class AICompletion(BaseModel):

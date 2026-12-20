@@ -1,4 +1,4 @@
-"""Interview prep the k-style way. Code loads the requirements, the evidence and the company sources; two
+"""Interview prep the evidence-loop way. Code loads the requirements, the evidence and the company sources; two
 light readers start together and keep only quotes found in what they read; the main model writes the
 questions and STAR answers from that ledger alone; numbers and facts are checked, fixed once, and any
 STAR field still not grounded stays in needsInput. The result keeps the rule-based shape."""
@@ -6,10 +6,10 @@ from __future__ import annotations
 
 from app.domain.content import code_point_slice
 from app.domain.validators import code_point_len
-from app.harness.kstyle.ledger import add_evidence, empty_notes, ledger_text, verified
-from app.harness.kstyle.stage import Task, run_stage
-from app.harness.kstyle.subagent import Corpus, light_model, line, single_call, squash
-from app.harness.kstyle.verify import fact_check, finding, fix_once, unsupported_numbers
+from app.harness.evidence_loop.ledger import add_evidence, empty_notes, ledger_text, verified
+from app.harness.evidence_loop.stage import Task, run_stage
+from app.harness.evidence_loop.subagent import Corpus, light_model, line, single_call, squash
+from app.harness.evidence_loop.verify import fact_check, finding, fix_once, unsupported_numbers
 from app.harness.tools import emit
 
 _TEXT_LIMIT = 6000

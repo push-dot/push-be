@@ -23,13 +23,37 @@ logger = logging.getLogger(__name__)
 _URL_USERINFO: Final = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:]+:[^@\s/]+@", re.I)
 _SECRET_ASSIGN: Final = re.compile(
     r"(?i)(password|secret|token|api_key|database_url)=([^\s,;]+)")
+_AUTH_HEADER: Final = re.compile(
+    r"(?i)\b(authorization|proxy-authorization|x-api-key|x-goog-api-key)(\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")
+_BEARER: Final = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
+_KNOWN_TOKEN: Final = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|AIza[0-9A-Za-z_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b")
 # Echoed into logs and the x-request-id header; anything else gets a fresh id.
 _REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def redact(text: str) -> str:
-    """Strip URL credentials and ``key=value`` secrets before logging."""
-    return _SECRET_ASSIGN.sub(r"\1=***", _URL_USERINFO.sub(r"\1", text))
+    """Strip URL credentials, Authorization headers, bearer/API tokens and ``key=value`` secrets."""
+    out = _URL_USERINFO.sub(r"\1", text)
+    out = _AUTH_HEADER.sub(r"\1\2***", out)
+    out = _BEARER.sub("Bearer ***", out)
+    out = _SECRET_ASSIGN.sub(r"\1=***", out)
+    return _KNOWN_TOKEN.sub("***", out)
+
+
+def redact_value(value: Any) -> Any:
+    """``redact`` over every string of a JSON-like value, keeping its shape."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {key: redact_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact_value(item) for item in value]
+    return value
+
+
+redact_error = redact_value
 
 
 def error_body(code: str, message: str, request_id: str,

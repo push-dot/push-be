@@ -48,6 +48,14 @@ class Config:
     ai_base_url: str = "https://openrouter.ai/api/v1"
     storage_dir: str = "./data/sources"
     gmail_beta: bool = False
+    calendar_enabled: bool = False
+    drive_enabled: bool = False
+    notion_enabled: bool = False
+    github_read_enabled: bool = False
+    # N-105: Cloudflare browser-worker. Off unless BROWSER_BACKEND=cloudflare and both values exist.
+    browser_backend: str = "local"
+    browser_worker_origin: str = ""
+    browser_worker_hmac_secret: str = ""
     job_site_adapters: dict[str, Any] = field(default_factory=dict)
     experiments: list[Any] = field(default_factory=list)
     model_free: str = "deepseek/deepseek-v4.1-flash-1017"
@@ -67,9 +75,16 @@ def load_config() -> Config:
         dev_user = DEFAULT_DEV_USER_ID
     db_url = os.environ.get("DATABASE_URL") or (
         "postgres://"
-        + env("PGUSER", "push") + ":" + env("PGPASSWORD", "push")
-        + "@" + env("PGHOST", "localhost") + ":" + env("PGPORT", "5432")
-        + "/" + env("PGDATABASE", "push") + "?sslmode=disable"
+        + env("PGUSER", "push")
+        + ":"
+        + env("PGPASSWORD", "push")
+        + "@"
+        + env("PGHOST", "localhost")
+        + ":"
+        + env("PGPORT", "5432")
+        + "/"
+        + env("PGDATABASE", "push")
+        + "?sslmode=disable"
     )
     return Config(
         port=env("PORT") or env("LISTEN_ADDR", "8080").lstrip(":"),
@@ -81,6 +96,13 @@ def load_config() -> Config:
         ai_base_url=env("AI_BASE_URL", "https://openrouter.ai/api/v1"),
         storage_dir=env("STORAGE_DIR", "./data/sources"),
         gmail_beta=os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true",
+        calendar_enabled=os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true",
+        drive_enabled=os.environ.get("GOOGLE_DRIVE_ENABLED") == "true",
+        notion_enabled=os.environ.get("NOTION_ENABLED") == "true",
+        github_read_enabled=os.environ.get("GITHUB_READ_ENABLED") == "true",
+        browser_backend=env("BROWSER_BACKEND", "local"),
+        browser_worker_origin=env("BROWSER_WORKER_ORIGIN"),
+        browser_worker_hmac_secret=env("BROWSER_WORKER_HMAC_SECRET"),
         job_site_adapters={},
         experiments=env_json("EXPERIMENTS"),
         model_free=env("MODEL_FREE", "deepseek/deepseek-v4.1-flash-1017"),
@@ -95,11 +117,15 @@ def load_config() -> Config:
 
 
 def require_core_notify(cfg: Config) -> None:
-    """Production workers must reach core's ai-done; missing values would skip every notice silently."""
+    """Production workers must reach core's ai-done; missing values would skip every
+    notice silently."""
     if cfg.app_env != "production":
         return
-    values = {"CORE_ORIGIN": cfg.core_origin, "INTERNAL_JOB_TOKEN": env("INTERNAL_JOB_TOKEN"),
-              "INTERNAL_API_SECRET": cfg.internal_api_secret}
+    values = {
+        "CORE_ORIGIN": cfg.core_origin,
+        "INTERNAL_JOB_TOKEN": env("INTERNAL_JOB_TOKEN"),
+        "INTERNAL_API_SECRET": cfg.internal_api_secret,
+    }
     missing = [k for k, v in values.items() if not v.strip()]
     if missing:
         raise RuntimeError("missing required env: " + ", ".join(missing))

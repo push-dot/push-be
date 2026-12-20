@@ -35,9 +35,8 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
   const plan = planTier(ctx.user.plan);
   const queue = queueFor(type, plan, "PERSONAL");
   const pressure = await checkBackpressure(ctx.deps.query, queue, plan, { userId: ctx.user.id });
-  if (!pressure.ok) {
-    throw new HttpError(429, "QUEUE_BUSY", "queue is busy", { retryAfterSec: pressure.retryAfterSec, ahead: pressure.ahead });
-  }
+  // O-76: a full queue delays the job instead of rejecting it.
+  const delayed = pressure.ok ? null : pressure;
   const key = (ctx.request.headers.get("idempotency-key") || "").trim();
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
@@ -46,9 +45,18 @@ const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<
     plan,
     payload,
     idempotencyKey: key ? type + ":" + key : undefined,
+    runAfter: delayed ? new Date(ctx.now.getTime() + delayed.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
-  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue));
-  return data(202, { jobId }, ctx.rid);
+  await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
+  const body = { jobId };
+  if (delayed) {
+    Object.assign(body, {
+      status: "QUEUED",
+      ahead: delayed.ahead,
+      retryAfterSec: delayed.retryAfterSec,
+    });
+  }
+  return data(202, body, ctx.rid);
 };
 
 export const getQueueJob = async (ctx: Ctx, idRaw: string): Promise<Response> => {

@@ -3,13 +3,24 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+from collections import OrderedDict
+from collections.abc import AsyncIterator
 from time import monotonic
 from typing import Any
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, RemoveMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    RemoveMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.types import Command
 
-from app.framework.untrusted import as_data
+from app.framework.tokens import estimate_tokens
+from app.framework.untrusted import as_data, page_text, truncate_text
 
 _SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거절한 것"
@@ -21,6 +32,16 @@ SUMMARY_MAX = 1_500
 # deadline. It folds only the oldest CHUNK_TOKENS each time, so one call stays small and fast.
 CHUNK_TOKENS = 6_000
 HARD_LIMIT = COMPACT_ABOVE * 2
+# One model call's input; older tool results are shortened past this.
+TURN_BUDGET = 24_000
+TOOL_PREVIEW_TOKENS = 1_500
+_TRUNCATED_MARK = "길이 제한으로 잘림"
+_OLD_SHORTENED_MARK = "생략됨: 원래"
+_DATA_BLOCK = re.compile(r"^(<data\b[^>]*>\n?)([\s\S]*?)(\n?</data>)$")
+_TRUNCATION_RE = re.compile(r"\n?…\(길이 제한으로 잘림, 원문 \d+자\)\s*$")
+_OLD_SHORTENED_RE = re.compile(
+    r"\n?…\(생략됨: 원래 \d+자\. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요\)\s*$"
+)
 SUMMARY_DEADLINE_SECONDS = 60
 RETRY_AFTER_SECONDS = 1_800
 # shortcut: process-local; another worker process summarizes on its own.
@@ -29,16 +50,41 @@ _failed_at: dict[str, float] = {}
 _inflight: dict[str, asyncio.Task[None]] = {}
 # thread -> (folded ids, base summary, new summary)
 _ready: dict[str, tuple[list[str], str, str]] = {}
+# tool_call_id -> the full result shorten_tool_results replaced. The same worker serves the turn,
+# so recall_result can page it without another read.
+# shortcut: process-local; move to a DB row if a turn can resume on another worker.
+_ORIGINALS: OrderedDict[str, str] = OrderedDict()
+_MAX_ORIGINALS = 128
+
+
+def _remember_original(call_id: object, text: str) -> None:
+    key = str(call_id or "")
+    if not key or not text:
+        return
+    _ORIGINALS[key] = text
+    _ORIGINALS.move_to_end(key)
+    while len(_ORIGINALS) > _MAX_ORIGINALS:
+        _ORIGINALS.popitem(last=False)
+
+
+def original_tool_result(call_id: object) -> str | None:
+    return _ORIGINALS.get(str(call_id or ""))
+
+
+def recall_tool_result(
+    call_id: object, offset: int = 0, limit: int = 6_000
+) -> dict[str, object] | None:
+    """B-36: a page of the full tool result that shorten_tool_results replaced."""
+    text = original_tool_result(call_id)
+    if text is None:
+        return None
+    return {"call_id": str(call_id), **page_text(text, offset, limit)}
 
 
 class Compaction:
     def __init__(self, remove_ids: list[str], summary: str):
         self.remove_ids = remove_ids
         self.summary = summary
-
-
-def estimate_tokens(text: str) -> int:
-    return len(text) // 2
 
 
 def message_text(message) -> str:
@@ -57,6 +103,80 @@ def message_text(message) -> str:
     if calls:
         text += json.dumps(calls, ensure_ascii=False, default=str)
     return text
+
+
+def _is_shortened(text: str) -> bool:
+    return _TRUNCATED_MARK in text or _OLD_SHORTENED_MARK in text
+
+
+def _strip_truncation(text: str) -> str:
+    return _OLD_SHORTENED_RE.sub("", _TRUNCATION_RE.sub("", text))
+
+
+def _shorten_tool_message(message, max_tokens: int):
+    original = (getattr(message, "additional_kwargs", None) or {}).get(
+        "original_tool_result"
+    )
+    if not isinstance(original, str):
+        original = message_text(message)
+    text = _strip_truncation(message_text(message))
+    block = _DATA_BLOCK.match(text.rstrip())
+    if block:
+        head, body, tail = block.groups()
+        body = _strip_truncation(body)
+        budget = max(1, max_tokens - estimate_tokens(head + tail))
+        short = head + truncate_text(body, budget) + tail
+    else:
+        short = truncate_text(text, max_tokens)
+    kwargs = {
+        **(getattr(message, "additional_kwargs", None) or {}),
+        "original_tool_result": original,
+    }
+    return message.model_copy(update={"content": short, "additional_kwargs": kwargs})
+
+
+def shorten_tool_results(messages: list) -> list:
+    """Replacements (same ids) for tool results until the call fits TURN_BUDGET."""
+    total = sum(_tokens(m) for m in messages)
+    if total <= TURN_BUDGET:
+        return []
+    tools = [m for m in messages if isinstance(m, ToolMessage)]
+    if not tools:
+        return []
+    replacements: dict[str, ToolMessage] = {}
+
+    def current(message):
+        return replacements.get(message.id, message)
+
+    def replace(message, max_tokens: int) -> None:
+        nonlocal total
+        before = current(message)
+        short = _shorten_tool_message(before, max_tokens)
+        replacements[message.id] = short
+        original = (getattr(short, "additional_kwargs", None) or {}).get(
+            "original_tool_result"
+        )
+        _remember_original(
+            getattr(before, "tool_call_id", ""), original or message_text(before)
+        )
+        total += _tokens(short) - _tokens(before)
+
+    for message in tools[:-1]:
+        if total <= TURN_BUDGET:
+            break
+        if not message.id or _is_shortened(message_text(message)):
+            continue
+        replace(message, TOOL_PREVIEW_TOKENS)
+    if total > TURN_BUDGET:
+        non_tool = total - sum(_tokens(current(message)) for message in tools)
+        share = max(64, (TURN_BUDGET - non_tool) // len(tools))
+        for message in tools:
+            if total <= TURN_BUDGET:
+                break
+            if not message.id or _tokens(current(message)) <= share:
+                continue
+            replace(message, share)
+    return list(replacements.values())
 
 
 def _tokens(message) -> int:
@@ -121,10 +241,22 @@ def plan_chunk(messages: list[BaseMessage], summary: str) -> list[BaseMessage] |
 
 
 def _cap(text: str) -> str:
-    limit = SUMMARY_MAX * 2
-    if len(text) <= limit:
+    """Cut to SUMMARY_MAX tokens at the last line or sentence end that fits, never mid-word."""
+    if estimate_tokens(text) <= SUMMARY_MAX:
         return text
-    return text[:limit]
+    lo, hi = 0, len(text)
+    while lo < hi:  # longest prefix that fits
+        mid = (lo + hi + 1) // 2
+        if estimate_tokens(text[:mid]) <= SUMMARY_MAX:
+            lo = mid
+        else:
+            hi = mid - 1
+    head = text[:lo]
+    for marks in ("\n", ". ", "다. ", "요. ", "? ", "! ", " "):
+        cut = head.rfind(marks)
+        if cut > 0:
+            return head[: cut + len(marks)].rstrip()
+    return head
 
 
 def _prompt(summary: str, prefix: list) -> str:
@@ -223,6 +355,97 @@ async def compact(
         return None
     text = await _summary_text(llm, summary, prefix, thread)
     return Compaction(ids, text) if text else None
+
+
+def _split_head(messages: list[Any]) -> tuple[list[Any], list[Any]]:
+    """Leading system messages stay as they are; only the conversation body is folded."""
+    index = 0
+    while index < len(messages) and isinstance(messages[index], SystemMessage):
+        index += 1
+    return list(messages[:index]), list(messages[index:])
+
+
+def _summary_message(text: str) -> SystemMessage:
+    return SystemMessage(content=as_data(text, "summary", None))
+
+
+async def compact_for_retry(
+    messages: list[Any], summary: str, llm: Any
+) -> list[Any] | None:
+    """B-37 first recovery: fold the oldest turn once, ignoring COMPACT_ABOVE.
+
+    Returns a new message list for one retry; the state is left alone.
+    """
+    if llm is None:
+        return None
+    head, body = _split_head(messages)
+    if not body:
+        return None
+    humans = [
+        index for index, message in enumerate(body) if isinstance(message, HumanMessage)
+    ]
+    if len(humans) >= 2:
+        cut = humans[1]
+        prefix, tail = body[:cut], body[cut:]
+    elif len(humans) == 1 and humans[0] > 0:
+        cut = humans[0]
+        prefix, tail = body[:cut], body[cut:]
+    elif humans:
+        # One question and its tool work: keep the question, fold the work after it.
+        prefix, tail = body[1:], []
+        if not prefix:
+            return None
+        text = await _summary_text(llm, summary, prefix, None)
+        return [*head, body[0], _summary_message(text)] if text else None
+    else:
+        prefix, tail = body, []
+    if not prefix:
+        return None
+    text = await _summary_text(llm, summary, prefix, None)
+    if not text:
+        return None
+    return [*head, _summary_message(text), *tail]
+
+
+async def fold_for_retry(
+    messages: list[Any], summary: str, llm: Any
+) -> list[Any] | None:
+    """B-37 last recovery: fold everything before the latest user message into one summary."""
+    if llm is None:
+        return None
+    head, body = _split_head(messages)
+    if not body:
+        return None
+    humans = [
+        index for index, message in enumerate(body) if isinstance(message, HumanMessage)
+    ]
+    cut = humans[-1] if humans else len(body)
+    prefix, tail = body[:cut], body[cut:]
+    if not prefix:
+        return None
+    text = await _summary_text(llm, summary, prefix, None)
+    if not text:
+        return None
+    return [*head, _summary_message(text), *tail]
+
+
+def _apply_replacements(
+    messages: list[Any], replacements: list[Any]
+) -> list[Any]:
+    by_id = {message.id: message for message in replacements}
+    return [by_id.get(getattr(message, "id", None), message) for message in messages]
+
+
+async def recovery_messages(
+    messages: list[Any], summary: str, llm: Any
+) -> AsyncIterator[list[Any]]:
+    """B-37: one forced compact, then a full fold. Each item is one retry's messages."""
+    first = await compact_for_retry(messages, summary, llm)
+    if first is not None:
+        yield _apply_replacements(first, shorten_tool_results(first))
+    second = await fold_for_retry(messages, summary, llm)
+    if second is not None:
+        yield _apply_replacements(second, shorten_tool_results(second))
 
 
 def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> None:

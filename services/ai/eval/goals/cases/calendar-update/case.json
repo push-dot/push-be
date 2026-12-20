@@ -1,0 +1,36 @@
+{
+ "surface": "personal",
+ "name": "calendar-update",
+ "domain": "일정",
+ "text": "면접 제목을 바꿔 줘",
+ "max_turns": 3,
+ "world": {
+  "events": [
+   {
+    "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    "revision": 1,
+    "type": "INTERVIEW",
+    "title": "면접",
+    "startsAt": "2026-12-21T05:00:00Z",
+    "endsAt": "2026-12-21T06:00:00Z"
+   }
+  ]
+ },
+ "script": {
+  "": [
+   {
+    "tool_calls": [
+     {
+      "name": "update_calendar_event",
+      "id": "call-update",
+      "args": {
+       "event_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+       "title": "ACME 최종 면접"
+      }
+     }
+    ]
+   },
+   "일정을 바꿨어요."
+  ]
+ }
+}

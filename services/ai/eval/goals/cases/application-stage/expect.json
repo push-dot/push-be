@@ -1,0 +1,19 @@
+{
+ "status": "done",
+ "max_cost_usd": 0.01,
+ "turns": 2,
+ "gates": [
+  "TOOL_ACTION"
+ ],
+ "tools": {
+  "update_application_stage": {
+   "min": 1
+  }
+ },
+ "world": {
+  "application_stages": {
+   "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": "INTERVIEW"
+  },
+  "writes": 1
+ }
+}

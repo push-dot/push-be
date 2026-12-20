@@ -1,6 +1,7 @@
-"""The GitHub agent, run the k-style way: code collects what needs no judgement first (the file list
-and the commit list, at once), then two subagents on the light model read from there at the same
-time — one the code, one the commit history — each choosing what to open next and each within its
+"""The GitHub agent, run the evidence-loop way: code collects what needs no judgement first
+(the file list and the commit list, at once), then two subagents on the light model read from there
+at the same time — one the code, one the commit history — each choosing what to open next and each
+within its
 own time limit. Only findings whose quote is in what they actually read come back."""
 from __future__ import annotations
 
