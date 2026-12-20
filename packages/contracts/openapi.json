@@ -11763,6 +11763,26 @@
             "format": "uuid",
             "type": "string"
           },
+          "sourceConversationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceMessageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "text": {
             "type": "string"
           },
@@ -11775,7 +11795,9 @@
           "id",
           "text",
           "createdAt",
-          "updatedAt"
+          "updatedAt",
+          "sourceConversationId",
+          "sourceMessageId"
         ],
         "type": "object"
       },

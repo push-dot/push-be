@@ -545,10 +545,12 @@ async def test_edit_document_for_a_posting_edits_the_copy():
     assert "jobId" not in body
     assert body["hunks"] == [
         {"line": None, "sign": "-", "text": "이전"}, {"line": None, "sign": "+", "text": "이후"}]
-    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
-    assert tool["result"]["documentId"] == COPY_ID
-    assert tool["result"]["note"] == (
-        "공고용 사본을 고쳤어요. 원본은 그대로예요. 다음 수정과 지원에는 이 documentId를 써요.")
+    tool = next(
+        event for event in events
+        if event.get("type") == "tool" and event.get("name") == "edit_document"
+        and event.get("state") == "ok"
+    )
+    assert "result" not in tool
 
 
 async def test_edit_document_without_a_posting_keeps_the_core_body_unchanged():
@@ -557,9 +559,12 @@ async def test_edit_document_without_a_posting_keeps_the_core_body_unchanged():
     body = json.loads(core.requests[0].content)
     assert "postingId" not in body
     assert "jobId" not in body
-    tool = next(event for event in events if event.get("type") == "tool" and event.get("result"))
-    assert tool["result"]["documentId"] == DOC_ID
-    assert "note" not in tool["result"]
+    tool = next(
+        event for event in events
+        if event.get("type") == "tool" and event.get("name") == "edit_document"
+        and event.get("state") == "ok"
+    )
+    assert "result" not in tool
 
 
 async def test_edit_document_with_both_posting_and_job_is_rejected():

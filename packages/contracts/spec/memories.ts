@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, patch, del, ref, obj, closed, arr, str, uuid, dateTime, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
+import { get, post, patch, del, ref, obj, closed, arr, str, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
 
 const id = pathParam("id");
 const text = { ...str, minLength: 1, maxLength: 300, description: "One fact the bots keep about the user, in Korean. Outer spaces are dropped." };
@@ -7,7 +7,10 @@ const text = { ...str, minLength: 1, maxLength: 300, description: "One fact the 
 const feedbackAction = enumOf("hide", "not_useful");
 
 export const schemas = {
-  UserMemory: obj({ id: uuid, text: str, createdAt: dateTime, updatedAt: dateTime }),
+  UserMemory: obj({
+    id: uuid, text: str, createdAt: dateTime, updatedAt: dateTime,
+    sourceConversationId: nullable(str), sourceMessageId: nullable(str),
+  }),
   UpdateUserMemoryBody: closed({ text, expectedUpdatedAt: dateTime }, ["text"]),
   CheckFeedbackBody: closed({
     itemKey: { ...str, minLength: 1, maxLength: 200 },
