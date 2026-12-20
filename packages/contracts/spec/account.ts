@@ -1,6 +1,6 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, head, post, put, patch, del, ref, nullable, obj, arr, str, int, bool, uuid, dateTime, any, enumOf,
+  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, dateTime, any, enumOf,
   body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
 } from "./shared.ts";
 
@@ -9,6 +9,12 @@ const accountType = enumOf("PERSONAL", "EMPLOYER");
 const companyRole = enumOf("ADMIN", "MEMBER");
 const employerPlan = enumOf("BASIC", "PRO", "ULTRA");
 const accepted = ok(obj({ accepted: { type: "boolean", const: true } }), "Accepted");
+const messageReportBody = closed({
+  messageId: uuid,
+  botId: uuid,
+  reason: enumOf("harmful", "wrong", "other"),
+  note: { type: "string", maxLength: 500 },
+}, ["messageId", "botId", "reason"]);
 const email: Schema = { type: "string", format: "email" };
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
@@ -373,6 +379,18 @@ export const routes: Array<Route> = [
     summary: "Delete account",
     description: "Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
     responses: { 204: noContent },
+  }),
+  post("core", "/api/v1/me/message-reports", {
+    tag: "auth",
+    summary: "Report an AI answer",
+    description: "Reports one message of the caller's conversation with the given bot. 201 with the new report id. The same user and message again is 200 with the first id, and no second row is written. 400 VALIDATION_ERROR for a missing or non-UUID messageId or botId, a reason outside harmful, wrong and other, or a note that is not a string of at most 500 characters. 404 NOT_FOUND when the message is not in the caller's conversation with that bot.",
+    body: body(messageReportBody),
+    responses: {
+      201: ok(obj({ id: uuid }), "Created"),
+      200: ok(obj({ id: uuid }), "Already reported"),
+      400: { description: "VALIDATION_ERROR: bad reason, messageId or botId, or note" },
+      404: { description: "NOT_FOUND: the message is not in the caller's conversation with that bot" },
+    },
   }),
 
   get("core", "/api/v1/billing", {

@@ -3758,6 +3758,26 @@ export interface paths {
         patch: operations["patchMeMemoriesById"];
         trace?: never;
     };
+    "/api/v1/me/message-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report an AI answer
+         * @description Reports one message of the caller's conversation with the given bot. 201 with the new report id. The same user and message again is 200 with the first id, and no second row is written. 400 VALIDATION_ERROR for a missing or non-UUID messageId or botId, a reason outside harmful, wrong and other, or a note that is not a string of at most 500 characters. 404 NOT_FOUND when the message is not in the caller's conversation with that bot.
+         */
+        post: operations["postMeMessageReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/notice": {
         parameters: {
             query?: never;
@@ -16021,6 +16041,75 @@ export interface operations {
                         data: components["schemas"]["UserMemory"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeMessageReports: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    botId: string;
+                    /** Format: uuid */
+                    messageId: string;
+                    note?: string;
+                    /** @enum {string} */
+                    reason: "harmful" | "wrong" | "other";
+                };
+            };
+        };
+        responses: {
+            /** @description Already reported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: bad reason, messageId or botId, or note */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: the message is not in the caller's conversation with that bot */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
