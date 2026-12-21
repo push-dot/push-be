@@ -12,7 +12,27 @@ from app.harness.memory import SUMMARY_MAX, estimate_tokens
 PROMPT_LIMIT = 30
 # A user keeps at most this many active memories; the oldest is archived (not deleted) past it.
 KEEP_LIMIT = 100
-TEXT_MAX = 300
+# One place for every personal-memory size limit: the DB checks, the tool args and the write
+# path all read these, so an over-long write is refused with a reason instead of being cut.
+LIMITS = {"fact": 300, "topic_title": 120, "topic_body": 20_000}
+TEXT_MAX = LIMITS["fact"]
+
+
+def too_long(kind: str, text: str) -> dict | None:
+    limit = LIMITS[kind]
+    if len(text) <= limit:
+        return None
+    return {
+        "saved": False,
+        "status": "too_long",
+        "reason": "TOO_LONG",
+        "limit": limit,
+        "length": len(text),
+        "hint": "한 문장으로 줄여서 다시 저장해 주세요." if kind == "fact"
+        else "핵심만 남겨 줄인 뒤 다시 저장해 주세요.",
+    }
+
+
 # 30 full lines are about 9,000 characters; the block gets no more room than the thread
 # summary.
 PROMPT_TOKENS = SUMMARY_MAX
@@ -233,14 +253,17 @@ async def remember(
     """Store one user-stated fact in the caller's Bot scope.
 
     Returns a status the tool can show: added, refreshed, blocked_tombstone,
-    rejected_schedule, or truncated. Invalid/secret input keeps the historical shape.
+    rejected_schedule, or too_long. Invalid/secret input keeps the historical shape.
     """
     uid = _uid(user_id)
     bid = _uid(bot_id)
     raw = " ".join(text.split())
-    fact = raw[:TEXT_MAX]
+    fact = raw
     if db is None or uid is None or not fact:
         return {"saved": False}
+    refused = too_long("fact", raw)
+    if refused:
+        return refused
     if _RRN.search(fact):
         return {"saved": False, "reason": "SENSITIVE"}
     if _SCHEDULE.search(fact):
@@ -275,10 +298,7 @@ async def remember(
     if status == "blocked_tombstone":
         return {"saved": False, "status": "blocked_tombstone", "reason": "TOMBSTONE"}
     log_event(MEMORY_SAVED, user_id=str(uid), count=1)
-    saved = {"saved": True, "status": status, "memory_id": str(memory_id), "text": fact}
-    if len(raw) > TEXT_MAX:
-        saved["status"] = "truncated"
-    return saved
+    return {"saved": True, "status": status, "memory_id": str(memory_id), "text": fact}
 
 
 def _row(row) -> dict:

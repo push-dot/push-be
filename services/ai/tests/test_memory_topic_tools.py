@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.harness.personal import memory_topics
 from app.harness.personal.tools import ReadMemoryTopicArgs, _read_memory_topic
 from app.harness.tools import ToolContext
 
@@ -45,3 +46,26 @@ async def test_read_memory_topic_wraps_the_body_as_data():
 async def test_read_memory_topic_missing_is_not_found():
     result = await _read_memory_topic(_ctx(_TopicDB(None)), ReadMemoryTopicArgs(slug="career"))
     assert result == {"error": "NOT_FOUND"}
+
+
+class _NoTouchDB:
+    """Any DB access at all fails the test: the refusal happens before the write path."""
+
+    def q(self):
+        raise AssertionError("over-long topic must be refused before touching the DB")
+
+
+@pytest.mark.asyncio
+async def test_over_long_topic_body_is_refused_and_nothing_is_written():
+    body = "가" * 20_001
+    result = await memory_topics.upsert_topic(
+        _NoTouchDB(), uuid4(), "career", "이직 조건", body
+    )
+    assert result == {
+        "saved": False,
+        "status": "too_long",
+        "reason": "TOO_LONG",
+        "limit": 20_000,
+        "length": 20_001,
+        "hint": "핵심만 남겨 줄인 뒤 다시 저장해 주세요.",
+    }

@@ -38,6 +38,7 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.memories import LIMITS
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
@@ -309,7 +310,7 @@ class PrepareArgs(BaseModel):
 
 
 class RememberArgs(BaseModel):
-    text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
+    text: str = Field(min_length=1, max_length=LIMITS["fact"] * 4, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
     kind: Literal["fact", "preference", "rule"] = "fact"
@@ -343,8 +344,8 @@ class ReadMemoryTopicArgs(BaseModel):
 
 class WriteMemoryTopicArgs(BaseModel):
     slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    title: str = Field(min_length=1, max_length=120)
-    body: str = Field(min_length=1, max_length=20000)
+    title: str = Field(min_length=1, max_length=LIMITS["topic_title"] * 4)
+    body: str = Field(min_length=1, max_length=LIMITS["topic_body"] * 4)
 
 
 class RecentOutcomesArgs(BaseModel):

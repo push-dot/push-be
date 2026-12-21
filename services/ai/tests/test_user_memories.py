@@ -35,6 +35,30 @@ class Rows:
         del self.texts[args[1]:]
 
 
+class MemoryDb:
+    """user_memories write path: records every write, optionally with a same-key row."""
+
+    def __init__(self, same=None):
+        self.same = same
+        self.writes: list[str] = []
+
+    def q(self):
+        return self
+
+    async def do(self, work):
+        return await work()
+
+    async def fetch(self, sql, *args):
+        return []
+
+    async def fetchrow(self, sql, *args):
+        assert sql == memories._SAME
+        return self.same
+
+    async def execute(self, sql, *args):
+        self.writes.append(sql)
+
+
 @pytest.mark.asyncio
 async def test_resident_number_is_refused():
     for number in ("내 주민번호는 900101-1234567", "9001011234567"):
@@ -65,6 +89,41 @@ async def test_remember_saves_nothing_without_a_user_or_text():
     assert await memories.remember(Rows(), "not-a-uuid", "x") == {"saved": False}
     assert await memories.remember(Rows(), USER, "   ") == {"saved": False}
     assert await memories.memory_lines(None, USER) == []
+
+
+@pytest.mark.asyncio
+async def test_over_long_fact_is_refused_with_a_reason_and_never_cut():
+    db = MemoryDb()
+    text = "가" * (memories.LIMITS["fact"] + 1)
+    result = await memories.remember(db, USER, text)
+    assert result == {
+        "saved": False,
+        "status": "too_long",
+        "reason": "TOO_LONG",
+        "limit": 300,
+        "length": 301,
+        "hint": "한 문장으로 줄여서 다시 저장해 주세요.",
+    }
+    assert db.writes == []
+
+
+@pytest.mark.asyncio
+async def test_over_long_fact_leaves_an_existing_same_key_row_untouched():
+    db = MemoryDb(same={"id": uuid4(), "archived_at": None})
+    result = await memories.remember(db, USER, "나" * 301)
+    assert result["reason"] == "TOO_LONG"
+    assert db.writes == []
+
+
+@pytest.mark.asyncio
+async def test_fact_at_the_limit_saves_normally():
+    db = MemoryDb()
+    text = "다" * memories.LIMITS["fact"]
+    result = await memories.remember(db, USER, text)
+    assert result["saved"] is True
+    assert result["status"] == "added"
+    assert result["text"] == text
+    assert any(sql.startswith("INSERT INTO user_memories") for sql in db.writes)
 
 
 def test_remember_tool_args_refuse_whitespace_only_text():

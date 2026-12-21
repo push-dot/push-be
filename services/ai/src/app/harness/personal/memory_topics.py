@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
-from app.harness.personal.memories import _blocked_tombstone, _key, _uid
+from app.harness.personal.memories import _blocked_tombstone, _key, _uid, too_long
 
 # Only titles are cheap enough for every turn; the body is read on demand (O-29).
 TITLE_LIMIT = 20
@@ -63,6 +63,9 @@ async def upsert_topic(
     bid = _uid(bot_id)
     if db is None or uid is None:
         return {"saved": False}
+    refused = too_long("topic_title", title) or too_long("topic_body", body)
+    if refused:
+        return refused
     key = _key(title)
     blocked = []
     for raw in body.splitlines():

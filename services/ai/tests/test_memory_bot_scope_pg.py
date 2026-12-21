@@ -214,7 +214,7 @@ async def test_pinned_and_rule_memories_are_never_archived_by_the_keep_limit(db)
     assert active == memories.KEEP_LIMIT
 
 
-async def test_remember_reports_added_refreshed_truncated_and_schedule_status(db):
+async def test_remember_reports_added_refreshed_too_long_and_schedule_status(db):
     db, made = db
     user = await person(db, made)
     bot = await company_bot(db, user, "A")
@@ -226,10 +226,17 @@ async def test_remember_reports_added_refreshed_truncated_and_schedule_status(db
     assert refreshed["status"] == "refreshed"
     assert refreshed["memory_id"] == added["memory_id"]
 
+    before = await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
     long_text = "가" * (memories.TEXT_MAX + 40)
-    truncated = await memories.remember(db, user, long_text, bot_id=bot)
-    assert truncated["status"] == "truncated"
-    assert len(truncated["text"]) == memories.TEXT_MAX
+    too_long = await memories.remember(db, user, long_text, bot_id=bot)
+    assert too_long["status"] == "too_long"
+    assert too_long["reason"] == "TOO_LONG"
+    assert too_long["limit"] == memories.TEXT_MAX
+    assert too_long["length"] == len(long_text)
+    assert (
+        await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
+        == before
+    )
 
     before = await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
     rejected = await memories.remember(db, user, "내일 2시 1차 면접이 있어요", bot_id=bot)
