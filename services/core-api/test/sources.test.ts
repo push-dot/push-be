@@ -43,6 +43,21 @@ const deps = (seen: Array<Call>): Deps => ({
   },
 });
 
+const OTHER = "99999999-9999-4999-8999-999999999999";
+
+const depsFor = (userId: string, seen: Array<Call>): Deps => {
+  const base = deps(seen);
+  return {
+    ...base,
+    query: async (sql, params = []) => (sql.includes("access_tokens")
+      ? { rows: [{ ...authRow, id: userId }], rowCount: 1 }
+      : base.query(sql, params)),
+  };
+};
+
+const insertedKeys = (seen: Array<Call>): Array<unknown> =>
+  seen.flatMap((call) => (call.sql.includes("INSERT INTO sources") ? [call.params[9]] : []));
+
 const upload = (file: File | null, kind: string | null = "RESUME") => {
   const form = new FormData();
   if ((kind !== null && kind !== undefined)) {form.set("kind", kind);}
@@ -73,7 +88,7 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.ok(insert);
   assert.equal(insert.params[0], body.data.id);
   assert.equal(insert.params[6], `db://sources/${body.data.id}`);
-  assert.equal(insert.params[9], `sources/${USER}/${String(body.data.id)}`);
+  assert.equal(insert.params[9], `sources/${USER}/sha256/${sha}`);
   assert.equal(insert.params[10], "RESUME");
   assert.match(insert.sql, /doc_kind/);
   assert.doesNotMatch(insert.sql, /\bcontent\b/);
@@ -84,6 +99,41 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(job.params[2], "q:ingest");
   assert.deepEqual(JSON.parse(String(job.params[7])), { sourceId: body.data.id });
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO credit_reservations")), false);
+});
+
+test("one user's identical uploads share one content-hash object", async () => {
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("same resume");
+  for (const name of ["first.txt", "second.txt"]) {
+    resetLimits();
+    const res = await handle(upload(new File([bytes], name, { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+    assert.equal(res.status, 201);
+  }
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
+  assert.deepEqual(insertedKeys(seen), [key, key]);
+  assert.deepEqual([...bucket.objects.keys()], [key]);
+});
+
+test("another user's identical upload gets a different object key", async () => {
+  const seen: Array<Call> = [];
+  const bytes = new TextEncoder().encode("same resume");
+  resetLimits();
+  assert.equal((await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, deps(seen))).status, 201);
+  resetLimits();
+  assert.equal((await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, depsFor(OTHER, seen))).status, 201);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  assert.deepEqual(insertedKeys(seen), [`sources/${USER}/sha256/${sha}`, `sources/${OTHER}/sha256/${sha}`]);
+});
+
+test("different bytes get different object keys", async () => {
+  const seen: Array<Call> = [];
+  for (const text of ["first resume", "second resume"]) {
+    resetLimits();
+    assert.equal((await handle(upload(new File([text], "cv.txt", { type: "text/plain" })), env, deps(seen))).status, 201);
+  }
+  const [first, second] = insertedKeys(seen);
+  assert.notEqual(first, second);
 });
 
 test("source upload retries without doc_kind when the column is missing", async () => {
@@ -551,8 +601,7 @@ test("an upload puts the bytes in R2 and the row keeps only the key", async () =
   const bytes = new TextEncoder().encode("hello resume");
   const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
   assert.equal(res.status, 201);
-  const { data } = await readJson<{ data: JsonObject }>(res);
-  const key = `sources/${USER}/${String(data.id)}`;
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
   assert.deepEqual([...bucket.objects.keys()], [key]);
   assert.equal(bucket.objects.get(key)?.contentType, "text/plain");
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
@@ -569,18 +618,24 @@ test("without the FILES bucket an upload is 503 NOT_CONFIGURED and writes no row
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO sources")), false);
 });
 
-test("a failed insert removes the object it just put", async () => {
+test("a failed insert queues the object for the reference-checked purge instead of deleting it", async () => {
   resetLimits();
   const bucket = new MemoryBucket();
-  const base = deps([]);
+  const seen: Array<Call> = [];
+  const base = deps(seen);
   const failing: Deps = { ...base, query: async (sql, params) => {
     if (sql.includes("INSERT INTO sources")) {throw new Error("db down");}
     return base.query(sql, params);
   } };
-  const res = await handle(upload(new File(["x"], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
+  const bytes = new TextEncoder().encode("x");
+  const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
   assert.equal(res.status, 500);
-  assert.equal(bucket.objects.size, 0);
-  assert.equal(bucket.deleted.length, 1);
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
+  assert.deepEqual(bucket.deleted, []);
+  assert.equal(bucket.objects.has(key), true);
+  const queued = seen.find((call) => call.sql.includes("INSERT INTO file_purges"));
+  assert.ok(queued);
+  assert.deepEqual(queued.params, [key]);
 });
 
 const contentRequest = (id: string): Request => new Request(`https://core.example/api/v1/sources/${id}/content`, { headers: { authorization: "Bearer t" } });
