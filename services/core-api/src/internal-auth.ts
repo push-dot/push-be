@@ -14,7 +14,7 @@ const ACT_AS_USER = `SELECT id, display_name, locale, plan, subscription_status,
 // handler rejects never spends the person's approval.
 export type ActAs = { userId: string; companyId: string | null; claimed: Array<{ id: string; key: string | null }> };
 
-const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
+export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/postings$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/postings\/[^/]+$/, new Set(["GET", "PATCH"])],
   [/^\/api\/v1\/postings\/[^/]+\/bookmark$/, new Set(["POST", "DELETE"])],
@@ -71,6 +71,31 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/profiles\/[^/]+\/offer$/, new Set(["POST"])],
   [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
 ];
+
+// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch,
+// all /api/v1/internal/* code, vault, browser log routes) is a read or infrastructure, not an AI write.
+export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
+  [/^\/api\/v1\/postings$/, new Set(["POST"])],
+  [/^\/api\/v1\/postings\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/postings\/[^/]+\/bookmark$/, new Set(["POST", "DELETE"])],
+  [/^\/api\/v1\/postings\/[^/]+\/(apply|close)$/, new Set(["POST"])],
+  [/^\/api\/v1\/postings\/[^/]+\/applicants\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/me\/offers\/[^/]+\/(accept|decline|messages)$/, new Set(["POST"])],
+  [/^\/api\/v1\/me\/profile$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/calendar\/events$/, new Set(["POST"])],
+  [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
+  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/posts$/, new Set(["POST"])],
+  [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
+  [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
+  [/^\/api\/v1\/profiles\/[^/]+\/offer$/, new Set(["POST"])],
+  [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
+];
+
+export const isAiWrite = (method: string, path: string): boolean =>
+  AI_WRITE_ROUTES.some(([pattern, methods]) => methods.has(method) && pattern.test(path));
 
 // AI calls that commit the user need the TOOL_ACTION card the user approved for the same target, in
 // every access mode (약관 9조3항). services/ai/src/app/harness/policy.py ALWAYS_ASK_TOOLS asks for them.
@@ -248,7 +273,8 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
     throw new HttpError(401, "UNAUTHORIZED", "unauthorized");
   }
   if (!hasAct) {return null;}
-  if (!actAsAllowed(request.method, new URL(request.url).pathname)) {
+  const path = new URL(request.url).pathname;
+  if (!actAsAllowed(request.method, path)) {
     throw new HttpError(403, "FORBIDDEN", "not available to the ai worker");
   }
   const userId = parseUuid(request.headers.get("x-push-act-as") || "");
@@ -260,7 +286,13 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
     const member = await one(query, "SELECT 1 FROM company_members WHERE user_id = $1 AND company_id = $2", [userId, companyId]);
     if (!member) {throw new HttpError(403, "FORBIDDEN", "not a member of this company");}
   }
-  const claimed = await requireApproval(request, new URL(request.url).pathname, userId, companyId, query);
+  if (isAiWrite(request.method, path)) {
+    const settings = await one(query, "SELECT to_jsonb(s) ->> 'ai_access_mode' AS mode FROM user_settings s WHERE s.user_id = $1", [userId]);
+    if (settings?.mode === "READ_ONLY") {
+      throw new HttpError(403, "READ_ONLY", "this account lets the AI read only");
+    }
+  }
+  const claimed = await requireApproval(request, path, userId, companyId, query);
   return { userId, companyId, claimed };
 };
 
