@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.framework.provider_failure import ProviderHttpError
+from app.framework.provider_failure import AUTH, CREDIT, ProviderHttpError
 from app.queue.circuit import FAIL_WINDOW_S, ProviderCircuit
 from tests.test_queue_worker import CONV, MemoryJobs, queued, worker
 
@@ -20,6 +20,31 @@ IDS = [
 
 def circuit_on(redis):
     return ProviderCircuit(redis, now=lambda: NOW)
+
+
+class BlockDB:
+    def __init__(self):
+        self.blocks = {}
+        self.calls = []
+
+    def q(self):
+        return self
+
+    async def execute(self, sql, *args):
+        self.calls.append((sql, args))
+        if sql.startswith("INSERT INTO provider_blocks"):
+            self.blocks[args[0]] = args[1]
+        elif sql.startswith("DELETE FROM provider_blocks"):
+            self.blocks.pop(args[0], None)
+        return "OK"
+
+
+class BrokenBlockDB:
+    def q(self):
+        return self
+
+    async def execute(self, sql, *args):
+        raise RuntimeError("db down")
 
 
 @pytest.mark.asyncio
@@ -59,6 +84,33 @@ async def test_probe_closes_the_circuit_after_success():
         return True
 
     assert await circuit.probe_open(healthy) is True
+    assert await circuit.is_open("OPENAI") is False
+
+
+@pytest.mark.asyncio
+async def test_opening_the_circuit_records_the_block_and_close_clears_it():
+    redis = FakeRedis(decode_responses=True)
+    db = BlockDB()
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=db)
+    for _ in range(4):
+        assert await circuit.record_failure("OPENAI", NOW, cause=CREDIT) is False
+    assert db.blocks == {}
+    assert await circuit.record_failure("OPENAI", NOW, cause=CREDIT) is True
+    assert db.blocks == {"OPENAI": "provider_credit"}
+    assert db.calls[-1][1][2] == NOW
+    await circuit.close("OPENAI")
+    assert db.blocks == {}
+
+
+@pytest.mark.asyncio
+async def test_a_provider_block_db_failure_does_not_break_the_worker():
+    redis = FakeRedis(decode_responses=True)
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=BrokenBlockDB())
+    for _ in range(4):
+        await circuit.record_failure("OPENAI", NOW, cause=AUTH)
+    assert await circuit.record_failure("OPENAI", NOW, cause=AUTH) is True
+    assert await circuit.is_open("OPENAI") is True
+    await circuit.close("OPENAI")
     assert await circuit.is_open("OPENAI") is False
 
 

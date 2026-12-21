@@ -291,7 +291,9 @@ class Worker:
             return False
         ai = (job.get("payload") or {}).get("ai") or {}
         provider = str(details.get("provider") or ai.get("provider") or "OPENAI")
-        opened = await self.circuit.record_failure(provider, self.now())
+        opened = await self.circuit.record_failure(
+            provider, self.now(), cause=details.get("cause")
+        )
         if not opened and not await self.circuit.is_open(provider):
             return False
         await self._hold(job, msg)

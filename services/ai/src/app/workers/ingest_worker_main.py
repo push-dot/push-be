@@ -48,7 +48,7 @@ async def main() -> None:
         {"ingest": make_ingest(db.q, store, ingestor, config=config)},
         int(os.environ.get("QUEUE_CONCURRENCY", "2")),
         min_idle_ms=600_000,
-        circuit=ProviderCircuit(redis),
+        circuit=ProviderCircuit(redis, db=db),
         probe=managed_probe(config),
     )
     stop_on_signals(worker.stop)
