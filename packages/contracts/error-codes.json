@@ -35,7 +35,7 @@
   "EMAIL_TAKEN": {"status":[409],"ko":"이미 가입된 메일이에요. 다른 메일로 해 주세요.","en":"This email is already registered. Use another one."},
   "FEATURE_DISABLED": {"status":[403],"ko":"지금은 쓸 수 없는 기능이에요. 나중에 다시 확인해 주세요.","en":"This feature is unavailable right now. Check back later."},
   "FILES_UNAVAILABLE": {"status":[503],"ko":"파일을 지금 가져올 수 없어요. 조금 뒤에 다시 해 주세요.","en":"Files can't be loaded right now. Please try again later."},
-  "FOLLOWUP_LIMIT": {"status":[409],"ko":"이어서 할 수 있는 횟수를 다 썼어요. 새로 시작해 주세요.","en":"You've used all follow-ups. Start a new one."},
+  "FOLLOWUP_LIMIT": {"status":[409],"ko":"예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.","en":"You can have 5 scheduled checks at a time and make 10 a day."},
   "FORBIDDEN": {"status":[403],"ko":"이 작업을 할 권한이 없어요. 권한을 확인해 주세요.","en":"You don't have permission for this. Check your access."},
   "FREE_MAIL_DOMAIN": {"status":[422],"ko":"무료 메일 주소는 쓸 수 없어요. 회사 메일로 다시 해 주세요.","en":"Free email addresses aren't allowed. Use a work email."},
   "GITHUB_API_ERROR": {"status":[502],"ko":"깃허브와 연결이 안 됐어요. 조금 뒤에 다시 해 주세요.","en":"Couldn't reach GitHub. Please try again later."},

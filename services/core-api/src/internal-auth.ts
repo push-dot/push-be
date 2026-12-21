@@ -53,6 +53,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/internal\/code-sessions\/[^/]+\/published$/, new Set(["POST"])],
   // Code actions: code-api reads the session pull request and runs an approved merge, issue or comment (routes/code-actions.ts).
   [/^\/api\/v1\/internal\/code-actions\/[^/]+\/(pull-state|merge|issue|comment)$/, new Set(["POST"])],
+  // 4-6: the propose_followup tool, after the user approved its card.
+  [/^\/api\/v1\/internal\/bots\/[^/]+\/followups$/, new Set(["POST"])],
   // Vault: the AI opens a secure-input card, asks whether a secret exists, and reveals one from the browser fill step only (routes/vault.ts).
   [/^\/api\/v1\/internal\/vault\/requests$/, new Set(["POST"])],
   [/^\/api\/v1\/vault\/sites$/, new Set(["GET"])],

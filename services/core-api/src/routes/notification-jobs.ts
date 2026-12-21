@@ -9,7 +9,7 @@ import { plainLine } from "./bots.ts";
 import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
-import { runRoutines } from "./routines.ts";
+import { runProposedFollowups, runRoutines } from "./routines.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -525,6 +525,12 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
   }
+  let followups = 0;
+  try {
+    followups = await runProposedFollowups(ctx);
+  } catch (error) {
+    console.error(JSON.stringify({ followupError: String(error instanceof Error ? error.message : error) }));
+  }
   let eventWakes = 0;
   try {
     eventWakes = await runEventTriggers(ctx);
@@ -534,6 +540,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   const counts = { briefings, deadlines, reminders, watched };
   if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
   if (routines > 0) {Object.assign(counts, { routines });}
+  if (followups > 0) {Object.assign(counts, { followups });}
   if (eventWakes > 0) {Object.assign(counts, { eventWakes });}
   return data(200, counts, ctx.rid);
 };

@@ -605,7 +605,6 @@ export const routes: Array<Route> = [
     tag: "bots",
     summary: "Cancel a schedule the user approved",
     description: "Idempotent: a canceled one answers the same 200. 409 INVALID_TRANSITION once it runs or ran. 404 when it is not the caller's proposed wakeup.",
-    planned: true,
     params: [pathParam("id")],
     responses: {
       200: ok(obj({ id: uuid, status: enumOf("CANCELED") })),

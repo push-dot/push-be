@@ -118,7 +118,7 @@ export const routineJobOutcome = async (
   const routineId = typeof payload.routineId === "string" ? payload.routineId : null;
   const wakeupId = typeof payload.wakeupId === "string" ? payload.wakeupId : null;
   const eventTrigger = payload.eventTrigger !== undefined && payload.eventTrigger !== null;
-  if (!routineId && !eventTrigger) {return false;}
+  if (!routineId && !eventTrigger && !wakeupId) {return false;}
   const wakeup = wakeupId
     ? await one(ctx.deps.query, "SELECT * FROM bot_wakeups WHERE id = $1", [wakeupId])
     : null;
