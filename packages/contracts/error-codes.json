@@ -112,6 +112,8 @@
   "SIGNUP_STEP_REQUIRED": {"status":[409],"ko":"가입 절차를 먼저 끝내야 해요. 남은 단계를 진행해 주세요.","en":"Finish signing up first. Complete the remaining steps."},
   "SITE_NOT_CONNECTED": {"status":[409],"ko":"사이트가 연결되지 않았어요. 먼저 연결한 뒤 다시 해 주세요.","en":"The site isn't connected. Connect it first."},
   "STORAGE_QUOTA_EXCEEDED": {"status":[413],"ko":"저장 공간이 꽉 찼어요. 파일을 정리한 뒤 다시 해 주세요.","en":"Storage is full. Clear some files and try again."},
+  "TASK_BLOCKED": {"status":[409],"ko":"아직 진행 중인 일이 있어요. 끝난 뒤 다시 해 주세요.","en":"This task still has work in progress. Try again when it is done."},
+  "TASK_CLOSED": {"status":[409],"ko":"이미 끝난 할 일이에요. 목록을 새로 고쳐 주세요.","en":"This task is already closed. Refresh the list."},
   "TEMPORARILY_UNAVAILABLE": {"status":[503],"retry":true,"ko":"잠시 연결이 불안정해요. 조금 뒤에 다시 해 주세요.","en":"We're briefly unavailable. Please try again shortly."},
   "TOKEN_EXPIRED": {"status":[401,410],"ko":"로그인 정보가 만료됐어요. 다시 로그인해 주세요.","en":"Your sign-in expired. Please sign in again."},
   "TOO_MANY_FAILURES": {"status":[429],"ko":"실패가 여러 번 이어졌어요. 잠시 뒤에 다시 해 주세요.","en":"Too many attempts failed in a row. Please try again later."},

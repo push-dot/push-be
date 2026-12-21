@@ -52,13 +52,12 @@ export const routes: Array<Route> = [
     tag: "me",
     summary: "Move a bot task: reopen, retry, stop or finish",
     description: "open reopens (also from done or canceled), canceled stops, done finishes. The status the task already has answers 200 unchanged true with no revision check, so a repeat is safe. Any 409: reload the list.",
-    planned: true,
     params: [pathParam("id")],
     body: body(closed({ status: enumOf("open", "done", "canceled"), expectedRevision: int })),
     responses: {
       200: ok(obj({ task: ref("BotTask"), unchanged: { type: "boolean" } })),
       404: { description: "NOT_FOUND" },
-      409: { description: "INVALID_TRANSITION, or REVISION_CONFLICT with details.currentRevision" },
+      409: { description: "INVALID_TRANSITION, REVISION_CONFLICT with details.currentRevision, or TASK_BLOCKED with details.blockers (open approvals, running jobs or future events)" },
     },
   }),
 ];
