@@ -12,7 +12,7 @@ import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
 import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, getArtifact, patchConversation, postAttachment, postMessage, resolveApproval, withApprovalAnswerKey } from "./routes/conversations.ts";
-import { listUsage } from "./routes/usage.ts";
+import { listUsage, usageSummary } from "./routes/usage.ts";
 import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jobs.ts";
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
 import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
@@ -369,6 +369,7 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "POST" && path === "/api/v1/billing/webhook/app-store") {return appleWebhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/google-play") {return googleWebhook(ctx);}
 
+  if (method === "GET" && path === "/api/v1/ai/usage/summary") {return usageSummary(ctx);}
   if (method === "GET" && path === "/api/v1/ai/usage") {return listUsage(ctx);}
   const queueJob = path.match(/^\/api\/v1\/ai\/jobs\/([^/]+)$/);
   if (method === "GET" && queueJob) {return getQueueJob(ctx, queueJob[1]);}

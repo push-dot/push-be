@@ -107,7 +107,7 @@ export interface paths {
         };
         /**
          * My AI usage per day, week or month and per model
-         * @description Only the caller's SETTLED usage. writeOffMicroCredits is the same period's WRITE_OFF ledger total; netMicroCredits = max(0, costMicroCredits - writeOffMicroCredits), so a month's net equals billing. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the same periods billing uses. 400 VALIDATION_ERROR for a bad bucket, tz or date.
+         * @description Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date.
          */
         get: operations["getAiUsageSummary"];
         put?: never;
@@ -9328,6 +9328,8 @@ export interface operations {
                 bucket?: "day" | "week" | "month";
                 /** @description IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses. */
                 tz?: string;
+                /** @description json (default) or a CSV attachment */
+                format?: "json" | "csv";
             };
             header?: never;
             path?: never;
@@ -9343,34 +9345,19 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: {
-                            /** @enum {string} */
-                            bucket: "day" | "week" | "month";
-                            /** Format: date-time */
-                            from: string;
-                            periods: {
-                                costMicroCredits: number;
-                                inputTokens: number;
+                            buckets: {
                                 models: {
-                                    costMicroCredits: number;
                                     inputTokens: number;
                                     model: string;
                                     outputTokens: number;
+                                    settledMicroCredits: number;
                                 }[];
-                                netMicroCredits: number;
-                                outputTokens: number;
+                                settledMicroCredits: number;
                                 /** Format: date-time */
                                 start: string;
+                                totalMicroCredits: number;
                                 writeOffMicroCredits: number;
                             }[];
-                            /** Format: date-time */
-                            to: string;
-                            totals: {
-                                costMicroCredits: number;
-                                inputTokens: number;
-                                netMicroCredits: number;
-                                outputTokens: number;
-                                writeOffMicroCredits: number;
-                            };
                         };
                     };
                 };

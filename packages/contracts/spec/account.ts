@@ -44,8 +44,6 @@ const usageWindow = [
   query("bucket", { ...enumOf("day", "week", "month"), default: "month" }, "day and week buckets start in tz; month uses the periods billing uses"),
   query("tz", { type: "string", default: "Asia/Seoul" }, "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses."),
 ];
-const usageTokens = { inputTokens: int, outputTokens: int, costMicroCredits: int };
-
 export const routes: Array<Route> = [
   get("gateway", "/health", {
     tag: "health",
@@ -506,22 +504,20 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/ai/usage/summary", {
     tag: "ai",
     summary: "My AI usage per day, week or month and per model",
-    description: "Only the caller's SETTLED usage. writeOffMicroCredits is the same period's WRITE_OFF ledger total; netMicroCredits = max(0, costMicroCredits - writeOffMicroCredits), so a month's net equals billing. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the same periods billing uses. 400 VALIDATION_ERROR for a bad bucket, tz or date.",
-    planned: true,
-    params: usageWindow,
+    description: "Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date.",
+    params: [
+      ...usageWindow,
+      query("format", { ...enumOf("json", "csv"), default: "json" }, "json (default) or a CSV attachment"),
+    ],
     responses: {
       200: ok(obj({
-        bucket: enumOf("day", "week", "month"),
-        from: dateTime,
-        to: dateTime,
-        periods: arr(obj({
+        buckets: arr(obj({
           start: dateTime,
-          ...usageTokens,
+          models: arr(obj({ model: str, inputTokens: int, outputTokens: int, settledMicroCredits: int })),
+          settledMicroCredits: int,
           writeOffMicroCredits: int,
-          netMicroCredits: int,
-          models: arr(obj({ model: str, ...usageTokens })),
+          totalMicroCredits: int,
         })),
-        totals: obj({ ...usageTokens, writeOffMicroCredits: int, netMicroCredits: int }),
       })),
       400: { description: "VALIDATION_ERROR" },
     },
