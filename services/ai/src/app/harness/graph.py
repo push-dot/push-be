@@ -39,6 +39,7 @@ from app.harness.approval import (
 )
 from app.harness.approvals import insert_chat_approval
 from app.harness.memory import (
+    drop_unanswered_calls,
     memory_update,
     merge_memory,
     message_text,
@@ -1080,6 +1081,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if shortened:
             by_id = {m.id: m for m in shortened}
             messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
+        messages = drop_unanswered_calls(messages)
         target = chat if over else chat.bind_tools(offered)
         thinking()
 

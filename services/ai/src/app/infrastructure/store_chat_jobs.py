@@ -68,6 +68,10 @@ class ChatJobStore:
             "UPDATE chat_jobs SET status='RUNNING', attempt=attempt+1, "
             "updated_at=$1 WHERE id = ("
             "  SELECT id FROM chat_jobs WHERE status='PENDING' AND run_at<=now()"
+            # Local dev loop only (Redis queue in production): one running job per conversation.
+            "  AND NOT EXISTS (SELECT 1 FROM chat_jobs r"
+            "   WHERE r.conversation_id = chat_jobs.conversation_id"
+            "   AND r.status = 'RUNNING')"
             + owns +
             "  ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED"
             ") RETURNING id, user_id, conversation_id, payload, attempt",
