@@ -2,6 +2,7 @@ import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
 import { HttpError } from "../http.ts";
+import { errorForLog } from "../observability.ts";
 import type { Ctx } from "../types.ts";
 import { classifyByRules } from "../mail-classification.ts";
 import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";
@@ -367,7 +368,7 @@ export const runEventTriggers = async (ctx: Ctx): Promise<number> => {
     } catch (error) {
       console.error(JSON.stringify({
         eventTriggerError: `${String(trigger.service)}:${String(trigger.event_type)}`,
-        message: String(error instanceof Error ? error.message : error),
+        message: errorForLog(error),
       }));
     }
   }

@@ -18,7 +18,7 @@ const USAGE_STEP = [
   "              usage.cacheWriteTokens += u.cache_creation_input_tokens || 0;",
   "            }",
   "          } catch (error) {",
-  "            console.log(\"usage unavailable: \" + error.message);",
+  "            console.log(\"usage unavailable: \" + (error instanceof Error ? error.name : typeof error));",
   "          }",
   "          fs.writeFileSync(\"push-usage.json\", JSON.stringify({ usage }) + String.fromCharCode(10));",
   "          '",

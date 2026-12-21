@@ -233,7 +233,7 @@ class FakeCore implements CoreRuns {
   }
 
   pushTokens: Array<string> = [];
-  failPush: HttpError | null = null;
+  failPush: Error | null = null;
   pushAs: PublishedAs = "app";
 
   pushToken(runId: string) {
@@ -949,6 +949,30 @@ test("through the session runtime: a failed push marks the publish FAILED and ap
   sandbox.pushExit = 0;
   assert.equal((await approve(rt, id, "k")).status, 200);
   assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
+});
+
+test("through the session runtime: a database error during the push stores and returns only its SQLSTATE", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
+  const core = new FakeCore();
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "test-secret", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  core.failPush = Object.assign(
+    new Error('duplicate key value violates unique constraint "users_email_key" Key (email)=(someone@example.com)'),
+    { code: "23505", constraint: "users_email_key", table: "users" },
+  );
+  const failed = await approve(rt, id, "k");
+  assert.equal(failed.status, 502);
+  const failedBody: { error: { code: string; message: string } } = await failed.json();
+  assert.equal(failedBody.error.code, "GITHUB_PUSH_FAILED");
+  assert.equal(failedBody.error.message, "database error");
+  assert.equal(JSON.stringify(failedBody).includes("someone@example.com"), false);
+  const stored = await store.getPublish(id);
+  assert.deepEqual(stored?.error, { code: "DATABASE_ERROR", message: "database error" });
+  assert.equal(JSON.stringify(stored ?? null).includes("someone@example.com"), false);
 });
 
 test("with a repository the agent gets push-action; what it proposed becomes pending actions, scrubbed, after the run", async () => {

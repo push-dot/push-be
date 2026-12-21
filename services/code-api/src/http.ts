@@ -5,6 +5,19 @@
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** Error text safe to log or store: a database error keeps only its SQLSTATE, constraint and table, never row values. */
+export function errorForLog(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && SQLSTATE.test(error.code)) {
+    const named: Array<string> = [];
+    if ("constraint" in error && typeof error.constraint === "string") {named.push(`constraint=${error.constraint}`);}
+    if ("table" in error && typeof error.table === "string") {named.push(`table=${error.table}`);}
+    return ["database error " + error.code, ...named].join(" ");
+  }
+  return (error instanceof Error ? error.message : String(error)).slice(0, 500);
+}
+
 export type Json = string | number | boolean | null | Array<Json> | JsonObject;
 
 export interface JsonObject {

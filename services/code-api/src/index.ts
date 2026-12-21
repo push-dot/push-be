@@ -4,7 +4,7 @@ import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
 import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
-import { data, errorResponse, requestIdOf } from "./http.ts";
+import { data, errorForLog, errorResponse, requestIdOf } from "./http.ts";
 import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
@@ -83,7 +83,7 @@ const worker = {
   },
   scheduled(_event: unknown, env: CodeEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): void {
     ctx.waitUntil(runScheduled(env).catch((error: unknown) => {
-      console.error(`code-api cron failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code-api cron failed: ${errorForLog(error)}`);
     }));
   },
 };

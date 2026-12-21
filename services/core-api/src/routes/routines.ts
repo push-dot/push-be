@@ -6,6 +6,7 @@ import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { enqueueResumeJob } from "../ai-jobs.ts";
 import { asJsonObject } from "../json.ts";
+import { errorForLog } from "../observability.ts";
 import type { JsonObject } from "../json.ts";
 import { recordCheckFeedback } from "./check-feedback.ts";
 import { ensureEventTriggers } from "./event-triggers.ts";
@@ -632,7 +633,7 @@ export const runRoutines = async (ctx: Ctx): Promise<number> => {
       if (await runRoutine(ctx, routine, now, dbTime)) {queued += 1;}
     } catch (error) {
       console.error(JSON.stringify({
-        routineError: String(routine.id), message: String(error instanceof Error ? error.message : error),
+        routineError: String(routine.id), message: errorForLog(error),
       }));
     }
   }
@@ -715,7 +716,7 @@ export const runProposedFollowups = async (ctx: Ctx): Promise<number> => {
     } catch (error) {
       console.error(JSON.stringify({
         proposedFollowupError: wakeupId,
-        message: String(error instanceof Error ? error.message : error),
+        message: errorForLog(error),
       }));
       // A claimed row never returns to QUEUED; leaving it RUNNING would also block its cancel.
       await query(ctx.deps.query,

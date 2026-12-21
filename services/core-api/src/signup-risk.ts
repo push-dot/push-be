@@ -1,6 +1,7 @@
 import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
 import { clientIp, sha256Hex } from "./http.ts";
+import { errorForLog } from "./observability.ts";
 import { allow } from "./ratelimit.ts";
 import type { Ctx } from "./types.ts";
 
@@ -76,6 +77,6 @@ export const noteSignup = async (ctx: Ctx, userId: string, email: string | null)
       args: { reason: "IP_BURST" },
     });
   } catch (error) {
-    console.warn(`signup-risk: could not flag signup review: ${String(error)}`);
+    console.warn(`signup-risk: could not flag signup review: ${errorForLog(error)}`);
   }
 };

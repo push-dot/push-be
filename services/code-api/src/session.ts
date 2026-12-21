@@ -13,7 +13,7 @@ import type { BlobBucket } from "./blobs.ts";
 import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
 import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
-import { HttpError, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, SQLSTATE, data, errorForLog, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
@@ -159,7 +159,7 @@ export class SessionRuntime {
     const rid = requestIdOf(request);
     return this.route(request, rid).catch((error: unknown) => {
       if (error instanceof HttpError) {return errorOf(error, rid);}
-      console.error(`code session failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code session failed: ${errorForLog(error)}`);
       return errorResponse(500, "INTERNAL", "internal error", rid);
     });
   }
@@ -286,7 +286,7 @@ export class SessionRuntime {
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
-      console.error(`code session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code session ${sessionId} failed: ${errorForLog(error)}`);
     });
     return startSeq;
   }
@@ -813,6 +813,9 @@ function modelField(value: unknown): string | null {
 
 function failureOf(error: unknown): PublishError {
   if (error instanceof HttpError) {return { code: error.code, message: error.message };}
-  if (error instanceof Error && "code" in error && typeof error.code === "string") {return { code: error.code, message: error.message.slice(0, 500) };}
+  if (error instanceof Error && "code" in error && typeof error.code === "string") {
+    if (SQLSTATE.test(error.code)) {return { code: "DATABASE_ERROR", message: "database error" };}
+    return { code: error.code, message: error.message.slice(0, 500) };
+  }
   return { code: "PUBLISH_FAILED", message: "the push failed" };
 }

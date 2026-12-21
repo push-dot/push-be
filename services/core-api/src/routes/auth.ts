@@ -4,6 +4,7 @@ import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../d
 import type { Row } from "../db.ts";
 import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
+import { errorForLog } from "../observability.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";
@@ -569,7 +570,7 @@ export async function deleteAccount(ctx: Ctx): Promise<Response> {
   await markForDeletion(ctx);
   const appleCode = await appleCodeFrom(ctx.request);
   // Best effort: the account is already marked for deletion, so a failed Apple call must not undo it.
-  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, error instanceof Error ? error.message : error));}
+  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
   return new Response(null, { status: 204, headers: { "x-request-id": ctx.rid } });
 }
 
