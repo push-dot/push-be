@@ -1,0 +1,57 @@
+{
+  "decisions": {
+    "ALWAYS_ASK": {
+      "READ": "EXECUTE",
+      "EXTERNAL_READ": "ASK",
+      "SAFE_WRITE": "ASK",
+      "RISKY_WRITE": "ASK"
+    },
+    "AUTO": {
+      "READ": "EXECUTE",
+      "EXTERNAL_READ": "ASK",
+      "SAFE_WRITE": "EXECUTE",
+      "RISKY_WRITE": "ASK"
+    },
+    "BYPASS": {
+      "READ": "EXECUTE",
+      "EXTERNAL_READ": "EXECUTE",
+      "SAFE_WRITE": "EXECUTE",
+      "RISKY_WRITE": "EXECUTE"
+    },
+    "READ_ONLY": {
+      "READ": "EXECUTE",
+      "EXTERNAL_READ": "EXECUTE",
+      "SAFE_WRITE": "ASK",
+      "RISKY_WRITE": "ASK"
+    }
+  },
+  "alwaysAsk": [
+    "accept_offer",
+    "apply_to_posting",
+    "change_applicant_stage",
+    "watch_calendar"
+  ],
+  "browserSubmit": [
+    "site_submit",
+    "submit_form"
+  ],
+  "readOnlyCoreRefusesWrites": true,
+  "vectors": [
+    { "mode": "ALWAYS_ASK", "tier": "READ", "decision": "EXECUTE" },
+    { "mode": "ALWAYS_ASK", "tier": "EXTERNAL_READ", "decision": "ASK" },
+    { "mode": "ALWAYS_ASK", "tier": "SAFE_WRITE", "decision": "ASK" },
+    { "mode": "ALWAYS_ASK", "tier": "RISKY_WRITE", "decision": "ASK" },
+    { "mode": "AUTO", "tier": "READ", "decision": "EXECUTE" },
+    { "mode": "AUTO", "tier": "EXTERNAL_READ", "decision": "ASK" },
+    { "mode": "AUTO", "tier": "SAFE_WRITE", "decision": "EXECUTE" },
+    { "mode": "AUTO", "tier": "RISKY_WRITE", "decision": "ASK" },
+    { "mode": "BYPASS", "tier": "READ", "decision": "EXECUTE" },
+    { "mode": "BYPASS", "tier": "EXTERNAL_READ", "decision": "EXECUTE" },
+    { "mode": "BYPASS", "tier": "SAFE_WRITE", "decision": "EXECUTE" },
+    { "mode": "BYPASS", "tier": "RISKY_WRITE", "decision": "EXECUTE" },
+    { "mode": "READ_ONLY", "tier": "READ", "decision": "EXECUTE" },
+    { "mode": "READ_ONLY", "tier": "EXTERNAL_READ", "decision": "EXECUTE" },
+    { "mode": "READ_ONLY", "tier": "SAFE_WRITE", "decision": "ASK" },
+    { "mode": "READ_ONLY", "tier": "RISKY_WRITE", "decision": "ASK" }
+  ]
+}
