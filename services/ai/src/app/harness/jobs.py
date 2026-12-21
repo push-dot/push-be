@@ -22,6 +22,10 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     job = ctx.job
     payload = dict(job.get("payload") or {})
     source = svc.graph
+    final = (
+        int(job.get("max_attempts") or 1) > 1
+        and int(job.get("attempts") or 0) + 1 >= int(job.get("max_attempts") or 1)
+    )
     state = {
         "user_id": job["user_id"],
         "conversation_id": job["conversation_id"],
@@ -30,6 +34,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         "ai": payload.get("ai"),
         "access_mode": payload.get("access_mode") or payload.get("accessMode") or "AUTO",
         "job_id": str(job["id"]),
+        "final_attempt": final,
         **turn_from_payload(payload),
         **({"resume": payload["resume"]} if payload.get("resume") else {}),
     }

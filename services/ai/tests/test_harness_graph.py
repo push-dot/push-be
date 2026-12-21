@@ -8,7 +8,7 @@ from pydantic import BaseModel
 
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import _child_resume, astream_harness, build_harness_graph
+from app.harness.graph import _OVER_NOTE, _child_resume, astream_harness, build_harness_graph
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
@@ -211,6 +211,18 @@ async def test_two_declines_end_tool_use_for_the_turn():
     )
     assert model.bound_calls[-1] is False
     assert True in model.bound_calls[:-1]
+
+
+async def test_the_last_retry_sums_up_without_tools():
+    runs = []
+    model = ScriptedChat([{"content": "마무리"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, {**_input("AUTO"), "final_attempt": True})
+    assert model.bound_calls == [False]
+    assert any(
+        isinstance(message, SystemMessage) and message.content == _OVER_NOTE
+        for message in model.seen[-1]
+    )
 
 
 async def test_bypass_runs_writes_but_asks_before_applying():

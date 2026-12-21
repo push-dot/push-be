@@ -128,6 +128,8 @@ class HarnessState(TypedDict, total=False):
     tool_cache: dict[str, str]
     # B-23: a third identical read forces a text-only answer.
     force_text: bool
+    # The job's last retry: answer with what it has, no tools.
+    final_attempt: bool
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -1054,7 +1056,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         repeated = bool(state.get("force_text"))
-        over = stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+        over = (
+            stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+            or bool(state.get("final_attempt"))
+        )
         if over:
             note = (
                 rejection.STOP_NOTE

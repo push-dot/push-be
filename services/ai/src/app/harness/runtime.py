@@ -231,6 +231,7 @@ def _state(payload: dict, conversation: dict) -> dict:
         "tool_seen": {},
         "tool_cache": {},
         "force_text": False,
+        "final_attempt": bool(payload.get("final_attempt", False)),
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }
