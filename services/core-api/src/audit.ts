@@ -37,6 +37,9 @@ export const auditArgKeys = <T extends object>(
   return [...new Set(keys.filter(isArgKey))].sort();
 };
 
+/** record_bot_audit_event (0123) accepts only snake_case steps; routes name steps after their camelCase functions. */
+export const auditStep = (step: string): string => step.replaceAll(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+
 /** The server route decides trigger/step; never read them from client headers. */
 export const recordAuditEvent = async (q: Query, input: AuditEventInput): Promise<string> => {
   const id = crypto.randomUUID();
@@ -44,7 +47,7 @@ export const recordAuditEvent = async (q: Query, input: AuditEventInput): Promis
     id,
     input.eventCode,
     input.trigger,
-    input.step,
+    auditStep(input.step),
     input.actor.kind,
     input.actor.userId ?? null,
     input.actor.actAsUserId ?? null,
