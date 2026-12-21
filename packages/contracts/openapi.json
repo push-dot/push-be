@@ -25863,6 +25863,10 @@
                           "format": "date-time",
                           "type": "string"
                         },
+                        "expiresAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
                         "path": {
                           "type": "string"
                         },
@@ -25878,7 +25882,8 @@
                         "token",
                         "path",
                         "versionId",
-                        "createdAt"
+                        "createdAt",
+                        "expiresAt"
                       ],
                       "type": "object"
                     }

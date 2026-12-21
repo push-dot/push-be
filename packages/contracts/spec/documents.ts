@@ -151,7 +151,7 @@ export const routes: Array<Route> = [
     params: [id],
     body: body(closed({ versionId: uuid }, []), false),
     responses: {
-      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime })),
+      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime, expiresAt: dateTime })),
     },
   }),
   del("core", "/api/v1/documents/{id}/share", {

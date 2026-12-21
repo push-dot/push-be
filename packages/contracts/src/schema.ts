@@ -13262,6 +13262,8 @@ export interface operations {
                         data: {
                             /** Format: date-time */
                             createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
                             path: string;
                             token: string;
                             /** Format: uuid */

@@ -20,6 +20,7 @@ const KINDS = new Set(["RESUME", "PORTFOLIO", "COVER_LETTER", "CAREER_STATEMENT"
 const TEMPLATE_ALIASES = new Map([["CLASSIC", "SIMPLE"], ["COMPACT", "ATS"]]);
 const TEMPLATES = new Set(["SIMPLE", "MODERN", "CREATIVE", "ATS", "CLASSIC", "COMPACT"]);
 const TEMPLATE_MESSAGE = "must be SIMPLE, MODERN, CREATIVE, ATS, CLASSIC or COMPACT";
+const SHARE_TTL_DAYS = 30;
 
 type Row = QueryResult["rows"][number];
 type Values = Awaited<ReturnType<typeof strictBody>>["values"];
@@ -1011,21 +1012,23 @@ const shareDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   await loadVersion(ctx, id, pinned);
   const token = randomToken();
   const now = ts(ctx.now);
+  const expiresAt = ts(new Date(ctx.now.getTime() + SHARE_TTL_DAYS * 86_400_000));
   try {
+    // expires_at is created_at + 30 days, same as conversation shares (0071).
     await query(ctx.deps.query,
       `WITH revoked AS (
          UPDATE document_shares SET revoked_at = $6::timestamptz
          WHERE document_id = $2::uuid AND revoked_at IS NULL
          RETURNING id
        )
-       INSERT INTO document_shares (id, document_id, version_id, token_hash, created_by, created_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::timestamptz)`,
+       INSERT INTO document_shares (id, document_id, version_id, token_hash, created_by, created_at, expires_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::timestamptz, $6::timestamptz + interval '30 days')`,
       [crypto.randomUUID(), id, pinned, await sha256Hex(token), ctx.user.id, now]);
   } catch (error) {
     if (isMissingRelation(error)) {throw sharingUnavailable();}
     throw error;
   }
-  return data(200, { token, path: `/api/v1/documents/shared/${token}`, versionId: pinned, createdAt: now }, ctx.rid);
+  return data(200, { token, path: `/api/v1/documents/shared/${token}`, versionId: pinned, createdAt: now, expiresAt }, ctx.rid);
 };
 
 const revokeShare = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -1052,8 +1055,8 @@ const readShare = async (ctx: Ctx, token: string): Promise<Response> => {
        FROM document_shares s
        JOIN document_versions v ON v.id = s.version_id
        JOIN documents d ON d.id = s.document_id
-       WHERE s.token_hash = $1::text AND s.revoked_at IS NULL AND d.status <> 'ARCHIVED'`,
-      [await sha256Hex(token)]);
+       WHERE s.token_hash = $1::text AND s.revoked_at IS NULL AND s.expires_at > $2::timestamptz AND d.status <> 'ARCHIVED'`,
+      [await sha256Hex(token), ts(ctx.now)]);
   } catch (error) {
     if (isMissingRelation(error)) {throw sharingUnavailable();}
     throw error;
