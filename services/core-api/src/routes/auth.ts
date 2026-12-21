@@ -6,6 +6,7 @@ import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
+import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
@@ -405,6 +406,7 @@ const resolveOAuthUser = async (ctx: Ctx, rec: Row): Promise<string> => {
     if (accountLabel(taken) !== accountType) {throw emailTaken(taken);}
     return String(taken.id);
   }
+  await noteSignup(ctx, userId, email);
   return userId;
 };
 

@@ -4,6 +4,7 @@ import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
+import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -233,11 +234,13 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
   const userId = crypto.randomUUID();
   try {
     await insertSocial(ctx, userId, social, null, social.email);
+    await noteSignup(ctx, userId, social.email);
   } catch (error) {
     // The email already belongs to another account: keep the login, drop the email.
     if (!isUnique(error) || !social.email) {throw error;}
     try {
       await insertSocial(ctx, userId, social, null, null);
+      await noteSignup(ctx, userId, null);
     } catch (error_) {
       if (!isUnique(error_)) {throw error_;}
       throw taken(social.provider);
@@ -268,6 +271,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     if (!raced) {throw taken("phone");}
     return finishOwned(ctx, String(raced.id), phone, false);
   }
+  await noteSignup(ctx, userId, null);
   return finishOwned(ctx, userId, phone, true);
 };
 

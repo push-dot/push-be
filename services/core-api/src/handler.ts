@@ -33,6 +33,7 @@ import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
 import { dispatchConsents } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
+import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
@@ -160,6 +161,10 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
+    }
+    if (request.method === "POST" && path.startsWith("/api/v1/internal/signup-reviews/")) {
+      const review = await dispatchSignupReviews(base(request, env, deps, rid, url, now, anonymous()), path);
+      if (review) {return review;}
     }
     // Code run routes hand out a model key and a repository token: code-api only, never a user's bearer token.
     if (path === CODE_RUNS || path.startsWith(CODE_RUNS + "/")) {
