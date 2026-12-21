@@ -86,6 +86,8 @@ def ctx_for(payload, user_id=USER):
     return SimpleNamespace(job=job, heartbeat=beat)
 
 
+# llama_index downloads NLTK sentence data on first use; CI has no copy.
+@pytest.mark.network
 @pytest.mark.asyncio
 async def test_pipeline_splits_512_64_and_attaches_tenant_metadata():
     store = MemoryStore()

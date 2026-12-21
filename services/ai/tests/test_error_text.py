@@ -1,12 +1,13 @@
 from pathlib import Path
 
-import asyncpg
+import pytest
 
 from app.api.errors import error_text
 from app.pgproto import PgError
 
 
 def test_asyncpg_error_keeps_only_sqlstate_and_names():
+    asyncpg = pytest.importorskip("asyncpg")  # not installed in the plain test-ai job
     e = asyncpg.UniqueViolationError(
         'duplicate key value violates unique constraint "users_email_key"')
     e.detail = "Key (email)=(someone@example.com) already exists."
