@@ -29,6 +29,7 @@
     "accept_offer",
     "apply_to_posting",
     "change_applicant_stage",
+    "propose_followup",
     "watch_calendar"
   ],
   "browserSubmit": [

@@ -74,6 +74,7 @@ ALWAYS_ASK_TOOLS = frozenset(
         "apply_to_posting",
         "accept_offer",
         "change_applicant_stage",
+        "propose_followup",
         "watch_calendar",
     }
 )

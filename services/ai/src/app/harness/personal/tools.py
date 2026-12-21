@@ -107,6 +107,12 @@ class CalendarUpdate(_Camel):
     ends_at: str | None = None
 
 
+class ProposeFollowup(BaseModel):
+    at: str = Field(description="확인할 시각, RFC3339, 지금부터 5분 뒤 ~ 30일 안")
+    note: str = Field(
+        min_length=1, max_length=200, description="그때 무엇을 확인할지 한 문장")
+
+
 class CalendarRange(BaseModel):
     start: str | None = Field(
         default=None,
@@ -728,6 +734,27 @@ async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
         idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
     )
+
+
+async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
+    bot = ctx.bot_id or "push"
+    try:
+        return await ctx.core.call(
+            "POST",
+            f"/api/v1/internal/bots/{bot}/followups",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"at": args.at, "note": args.note},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code != "FOLLOWUP_LIMIT":
+            raise
+        return {
+            "error": "FOLLOWUP_LIMIT",
+            "text": "예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.",
+        }
 
 
 async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
@@ -1780,6 +1807,7 @@ CARD_LABEL = {
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "캘린더 변경 알림",
+    "propose_followup": "확인 예약",
     "drive_import_file": "Drive 파일 가져오기",
     "notion_import_page": "Notion 페이지 가져오기",
 }
@@ -1902,6 +1930,8 @@ PERSONAL_TOOLS = [
           write=True, drop=("event_id",), revision=True),
     _spec("watch_calendar", Tier.RISKY_WRITE, EmptyArgs, _watch_calendar,
           "캘린더 변경 알림을 켜요"),
+    _spec("propose_followup", Tier.RISKY_WRITE, ProposeFollowup, _propose_followup,
+          "나중에 다시 확인하도록 예약해요"),
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]

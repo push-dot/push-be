@@ -181,6 +181,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
   { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
+  { method: "POST", pattern: /^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/, need: fixed("propose_followup", [], ["at", "note"]) },
 ];
 
 // Cards stored before the AI service wrote tool_args as an object hold a JSON string; unwrap it.
