@@ -23,3 +23,10 @@ test("emails, Korean and international phones, bearer and JWT tokens, and long s
 test("plain text without PII is unchanged", () => {
   assert.equal(scrubPii("TypeError at line 42"), "TypeError at line 42");
 });
+test("stack mode keeps long mangled symbols but still scrubs emails and tokens", () => {
+  const symbol = "$s7PushBot12ContentViewV4bodyQrvgABCDEFGH";
+  const scrubbed = scrubPii(`${symbol} user a@b.com Bearer xyz.abc.def`, { stack: true });
+  assert.equal(scrubbed.includes(symbol), true);
+  assert.equal(scrubbed.includes("a@b.com"), false);
+  assert.equal(scrubbed.includes("xyz.abc.def"), false);
+});

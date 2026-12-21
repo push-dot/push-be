@@ -62,7 +62,7 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
   }
   const event: AppCrashEvent = {
     message: scrubPii(message),
-    stack: scrubPii(stack),
+    stack: scrubPii(stack, { stack: true }),
     breadcrumbs: breadcrumbs.map((crumb) => scrubPii(crumb)),
     tags: {
       appVersion: scrubPii(appVersion),
@@ -74,7 +74,7 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
     userId: ctx.user.id,
   };
   (ctx.deps.crash ?? captureAppCrash)(event);
-  console.info(JSON.stringify({ event: "app_crash_report", platform: body.platform, appVersion }));
+  console.info(JSON.stringify({ event: "app_crash_report", platform: body.platform, appVersion: event.tags.appVersion }));
   return data(202, { accepted: true }, ctx.rid);
 };
 
