@@ -637,7 +637,7 @@ async def test_handover_refuses_actions_until_end_or_expiry(monkeypatch):
     assert again["status"] == "ok"
 
 
-async def test_request_live_view_sets_handover_from_token_lifetime(monkeypatch):
+async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifetime(monkeypatch):
     session = session_for()
     monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
 
@@ -660,8 +660,8 @@ async def test_request_live_view_sets_handover_from_token_lifetime(monkeypatch):
 
     assert result["status"] == "live_view"
     assert session.handover_until is not None
-    assert before + timedelta(seconds=60) <= session.handover_until
-    assert session.handover_until <= utcnow() + timedelta(seconds=60)
+    assert before + timedelta(minutes=10) <= session.handover_until
+    assert session.handover_until <= utcnow() + timedelta(minutes=10)
 
     monkeypatch.setattr(
         site_tools,

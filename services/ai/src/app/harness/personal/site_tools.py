@@ -792,15 +792,11 @@ async def view_page(ctx: ToolContext, _args: ViewPageArgs) -> dict[str, Any]:
     return await gateway.view(ctx)
 
 
-def _start_handover(session: SiteSession | None, result: dict[str, Any]) -> None:
+def _start_handover(session: SiteSession | None) -> None:
+    # The live-view token only lives long enough to open the view; the user keeps the tab longer.
     if session is None:
         return
-    expires_in = result.get("expires_in")
-    try:
-        seconds = float(expires_in) if expires_in else HANDOVER_MINUTES * 60
-    except (TypeError, ValueError):
-        seconds = HANDOVER_MINUTES * 60
-    session.handover_until = utcnow() + timedelta(seconds=seconds)
+    session.handover_until = utcnow() + timedelta(minutes=HANDOVER_MINUTES)
 
 
 async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, Any]:
@@ -809,7 +805,7 @@ async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, 
         return {"status": "unsupported", "reason": "CLOUDFLARE_NOT_CONFIGURED"}
     result = await gateway.live_view(ctx)
     if result.get("status") == "live_view":
-        _start_handover(BROWSER.session_of(ctx.user_id), result)
+        _start_handover(BROWSER.session_of(ctx.user_id))
     return result
 
 
