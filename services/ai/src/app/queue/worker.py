@@ -14,6 +14,7 @@ import httpx
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from app.api.errors import error_text
 from app.clock import utcnow
 from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
@@ -556,14 +557,14 @@ class Worker:
                     "details": None,
                 })
             try:
-                info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+                info = await self.db.fail(job["id"], {"message": error_text(err)}, self.now())
             except Exception as fail_err:
                 if not is_pool_closed_error(fail_err):
                     raise
                 # Shutdown closed the pool first; keep the job's original failure.
                 logger.error(
-                    "job %s failed but the database pool is closed; original error: %r",
-                    job["id"], err,
+                    "job %s failed but the database pool is closed; original error: %s",
+                    job["id"], error_text(err),
                 )
                 return "failed"
             if info is None:
@@ -571,7 +572,7 @@ class Worker:
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "lost"
             if info["status"] == "DEAD":
-                await self.queue.dead(job["id"], str(err))
+                await self.queue.dead(job["id"], error_text(err))
                 await self.release(self.db, job["id"])
                 await notify_turn_done(self._core(), job, None, "failed")
             else:
