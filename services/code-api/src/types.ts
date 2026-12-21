@@ -5,6 +5,8 @@ import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
 
+export type SessionOutcome = "succeeded" | "interrupted" | "cancelled" | "failed";
+
 export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending" | "action_pending";
 
 export type MessageRole = "user" | "assistant" | "system";
@@ -22,6 +24,10 @@ export interface Session {
   /** Model the session runs on. Null for sessions made before models were stored. */
   model: string | null;
   idempotencyKey: string | null;
+  /** How the last run ended. Null when it never ran or while a run is going. */
+  outcome: SessionOutcome | null;
+  /** When the last run ended. Null when it never ran or while a run is going. */
+  endedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -96,7 +102,8 @@ export interface SessionStore {
   getSession(id: string): Promise<Session | null>;
   /** Removes the session. Messages and events go with it. Used when a start never begins. */
   deleteSession(id: string): Promise<void>;
-  setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
+  /** `undefined` leaves outcome/endedAt untouched, `null` clears both, a value sets them at `at`. */
+  setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void>;
   /** Sessions running now, for this user and for everyone. Ones last touched before `since` are ignored: their run died. */
   runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }>;
   setModel(id: string, model: string, at: string): Promise<void>;

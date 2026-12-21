@@ -43,6 +43,27 @@ test("overlapping event inserts retry a duplicate seq", async () => {
   assert.deepEqual([left.seq, right.seq].sort((a, b) => a - b), [1, 2]);
 });
 
+test("setStatus leaves the outcome alone, clears it, or sets it with one UPDATE", async () => {
+  const queries: Array<{ text: string; params: Array<unknown> }> = [];
+  const sql: Sql = {
+    async query(text, params = []) {
+      queries.push({ text, params });
+      return [];
+    },
+  };
+  const store = postgresStore(sql);
+  await store.setStatus("s", "running", AT);
+  await store.setStatus("s", "running", AT, null);
+  await store.setStatus("s", "completed", AT, "succeeded");
+  assert.equal(queries.length, 3);
+  assert.doesNotMatch(queries[0]?.text ?? "", /last_outcome/);
+  assert.deepEqual(queries[0]?.params, ["s", "running", AT]);
+  assert.match(queries[1]?.text ?? "", /last_outcome = NULL, ended_at = NULL/);
+  assert.deepEqual(queries[1]?.params, ["s", "running", AT]);
+  assert.match(queries[2]?.text ?? "", /last_outcome = \$4, ended_at = \$3/);
+  assert.deepEqual(queries[2]?.params, ["s", "completed", AT, "succeeded"]);
+});
+
 test("a default install skips a plugin that has been dismissed", async () => {
   const queries: Array<string> = [];
   const sql: Sql = {
@@ -88,6 +109,8 @@ test("postgres timestamps are returned as ISO 8601 UTC", async () => {
     conversation_id: null,
     approval_id: null,
     idempotency_key: null,
+    last_outcome: "succeeded",
+    ended_at: RAW,
     created_at: RAW,
     updated_at: RAW,
   };
@@ -106,6 +129,8 @@ test("postgres timestamps are returned as ISO 8601 UTC", async () => {
   const session = await store.getSession("s");
   assert.equal(session?.createdAt, ISO);
   assert.equal(session?.updatedAt, ISO);
+  assert.equal(session?.outcome, "succeeded");
+  assert.equal(session?.endedAt, ISO);
   const events = await store.recentEvents("s", 2);
   assert.equal(events.length, 2);
   assert.deepEqual(events.map((event) => event.seq), [4, 5]);

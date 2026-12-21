@@ -8,7 +8,7 @@ import { isoTimestamp } from "./postgres.ts";
 import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 import type {
-  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
@@ -44,6 +44,8 @@ export class MemoryStore implements SessionStore {
       botId: row.botId,
       model: row.model,
       idempotencyKey: row.idempotencyKey,
+      outcome: null,
+      endedAt: null,
       createdAt: isoTimestamp(row.at),
       updatedAt: isoTimestamp(row.at),
     };
@@ -110,11 +112,18 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
+  setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {
       session.status = status;
       session.updatedAt = at;
+      if (outcome === null) {
+        session.outcome = null;
+        session.endedAt = null;
+      } else if (outcome !== undefined) {
+        session.outcome = outcome;
+        session.endedAt = at;
+      }
     }
     return Promise.resolve();
   }

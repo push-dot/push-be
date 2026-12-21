@@ -781,7 +781,11 @@ test("through the session runtime: /cancel stops the agent, the session goes idl
   assert.equal((await post(rt, "/start", id, JSON.stringify({ text: "add a test" }))).status, 202);
   await until(() => sandbox.execs.some((exec) => exec.argv[0] === "opencode"));
   const cancelled = await post(rt, "/cancel", id);
-  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.status, 202);
+  const cancelledBody: { data: { status: string; outcome: string | null; endedAt: string | null } } = await cancelled.json();
+  assert.equal(cancelledBody.data.status, "idle");
+  assert.equal(cancelledBody.data.outcome, "cancelled");
+  assert.equal(cancelledBody.data.endedAt, AT);
   assert.equal((await store.getSession(id))?.status, "idle");
   await until(() => core.settled.length === 1);
   assert.ok(sandbox.killed >= 1);

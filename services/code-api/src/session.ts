@@ -252,7 +252,7 @@ export class SessionRuntime {
       if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
         throw new HttpError(409, "ATTACHMENT_IN_USE", "an attachment was used by another message", { field: "attachments" });
       }
-      await this.store.setStatus(sessionId, "running", at);
+      await this.store.setStatus(sessionId, "running", at, null);
     } catch (error) {
       this.aborts.delete(sessionId);
       this.runs.delete(sessionId);
@@ -331,11 +331,11 @@ export class SessionRuntime {
       const end = this.ended.get(sessionId);
       if (end === "cancelled") {return;}
       if (end === "waiting_input" || outcome === "waiting_input") {
-        await this.store.setStatus(sessionId, "waiting_input", this.now().toISOString());
+        await this.store.setStatus(sessionId, "waiting_input", this.now().toISOString(), "interrupted");
         return;
       }
       if (end === "failed" || outcome === "failed") {
-        await this.store.setStatus(sessionId, "failed", this.now().toISOString());
+        await this.store.setStatus(sessionId, "failed", this.now().toISOString(), "failed");
         return;
       }
       if ((ac.signal.aborted || outcome === "cancelled") && end !== "done") {
@@ -347,7 +347,7 @@ export class SessionRuntime {
           id: crypto.randomUUID(), sessionId, role: "assistant", body: tokens.join(""), at: this.now().toISOString(),
         });
       }
-      await this.store.setStatus(sessionId, "completed", this.now().toISOString());
+      await this.store.setStatus(sessionId, "completed", this.now().toISOString(), "succeeded");
     });
   }
 
@@ -361,14 +361,14 @@ export class SessionRuntime {
       }
       await this.persist(sessionId, "error", { code: "RUN_FAILED" });
       this.ended.set(sessionId, "failed");
-      await this.store.setStatus(sessionId, "failed", this.now().toISOString());
+      await this.store.setStatus(sessionId, "failed", this.now().toISOString(), "failed");
     });
   }
 
   private async markCancelled(sessionId: string, reason: "client" | "lost"): Promise<void> {
     await this.persist(sessionId, "cancelled", { reason });
     this.ended.set(sessionId, "cancelled");
-    await this.store.setStatus(sessionId, "idle", this.now().toISOString());
+    await this.store.setStatus(sessionId, "idle", this.now().toISOString(), "cancelled");
   }
 
   private runInput(session: Session, prompt: string, model: string | null, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
@@ -643,14 +643,13 @@ export class SessionRuntime {
     let live = false;
     await this.withLock(sessionId, async () => {
       const session = await this.owned(sessionId, userId);
-      if (session.status !== "running") {throw new HttpError(409, "NOT_RUNNING", "session is not running");}
+      if (session.status !== "running") {return;}
       const end = this.ended.get(sessionId);
-      if (end === "done" || end === "failed" || end === "waiting_input") {
-        throw new HttpError(409, "NOT_RUNNING", "session is not running");
-      }
+      if (end === "done" || end === "failed" || end === "waiting_input") {return;}
       const ac = this.aborts.get(sessionId);
       if (!ac) {
         await this.settleLost(sessionId);
+        live = true;
         return;
       }
       if (this.ended.get(sessionId) === "cancelled") {return;}
@@ -660,7 +659,12 @@ export class SessionRuntime {
     });
     if (live) {await this.finished.get(sessionId)?.catch(() => undefined);}
     const fresh = await this.store.getSession(sessionId);
-    return data(200, { id: sessionId, status: fresh?.status ?? "idle" }, rid);
+    return data(live ? 202 : 200, {
+      id: sessionId,
+      status: fresh?.status ?? "idle",
+      outcome: fresh?.outcome ?? null,
+      endedAt: fresh?.endedAt ?? null,
+    }, rid);
   }
 
   private sse(sessionId: string, afterSeq: number, rid: string, signal?: AbortSignal): Response {

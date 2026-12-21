@@ -43,6 +43,8 @@ interface SessionBody {
   id: string;
   title: string;
   status: Session["status"];
+  outcome: Session["outcome"];
+  endedAt: string | null;
   repoFullName: string | null;
   prUrl: string | null;
   conversationId: string | null;
@@ -58,6 +60,8 @@ function present(session: Session): SessionBody {
     id: session.id,
     title: session.title,
     status: session.status,
+    outcome: session.outcome,
+    endedAt: session.endedAt,
     repoFullName: session.repoFullName,
     prUrl: session.prUrl,
     conversationId: session.conversationId,
