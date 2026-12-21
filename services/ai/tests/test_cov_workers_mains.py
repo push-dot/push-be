@@ -201,7 +201,8 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     await dispatcher_main.main()
     d = dispatcher_env["dispatcher"]
     assert isinstance(d.queue, StreamQueue) and d.queue.redis is dispatcher_env["redis"]
-    assert (d.secret, d.admin_token, d.alerts, d.push, d.mail) == ("", "", None, None, None)
+    assert (d.secret, d.admin_token, d.alerts, d.mail) == ("", "", None, None)
+    assert callable(d.push)  # Expo push works without an access token
     assert d.open_db is dispatcher_main.open_db
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
