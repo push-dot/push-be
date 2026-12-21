@@ -2,6 +2,7 @@ import { MemoryBucket } from "./memory-bucket.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Action } from "../src/actions.ts";
 import { HttpError } from "../src/http.ts";
 import type { AgentRunner, RunInput } from "../src/runner.ts";
 import { pluginSnapshot } from "../src/runner.ts";
@@ -296,6 +297,68 @@ test("two overlapping messages start one run and allocate distinct event seqs", 
   assert.equal(runs, 1);
   const seqs = (await store.eventsAfter(id, 0)).map((event) => event.seq);
   assert.deepEqual(seqs, seqs.map((_seq, index) => index + 1));
+});
+
+test("message, cancel, approve and a second message at once never run the runner twice", async () => {
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const store = new MemoryStore();
+    const runner = new MockRunner();
+    let release: () => void = noop;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let started = false;
+    const held: AgentRunner = {
+      async run(input, emit, signal) {
+        started = true;
+        return runner.run(input, async (event) => {
+          await gate;
+          await emit(event);
+        }, signal);
+      },
+    };
+    const rt = new SessionRuntime(store, held, () => new Date(AT), {
+      ...tools,
+      secret: "code-api-test-secret",
+      binding: {
+        fetch: async () => Response.json(
+          { data: { url: "https://github.com/push/app/issues/13", number: 13, as: "app" } },
+          { status: 201 },
+        ),
+      },
+    });
+    const id = await sessionId(store);
+    const action: Action = {
+      id: crypto.randomUUID(), sessionId: id, type: "issue", status: "PENDING", repo: "push/app",
+      target: { kind: "repo", number: null, url: null }, title: "Flaky test", body: "Seen twice.",
+      merge: null, result: null, actedAs: null, error: null, idempotencyKey: null, createdAt: AT, decidedAt: null,
+    };
+    await store.insertAction(action);
+    const first = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "[[wait]]" }));
+    assert.equal((await first).status, 200);
+    for (let i = 0; i < 100 && !started; i += 1) { await sleep(1); }
+    assert.equal(started, true);
+    const cancelled = call(rt, "/cancel", "POST", USER, id);
+    const approved = call(rt, "/actions/approve", "POST", USER, id, JSON.stringify({ actionId: action.id, idempotencyKey: `k-${attempt}` }));
+    const second = call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "second" }));
+    const all = Promise.all([first, cancelled, approved, second]);
+    for (let i = 0; i < 100 && (await store.eventsAfter(id, 0)).every((event) => event.kind !== "cancelled"); i += 1) {
+      await sleep(1);
+    }
+    await Promise.all([approved, second]);
+    release();
+    const responses = await all;
+    const bodies = await Promise.all(responses.map((res) => textOf(res)));
+    assert.equal(runner.maxActive, 1);
+    assert.equal(runner.seen.length, 1);
+    responses.forEach((res, index) => {
+      assert.ok([200, 202, 409].includes(res.status), `unexpected status ${res.status}`);
+      if (res.status === 409) {
+        const body: { error?: { code?: string } } = JSON.parse(bodies[index] ?? "");
+        assert.equal(body.error?.code, "SESSION_BUSY");
+      }
+    });
+    const events = await store.eventsAfter(id, 0);
+    assert.ok(events.filter((event) => event.kind === "cancelled").length <= 1);
+  }
 });
 
 test("reconnect keeps events that arrive while the replay read is in flight", async () => {

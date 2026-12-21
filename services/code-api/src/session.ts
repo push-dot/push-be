@@ -233,7 +233,7 @@ export class SessionRuntime {
   /** `model` was checked against the plan by the handler. Null keeps the session's model. */
   private async admit(sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>): Promise<number> {
     const session = await this.owned(sessionId, userId);
-    if (session.status === "running") {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
+    if (session.status === "running" || this.finished.has(sessionId)) {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     await this.checkCaps(userId);
     this.ended.delete(sessionId);
     const prompt = text.trim();
