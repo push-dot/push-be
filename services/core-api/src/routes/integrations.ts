@@ -354,7 +354,8 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
     [state, values.codeChallenge, callbackUrl, redirectUri, expiresAt, ts(ctx.now), ctx.user.id]);
   const params = new URLSearchParams({
     client_id: String(ctx.env.GOOGLE_CLIENT_ID), redirect_uri: callbackUrl, response_type: "code", state,
-    scope: SCOPE_GMAIL + " " + SCOPE_CALENDAR, access_type: "offline", prompt: "consent",
+    // D5: Gmail is asked for only while its beta flag is on (off in production until Google verification).
+    scope: gmailBeta(ctx) ? SCOPE_GMAIL + " " + SCOPE_CALENDAR : SCOPE_CALENDAR, access_type: "offline", prompt: "consent",
   });
   return data(200, { authorizationUrl: AUTH_URL + "?" + params.toString(), state, expiresAt }, ctx.rid);
 };
