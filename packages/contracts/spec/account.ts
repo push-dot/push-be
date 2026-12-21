@@ -21,7 +21,7 @@ const crashReportBody = closed({
   platform: enumOf("ios", "android"),
   osVersion: { type: "string", minLength: 1, maxLength: 64 },
   message: { type: "string", minLength: 1, maxLength: 2000 },
-  stack: { type: "string", maxLength: 65536, description: "At most 65536 UTF-8 bytes" },
+  stack: { type: "string", maxLength: 65_536, description: "At most 65536 UTF-8 bytes" },
   breadcrumbs: { type: "array", items: { type: "string", maxLength: 500 }, maxItems: 50 },
   occurredAt: dateTime,
 }, ["appVersion", "build", "platform", "osVersion", "message", "occurredAt"]);
