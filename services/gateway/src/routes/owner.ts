@@ -94,7 +94,7 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/vault\/secrets\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/vault/sites" || path === "/api/v1/vault/requests") {return method === "GET";}
   if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "DELETE";}
-  if (path === "/api/v1/ai/usage") {return method === "GET";}
+  if (path === "/api/v1/ai/usage" || path === "/api/v1/ai/usage/summary") {return method === "GET";}
   if (/^\/api\/v1\/ai\/jobs\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/documents\/[^/]+\/generate$/.test(path)) {return method === "POST";}
   // AI worker act-as routes; core checks document ownership.
