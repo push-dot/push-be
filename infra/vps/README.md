@@ -99,6 +99,20 @@ VPS에서는 `push-bot`, `push-agent`, `ingest-worker`, `dispatcher`, `notify-wo
 
 Neon 문서: [Connection pooling](https://neon.com/docs/connect/connection-pooling). 풀 크기 튜닝은 `DB_POOL_*`, `CHECKPOINTER_POOL_MAX_SIZE` env로 한다. 기본 10/4는 풀러 URL을 전제로 한 보수적인 상한이다.
 
+## DB 백업과 복원 연습
+
+Neon 시점 복원(PITR)의 보존 기간은 요금제에 달렸다. 콘솔 **Settings > Storage**에서 확인한다. 기간 값은 이 문서에 적지 않는다.
+
+복원 연습은 `scripts/db-restore-rehearsal.sh`가 한다. 부모 브랜치의 한 시점에서 `rehearsal-<UTC 시각>` 브랜치를 만들고, 그 브랜치에 `db/tests/schema_checks.sql`을 적용한 뒤 `schema_migrations`의 마지막 이름과 `users` 행 수를 읽는다. 필요한 env는 `NEON_API_KEY`, `NEON_PROJECT_ID`, `NEON_PARENT_BRANCH_ID`다. `NEON_DATABASE`(기본 `neondb`), `NEON_ROLE`(기본 `neondb_owner`), `REHEARSAL_AT`(RFC3339, 기본 1시간 전)은 선택이다. 마지막 줄이 `schema checks passed`로 끝나면 통과다. 만든 브랜치는 스크립트가 지우지 않는다. 승인 뒤 콘솔에서 손으로만 지운다.
+
+백업은 `scripts/db-backup.sh`가 한다. `DATABASE_URL`, age 공개 키 `AGE_RECIPIENT`, `BACKUP_DIR`를 env로 준다. `pg_dump -Fc` 출력을 곧바로 `age`로 암호화하므로 평문 덤프는 디스크에 닿지 않는다. 파일 이름은 `push-<UTC 시각>.dump.age`다. age 개인 키는 서버나 저장소에 두지 않는다. 볼트 마스터 키와 암호화 키는 백업과 같은 곳에 두지 않는다. 정기 백업은 아직 없다. cron도 워크플로 스케줄도 없다.
+
+실제 복원 순서:
+
+1. 복원 시점 브랜치를 만든다. 연습 스크립트에 `REHEARSAL_AT`을 주거나 콘솔에서 만든다.
+2. 그 브랜치에서 `schema_checks.sql`이 통과하는지 확인한다.
+3. 앱 `DATABASE_URL`을 바꾸기 전에 운영 책임자 승인을 받는다.
+
 ## 테스트 서버 (staging)
 
 develop에 push하면 테스트 서버가 배포된다. main은 지금처럼 운영 서버로 간다.

@@ -200,6 +200,7 @@ jobs:
           node .github/scripts/check-pins.mjs
           node --test .github/scripts/check-pins.test.mjs
           node --test .github/scripts/check-config.test.mjs
+          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh
       - name: contracts are generated
         run: |
           npm run contracts
