@@ -197,8 +197,8 @@ class AdminJobs:
         }, ensure_ascii=False)
         tag = await self.conn.execute(
             "UPDATE operations SET status = 'FAILED', input_request = NULL, error = $2::jsonb, "
-            "updated_at = $1 WHERE type = 'BROWSER_HANDOVER' AND status = 'NEEDS_INPUT' "
-            "AND created_at < $1 - interval '10 minutes'", now, error)
+            "updated_at = $1::timestamptz WHERE type = 'BROWSER_HANDOVER' AND status = 'NEEDS_INPUT' "
+            "AND created_at < $1::timestamptz - interval '10 minutes'", now, error)
         return int(tag.split()[-1])
 
     async def purge_finished(self, now) -> int:
