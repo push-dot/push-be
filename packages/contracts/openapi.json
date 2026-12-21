@@ -5210,6 +5210,7 @@
                 "agents",
                 "hooks",
                 "commands",
+                "rules",
                 "tools:push-app"
               ],
               "type": "string"

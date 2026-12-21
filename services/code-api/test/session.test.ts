@@ -127,10 +127,10 @@ test("installed skills are injected and a disabled Push App is not", async () =>
   const rt = runtime(store, mock);
   const id = await sessionId(store);
   await store.insertInstall({
-    userId: USER, pluginId: "pstack", enabled: true, version: "1", config: {}, at: AT,
+    userId: USER, pluginId: "pstack", enabled: true, version: "1", config: {}, grantedPermissions: ["agents", "commands", "rules"], at: AT,
   });
   await store.insertInstall({
-    userId: USER, pluginId: "push-app", enabled: false, version: "1", config: {}, at: AT,
+    userId: USER, pluginId: "push-app", enabled: false, version: "1", config: {}, grantedPermissions: ["tools:push-app"], at: AT,
   });
   const res = await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: "plan it" }));
   await textOf(res);

@@ -67,8 +67,22 @@ export interface PluginInstall {
   enabled: boolean;
   version: string;
   config: JsonObject;
+  grantedPermissions: Array<string>;
   createdAt: string;
   updatedAt: string;
+}
+
+export type PluginInstallAction = "install" | "uninstall" | "enable" | "disable";
+
+export interface PluginInstallEvent {
+  userId: string;
+  pluginId: string;
+  action: PluginInstallAction;
+  fromVersion: string | null;
+  toVersion: string | null;
+  fromPermissions: Array<string> | null;
+  toPermissions: Array<string> | null;
+  at: string;
 }
 
 export interface AttachmentMeta {
@@ -154,11 +168,13 @@ export interface SessionStore {
   updateAction(next: Action, from: Array<ActionStatus>): Promise<boolean>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
-  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
-  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean>;
-  /** Updates version and config. Leaves enabled as the user set it. */
-  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean>;
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; grantedPermissions: Array<string>; at: string }): Promise<void>;
+  /** Enable also stores the granted permissions (re-approval). Disable leaves them alone. */
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string, grantedPermissions?: Array<string>): Promise<boolean>;
+  /** Updates version, config, and granted permissions. Leaves enabled as the user set it. */
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, grantedPermissions: Array<string>, at: string): Promise<boolean>;
   removeInstall(userId: string, pluginId: string): Promise<void>;
+  recordInstallEvent(event: PluginInstallEvent): Promise<void>;
   listDismissals(userId: string): Promise<Array<string>>;
   dismiss(userId: string, pluginId: string, at: string): Promise<void>;
   undismiss(userId: string, pluginId: string): Promise<void>;

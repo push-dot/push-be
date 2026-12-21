@@ -76,7 +76,7 @@ test("a default install skips a plugin that has been dismissed", async () => {
     async transaction() { return []; },
   };
   await postgresStore(sql).insertInstall({
-    userId: USER, pluginId: "push-app", enabled: true, version: "1", config: {}, at: AT,
+    userId: USER, pluginId: "push-app", enabled: true, version: "1", config: {}, grantedPermissions: ["tools:push-app"], at: AT,
   });
   assert.match(queries[0] ?? "", /NOT EXISTS/);
   assert.match(queries[0] ?? "", /plugin_dismissals/);
@@ -91,7 +91,7 @@ test("reinstall updates version and config and leaves enabled alone", async () =
     },
     async transaction() { return []; },
   };
-  const updated = await postgresStore(sql).updateInstall(USER, "superpowers", "6.1.1", { replaced: true }, AT);
+  const updated = await postgresStore(sql).updateInstall(USER, "superpowers", "6.1.1", { replaced: true }, ["hooks", "skills"], AT);
   assert.equal(updated, true);
   assert.match(queries[0] ?? "", /SET version = \$3, config = \$4::jsonb/);
   assert.doesNotMatch(queries[0] ?? "", /enabled/);

@@ -99,6 +99,9 @@ function uniqueViolation(error: unknown): boolean {
   return error.code === "23505";
 }
 
+const stringsOf = (value: Json | undefined): Array<string> =>
+  arrayOf(value).filter((item): item is string => typeof item === "string");
+
 function objectOf(value: Json | undefined): JsonObject {
   if (typeof value === "string") {
     try {
@@ -228,6 +231,7 @@ function installOf(row: JsonObject): PluginInstall {
     enabled: row.enabled === true || row.enabled === "t" || row.enabled === "true",
     version: str(row, "version"),
     config: objectOf(row.config),
+    grantedPermissions: stringsOf(row.granted_permissions),
     createdAt: time(row, "created_at"),
     updatedAt: time(row, "updated_at"),
   };
@@ -577,7 +581,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async listInstalls(userId: string): Promise<Array<PluginInstall>> {
       const rows = await q(
-        `SELECT user_id, plugin_id, enabled, version, config, created_at, updated_at
+        `SELECT user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at
          FROM code.plugin_installs WHERE user_id = $1`,
         [userId],
       );
@@ -585,7 +589,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async getInstall(userId: string, pluginId: string): Promise<PluginInstall | null> {
       const rows = await q(
-        `SELECT user_id, plugin_id, enabled, version, config, created_at, updated_at
+        `SELECT user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at
          FROM code.plugin_installs WHERE user_id = $1 AND plugin_id = $2`,
         [userId, pluginId],
       );
@@ -593,32 +597,46 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async insertInstall(row): Promise<void> {
       await q(
-        `INSERT INTO code.plugin_installs (user_id, plugin_id, enabled, version, config, created_at, updated_at)
-         SELECT $1, $2, $3, $4, $5::jsonb, $6, $6
+        `INSERT INTO code.plugin_installs (user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at)
+         SELECT $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $7
          WHERE NOT EXISTS (
            SELECT 1 FROM code.plugin_dismissals WHERE user_id = $1 AND plugin_id = $2
          )
          ON CONFLICT (user_id, plugin_id) DO NOTHING`,
-        [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), row.at],
+        [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), JSON.stringify(row.grantedPermissions), row.at],
       );
     },
-    async updateInstall(userId, pluginId, version, config, at): Promise<boolean> {
+    async updateInstall(userId, pluginId, version, config, grantedPermissions, at): Promise<boolean> {
       const rows = await q(
-        `UPDATE code.plugin_installs SET version = $3, config = $4::jsonb, updated_at = $5
+        `UPDATE code.plugin_installs SET version = $3, config = $4::jsonb, granted_permissions = $5::jsonb, updated_at = $6
          WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
-        [userId, pluginId, version, JSON.stringify(config), at],
+        [userId, pluginId, version, JSON.stringify(config), JSON.stringify(grantedPermissions), at],
       );
       return rows.length > 0;
     },
-    async setEnabled(userId, pluginId, enabled, at): Promise<boolean> {
-      const rows = await q(
-        `UPDATE code.plugin_installs SET enabled = $3, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
-        [userId, pluginId, enabled, at],
-      );
+    async setEnabled(userId, pluginId, enabled, at, grantedPermissions): Promise<boolean> {
+      const rows = grantedPermissions === undefined
+        ? await q(
+          `UPDATE code.plugin_installs SET enabled = $3, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
+          [userId, pluginId, enabled, at],
+        )
+        : await q(
+          `UPDATE code.plugin_installs SET enabled = $3, granted_permissions = $5::jsonb, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
+          [userId, pluginId, enabled, at, JSON.stringify(grantedPermissions)],
+        );
       return rows.length > 0;
     },
     async removeInstall(userId, pluginId): Promise<void> {
       await q(`DELETE FROM code.plugin_installs WHERE user_id = $1 AND plugin_id = $2`, [userId, pluginId]);
+    },
+    async recordInstallEvent(event): Promise<void> {
+      await q(
+        `INSERT INTO code.plugin_install_events
+           (user_id, plugin_id, action, from_version, to_version, from_permissions, to_permissions, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)`,
+        [event.userId, event.pluginId, event.action, event.fromVersion, event.toVersion,
+          jsonOrNull(event.fromPermissions), jsonOrNull(event.toPermissions), event.at],
+      );
     },
     async listDismissals(userId): Promise<Array<string>> {
       const rows = await q(`SELECT plugin_id FROM code.plugin_dismissals WHERE user_id = $1`, [userId]);

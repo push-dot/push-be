@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { PSTACK } from "../src/bundles/pstack.ts";
 import { SUPERPOWERS } from "../src/bundles/superpowers.ts";
-import { disablePlugin, enablePlugin, installPlugin, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
+import { disablePlugin, enablePlugin, installPlugin, listPlugins, resolveEnabled, uninstallPlugin } from "../src/plugins.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
@@ -96,6 +96,27 @@ test("pstack and superpowers content is injected only while installed and enable
   const removed = await run(store);
   assert.equal(removed.some((plugin) => plugin.id === "pstack" || plugin.id === "superpowers"), false);
   assert.equal(removed.find((plugin) => plugin.id === "push-app")?.tools?.some((tool) => tool.name === "get_my_profile"), true);
+});
+
+test("a version that needs permissions the user has not granted waits for re-approval", async () => {
+  const store = new MemoryStore();
+  await store.insertInstall({
+    userId: USER, pluginId: "pstack", enabled: true, version: "0.15.51", config: {},
+    grantedPermissions: ["skills"], at: AT,
+  });
+  const listed = (await listPlugins(store, USER, AT)).find((plugin) => plugin.id === "pstack");
+  assert.equal(listed?.reapprovalRequired, true);
+  assert.deepEqual(listed?.addedPermissions, ["agents", "commands", "rules"]);
+
+  const before = await run(store);
+  assert.equal(before.some((plugin) => plugin.id === "pstack"), false);
+  assert.equal(part(before.find((plugin) => plugin.id === "pstack"), "poteto-mode"), undefined);
+
+  const enabled = await enablePlugin(store, USER, "pstack", AT);
+  assert.equal(enabled.reapprovalRequired, false);
+  assert.deepEqual(enabled.addedPermissions, []);
+  const after = await run(store);
+  assert.match(part(after.find((plugin) => plugin.id === "pstack"), "poteto-mode")?.body ?? "", /poteto's agent style/);
 });
 
 test("turning Push App off removes its tools and leaves an enabled skill bundle", async () => {

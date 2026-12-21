@@ -114,6 +114,29 @@ test("a dismissal beats a stale ensureDefaults snapshot", async () => {
   assert.equal(await store.getInstall(USER, "push-app"), null);
 });
 
+test("install, enable, disable, and uninstall each record one event", async () => {
+  const store = new MemoryStore();
+  await installPlugin(store, USER, "pstack", {}, AT);
+  assert.deepEqual(
+    store.installEvents.map((event) => [event.action, event.fromVersion, event.toVersion, event.fromPermissions, event.toPermissions]),
+    [["install", null, "0.15.51", null, ["agents", "commands", "rules"]]],
+  );
+
+  await disablePlugin(store, USER, "pstack", AT);
+  await enablePlugin(store, USER, "pstack", AT);
+  await uninstallPlugin(store, USER, "pstack", AT);
+
+  assert.deepEqual(store.installEvents.map((event) => event.action), ["install", "disable", "enable", "uninstall"]);
+  const enable = store.installEvents[2];
+  assert.deepEqual(enable?.fromPermissions, ["agents", "commands", "rules"]);
+  assert.deepEqual(enable?.toPermissions, ["agents", "commands", "rules"]);
+  const uninstall = store.installEvents[3];
+  assert.equal(uninstall?.fromVersion, "0.15.51");
+  assert.equal(uninstall.toVersion, null);
+  assert.deepEqual(uninstall.fromPermissions, ["agents", "commands", "rules"]);
+  assert.equal(uninstall.toPermissions, null);
+});
+
 test("the install table does not pin plugin ids in SQL", () => {
   const sql = readFileSync(new URL("../../../db/migrations/0101_code_schema.sql", import.meta.url), "utf8");
   assert.match(sql, /CREATE TABLE code\.plugin_installs/);

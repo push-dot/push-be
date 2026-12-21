@@ -8,7 +8,7 @@ import { isoTimestamp } from "./postgres.ts";
 import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 import type {
-  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionOutcome, SessionStatus, SessionStore,
+  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, PluginInstallEvent, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
@@ -19,6 +19,7 @@ export class MemoryStore implements SessionStore {
   private readonly events: Array<CodeEvent> = [];
   private readonly seq = new Map<string, number>();
   private readonly installs = new Map<string, PluginInstall>();
+  readonly installEvents: Array<PluginInstallEvent> = [];
   private readonly dismissals = new Set<string>();
   private readonly attachments = new Map<string, AttachmentMeta>();
   private readonly publishes = new Map<string, Publish>();
@@ -254,17 +255,17 @@ export class MemoryStore implements SessionStore {
   listInstalls(userId: string): Promise<Array<PluginInstall>> {
     const rows: Array<PluginInstall> = [];
     for (const row of this.installs.values()) {
-      if (row.userId === userId) {rows.push({ ...row, config: { ...row.config } });}
+      if (row.userId === userId) {rows.push({ ...row, config: { ...row.config }, grantedPermissions: [...row.grantedPermissions] });}
     }
     return Promise.resolve(rows);
   }
 
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null> {
     const row = this.installs.get(keyOf(userId, pluginId));
-    return Promise.resolve(row ? { ...row, config: { ...row.config } } : null);
+    return Promise.resolve(row ? { ...row, config: { ...row.config }, grantedPermissions: [...row.grantedPermissions] } : null);
   }
 
-  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void> {
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; grantedPermissions: Array<string>; at: string }): Promise<void> {
     const key = keyOf(row.userId, row.pluginId);
     // A dismissal read earlier in the request can be stale. Check again at insert time.
     if (this.dismissals.has(key)) {return Promise.resolve();}
@@ -275,6 +276,7 @@ export class MemoryStore implements SessionStore {
         enabled: row.enabled,
         version: row.version,
         config: { ...row.config },
+        grantedPermissions: [...row.grantedPermissions],
         createdAt: isoTimestamp(row.at),
         updatedAt: isoTimestamp(row.at),
       });
@@ -282,25 +284,36 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean> {
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string, grantedPermissions?: Array<string>): Promise<boolean> {
     const row = this.installs.get(keyOf(userId, pluginId));
     if (!row) {return Promise.resolve(false);}
     row.enabled = enabled;
+    if (grantedPermissions) {row.grantedPermissions = [...grantedPermissions];}
     row.updatedAt = isoTimestamp(at);
     return Promise.resolve(true);
   }
 
-  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean> {
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, grantedPermissions: Array<string>, at: string): Promise<boolean> {
     const row = this.installs.get(keyOf(userId, pluginId));
     if (!row) {return Promise.resolve(false);}
     row.version = version;
     row.config = { ...config };
+    row.grantedPermissions = [...grantedPermissions];
     row.updatedAt = isoTimestamp(at);
     return Promise.resolve(true);
   }
 
   removeInstall(userId: string, pluginId: string): Promise<void> {
     this.installs.delete(keyOf(userId, pluginId));
+    return Promise.resolve();
+  }
+
+  recordInstallEvent(event: PluginInstallEvent): Promise<void> {
+    this.installEvents.push({
+      ...event,
+      fromPermissions: event.fromPermissions ? [...event.fromPermissions] : null,
+      toPermissions: event.toPermissions ? [...event.toPermissions] : null,
+    });
     return Promise.resolve();
   }
 

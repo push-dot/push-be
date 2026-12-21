@@ -13,7 +13,8 @@ import { PSTACK } from "./bundles/pstack.ts";
 import { SUPERPOWERS } from "./bundles/superpowers.ts";
 import { HttpError, fieldError, isJsonObject } from "./http.ts";
 import type { JsonObject } from "./http.ts";
-import type { PluginBundle } from "./manifest.ts";
+import type { PluginBundle, PluginPartKind } from "./manifest.ts";
+import { verifyBundle } from "./plugin-pins.ts";
 import { PUSH_APP_TOOLS } from "./push-app.ts";
 import type { PushAppTool } from "./push-app.ts";
 import type { PluginInstall, SessionStore } from "./types.ts";
@@ -69,6 +70,19 @@ export const CATALOG: ReadonlyArray<CatalogPlugin> = [
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CONFIG_MAX = 8192;
 
+const PART_PERMISSIONS: Record<PluginPartKind, string> = {
+  skill: "skills",
+  agent: "agents",
+  hook: "hooks",
+  command: "commands",
+  rule: "rules",
+};
+
+export const permissionsOf = (plugin: CatalogPlugin): Array<string> => {
+  if (!plugin.bundle) {return plugin.kind === "tools" ? ["tools:push-app"] : [];}
+  return [...new Set(plugin.bundle.parts.map((part) => PART_PERMISSIONS[part.kind]))].sort();
+};
+
 export interface PluginView {
   id: string;
   name: string;
@@ -82,6 +96,9 @@ export interface PluginView {
   installedVersion: string | null;
   config: JsonObject;
   ready: boolean;
+  permissions: Array<string>;
+  addedPermissions: Array<string>;
+  reapprovalRequired: boolean;
 }
 
 export interface ResolvedPlugin {
@@ -120,6 +137,8 @@ function view(plugin: CatalogPlugin, row: PluginInstall | null): PluginView {
   const config = row?.config ?? {};
   const installed = row !== null;
   const enabled = installed && row.enabled;
+  const permissions = permissionsOf(plugin);
+  const addedPermissions = installed ? permissions.filter((permission) => !row.grantedPermissions.includes(permission)) : [];
   return {
     id: plugin.id,
     name: plugin.name,
@@ -133,6 +152,9 @@ function view(plugin: CatalogPlugin, row: PluginInstall | null): PluginView {
     installedVersion: row?.version ?? null,
     config,
     ready: installed && enabled && requirementsMet(plugin.requirements, config),
+    permissions,
+    addedPermissions,
+    reapprovalRequired: installed && addedPermissions.length > 0,
   };
 }
 
@@ -158,7 +180,7 @@ export async function ensureDefaults(store: SessionStore, userId: string, at: st
   for (const plugin of CATALOG) {
     if (!plugin.defaultInstalled || have.has(plugin.id) || gone.has(plugin.id)) {continue;}
     await store.insertInstall({
-      userId, pluginId: plugin.id, enabled: true, version: plugin.version, config: {}, at,
+      userId, pluginId: plugin.id, enabled: true, version: plugin.version, config: {}, grantedPermissions: permissionsOf(plugin), at,
     });
   }
 }
@@ -169,13 +191,25 @@ export async function listPlugins(store: SessionStore, userId: string, at: strin
   return CATALOG.map((plugin) => view(plugin, installs.find((row) => row.pluginId === plugin.id) ?? null));
 }
 
-export async function resolveEnabled(store: SessionStore, userId: string, at: string): Promise<Array<ResolvedPlugin>> {
+const hashRefusals = new Set<string>();
+
+export async function resolveEnabled(
+  store: SessionStore, userId: string, at: string, catalog: ReadonlyArray<CatalogPlugin> = CATALOG,
+): Promise<Array<ResolvedPlugin>> {
   await ensureDefaults(store, userId, at);
   const installs = await store.listInstalls(userId);
   const out: Array<ResolvedPlugin> = [];
-  for (const plugin of CATALOG) {
+  for (const plugin of catalog) {
     const row = installs.find((item) => item.pluginId === plugin.id);
     if (!row?.enabled || !requirementsMet(plugin.requirements, row.config)) {continue;}
+    if (permissionsOf(plugin).some((permission) => !row.grantedPermissions.includes(permission))) {continue;}
+    if (plugin.bundle && !(await verifyBundle(plugin))) {
+      if (!hashRefusals.has(plugin.id)) {
+        hashRefusals.add(plugin.id);
+        console.error(JSON.stringify({ pluginRefused: plugin.id, reason: "hash" }));
+      }
+      continue;
+    }
     out.push(toResolved(plugin, row));
   }
   return out;
@@ -191,14 +225,21 @@ export async function installPlugin(
   store: SessionStore, userId: string, pluginId: string, config: JsonObject, at: string,
 ): Promise<PluginView> {
   const plugin = requirePlugin(pluginId);
+  const permissions = permissionsOf(plugin);
   await store.undismiss(userId, pluginId);
   const existing = await store.getInstall(userId, pluginId);
   if (!existing) {
-    await store.insertInstall({ userId, pluginId, enabled: true, version: plugin.version, config, at });
+    await store.insertInstall({ userId, pluginId, enabled: true, version: plugin.version, config, grantedPermissions: permissions, at });
   } else {
-    const updated = await store.updateInstall(userId, pluginId, plugin.version, config, at);
+    const updated = await store.updateInstall(userId, pluginId, plugin.version, config, permissions, at);
     if (!updated) {throw new HttpError(500, "INTERNAL", "internal error");}
   }
+  await store.recordInstallEvent({
+    userId, pluginId, action: "install",
+    fromVersion: existing?.version ?? null, toVersion: plugin.version,
+    fromPermissions: existing?.grantedPermissions ?? null, toPermissions: permissions,
+    at,
+  });
   const row = await store.getInstall(userId, pluginId);
   if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
   return view(plugin, row);
@@ -206,19 +247,33 @@ export async function installPlugin(
 
 export async function uninstallPlugin(store: SessionStore, userId: string, pluginId: string, at: string): Promise<PluginView> {
   const plugin = requirePlugin(pluginId);
+  const existing = await store.getInstall(userId, pluginId);
   // Dismiss before delete so a concurrent ensureDefaults cannot put a default row back.
   if (plugin.defaultInstalled) {await store.dismiss(userId, pluginId, at);}
   await store.removeInstall(userId, pluginId);
+  await store.recordInstallEvent({
+    userId, pluginId, action: "uninstall",
+    fromVersion: existing?.version ?? null, toVersion: null,
+    fromPermissions: existing?.grantedPermissions ?? null, toPermissions: null,
+    at,
+  });
   return view(plugin, null);
 }
 
 async function setFlag(store: SessionStore, userId: string, pluginId: string, enabled: boolean, at: string): Promise<PluginView> {
   const plugin = requirePlugin(pluginId);
   await ensureDefaults(store, userId, at);
-  const ok = await store.setEnabled(userId, pluginId, enabled, at);
+  const before = await store.getInstall(userId, pluginId);
+  const ok = await store.setEnabled(userId, pluginId, enabled, at, enabled ? permissionsOf(plugin) : undefined);
   if (!ok) {throw new HttpError(409, "NOT_INSTALLED", "plugin is not installed");}
   const row = await store.getInstall(userId, pluginId);
   if (!row) {throw new HttpError(409, "NOT_INSTALLED", "plugin is not installed");}
+  await store.recordInstallEvent({
+    userId, pluginId, action: enabled ? "enable" : "disable",
+    fromVersion: before?.version ?? null, toVersion: row.version,
+    fromPermissions: before?.grantedPermissions ?? null, toPermissions: row.grantedPermissions,
+    at,
+  });
   return view(plugin, row);
 }
 

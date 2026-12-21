@@ -7285,7 +7285,7 @@ export interface components {
             kind: "skill" | "tools";
             name: string;
             /** @description What the current version declares */
-            permissions: ("skills" | "agents" | "hooks" | "commands" | "tools:push-app")[];
+            permissions: ("skills" | "agents" | "hooks" | "commands" | "rules" | "tools:push-app")[];
             ready: boolean;
             /** @description Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable. */
             reapprovalRequired: boolean;
