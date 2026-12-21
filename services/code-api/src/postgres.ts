@@ -14,8 +14,15 @@ import type {
   AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
 
+export interface SqlStatement {
+  text: string;
+  params?: Array<unknown>;
+}
+
 export interface Sql {
   query(text: string, params?: Array<unknown>): Promise<Array<JsonObject>>;
+  /** Runs every statement in one transaction, in order, and returns each statement's rows. */
+  transaction(statements: Array<SqlStatement>): Promise<Array<Array<JsonObject>>>;
 }
 
 export function rowsOf(value: unknown): Array<JsonObject> {
@@ -313,6 +320,38 @@ export function postgresStore(sql: Sql): SessionStore {
         [userId, since],
       );
       return { mine: Number(rows[0]?.mine ?? 0), total: Number(rows[0]?.total ?? 0) };
+    },
+    async acquireRunSlots(holder, userId, caps, ttlMs): Promise<"ok" | "user" | "service"> {
+      const userScope = `code:user:${userId}`;
+      const results = await sql.transaction([
+        { text: "SELECT pg_advisory_xact_lock(hashtext('code:total'))" },
+        {
+          text: "DELETE FROM concurrency_slots WHERE scope IN ($1, 'code:total') AND expires_at <= now()",
+          params: [userScope],
+        },
+        {
+          text: `INSERT INTO concurrency_slots (scope, holder, expires_at)
+                 SELECT s, $2, now() + ($5::int * interval '1 millisecond')
+                 FROM unnest(ARRAY[$1, 'code:total']) AS s
+                 WHERE (SELECT count(*) FROM concurrency_slots WHERE scope = $1) < $3
+                   AND (SELECT count(*) FROM concurrency_slots WHERE scope = 'code:total') < $4
+                 ON CONFLICT (scope, holder) DO UPDATE SET expires_at = EXCLUDED.expires_at
+                 RETURNING scope`,
+          params: [userScope, holder, caps.perUser, caps.total, ttlMs],
+        },
+        {
+          text: "SELECT (SELECT count(*) FROM concurrency_slots WHERE scope = $1) AS mine",
+          params: [userScope],
+        },
+      ]);
+      if ((results[2]?.length ?? 0) > 0) {return "ok";}
+      return Number(results[3]?.[0]?.mine ?? 0) >= caps.perUser ? "user" : "service";
+    },
+    async releaseRunSlots(holder, userId): Promise<void> {
+      await q(
+        "DELETE FROM concurrency_slots WHERE holder = $1 AND scope IN ($2, 'code:total')",
+        [holder, `code:user:${userId}`],
+      );
     },
     async setModel(id: string, model: string, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET model = $2, updated_at = $3 WHERE id = $1`, [id, model, at]);

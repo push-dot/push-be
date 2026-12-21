@@ -106,6 +106,10 @@ export interface SessionStore {
   setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void>;
   /** Sessions running now, for this user and for everyone. Ones last touched before `since` are ignored: their run died. */
   runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }>;
+  /** Takes this run's per-user and service slots, or names the cap that is full. */
+  acquireRunSlots(holder: string, userId: string, caps: { perUser: number; total: number }, ttlMs: number): Promise<"ok" | "user" | "service">;
+  /** Gives back both of this run's slots. Missing rows are fine: they expire on their own. */
+  releaseRunSlots(holder: string, userId: string): Promise<void>;
   setModel(id: string, model: string, at: string): Promise<void>;
   setPrUrl(id: string, prUrl: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;

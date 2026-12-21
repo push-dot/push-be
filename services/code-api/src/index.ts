@@ -27,6 +27,10 @@ function neonQuery(databaseUrl: string): Sql {
   const sql = neon(databaseUrl);
   return {
     query: async (text, params) => rowsOf(await sql.query(text, params ?? [])),
+    transaction: async (statements) => {
+      const results = await sql.transaction(statements.map((statement) => sql.query(statement.text, statement.params ?? [])));
+      return results.map((rows) => rowsOf(rows));
+    },
   };
 }
 

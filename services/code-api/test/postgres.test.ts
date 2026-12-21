@@ -34,6 +34,7 @@ test("overlapping event inserts retry a duplicate seq", async () => {
       committed = proposed;
       return [{ seq: proposed, created_at: AT }];
     },
+    async transaction() { return []; },
   };
   const store = postgresStore(sql);
   const [left, right] = await Promise.all([
@@ -50,6 +51,7 @@ test("setStatus leaves the outcome alone, clears it, or sets it with one UPDATE"
       queries.push({ text, params });
       return [];
     },
+    async transaction() { return []; },
   };
   const store = postgresStore(sql);
   await store.setStatus("s", "running", AT);
@@ -71,6 +73,7 @@ test("a default install skips a plugin that has been dismissed", async () => {
       queries.push(text);
       return [];
     },
+    async transaction() { return []; },
   };
   await postgresStore(sql).insertInstall({
     userId: USER, pluginId: "push-app", enabled: true, version: "1", config: {}, at: AT,
@@ -86,6 +89,7 @@ test("reinstall updates version and config and leaves enabled alone", async () =
       queries.push(text);
       return [{ plugin_id: "superpowers" }];
     },
+    async transaction() { return []; },
   };
   const updated = await postgresStore(sql).updateInstall(USER, "superpowers", "6.1.1", { replaced: true }, AT);
   assert.equal(updated, true);
@@ -124,6 +128,7 @@ test("postgres timestamps are returned as ISO 8601 UTC", async () => {
       if (text.includes("ORDER BY seq DESC")) {return eventRows;}
       return [];
     },
+    async transaction() { return []; },
   };
   const store = postgresStore(sql);
   const session = await store.getSession("s");
@@ -142,4 +147,51 @@ test("postgres timestamps are returned as ISO 8601 UTC", async () => {
     id: "s", ownerUserId: USER, title: "Code", repoFullName: null, conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: RAW,
   });
   assert.equal((await memory.getSession("s"))?.createdAt, ISO);
+});
+
+test("run slots are taken in one transaction and report which cap is full", async () => {
+  const calls: Array<Array<{ text: string; params?: Array<unknown> }>> = [];
+  let inserted: Array<JsonObject> = [{ scope: `code:user:${USER}` }, { scope: "code:total" }];
+  let mine = 0;
+  const sql: Sql = {
+    async query() { return []; },
+    async transaction(statements) {
+      calls.push(statements);
+      return [[], [], inserted, [{ mine }]];
+    },
+  };
+  const store = postgresStore(sql);
+  assert.equal(await store.acquireRunSlots("holder", USER, { perUser: 2, total: 3 }, 2_700_000), "ok");
+  assert.equal(calls.length, 1);
+  const statements = calls[0] ?? [];
+  assert.equal(statements.length, 4);
+  assert.match(statements[0]?.text ?? "", /pg_advisory_xact_lock\(hashtext\('code:total'\)\)/);
+  assert.match(statements[1]?.text ?? "", /DELETE FROM concurrency_slots WHERE scope IN \(\$1, 'code:total'\) AND expires_at <= now\(\)/);
+  assert.deepEqual(statements[1]?.params, [`code:user:${USER}`]);
+  assert.match(statements[2]?.text ?? "", /INSERT INTO concurrency_slots \(scope, holder, expires_at\)/);
+  assert.match(statements[2]?.text ?? "", /ON CONFLICT \(scope, holder\) DO UPDATE SET expires_at = EXCLUDED\.expires_at\s+RETURNING scope/);
+  assert.deepEqual(statements[2]?.params, [`code:user:${USER}`, "holder", 2, 3, 2_700_000]);
+  assert.match(statements[3]?.text ?? "", /AS mine/);
+  assert.deepEqual(statements[3]?.params, [`code:user:${USER}`]);
+
+  inserted = [];
+  mine = 2;
+  assert.equal(await store.acquireRunSlots("holder", USER, { perUser: 2, total: 3 }, 1000), "user");
+  mine = 1;
+  assert.equal(await store.acquireRunSlots("holder", USER, { perUser: 2, total: 3 }, 1000), "service");
+});
+
+test("releaseRunSlots deletes this run's rows in both scopes", async () => {
+  const queries: Array<{ text: string; params: Array<unknown> }> = [];
+  const sql: Sql = {
+    async query(text, params = []) {
+      queries.push({ text, params });
+      return [];
+    },
+    async transaction() { return []; },
+  };
+  await postgresStore(sql).releaseRunSlots("holder", USER);
+  assert.equal(queries.length, 1);
+  assert.match(queries[0]?.text ?? "", /DELETE FROM concurrency_slots WHERE holder = \$1 AND scope IN \(\$2, 'code:total'\)/);
+  assert.deepEqual(queries[0]?.params, ["holder", `code:user:${USER}`]);
 });

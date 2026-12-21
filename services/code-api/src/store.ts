@@ -25,6 +25,8 @@ export class MemoryStore implements SessionStore {
   private readonly actions: Array<Action> = [];
   /** What the code_attachments_purge and code_publishes_purge triggers queue. */
   private readonly purges = new Set<string>();
+  /** scope -> holder -> expiry (ms). Expired rows are dropped on the next acquire. */
+  private readonly slots = new Map<string, Map<string, number>>();
 
   insertSession(row: NewSession): Promise<Session | null> {
     if (row.idempotencyKey) {
@@ -92,6 +94,39 @@ export class MemoryStore implements SessionStore {
   runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }> {
     const running = [...this.sessions.values()].filter((session) => session.status === "running" && session.updatedAt > since);
     return Promise.resolve({ mine: running.filter((session) => session.ownerUserId === userId).length, total: running.length });
+  }
+
+  acquireRunSlots(holder: string, userId: string, caps: { perUser: number; total: number }, ttlMs: number): Promise<"ok" | "user" | "service"> {
+    const now = Date.now();
+    const mine = this.liveSlots(`code:user:${userId}`, now);
+    const total = this.liveSlots("code:total", now);
+    if (mine.size >= caps.perUser) {return Promise.resolve("user");}
+    if (total.size >= caps.total) {return Promise.resolve("service");}
+    const expiresAt = now + ttlMs;
+    mine.set(holder, expiresAt);
+    total.set(holder, expiresAt);
+    return Promise.resolve("ok");
+  }
+
+  releaseRunSlots(holder: string, userId: string): Promise<void> {
+    for (const scope of [`code:user:${userId}`, "code:total"]) {
+      const rows = this.slots.get(scope);
+      rows?.delete(holder);
+      if (rows?.size === 0) {this.slots.delete(scope);}
+    }
+    return Promise.resolve();
+  }
+
+  private liveSlots(scope: string, now: number): Map<string, number> {
+    let rows = this.slots.get(scope);
+    if (!rows) {
+      rows = new Map<string, number>();
+      this.slots.set(scope, rows);
+    }
+    for (const [holder, expiresAt] of rows) {
+      if (expiresAt <= now) {rows.delete(holder);}
+    }
+    return rows;
   }
 
   setModel(id: string, model: string, at: string): Promise<void> {

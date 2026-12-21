@@ -672,6 +672,57 @@ test("run caps: a user's third run and a run past the service cap answer 429 COD
   held.release();
 });
 
+test("run caps: two runtimes share one store's slots, so the service cap holds across isolates", async () => {
+  const store = new MemoryStore();
+  const held = gateRunner();
+  const tasks: Array<Promise<unknown>> = [];
+  const caps = { perUser: 5, total: 2 };
+  const left = new SessionRuntime(store, held.runner, () => new Date(AT), tools, (task) => { tasks.push(task); }, undefined, caps);
+  const right = new SessionRuntime(store, held.runner, () => new Date(AT), tools, (task) => { tasks.push(task); }, undefined, caps);
+  const ids = await Promise.all([sessionId(store), sessionId(store), sessionId(store), sessionId(store)]);
+  const responses = await Promise.all(ids.map((id, index) =>
+    call(index % 2 === 0 ? left : right, "/start", "POST", USER, id, JSON.stringify({ text: `run ${index}` }))));
+  assert.deepEqual(responses.map((res) => res.status).sort((a, b) => a - b), [202, 202, 429, 429]);
+  const busy = responses.find((res) => res.status === 429);
+  const body: { error: { code: string; details: unknown } } | null = await busy?.json() ?? null;
+  assert.equal(body?.error.code, "CODE_BUSY");
+  assert.deepEqual(body?.error.details, { scope: "service", limit: 2 });
+  held.release();
+  await Promise.all(tasks);
+  const again = await sessionId(store);
+  assert.equal((await call(left, "/start", "POST", USER, again, JSON.stringify({ text: "after" }))).status, 202);
+  await Promise.all(tasks);
+});
+
+test("run caps: a run that throws inside the runner still releases its slots", async () => {
+  const store = new MemoryStore();
+  const tasks: Array<Promise<unknown>> = [];
+  const runner: AgentRunner = {
+    async run() { throw new Error("runner exploded"); },
+  };
+  const rt = new SessionRuntime(store, runner, () => new Date(AT), tools, (task) => { tasks.push(task); }, undefined, { perUser: 1, total: 1 });
+  const first = await sessionId(store);
+  assert.equal((await call(rt, "/start", "POST", USER, first, JSON.stringify({ text: "one" }))).status, 202);
+  await Promise.all(tasks);
+  assert.equal((await store.getSession(first))?.status, "failed");
+  const second = await sessionId(store);
+  assert.equal((await call(rt, "/start", "POST", USER, second, JSON.stringify({ text: "two" }))).status, 202);
+  await Promise.all(tasks);
+});
+
+test("run caps: a slot store that cannot count answers 503 TEMPORARILY_UNAVAILABLE", async () => {
+  const store = new MemoryStore();
+  store.acquireRunSlots = () => Promise.reject(new Error("db down"));
+  const rt = runtime(store, new MockRunner());
+  const id = await sessionId(store);
+  const res = await call(rt, "/start", "POST", USER, id, JSON.stringify({ text: "one" }));
+  assert.equal(res.status, 503);
+  const body: { error: { code: string; details: unknown } } = await res.json();
+  assert.equal(body.error.code, "TEMPORARILY_UNAVAILABLE");
+  assert.deepEqual(body.error.details, { retryAfterSec: 5 });
+  assert.equal((await store.getSession(id))?.status, "idle");
+});
+
 test("run caps: a session left running past the run window does not count", async () => {
   const store = new MemoryStore();
   const stale = await sessionId(store);

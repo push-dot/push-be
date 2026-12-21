@@ -39,7 +39,7 @@ export interface RunCaps {
 
 export const DEFAULT_CAPS: RunCaps = { perUser: 2, total: 25 };
 
-/** A run lasts at most 30 minutes. A session still marked running after this lost its run and is not counted. */
+/** A run slot expires after this long, so a run that died without releasing cannot hold its caps forever. */
 const RUNNING_WINDOW_MS = 45 * 60_000;
 
 function positiveOr(raw: string | undefined, fallback: number): number {
@@ -125,6 +125,8 @@ export class SessionRuntime {
   private readonly gates = new Map<string, Promise<void>>();
   /** The id of each live run, the push dedupe key. */
   private readonly runs = new Map<string, string>();
+  /** The concurrency_slots holder each live run took, so its end releases the same rows. */
+  private readonly holders = new Map<string, string>();
   private readonly hub = new Hub();
   private readonly store: SessionStore;
   private readonly runner: AgentRunner;
@@ -234,28 +236,50 @@ export class SessionRuntime {
   private async admit(sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>): Promise<number> {
     const session = await this.owned(sessionId, userId);
     if (session.status === "running" || this.finished.has(sessionId)) {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
-    await this.checkCaps(userId);
-    this.ended.delete(sessionId);
-    const prompt = text.trim();
-    if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
-    if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
-    await usableAttachments(this.store, userId, sessionId, attachments);
-    const startSeq = await this.store.maxEventSeq(sessionId);
-    const at = this.now().toISOString();
-    const ac = new AbortController();
-    this.aborts.set(sessionId, ac);
-    this.runs.set(sessionId, crypto.randomUUID());
+    const holder = crypto.randomUUID();
+    let slot: "ok" | "user" | "service";
     try {
-      if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
-      const messageId = crypto.randomUUID();
-      await this.store.addMessage({ id: messageId, sessionId, role: "user", body: prompt, at });
-      if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
-        throw new HttpError(409, "ATTACHMENT_IN_USE", "an attachment was used by another message", { field: "attachments" });
+      slot = await this.store.acquireRunSlots(holder, userId, this.caps, RUNNING_WINDOW_MS);
+    } catch {
+      throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "Code is unavailable right now", { retryAfterSec: 5 });
+    }
+    if (slot === "user") {
+      throw new HttpError(429, "CODE_BUSY", "too many Code runs are running for this account", { scope: "user", limit: this.caps.perUser });
+    }
+    if (slot === "service") {
+      throw new HttpError(429, "CODE_BUSY", "Code is busy right now, try again in a few minutes", { scope: "service", limit: this.caps.total });
+    }
+    this.holders.set(sessionId, holder);
+    let prompt!: string;
+    let startSeq!: number;
+    let ac!: AbortController;
+    try {
+      this.ended.delete(sessionId);
+      prompt = text.trim();
+      if (!prompt) {throw new HttpError(400, "VALIDATION_ERROR", "text is required", { field: "text" });}
+      if (prompt.length > 20_000) {throw new HttpError(400, "VALIDATION_ERROR", "text is too long", { field: "text" });}
+      await usableAttachments(this.store, userId, sessionId, attachments);
+      startSeq = await this.store.maxEventSeq(sessionId);
+      const at = this.now().toISOString();
+      ac = new AbortController();
+      this.aborts.set(sessionId, ac);
+      this.runs.set(sessionId, crypto.randomUUID());
+      try {
+        if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
+        const messageId = crypto.randomUUID();
+        await this.store.addMessage({ id: messageId, sessionId, role: "user", body: prompt, at });
+        if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
+          throw new HttpError(409, "ATTACHMENT_IN_USE", "an attachment was used by another message", { field: "attachments" });
+        }
+        await this.store.setStatus(sessionId, "running", at, null);
+      } catch (error) {
+        this.aborts.delete(sessionId);
+        this.runs.delete(sessionId);
+        throw error;
       }
-      await this.store.setStatus(sessionId, "running", at, null);
     } catch (error) {
-      this.aborts.delete(sessionId);
-      this.runs.delete(sessionId);
+      this.holders.delete(sessionId);
+      await this.store.releaseRunSlots(holder, userId).catch(() => undefined);
       throw error;
     }
     const task = this.execute(session, prompt, model ?? session.model, attachments, ac);
@@ -299,19 +323,12 @@ export class SessionRuntime {
       this.runs.delete(sessionId);
       this.finished.delete(sessionId);
       this.ended.delete(sessionId);
+      const holder = this.holders.get(sessionId);
+      if (holder) {
+        this.holders.delete(sessionId);
+        await this.store.releaseRunSlots(holder, userId).catch(() => undefined);
+      }
       this.hub.markIdle(sessionId);
-    }
-  }
-
-  /** Two overlapping starts in different sessions can both pass; the caps are a soft limit. */
-  private async checkCaps(userId: string): Promise<void> {
-    const since = new Date(this.now().getTime() - RUNNING_WINDOW_MS).toISOString();
-    const running = await this.store.runningCounts(userId, since);
-    if (running.mine >= this.caps.perUser) {
-      throw new HttpError(429, "CODE_BUSY", "too many Code runs are running for this account", { scope: "user", limit: this.caps.perUser });
-    }
-    if (running.total >= this.caps.total) {
-      throw new HttpError(429, "CODE_BUSY", "Code is busy right now, try again in a few minutes", { scope: "service", limit: this.caps.total });
     }
   }
 
