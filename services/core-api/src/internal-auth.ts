@@ -189,6 +189,8 @@ const CONSUME_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_a
   AND (consumed_at IS NULL OR consumed_key = $5::uuid)
   RETURNING id, (consumed_at = now()) AS fresh`;
 
+const CONSUME_ANY_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_at, now()), consumed_key = $3::uuid WHERE id = $1 AND $2::uuid IN (user_id, decided_by) AND kind = 'TOOL_ACTION' AND status = 'APPROVED' AND option_id = 'approve' AND (consumed_at IS NULL OR consumed_key = $3::uuid) RETURNING id`;
+
 const RELEASE_APPROVAL = `UPDATE approvals SET consumed_at = NULL, consumed_key = NULL
   WHERE id = $1 AND consumed_key IS NOT DISTINCT FROM $2::uuid AND consumed_at IS NOT NULL`;
 
@@ -205,11 +207,13 @@ const requireApproval = async (request: Request, path: string, userId: string, c
 };
 
 const claimEach = async (request: Request, path: string, userId: string, companyId: string | null, query: Query, claimed: ActAs["claimed"]): Promise<void> => {
+  let bound = false;
   for (const route of APPROVAL_ROUTES) {
     const match = request.method === route.method ? route.pattern.exec(path) : null;
     if (!match) {continue;}
     const need = await route.need({ match, request, query, userId, companyId });
     if (!need) {continue;}
+    bound = true;
     const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
     const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
     const row = approvalId ? await one(query, CONSUME_APPROVAL, [approvalId, userId, need.tool, JSON.stringify(need.target), retryKey]) : null;
@@ -217,6 +221,13 @@ const claimEach = async (request: Request, path: string, userId: string, company
     // A retry of a call that already spent the card holds nothing new to give back.
     else if (row.fresh === true || row.fresh === "t") {claimed.push({ id: approvalId, key: retryKey });}
   }
+  if (bound || !isAiWrite(request.method, path) || !request.headers.has("x-push-approval")) {return;}
+  const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
+  if (!approvalId) {throw new HttpError(403, "APPROVAL_REQUIRED", "approval card is not valid");}
+  const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
+  const row = await one(query, CONSUME_ANY_APPROVAL, [approvalId, userId, retryKey]);
+  if (!row) {throw new HttpError(403, "APPROVAL_REQUIRED", "approval card is not valid");}
+  claimed.push({ id: approvalId, key: retryKey });
 };
 
 export const releaseApproval = async (query: Query, acted: ActAs): Promise<void> => {
