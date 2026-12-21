@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from app.account_purge import purge_deleted
 from app.clock import utcnow
+from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
 from app.ratelimit import sweep
@@ -217,9 +218,10 @@ class Dispatcher:
                         logger.exception("dispatcher periodic task failed")
 
         return [
-            asyncio.create_task(every(SWEEP_S, lambda now: self.run_once(now, maintain=True))),
-            asyncio.create_task(every(ALERT_S, self.check_alerts)),
-            asyncio.create_task(every(PROMOTE_S, self.tick)),
+            spawn(every(SWEEP_S, lambda now: self.run_once(now, maintain=True)),
+                  name="dispatcher.sweep"),
+            spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
+            spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:

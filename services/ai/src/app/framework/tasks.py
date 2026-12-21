@@ -1,0 +1,27 @@
+import asyncio
+import logging
+
+from app.framework.log_event import TASK_FAILED, log_event
+
+_BACKGROUND: set[asyncio.Task] = set()
+
+
+def spawn(coro, *, name: str) -> asyncio.Task:
+    task = asyncio.get_running_loop().create_task(coro, name=name)
+    _BACKGROUND.add(task)
+    task.add_done_callback(_done)
+    return task
+
+
+def _done(task: asyncio.Task) -> None:
+    _BACKGROUND.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        log_event(
+            TASK_FAILED,
+            level=logging.ERROR,
+            task=task.get_name(),
+            error_type=type(exc).__name__,
+        )

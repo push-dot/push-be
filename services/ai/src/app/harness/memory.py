@@ -19,6 +19,7 @@ from langchain_core.messages import (
 )
 from langgraph.types import Command
 
+from app.framework.tasks import spawn
 from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data, page_text, truncate_text
 
@@ -493,7 +494,7 @@ def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> 
         finally:
             _inflight.pop(thread, None)
 
-    _inflight[thread] = asyncio.get_running_loop().create_task(run())
+    _inflight[thread] = spawn(run(), name="memory.extract")
 
 
 def _drop(messages: list[BaseMessage], summary: str) -> list[str] | None:

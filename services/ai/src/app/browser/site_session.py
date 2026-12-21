@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from app.framework.tasks import spawn
 from app.harness.core_client import CoreError
 from app.harness.personal.fill_secret import _PROPS, _field_ok, _url_host, canonical_host
 
@@ -603,7 +604,7 @@ class SiteBrowser:
 
     def _ensure_reaper(self) -> None:
         if self._reaper is None or self._reaper.done():
-            self._reaper = asyncio.create_task(self._reap())
+            self._reaper = spawn(self._reap(), name="site_session.reap")
 
     def _reap_interval(self) -> float:
         return max(0.05, min(self._idle_ttl / 2, 60.0))

@@ -16,7 +16,6 @@ approval cards whose answers resume the same thread.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
@@ -31,6 +30,7 @@ from app.clock import utcnow
 from push_agent.domain.employer_baseline import baseline_stats
 from push_agent.domain.fair_hiring import DECISION_DISCLAIMER, banned_in_posting
 from app.domain.plan_levers import levers_for
+from app.framework.tasks import spawn
 from app.harness.approvals import insert_chat_approval
 from push_agent.harness import nodes
 from push_agent.harness.nodes import DOC_LIMIT
@@ -673,8 +673,9 @@ def build_flows(
         light = _light(state)
         claims = None
         if light is not None:
-            claims = asyncio.ensure_future(
-                run_stage([Task("claims", lambda: _read_claims(light, documents))]))
+            claims = spawn(
+                run_stage([Task("claims", lambda: _read_claims(light, documents))]),
+                name="flows.claims")
         try:
             matched = await match()
         except BaseException:

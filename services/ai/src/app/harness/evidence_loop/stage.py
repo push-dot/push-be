@@ -7,6 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from app.framework.tasks import spawn
 from app.harness.evidence_loop import stats
 from app.harness.evidence_loop.subagent import timed
 
@@ -30,7 +31,8 @@ async def run_stage(tasks: list[Task], *,
     for each task that finished in time. The stage is marked on the bound turn as `name`, by default
     the task names joined with `+`."""
     started = time.monotonic()
-    jobs = [asyncio.ensure_future(timed(task.run(), task.findings, seconds=task.seconds))
+    jobs = [spawn(timed(task.run(), task.findings, seconds=task.seconds),
+                 name=f"stage.{task.name}")
             for task in tasks]
     try:
         results = await asyncio.gather(*jobs)

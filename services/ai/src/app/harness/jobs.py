@@ -7,6 +7,7 @@ from time import monotonic
 from typing import Final
 
 from app.domain.errors import FAILED_REPLY, DomainError
+from app.framework.tasks import spawn
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
@@ -80,7 +81,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     stream = source.astream(
         state, config={"configurable": {"thread_id": str(job["conversation_id"])}},
         stream_mode=["custom", "values"])
-    ticker = asyncio.create_task(tick())
+    ticker = spawn(tick(), name="jobs.token_flush")
     try:
         # aclosing: close the graph stream here, in this Context, so its contextvar resets succeed.
         async with aclosing(stream):
