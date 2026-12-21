@@ -12,6 +12,7 @@ interface Parameter {
 
 interface Operation {
   "x-owner": "gateway" | "core" | "ai";
+  "x-planned"?: boolean;
   parameters?: Array<Parameter>;
 }
 
@@ -20,6 +21,8 @@ export interface SpecRoute {
   template: string;
   owner: Operation["x-owner"];
   path: string;
+  /** In the contract before a service serves it. */
+  planned: boolean;
 }
 
 interface Spec {
@@ -43,6 +46,7 @@ export const specRoutes: Array<SpecRoute> = Object.entries(spec.paths).flatMap((
     template,
     owner: op["x-owner"],
     path: concretize(template, op.parameters),
+    planned: op["x-planned"] === true,
   })));
 
 export const shapeOf = (template: string): string => template.replaceAll(/\{[^}]*\}/g, "{}");

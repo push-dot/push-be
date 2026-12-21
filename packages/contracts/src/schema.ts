@@ -78,6 +78,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ai/usage/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My AI usage as CSV
+         * @description Same window as /ai/usage/summary, including tz for day and week buckets and billing periods for month. Columns period_start, model, input_tokens, output_tokens, cost_micro_credits, then one write_off row per period. A cell starting with = + - @ tab or CR gets a leading '. At most 50000 rows; more sets X-Truncated: true.
+         */
+        get: operations["getAiUsageExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ai/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My AI usage per day, week or month and per model
+         * @description Only the caller's SETTLED usage. writeOffMicroCredits is the same period's WRITE_OFF ledger total; netMicroCredits = max(0, costMicroCredits - writeOffMicroCredits), so a month's net equals billing. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the same periods billing uses. 400 VALIDATION_ERROR for a bad bucket, tz or date.
+         */
+        get: operations["getAiUsageSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/applications": {
         parameters: {
             query?: never;
@@ -644,7 +684,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate refresh token
-         * @description Reusing a revoked refresh token revokes every session of the user. An expired refresh token is 401 TOKEN_EXPIRED. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.
+         * @description 401 REFRESH_EXPIRED: the refresh token is past its expiry. 401 REFRESH_REVOKED: unknown token, or the session was ended (logout, password reset, account deletion or merge). 401 SESSION_REPLACED: this token was already rotated (another device or a second tab refreshed with it); every session of the user is revoked. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.
          */
         post: operations["postAuthRefresh"];
         delete?: never;
@@ -1360,6 +1400,103 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/code/plugins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Code plugins with the caller's install state */
+        get: operations["getCodePlugins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/plugins/{pluginId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plugin disable
+         * @description 404 NOT_FOUND for an unknown plugin.
+         */
+        post: operations["postCodePluginsByPluginIdDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/plugins/{pluginId}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plugin enable
+         * @description Also the re-approval: stores the current permissions as granted, so reapprovalRequired becomes false. 409 NOT_INSTALLED before install.
+         */
+        post: operations["postCodePluginsByPluginIdEnable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/plugins/{pluginId}/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plugin install
+         * @description Body {config} optional. Grants the current permissions.
+         */
+        post: operations["postCodePluginsByPluginIdInstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/plugins/{pluginId}/uninstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plugin uninstall
+         * @description 404 NOT_FOUND for an unknown plugin.
+         */
+        post: operations["postCodePluginsByPluginIdUninstall"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/code/sessions": {
         parameters: {
             query?: never;
@@ -1489,9 +1626,109 @@ export interface paths {
         put?: never;
         /**
          * Send a message and stream the run
-         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.
          */
         post: operations["postCodeSessionsByIdMessagesStream"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the session's pending publish
+         * @description The diff a run proposes to push. 404 NO_PUBLISH when the session has no publish.
+         */
+        get: operations["getCodeSessionsByIdPublish"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/publish/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push the publish and open the pull request
+         * @description Needs an Idempotency-Key. Pushes the branch and opens the pull request once; a replay with the same key returns the stored publish. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active, 503 PUBLISH_UNAVAILABLE when publishing is not configured.
+         */
+        post: operations["postCodeSessionsByIdPublishApprove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/publish/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard the session's pending publish
+         * @description Drops the proposed push; nothing reaches GitHub. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active.
+         */
+        post: operations["postCodeSessionsByIdPublishDiscard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/stream/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Replay the session's active run stream
+         * @description Frames are id: <seq> + data: <json> with the event kind in type. 409 NO_ACTIVE_STREAM when no run is active.
+         */
+        get: operations["getCodeSessionsByIdStreamActive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/code/sessions/{id}/stream/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop the session's run
+         * @description Idempotent. 202 when a run was active and is stopped (outcome cancelled once it landed, else null). 200 when nothing runs: the last run's outcome, unchanged. Never 409.
+         */
+        post: operations["postCodeSessionsByIdStreamCancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1911,7 +2148,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message and stream the reply
-         * @description Same body and checks as POST .../messages; a non-202 result from core is returned as is. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.
+         * @description Same body and checks as POST .../messages; a non-202 result from core is returned as is. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. The loop guard stops a run when the same tool call repeats 3 times: it sends a choice card (a2ui kind choice, approval kind LOOP_GUARD) with option ids retry_other (label "다른 방법으로 다시 해 줘") and stop (label "여기서 멈춰"), answered through POST .../approvals/{surfaceId}. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.
          */
         post: operations["postConversationsByIdMessagesStream"];
         delete?: never;
@@ -1929,7 +2166,7 @@ export interface paths {
         };
         /**
          * Replay the active chat stream
-         * @description Streams events of the newest PENDING/RUNNING chat job after the given seq; 204 when no job is running. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.
+         * @description Streams events of the newest PENDING/RUNNING chat job after the given seq; 204 when no job is running. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. The loop guard stops a run when the same tool call repeats 3 times: it sends a choice card (a2ui kind choice, approval kind LOOP_GUARD) with option ids retry_other (label "다른 방법으로 다시 해 줘") and stop (label "여기서 멈춰"), answered through POST .../approvals/{surfaceId}. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.
          */
         get: operations["getConversationsByIdMessagesStreamActive"];
         put?: never;
@@ -2311,7 +2548,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get the active share of a document
+         * @description Owner only. null when no share is active (revoked or past expiresAt). The token is never returned again; POST a new share to get a link. 404 SHARING_UNAVAILABLE when document_shares is not migrated.
+         */
+        get: operations["getDocumentsByIdShare"];
         put?: never;
         /**
          * Create a document share link
@@ -2366,6 +2607,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents/{id}/versions/{versionId}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Line diff between two versions
+         * @description One line per block text. from is against, to is versionId. unified is a unified diff without file headers.
+         */
+        get: operations["getDocumentsByIdVersionsByVersionIdDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents/{id}/versions/{versionId}/export": {
         parameters: {
             query?: never;
@@ -2380,6 +2641,26 @@ export interface paths {
         get: operations["getDocumentsByIdVersionsByVersionIdExport"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{id}/versions/{versionId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a version as a new version
+         * @description Copies the version into a new latest version (changeNote restored from v<N>); no version is deleted. Saving clears the finalized version, as POST /versions does.
+         */
+        post: operations["postDocumentsByIdVersionsByVersionIdRestore"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2929,7 +3210,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get Notion connection status
+         * @description Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set.
+         */
+        get: operations["getIntegrationsNotion"];
         put?: never;
         post?: never;
         /**
@@ -3019,6 +3304,26 @@ export interface paths {
          * @description K-07: stores 0 to 100 page ids, replacing the previous selection, and returns the sorted unique list. 400 VALIDATION_ERROR when an id is not a Notion page id or there are more than 100. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.
          */
         put: operations["putIntegrationsNotionPages"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notion pages the user's connection can read
+         * @description For the page picker. Notion search, pages only. picked: the page is in the selection. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 502 PROVIDER_ERROR.
+         */
+        get: operations["getIntegrationsNotionSearch"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -3243,6 +3548,26 @@ export interface paths {
          * @description Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.
          */
         delete: operations["deleteMe"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/agenda": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What needs me, what is running, what finished today
+         * @description Reads bot tasks, operations, open vault requests and application checklists; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only.
+         */
+        get: operations["getMeAgenda"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3715,6 +4040,26 @@ export interface paths {
         get: operations["getMeFollows"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/followups/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a schedule the user approved
+         * @description Idempotent: a canceled one answers the same 200. 409 INVALID_TRANSITION once it runs or ran. 404 when it is not the caller's proposed wakeup.
+         */
+        post: operations["postMeFollowupsByIdCancel"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4305,6 +4650,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/suggestion-outcomes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record what the user did with a suggestion
+         * @description The Idempotency-Key is the dedupe key: the same key is stored once (recorded false on a repeat). Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.
+         */
+        post: operations["postMeSuggestionOutcomes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/suggestions/{id}/dismiss": {
         parameters: {
             query?: never;
@@ -4339,6 +4704,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/tasks/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a bot task: reopen, retry, stop or finish
+         * @description open reopens (also from done or canceled), canceled stops, done finishes. The status the task already has answers 200 unchanged true with no revision check, so a repeat is safe. Any 409: reload the list.
+         */
+        post: operations["postMeTasksByIdStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations/{id}": {
         parameters: {
             query?: never;
@@ -4365,7 +4750,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel an operation */
+        /**
+         * Cancel an operation
+         * @description Idempotent. 202 when the operation was still queued, running or waiting: it is cancelled now. 200 when it had already ended: nothing changes and outcome is the one it ended with.
+         */
         post: operations["postOperationsByIdCancel"];
         delete?: never;
         options?: never;
@@ -4404,7 +4792,7 @@ export interface paths {
         put?: never;
         /**
          * Submit input to an operation awaiting it
-         * @description Only when status is NEEDS_INPUT; otherwise an invalid transition error.
+         * @description Only when status is NEEDS_INPUT. inputRequest.code HANDOVER (type BROWSER_HANDOVER): send fields {done: true} after the person finished the browser step; the operation becomes SUCCEEDED and the browser is handed back. Only the operation's user can finish it. An expired handover is FAILED with error HANDOVER_EXPIRED.
          */
         post: operations["postOperationsByIdInput"];
         delete?: never;
@@ -5579,13 +5967,90 @@ export interface components {
             /** @enum {string} */
             status: "RESERVED" | "SETTLED" | "RELEASED";
         };
+        /** @description One thing to look at. Never carries a secure-input value. */
+        AgendaItem: {
+            /**
+             * Format: date-time
+             * @description Sort key, newest first inside a section
+             */
+            at: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            section: "needs_me" | "in_progress" | "done_today";
+            /** @constant */
+            source: "task";
+            task: components["schemas"]["BotTask"];
+            title: string;
+        } | {
+            /**
+             * Format: date-time
+             * @description Sort key, newest first inside a section
+             */
+            at: string;
+            /** Format: uuid */
+            id: string;
+            operation: components["schemas"]["Operation"];
+            /** @enum {string} */
+            section: "needs_me" | "in_progress" | "done_today";
+            /** @constant */
+            source: "operation";
+            title: string;
+        } | {
+            /**
+             * Format: date-time
+             * @description Sort key, newest first inside a section
+             */
+            at: string;
+            expiresAt: string | null;
+            frame: components["schemas"]["VaultRequestFrame"];
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            section: "needs_me" | "in_progress" | "done_today";
+            /** @constant */
+            source: "vault_request";
+            title: string;
+        } | {
+            /** Format: uuid */
+            applicationId: string;
+            /**
+             * Format: date-time
+             * @description Sort key, newest first inside a section
+             */
+            at: string;
+            company: string;
+            /** @description <applicationId>:<itemKey> */
+            id: string;
+            /** @enum {string} */
+            section: "needs_me" | "in_progress" | "done_today";
+            /** @constant */
+            source: "application_check";
+            title: string;
+        };
+        AgendaPage: {
+            counts: {
+                doneToday: number;
+                inProgress: number;
+                needsMe: number;
+            };
+            sections: {
+                items: components["schemas"]["AgendaItem"][];
+                nextCursor: string | null;
+                /** @enum {string} */
+                section: "needs_me" | "in_progress" | "done_today";
+            }[];
+        };
         AiJob: {
             /** Format: date-time */
             createdAt: string;
+            endedAt: string | null;
             /** @description Job error JSON or null */
             error: unknown;
             /** Format: uuid */
             id: string;
+            /** @description DONE with result.awaiting: interrupted; DONE: succeeded; FAILED or DEAD: failed; CANCELLED: cancelled; otherwise null */
+            outcome: components["schemas"]["RunOutcome"] | null;
             /** @description payload.progress or null */
             progress: unknown;
             /** @description Job result JSON or null */
@@ -6178,6 +6643,23 @@ export interface components {
              * @enum {string}
              */
             kind: "posting" | "company" | "other";
+        };
+        BotTask: {
+            applicationId: string | null;
+            botId: string | null;
+            conversationId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            dueAt: string | null;
+            /** Format: uuid */
+            id: string;
+            revision: number;
+            /** @enum {string} */
+            status: "open" | "waiting" | "done" | "canceled";
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+            waitingSince: string | null;
         };
         BotTurn: {
             answer: {
@@ -6774,15 +7256,91 @@ export interface components {
             /** @enum {string} */
             role: "user" | "assistant" | "system";
         };
+        CodeNetworkBlocked: {
+            /** Format: date-time */
+            at: string;
+            /** @description The host the container tried to reach; not on the egress allowlist */
+            host: string;
+            /** @description Korean fallback line; the app may show its own text keyed on phase */
+            message: string;
+            /** @enum {string} */
+            phase: "network_blocked";
+            seq: number;
+            /** @enum {string} */
+            type: "status";
+        };
+        CodePlugin: {
+            /** @description permissions the user has not granted yet */
+            addedPermissions: string[];
+            config: {
+                [key: string]: unknown;
+            };
+            defaultInstalled: boolean;
+            description: string;
+            enabled: boolean;
+            id: string;
+            installed: boolean;
+            installedVersion: string | null;
+            /** @enum {string} */
+            kind: "skill" | "tools";
+            name: string;
+            /** @description What the current version declares */
+            permissions: ("skills" | "agents" | "hooks" | "commands" | "tools:push-app")[];
+            ready: boolean;
+            /** @description Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable. */
+            reapprovalRequired: boolean;
+            requirements: ("config" | "account" | "consent")[];
+            version: string;
+        };
+        CodePublish: {
+            baseBranch: string;
+            branch: string;
+            commitSha: string;
+            /** Format: date-time */
+            createdAt: string;
+            diff: string;
+            diffTruncated: boolean;
+            error: {
+                code: string;
+                message: string;
+            } | null;
+            files: {
+                added: number;
+                path: string;
+                removed: number;
+                /** @enum {string} */
+                status: "added" | "modified" | "deleted" | "renamed";
+            }[];
+            /** Format: uuid */
+            id: string;
+            publishedAs: ("user" | "app") | null;
+            publishedAt: string | null;
+            pullRequest: {
+                number: number | null;
+                url: string;
+            } | null;
+            repo: string;
+            /** @enum {string} */
+            status: "PENDING" | "PUBLISHED" | "DISCARDED" | "FAILED";
+            summary: string;
+            title: string;
+            totals: {
+                added: number;
+                files: number;
+                removed: number;
+            };
+        };
         CodeSession: {
             approvalId: string | null;
             conversationId: string | null;
             /** Format: date-time */
             createdAt: string;
+            endedAt: string | null;
             /** Format: uuid */
             id: string;
             /** @description Model the session runs on. null for sessions made before models were stored. */
             model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
+            outcome: components["schemas"]["RunOutcome"] | null;
             path: string;
             prUrl: string | null;
             repoFullName: string | null;
@@ -6797,12 +7355,14 @@ export interface components {
             conversationId: string | null;
             /** Format: date-time */
             createdAt: string;
+            endedAt: string | null;
             events: unknown[];
             /** Format: uuid */
             id: string;
             messages: components["schemas"]["CodeMessage"][];
             /** @description Model the session runs on. null for sessions made before models were stored. */
             model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
+            outcome: components["schemas"]["RunOutcome"] | null;
             path: string;
             prUrl: string | null;
             repoFullName: string | null;
@@ -7403,8 +7963,11 @@ export interface components {
                 details: {
                     [key: string]: unknown;
                 } | null;
+                /** @description Developer text in English. Not for display. */
                 message: string;
                 requestId: string;
+                /** @description A sentence the app may show (Korean by default). Set by the gateway on every error. */
+                userMessage: string;
             };
         };
         GitHubIntegration: {
@@ -7614,7 +8177,7 @@ export interface components {
             usedBy: components["schemas"]["BotRef"][];
         };
         MaterialsPage: {
-            /** @description Every section, after q and bot. */
+            /** @description Every section, after q, bot and conversation. */
             counts: {
                 bookmark: number;
                 doc: number;
@@ -7666,6 +8229,19 @@ export interface components {
             title: string;
             /** @description OFFER, COMMENT, DEADLINE, AI_DONE, APPLICATION_STAGE, NOTICE. NOTICE is an operator notice (terms or privacy policy change); its target is {kind: notice, id: key, url, effectiveOn} */
             type: string;
+        };
+        NotionIntegration: {
+            connected: boolean;
+            enabled: boolean;
+            pageIds: string[];
+        };
+        NotionPage: {
+            id: string;
+            /** Format: date-time */
+            lastEditedAt: string;
+            picked: boolean;
+            title: string;
+            url: string | null;
         };
         Offer: {
             /** @description When the caller archived this offer. Null when not archived. Per caller. */
@@ -7729,10 +8305,13 @@ export interface components {
             applicationId: string | null;
             /** Format: date-time */
             createdAt: string;
+            /** @description When outcome was set; null while outcome is null */
+            endedAt: string | null;
             error: components["schemas"]["ConversationsOperationError"] | null;
             /** Format: uuid */
             id: string;
             inputRequest: {
+                /** @description HANDOVER: a person finishes a browser step (fields [{name: done, type: BOOLEAN}]). Evidence import uses its own codes. */
                 code: string;
                 fields: {
                     label: string;
@@ -7741,6 +8320,7 @@ export interface components {
                 }[];
                 message: string;
             } | null;
+            outcome: components["schemas"]["RunOutcome"] | null;
             progress: number | null;
             result: {
                 kind: string;
@@ -7748,7 +8328,7 @@ export interface components {
             } | null;
             /** @enum {string} */
             status: "QUEUED" | "RUNNING" | "NEEDS_INPUT" | "SUCCEEDED" | "FAILED" | "CANCELLED";
-            /** @description EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT */
+            /** @description EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT, BROWSER_HANDOVER */
             type: string;
             /** Format: date-time */
             updatedAt: string;
@@ -8066,6 +8646,11 @@ export interface components {
             kind: "file" | "dir";
             path: string;
         };
+        /**
+         * @description How a run ended. interrupted: it waits for the person. Used as outcome (null while queued or running) next to endedAt.
+         * @enum {string}
+         */
+        RunOutcome: "succeeded" | "interrupted" | "cancelled" | "failed";
         SaveVaultSecretBody: {
             fields: {
                 code?: string;
@@ -8686,6 +9271,113 @@ export interface operations {
                         page: components["schemas"]["Page"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAiUsageExport: {
+        parameters: {
+            query?: {
+                /** @description Inclusive start; a date or date-time Date.parse accepts */
+                from?: string;
+                /** @description Inclusive end */
+                to?: string;
+                /** @description day and week buckets start in tz; month uses the periods billing uses */
+                bucket?: "day" | "week" | "month";
+                /** @description IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses. */
+                tz?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV attachment */
+            200: {
+                headers: {
+                    "Content-Disposition"?: string;
+                    "X-Truncated"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAiUsageSummary: {
+        parameters: {
+            query?: {
+                /** @description Inclusive start; a date or date-time Date.parse accepts */
+                from?: string;
+                /** @description Inclusive end */
+                to?: string;
+                /** @description day and week buckets start in tz; month uses the periods billing uses */
+                bucket?: "day" | "week" | "month";
+                /** @description IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses. */
+                tz?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @enum {string} */
+                            bucket: "day" | "week" | "month";
+                            /** Format: date-time */
+                            from: string;
+                            periods: {
+                                costMicroCredits: number;
+                                inputTokens: number;
+                                models: {
+                                    costMicroCredits: number;
+                                    inputTokens: number;
+                                    model: string;
+                                    outputTokens: number;
+                                }[];
+                                netMicroCredits: number;
+                                outputTokens: number;
+                                /** Format: date-time */
+                                start: string;
+                                writeOffMicroCredits: number;
+                            }[];
+                            /** Format: date-time */
+                            to: string;
+                            totals: {
+                                costMicroCredits: number;
+                                inputTokens: number;
+                                netMicroCredits: number;
+                                outputTokens: number;
+                                writeOffMicroCredits: number;
+                            };
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -9775,6 +10467,13 @@ export interface operations {
                         data: components["schemas"]["AuthTokens"];
                     };
                 };
+            };
+            /** @description REFRESH_EXPIRED, REFRESH_REVOKED or SESSION_REPLACED */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -10910,15 +11609,17 @@ export interface operations {
                                 id: string;
                                 jobId: string | null;
                                 modelCalled: boolean;
+                                /** @description proposed: what the Bot said it will check */
+                                note: string | null;
                                 reason: string | null;
                                 routineId: string | null;
                                 /** Format: date-time */
                                 scheduledFor: string;
                                 slotKey: string;
                                 /** @enum {string} */
-                                source: "routine" | "event";
+                                source: "routine" | "event" | "proposed";
                                 /** @enum {string} */
-                                status: "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED";
+                                status: "QUEUED" | "RUNNING" | "DONE" | "SKIPPED" | "FAILED" | "CANCELED";
                             }[];
                         };
                     };
@@ -11274,6 +11975,149 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getCodePlugins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePlugin"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodePluginsByPluginIdDisable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                pluginId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePlugin"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodePluginsByPluginIdEnable: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                pluginId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePlugin"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodePluginsByPluginIdInstall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                pluginId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    config?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePlugin"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodePluginsByPluginIdUninstall: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                pluginId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePlugin"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getCodeSessions: {
         parameters: {
             query?: {
@@ -11511,7 +12355,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Run events. Events: event. */
+            /** @description Run events. Events: event, network_blocked. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -11519,6 +12363,212 @@ export interface operations {
                 content: {
                     "text/event-stream": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCodeSessionsByIdPublish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePublish"];
+                    };
+                };
+            };
+            /** @description NOT_FOUND or NO_PUBLISH */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdPublishApprove: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePublish"];
+                    };
+                };
+            };
+            /** @description NOT_FOUND or NO_PUBLISH */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description PUBLISH_NOT_PENDING or SESSION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdPublishDiscard: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodePublish"];
+                    };
+                };
+            };
+            /** @description NOT_FOUND or NO_PUBLISH */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description PUBLISH_NOT_PENDING or SESSION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getCodeSessionsByIdStreamActive: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Last-Event-ID"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Run events. Events: event, network_blocked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description NO_ACTIVE_STREAM */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postCodeSessionsByIdStreamCancel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Nothing was running */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            endedAt: string | null;
+                            /** Format: uuid */
+                            id: string;
+                            outcome: components["schemas"]["RunOutcome"] | null;
+                            status: string;
+                        };
+                    };
+                };
+            };
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            endedAt: string | null;
+                            /** Format: uuid */
+                            id: string;
+                            outcome: components["schemas"]["RunOutcome"] | null;
+                            status: string;
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -13298,6 +14348,45 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDocumentsByIdShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: date-time */
+                            createdAt: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            /** Format: uuid */
+                            versionId: string;
+                        } | null;
+                    };
+                };
+            };
+            /** @description NOT_FOUND for a non-owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postDocumentsByIdShare: {
         parameters: {
             query?: never;
@@ -13478,6 +14567,59 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getDocumentsByIdVersionsByVersionIdDiff: {
+        parameters: {
+            query: {
+                /** @description The older version id */
+                against: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            added: number;
+                            /** Format: uuid */
+                            from: string;
+                            fromNumber: number;
+                            removed: number;
+                            /** Format: uuid */
+                            to: string;
+                            toNumber: number;
+                            unified: string;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: details.field against */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: a version of another document, or not the owner */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getDocumentsByIdVersionsByVersionIdExport: {
         parameters: {
             query?: {
@@ -13506,6 +14648,58 @@ export interface operations {
                     "application/pdf": string;
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": string;
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postDocumentsByIdVersionsByVersionIdRestore: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            document: components["schemas"]["Document"];
+                            version: components["schemas"]["DocumentVersion"];
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description REVISION_CONFLICT (details.currentRevision) or INVALID_TRANSITION for an archived document */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -14432,6 +15626,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getIntegrationsNotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotionIntegration"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteIntegrationsNotion: {
         parameters: {
             query?: never;
@@ -14589,6 +15806,36 @@ export interface operations {
                         data: {
                             pageIds: string[];
                         };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsNotionSearch: {
+        parameters: {
+            query?: {
+                q?: string;
+                /** @description 1 to 100. A larger integer is clamped to 100. Zero or a non-integer is 400. */
+                limit?: number;
+                /** @description Opaque cursor from page.nextCursor */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NotionPage"][];
+                        page: components["schemas"]["Page"];
                     };
                 };
             };
@@ -14991,6 +16238,8 @@ export interface operations {
                 q?: string;
                 /** @description A bot id, or push for the caller's Push Bot. */
                 bot?: string;
+                /** @description A conversation id of the caller: keeps materials made or attached in that conversation, and links first saved there. 404 when it is not the caller's. */
+                conversation?: string;
                 /** @description Rows per page of a section tab. A larger integer is clamped to 100. */
                 limit?: number;
                 /** @description Opaque cursor from the section's nextCursor */
@@ -15104,6 +16353,42 @@ export interface operations {
         responses: {
             /** @description No Content */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeAgenda: {
+        parameters: {
+            query?: {
+                tab?: "all" | "needs_me" | "in_progress" | "done_today";
+                /** @description Rows per page of a section tab */
+                limit?: number;
+                /** @description Opaque cursor from the section's nextCursor */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgendaPage"];
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16031,6 +17316,53 @@ export interface operations {
                         page: components["schemas"]["Page"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeFollowupsByIdCancel: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            status: "CANCELED";
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INVALID_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -17127,6 +18459,53 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postMeSuggestionOutcomes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The suggestion key, as check-feedback uses it */
+                    itemKey: string;
+                    /** @enum {string} */
+                    outcome: "accepted" | "started" | "dismissed";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            itemKey: string;
+                            /** @enum {string} */
+                            outcome: "accepted" | "started" | "dismissed";
+                            recorded: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postMeSuggestionsByIdDismiss: {
         parameters: {
             query?: never;
@@ -17193,6 +18572,59 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    postMeTasksByIdStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    expectedRevision: number;
+                    /** @enum {string} */
+                    status: "open" | "done" | "canceled";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            task: components["schemas"]["BotTask"];
+                            unchanged: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INVALID_TRANSITION, or REVISION_CONFLICT with details.currentRevision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getOperationsById: {
         parameters: {
             query?: never;
@@ -17232,7 +18664,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description OK */
+            /** @description Already ended; unchanged */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -17242,6 +18674,24 @@ export interface operations {
                         data: components["schemas"]["Operation"];
                     };
                 };
+            };
+            /** @description Accepted: the run was active and is cancelled */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Operation"];
+                    };
+                };
+            };
+            /** @description NOT_FOUND: no such operation for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -17286,7 +18736,7 @@ export interface operations {
                 "application/json": {
                     /** @default {} */
                     fields?: {
-                        [key: string]: string;
+                        [key: string]: string | boolean;
                     };
                     sourceId?: string | null;
                 };
@@ -17303,6 +18753,27 @@ export interface operations {
                         data: components["schemas"]["Operation"];
                     };
                 };
+            };
+            /** @description VALIDATION_ERROR: a bad field; details.field fields.done when done is not true */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND: no such operation for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description INVALID_TRANSITION: not waiting for input, or already finished */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

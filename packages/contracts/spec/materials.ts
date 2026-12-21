@@ -39,7 +39,7 @@ const material = {
 const section = enumOf("doc", "bookmark", "link");
 
 const materialsPage = obj({
-  counts: { ...obj({ doc: int, bookmark: int, link: int }), description: "Every section, after q and bot." },
+  counts: { ...obj({ doc: int, bookmark: int, link: int }), description: "Every section, after q, bot and conversation." },
   sections: arr(obj({ section, items: arr(ref("Material")), nextCursor: nullable(str) })),
 });
 
@@ -65,6 +65,7 @@ export const routes: Array<Route> = [
       query("tab", { ...enumOf("all", "doc", "bookmark", "link"), default: "all" }),
       query("q", { type: "string", maxLength: 200 }, "Outer spaces are dropped. Empty is no filter."),
       query("bot", str, "A bot id, or push for the caller's Push Bot."),
+      query("conversation", uuid, "A conversation id of the caller: keeps materials made or attached in that conversation, and links first saved there. 404 when it is not the caller's."),
       query("limit", { type: "integer", minimum: 1, maximum: 100, default: 20 }, "Rows per page of a section tab. A larger integer is clamped to 100."),
       query("cursor", str, "Opaque cursor from the section's nextCursor"),
     ],

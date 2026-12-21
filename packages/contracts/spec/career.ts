@@ -555,11 +555,12 @@ export const routes: Array<Route> = [
     responses: { 200: ok(obj({ wakeups: arr(obj({
       id: uuid,
       routineId: nullable(uuid),
-      source: enumOf("routine", "event"),
+      source: enumOf("routine", "event", "proposed"),
       slotKey: str,
       scheduledFor: dateTime,
-      status: enumOf("QUEUED", "RUNNING", "DONE", "SKIPPED", "FAILED"),
+      status: enumOf("QUEUED", "RUNNING", "DONE", "SKIPPED", "FAILED", "CANCELED"),
       reason: nullable(str),
+      note: { ...nullable(str), description: "proposed: what the Bot said it will check" },
       modelCalled: bool,
       jobId: nullable(uuid),
       createdAt: dateTime,
@@ -599,6 +600,18 @@ export const routes: Array<Route> = [
     summary: "Mark a routine suggestion done",
     params: [pathParam("id")],
     responses: { 200: ok(obj({ id: uuid, status: enumOf("done") })) },
+  }),
+  post("core", "/api/v1/me/followups/{id}/cancel", {
+    tag: "bots",
+    summary: "Cancel a schedule the user approved",
+    description: "Idempotent: a canceled one answers the same 200. 409 INVALID_TRANSITION once it runs or ran. 404 when it is not the caller's proposed wakeup.",
+    planned: true,
+    params: [pathParam("id")],
+    responses: {
+      200: ok(obj({ id: uuid, status: enumOf("CANCELED") })),
+      404: { description: "NOT_FOUND" },
+      409: { description: "INVALID_TRANSITION" },
+    },
   }),
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
@@ -650,6 +663,21 @@ export const routes: Array<Route> = [
     description: "K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.",
     body: body(closed({ fileId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
+  }),
+  get("core", "/api/v1/integrations/notion", {
+    tag: "integrations",
+    summary: "Get Notion connection status",
+    description: "Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set.",
+    planned: true,
+    responses: { 200: ok(ref("NotionIntegration")) },
+  }),
+  get("core", "/api/v1/integrations/notion/search", {
+    tag: "integrations",
+    summary: "List Notion pages the user's connection can read",
+    description: "For the page picker. Notion search, pages only. picked: the page is in the selection. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 502 PROVIDER_ERROR.",
+    planned: true,
+    params: [query("q", { type: "string", maxLength: 200 }), ...pageParams],
+    responses: { 200: okPage(ref("NotionPage")) },
   }),
   get("core", "/api/v1/integrations/notion/connect", {
     tag: "integrations",
@@ -731,6 +759,8 @@ export const routes: Array<Route> = [
 
 export const schemas = {
   RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
+  NotionIntegration: obj({ enabled: bool, connected: bool, pageIds: arr(str) }),
+  NotionPage: obj({ id: str, title: str, url: nullable(str), lastEditedAt: dateTime, picked: bool }),
   CareerAiOptions: {
     ...obj({
       provider: str,

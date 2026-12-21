@@ -161,6 +161,7 @@ const chatStreamDescription = "Frames are `id: <seq>` + `data: <json>` with no `
   + "done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. "
   + "The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. "
   + "Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. "
+  + "The loop guard stops a run when the same tool call repeats 3 times: it sends a choice card (a2ui kind choice, approval kind LOOP_GUARD) with option ids retry_other (label \"다른 방법으로 다시 해 줘\") and stop (label \"여기서 멈춰\"), answered through POST .../approvals/{surfaceId}. "
   + "Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. "
   + "The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. "
   + "In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. "
@@ -479,19 +480,29 @@ export const routes: Array<Route> = [
   post("ai", "/api/v1/operations/{id}/input", {
     tag: "operations",
     summary: "Submit input to an operation awaiting it",
-    description: "Only when status is NEEDS_INPUT; otherwise an invalid transition error.",
+    description: "Only when status is NEEDS_INPUT. inputRequest.code HANDOVER (type BROWSER_HANDOVER): send fields {done: true} after the person finished the browser step; the operation becomes SUCCEEDED and the browser is handed back. Only the operation's user can finish it. An expired handover is FAILED with error HANDOVER_EXPIRED.",
     params: [id],
     body: body(closed({
-      fields: { type: "object", additionalProperties: str, default: {} },
+      fields: { type: "object", additionalProperties: { anyOf: [str, bool] }, default: {} },
       sourceId: nullable(uuid),
     }, [])),
-    responses: { 200: ok(ref("Operation")) },
+    responses: {
+      200: ok(ref("Operation")),
+      400: { description: "VALIDATION_ERROR: a bad field; details.field fields.done when done is not true" },
+      404: { description: "NOT_FOUND: no such operation for the caller" },
+      409: { description: "INVALID_TRANSITION: not waiting for input, or already finished" },
+    },
   }),
   post("ai", "/api/v1/operations/{id}/cancel", {
     tag: "operations",
     summary: "Cancel an operation",
+    description: "Idempotent. 202 when the operation was still queued, running or waiting: it is cancelled now. 200 when it had already ended: nothing changes and outcome is the one it ended with.",
     params: [id],
-    responses: { 200: ok(ref("Operation")) },
+    responses: {
+      202: ok(ref("Operation"), "Accepted: the run was active and is cancelled"),
+      200: ok(ref("Operation"), "Already ended; unchanged"),
+      404: { description: "NOT_FOUND: no such operation for the caller" },
+    },
   }),
 ];
 
@@ -604,17 +615,19 @@ export const schemas = {
   },
   Operation: obj({
     id: uuid,
-    type: { type: "string", description: "EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT" },
+    type: { type: "string", description: "EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT, BROWSER_HANDOVER" },
     applicationId: nullable(uuid),
     status: enumOf("QUEUED", "RUNNING", "NEEDS_INPUT", "SUCCEEDED", "FAILED", "CANCELLED"),
     progress: nullable(int),
     result: nullable(obj({ kind: str, value: any })),
     error: nullable(ref("ConversationsOperationError")),
     inputRequest: nullable(obj({
-      code: str,
+      code: { type: "string", description: "HANDOVER: a person finishes a browser step (fields [{name: done, type: BOOLEAN}]). Evidence import uses its own codes." },
       message: str,
       fields: arr(obj({ name: str, label: str, type: str })),
     })),
+    outcome: nullable(ref("RunOutcome")),
+    endedAt: { ...nullable(dateTime), description: "When outcome was set; null while outcome is null" },
     createdAt: dateTime,
     updatedAt: dateTime,
   }),

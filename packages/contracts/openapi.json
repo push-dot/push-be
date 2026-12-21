@@ -87,11 +87,269 @@
         ],
         "type": "object"
       },
+      "AgendaItem": {
+        "description": "One thing to look at. Never carries a secure-input value.",
+        "oneOf": [
+          {
+            "properties": {
+              "at": {
+                "description": "Sort key, newest first inside a section",
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "section": {
+                "enum": [
+                  "needs_me",
+                  "in_progress",
+                  "done_today"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "const": "task",
+                "type": "string"
+              },
+              "task": {
+                "$ref": "#/components/schemas/BotTask"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "id",
+              "title",
+              "section",
+              "at",
+              "task"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "at": {
+                "description": "Sort key, newest first inside a section",
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "operation": {
+                "$ref": "#/components/schemas/Operation"
+              },
+              "section": {
+                "enum": [
+                  "needs_me",
+                  "in_progress",
+                  "done_today"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "const": "operation",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "id",
+              "title",
+              "section",
+              "at",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "at": {
+                "description": "Sort key, newest first inside a section",
+                "format": "date-time",
+                "type": "string"
+              },
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frame": {
+                "$ref": "#/components/schemas/VaultRequestFrame"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "section": {
+                "enum": [
+                  "needs_me",
+                  "in_progress",
+                  "done_today"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "const": "vault_request",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "id",
+              "title",
+              "section",
+              "at",
+              "expiresAt",
+              "frame"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "applicationId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "at": {
+                "description": "Sort key, newest first inside a section",
+                "format": "date-time",
+                "type": "string"
+              },
+              "company": {
+                "type": "string"
+              },
+              "id": {
+                "description": "<applicationId>:<itemKey>",
+                "type": "string"
+              },
+              "section": {
+                "enum": [
+                  "needs_me",
+                  "in_progress",
+                  "done_today"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "const": "application_check",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "id",
+              "title",
+              "section",
+              "at",
+              "applicationId",
+              "company"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AgendaPage": {
+        "properties": {
+          "counts": {
+            "properties": {
+              "doneToday": {
+                "type": "integer"
+              },
+              "inProgress": {
+                "type": "integer"
+              },
+              "needsMe": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "needsMe",
+              "inProgress",
+              "doneToday"
+            ],
+            "type": "object"
+          },
+          "sections": {
+            "items": {
+              "properties": {
+                "items": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgendaItem"
+                  },
+                  "type": "array"
+                },
+                "nextCursor": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "section": {
+                  "enum": [
+                    "needs_me",
+                    "in_progress",
+                    "done_today"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "section",
+                "items",
+                "nextCursor"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "sections"
+        ],
+        "type": "object"
+      },
       "AiJob": {
         "properties": {
           "createdAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "endedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "error": {
             "description": "Job error JSON or null"
@@ -99,6 +357,17 @@
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "DONE with result.awaiting: interrupted; DONE: succeeded; FAILED or DEAD: failed; CANCELLED: cancelled; otherwise null"
           },
           "progress": {
             "description": "payload.progress or null"
@@ -138,6 +407,8 @@
           "id",
           "type",
           "status",
+          "outcome",
+          "endedAt",
           "progress",
           "result",
           "error",
@@ -2513,6 +2784,106 @@
         ],
         "type": "object"
       },
+      "BotTask": {
+        "properties": {
+          "applicationId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "conversationId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dueAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "waiting",
+              "done",
+              "canceled"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "waitingSince": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "status",
+          "revision",
+          "botId",
+          "conversationId",
+          "applicationId",
+          "dueAt",
+          "waitingSince",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "BotTurn": {
         "properties": {
           "answer": {
@@ -4743,6 +5114,341 @@
         ],
         "type": "object"
       },
+      "CodeNetworkBlocked": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "host": {
+            "description": "The host the container tried to reach; not on the egress allowlist",
+            "type": "string"
+          },
+          "message": {
+            "description": "Korean fallback line; the app may show its own text keyed on phase",
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "network_blocked"
+            ],
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "status"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "phase",
+          "host",
+          "message",
+          "seq",
+          "at"
+        ],
+        "type": "object"
+      },
+      "CodePlugin": {
+        "properties": {
+          "addedPermissions": {
+            "description": "permissions the user has not granted yet",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "defaultInstalled": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "installedVersion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "skill",
+              "tools"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "description": "What the current version declares",
+            "items": {
+              "enum": [
+                "skills",
+                "agents",
+                "hooks",
+                "commands",
+                "tools:push-app"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "reapprovalRequired": {
+            "description": "Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable.",
+            "type": "boolean"
+          },
+          "requirements": {
+            "items": {
+              "enum": [
+                "config",
+                "account",
+                "consent"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "version",
+          "kind",
+          "defaultInstalled",
+          "requirements",
+          "installed",
+          "enabled",
+          "installedVersion",
+          "config",
+          "ready",
+          "permissions",
+          "addedPermissions",
+          "reapprovalRequired"
+        ],
+        "type": "object"
+      },
+      "CodePublish": {
+        "properties": {
+          "baseBranch": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commitSha": {
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "diff": {
+            "type": "string"
+          },
+          "diffTruncated": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "files": {
+            "items": {
+              "properties": {
+                "added": {
+                  "type": "integer"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "removed": {
+                  "type": "integer"
+                },
+                "status": {
+                  "enum": [
+                    "added",
+                    "modified",
+                    "deleted",
+                    "renamed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "status",
+                "added",
+                "removed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "publishedAs": {
+            "anyOf": [
+              {
+                "enum": [
+                  "user",
+                  "app"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publishedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pullRequest": {
+            "anyOf": [
+              {
+                "properties": {
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number",
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "repo": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "PENDING",
+              "PUBLISHED",
+              "DISCARDED",
+              "FAILED"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "totals": {
+            "properties": {
+              "added": {
+                "type": "integer"
+              },
+              "files": {
+                "type": "integer"
+              },
+              "removed": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "files",
+              "added",
+              "removed"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "repo",
+          "branch",
+          "baseBranch",
+          "commitSha",
+          "title",
+          "summary",
+          "files",
+          "totals",
+          "diff",
+          "diffTruncated",
+          "pullRequest",
+          "publishedAs",
+          "error",
+          "createdAt",
+          "publishedAt"
+        ],
+        "type": "object"
+      },
       "CodeSession": {
         "properties": {
           "approvalId": {
@@ -4771,6 +5477,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "endedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -4793,6 +5510,16 @@
               }
             ],
             "description": "Model the session runs on. null for sessions made before models were stored."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "path": {
             "type": "string"
@@ -4839,6 +5566,8 @@
           "id",
           "title",
           "status",
+          "outcome",
+          "endedAt",
           "repoFullName",
           "prUrl",
           "conversationId",
@@ -4878,6 +5607,17 @@
             "format": "date-time",
             "type": "string"
           },
+          "endedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "events": {
             "items": {},
             "type": "array"
@@ -4910,6 +5650,16 @@
               }
             ],
             "description": "Model the session runs on. null for sessions made before models were stored."
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "path": {
             "type": "string"
@@ -4956,6 +5706,8 @@
           "id",
           "title",
           "status",
+          "outcome",
+          "endedAt",
           "repoFullName",
           "prUrl",
           "conversationId",
@@ -7317,15 +8069,21 @@
                 ]
               },
               "message": {
+                "description": "Developer text in English. Not for display.",
                 "type": "string"
               },
               "requestId": {
+                "type": "string"
+              },
+              "userMessage": {
+                "description": "A sentence the app may show (Korean by default). Set by the gateway on every error.",
                 "type": "string"
               }
             },
             "required": [
               "code",
               "message",
+              "userMessage",
               "requestId",
               "details"
             ],
@@ -8261,7 +9019,7 @@
       "MaterialsPage": {
         "properties": {
           "counts": {
-            "description": "Every section, after q and bot.",
+            "description": "Every section, after q, bot and conversation.",
             "properties": {
               "bookmark": {
                 "type": "integer"
@@ -8447,6 +9205,63 @@
           "source",
           "readAt",
           "createdAt"
+        ],
+        "type": "object"
+      },
+      "NotionIntegration": {
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "pageIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "connected",
+          "pageIds"
+        ],
+        "type": "object"
+      },
+      "NotionPage": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "lastEditedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "picked": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "url",
+          "lastEditedAt",
+          "picked"
         ],
         "type": "object"
       },
@@ -8752,6 +9567,18 @@
             "format": "date-time",
             "type": "string"
           },
+          "endedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When outcome was set; null while outcome is null"
+          },
           "error": {
             "anyOf": [
               {
@@ -8771,6 +9598,7 @@
               {
                 "properties": {
                   "code": {
+                    "description": "HANDOVER: a person finishes a browser step (fields [{name: done, type: BOOLEAN}]). Evidence import uses its own codes.",
                     "type": "string"
                   },
                   "fields": {
@@ -8805,6 +9633,16 @@
                   "fields"
                 ],
                 "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunOutcome"
               },
               {
                 "type": "null"
@@ -8853,7 +9691,7 @@
             "type": "string"
           },
           "type": {
-            "description": "EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT",
+            "description": "EVIDENCE_IMPORT, JOB_ANALYSIS, DOCUMENT_GENERATE, DOCUMENT_REVISE, PROJECT_BLUEPRINTS, PROJECT_VERIFY, INTERVIEW_PREPARE, RESUME_WORKFLOW, AI_GENERATE, CHAT_MESSAGE, GOOGLE_SYNC, APPLICATION_SUBMIT, BROWSER_HANDOVER",
             "type": "string"
           },
           "updatedAt": {
@@ -8870,6 +9708,8 @@
           "result",
           "error",
           "inputRequest",
+          "outcome",
+          "endedAt",
           "createdAt",
           "updatedAt"
         ],
@@ -10584,6 +11424,16 @@
           "kind"
         ],
         "type": "object"
+      },
+      "RunOutcome": {
+        "description": "How a run ended. interrupted: it waits for the person. Used as outcome (null while queued or running) next to endedAt.",
+        "enum": [
+          "succeeded",
+          "interrupted",
+          "cancelled",
+          "failed"
+        ],
+        "type": "string"
       },
       "SaveVaultSecretBody": {
         "additionalProperties": false,
@@ -12450,6 +13300,293 @@
           "ai"
         ],
         "x-owner": "core"
+      }
+    },
+    "/api/v1/ai/usage/export": {
+      "get": {
+        "description": "Same window as /ai/usage/summary, including tz for day and week buckets and billing periods for month. Columns period_start, model, input_tokens, output_tokens, cost_micro_credits, then one write_off row per period. A cell starting with = + - @ tab or CR gets a leading '. At most 50000 rows; more sets X-Truncated: true.",
+        "operationId": "getAiUsageExport",
+        "parameters": [
+          {
+            "description": "Inclusive start; a date or date-time Date.parse accepts",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive end",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "day and week buckets start in tz; month uses the periods billing uses",
+            "in": "query",
+            "name": "bucket",
+            "required": false,
+            "schema": {
+              "default": "month",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "Asia/Seoul",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "CSV attachment",
+            "headers": {
+              "Content-Disposition": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Truncated": {
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "My AI usage as CSV",
+        "tags": [
+          "ai"
+        ],
+        "x-owner": "core",
+        "x-planned": true
+      }
+    },
+    "/api/v1/ai/usage/summary": {
+      "get": {
+        "description": "Only the caller's SETTLED usage. writeOffMicroCredits is the same period's WRITE_OFF ledger total; netMicroCredits = max(0, costMicroCredits - writeOffMicroCredits), so a month's net equals billing. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the same periods billing uses. 400 VALIDATION_ERROR for a bad bucket, tz or date.",
+        "operationId": "getAiUsageSummary",
+        "parameters": [
+          {
+            "description": "Inclusive start; a date or date-time Date.parse accepts",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive end",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "day and week buckets start in tz; month uses the periods billing uses",
+            "in": "query",
+            "name": "bucket",
+            "required": false,
+            "schema": {
+              "default": "month",
+              "enum": [
+                "day",
+                "week",
+                "month"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses.",
+            "in": "query",
+            "name": "tz",
+            "required": false,
+            "schema": {
+              "default": "Asia/Seoul",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "bucket": {
+                          "enum": [
+                            "day",
+                            "week",
+                            "month"
+                          ],
+                          "type": "string"
+                        },
+                        "from": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "periods": {
+                          "items": {
+                            "properties": {
+                              "costMicroCredits": {
+                                "type": "integer"
+                              },
+                              "inputTokens": {
+                                "type": "integer"
+                              },
+                              "models": {
+                                "items": {
+                                  "properties": {
+                                    "costMicroCredits": {
+                                      "type": "integer"
+                                    },
+                                    "inputTokens": {
+                                      "type": "integer"
+                                    },
+                                    "model": {
+                                      "type": "string"
+                                    },
+                                    "outputTokens": {
+                                      "type": "integer"
+                                    }
+                                  },
+                                  "required": [
+                                    "model",
+                                    "inputTokens",
+                                    "outputTokens",
+                                    "costMicroCredits"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "netMicroCredits": {
+                                "type": "integer"
+                              },
+                              "outputTokens": {
+                                "type": "integer"
+                              },
+                              "start": {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "writeOffMicroCredits": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "start",
+                              "inputTokens",
+                              "outputTokens",
+                              "costMicroCredits",
+                              "writeOffMicroCredits",
+                              "netMicroCredits",
+                              "models"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "to": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "totals": {
+                          "properties": {
+                            "costMicroCredits": {
+                              "type": "integer"
+                            },
+                            "inputTokens": {
+                              "type": "integer"
+                            },
+                            "netMicroCredits": {
+                              "type": "integer"
+                            },
+                            "outputTokens": {
+                              "type": "integer"
+                            },
+                            "writeOffMicroCredits": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "inputTokens",
+                            "outputTokens",
+                            "costMicroCredits",
+                            "writeOffMicroCredits",
+                            "netMicroCredits"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "bucket",
+                        "from",
+                        "to",
+                        "periods",
+                        "totals"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "My AI usage per day, week or month and per model",
+        "tags": [
+          "ai"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/applications": {
@@ -14737,7 +15874,7 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Reusing a revoked refresh token revokes every session of the user. An expired refresh token is 401 TOKEN_EXPIRED. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
+        "description": "401 REFRESH_EXPIRED: the refresh token is past its expiry. 401 REFRESH_REVOKED: unknown token, or the session was ended (logout, password reset, account deletion or merge). 401 SESSION_REPLACED: this token was already rotated (another device or a second tab refreshed with it); every session of the user is revoked. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
         "operationId": "postAuthRefresh",
         "requestBody": {
           "content": {
@@ -14773,6 +15910,9 @@
               }
             },
             "description": "OK"
+          },
+          "401": {
+            "description": "REFRESH_EXPIRED, REFRESH_REVOKED or SESSION_REPLACED"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -18685,6 +19825,17 @@
                               "modelCalled": {
                                 "type": "boolean"
                               },
+                              "note": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "proposed: what the Bot said it will check"
+                              },
                               "reason": {
                                 "anyOf": [
                                   {
@@ -18716,7 +19867,8 @@
                               "source": {
                                 "enum": [
                                   "routine",
-                                  "event"
+                                  "event",
+                                  "proposed"
                                 ],
                                 "type": "string"
                               },
@@ -18726,7 +19878,8 @@
                                   "RUNNING",
                                   "DONE",
                                   "SKIPPED",
-                                  "FAILED"
+                                  "FAILED",
+                                  "CANCELED"
                                 ],
                                 "type": "string"
                               }
@@ -18739,6 +19892,7 @@
                               "scheduledFor",
                               "status",
                               "reason",
+                              "note",
                               "modelCalled",
                               "jobId",
                               "createdAt"
@@ -19624,6 +20778,248 @@
         "x-owner": "gateway"
       }
     },
+    "/api/v1/code/plugins": {
+      "get": {
+        "operationId": "getCodePlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/CodePlugin"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List Code plugins with the caller's install state",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/plugins/{pluginId}/disable": {
+      "post": {
+        "description": "404 NOT_FOUND for an unknown plugin.",
+        "operationId": "postCodePluginsByPluginIdDisable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pluginId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePlugin"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Plugin disable",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/plugins/{pluginId}/enable": {
+      "post": {
+        "description": "Also the re-approval: stores the current permissions as granted, so reapprovalRequired becomes false. 409 NOT_INSTALLED before install.",
+        "operationId": "postCodePluginsByPluginIdEnable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pluginId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePlugin"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Plugin enable",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/plugins/{pluginId}/install": {
+      "post": {
+        "description": "Body {config} optional. Grants the current permissions.",
+        "operationId": "postCodePluginsByPluginIdInstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pluginId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePlugin"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Plugin install",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/plugins/{pluginId}/uninstall": {
+      "post": {
+        "description": "404 NOT_FOUND for an unknown plugin.",
+        "operationId": "postCodePluginsByPluginIdUninstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pluginId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePlugin"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Plugin uninstall",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
     "/api/v1/code/sessions": {
       "get": {
         "operationId": "getCodeSessions",
@@ -20078,7 +21474,7 @@
     },
     "/api/v1/code/sessions/{id}/messages/stream": {
       "post": {
-        "description": "Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB.",
+        "description": "Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. A model here becomes the session's model for this and later runs; without one the session keeps its model. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.",
         "operationId": "postCodeSessionsByIdMessagesStream",
         "parameters": [
           {
@@ -20137,9 +21533,12 @@
                 }
               }
             },
-            "description": "Run events. Events: event.",
+            "description": "Run events. Events: event, network_blocked.",
             "x-sse-events": {
-              "event": {}
+              "event": {},
+              "network_blocked": {
+                "$ref": "#/components/schemas/CodeNetworkBlocked"
+              }
             }
           },
           "default": {
@@ -20147,6 +21546,357 @@
           }
         },
         "summary": "Send a message and stream the run",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/sessions/{id}/publish": {
+      "get": {
+        "description": "The diff a run proposes to push. 404 NO_PUBLISH when the session has no publish.",
+        "operationId": "getCodeSessionsByIdPublish",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePublish"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND or NO_PUBLISH"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Read the session's pending publish",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/sessions/{id}/publish/approve": {
+      "post": {
+        "description": "Needs an Idempotency-Key. Pushes the branch and opens the pull request once; a replay with the same key returns the stored publish. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active, 503 PUBLISH_UNAVAILABLE when publishing is not configured.",
+        "operationId": "postCodeSessionsByIdPublishApprove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePublish"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND or NO_PUBLISH"
+          },
+          "409": {
+            "description": "PUBLISH_NOT_PENDING or SESSION_BUSY"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Push the publish and open the pull request",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/sessions/{id}/publish/discard": {
+      "post": {
+        "description": "Drops the proposed push; nothing reaches GitHub. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active.",
+        "operationId": "postCodeSessionsByIdPublishDiscard",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/CodePublish"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND or NO_PUBLISH"
+          },
+          "409": {
+            "description": "PUBLISH_NOT_PENDING or SESSION_BUSY"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Discard the session's pending publish",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/sessions/{id}/stream/active": {
+      "get": {
+        "description": "Frames are id: <seq> + data: <json> with the event kind in type. 409 NO_ACTIVE_STREAM when no run is active.",
+        "operationId": "getCodeSessionsByIdStreamActive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Last-Event-ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Run events. Events: event, network_blocked.",
+            "x-sse-events": {
+              "event": {},
+              "network_blocked": {
+                "$ref": "#/components/schemas/CodeNetworkBlocked"
+              }
+            }
+          },
+          "409": {
+            "description": "NO_ACTIVE_STREAM"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Replay the session's active run stream",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "gateway"
+      }
+    },
+    "/api/v1/code/sessions/{id}/stream/cancel": {
+      "post": {
+        "description": "Idempotent. 202 when a run was active and is stopped (outcome cancelled once it landed, else null). 200 when nothing runs: the last run's outcome, unchanged. Never 409.",
+        "operationId": "postCodeSessionsByIdStreamCancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "endedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/RunOutcome"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "outcome",
+                        "endedAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Nothing was running"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "endedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/components/schemas/RunOutcome"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "status": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "outcome",
+                        "endedAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Stop the session's run",
         "tags": [
           "code"
         ],
@@ -22043,7 +23793,7 @@
     },
     "/api/v1/conversations/{id}/messages/stream": {
       "post": {
-        "description": "Same body and checks as POST .../messages; a non-202 result from core is returned as is. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.",
+        "description": "Same body and checks as POST .../messages; a non-202 result from core is returned as is. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. The loop guard stops a run when the same tool call repeats 3 times: it sends a choice card (a2ui kind choice, approval kind LOOP_GUARD) with option ids retry_other (label \"다른 방법으로 다시 해 줘\") and stop (label \"여기서 멈춰\"), answered through POST .../approvals/{surfaceId}. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.",
         "operationId": "postConversationsByIdMessagesStream",
         "parameters": [
           {
@@ -23001,7 +24751,7 @@
     },
     "/api/v1/conversations/{id}/messages/stream/active": {
       "get": {
-        "description": "Streams events of the newest PENDING/RUNNING chat job after the given seq; 204 when no job is running. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.",
+        "description": "Streams events of the newest PENDING/RUNNING chat job after the given seq; 204 when no job is running. Frames are `id: <seq>` + `data: <json>` with no `event:` line; the event name is the JSON `type` field. The stream starts with `retry: 400`. An idle poll sends the SSE comment `: ping`; clients ignore it. The stream closes after done, error, or cancelled. Every job ends with one of the three: a job that ends without writing its own gets one from the database with the status change, error JOB_FAILED when it died and cancelled on every cancel path. Every stored frame carries at and turn. cancelled carries resumable. After SSE_MAX_POLLS polls (default 20) with no terminal event it closes with no error frame; reconnect via GET .../messages/stream/active with ?after=<last seq>. done with `awaiting` means the turn paused for an approval or choice card (operation is null). done with a null operation and no awaiting ends a job that wrote no reply, such as a card answer the run dropped. A stream-level failure emits an error frame without seq. The queued job writes one status frame, text 대기 중, with phase queued, since, and ahead. This stream carries no other status: the phases thinking, working and waiting, and the notice event, are written only in a bot thread (GET /bots/{id}/stream). A status row stored before phases has text only. The employer flows send their results as tool, plan and token frames. Every Bot card (approval, choice, plan, paper, todo, diff, fit, result) arrives as an a2ui frame: an A2UI surface of the Push catalog, in v0.9.1 or, with the request header A2UI-Version: 1.0, in 1.0. The card fields stay on the stored chat_events row, which services/ai turns into the surface, and are never sent. A card the server answered itself (a choice with auto) sends no frame; the Bot says what it picked in a token. The loop guard stops a run when the same tool call repeats 3 times: it sends a choice card (a2ui kind choice, approval kind LOOP_GUARD) with option ids retry_other (label \"다른 방법으로 다시 해 줘\") and stop (label \"여기서 멈춰\"), answered through POST .../approvals/{surfaceId}. Inside a surface, the action answer carries {optionId, optionIds?} for POST .../approvals/{surfaceId}. After answering, the client sets /open to false and /picked to the sent ids itself; the server sends no update. The actions open_review, share, result_action, open_plan, change and open_posting are handled in the app and never sent. The resume flow sends a fit surface after the analysis when a posting is known and managed AI is on, and after each boost cycle. During the analysis it sends the todo surface of list analyze, updated in place, with step ids resume, github, company (회사 조사), posting and fit, and READ tool lines with target, resultLine and extra. Subagent lines use their own tool names (for example posting_agent, resume_agent, company_agent, github_code, github_commits, fact_check, review_reader) and each sends a run line followed by an ok or err line; a client shows any tool name with its summary. In general chat the read_sources tool reads up to four pages and four documents at once and returns quote-checked findings. Flows close with one message whose sections, in order and only when non-empty, are 만든 것, 대신 정한 것, 확인이 필요한 점 and 다음. In AUTO the resume flow stops only at the gates output_targets, strategy and review (the template pick), and at a gate that is blocked on the person: mode_select, validate_cap, ask, and intake when no attachment, page or document was given. Every other gate is answered by the server: the choice is stored with auto true, sends no frame, and the Bot says what it picked in a token. ALWAYS_ASK stops at every gate. Gate ask is a RESUME_GATE choice sent when the analysis is blocked, such as a missing GitHub link, materials that do not say which role or posting to target, or materials that contradict each other. It comes at most once per run, has at most 3 options plus cancel, and a typed message answers it as free text. Every field added after the first release is optional; a client that ignores it keeps working. A new turn does not emit a file event. Replay drops a stored file event whose name ends in .md or whose mime is text/markdown. Other stored file events are still replayed. GET .../artifacts omits markdown. GET .../artifacts/{name} still downloads any artifact by name, including markdown. think is stored and replayed; it carries seconds and phase only, never model reasoning. The plan surface of id strategy is the 수정 전략 card and of id feedback the 고칠 점 card; the paper surface is a draft preview, not a markdown file card. A choice surface whose PushChoice answer is submit is answered with optionId submit and optionIds [submit, …picked ids]; ids from any answerable question are valid. The intake materials are a multiple question whose ids (m_file, m_posting, m_github) are answers; an unchecked id drops that material. Ids of a question with answerable false are not answers. An answer contains submit only when optionId is submit or submit is in optionIds. Without submit, chips and thumbnails use the sent ids and a missing section stays unset; a toggle uses the sent ids, and a toggle section with no id keeps its selected default. Gate quality sits after review and before the template gate. It lists automatic fixes as a diff and recommendation toggles. When the posting cannot be read, the flow sends a plain chat message asking for the posting text and waits; the next message is taken as the posting, and a too-short reply asks again. The present gate (결과를 확인할까요?) is never asked: the flow saves the profile, stores the choice with auto true and no note, sends no frame for it, and goes on. The tool update_my_profile runs without an approval card; the client shows what changed and lets the person revert it.",
         "operationId": "getConversationsByIdMessagesStreamActive",
         "parameters": [
           {
@@ -25816,6 +27566,79 @@
         ],
         "x-owner": "core"
       },
+      "get": {
+        "description": "Owner only. null when no share is active (revoked or past expiresAt). The token is never returned again; POST a new share to get a link. 404 SHARING_UNAVAILABLE when document_shares is not migrated.",
+        "operationId": "getDocumentsByIdShare",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "createdAt": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "expiresAt": {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            "versionId": {
+                              "format": "uuid",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "versionId",
+                            "createdAt",
+                            "expiresAt"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND for a non-owner"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get the active share of a document",
+        "tags": [
+          "documents"
+        ],
+        "x-owner": "core",
+        "x-planned": true
+      },
       "post": {
         "description": "Owner only. Pins versionId or the latest version, including a draft. The raw token is returned once. A second share revokes the previous token. 404 NOT_FOUND for a non-owner, a missing version, or a version on another document. 404 SHARING_UNAVAILABLE when document_shares is not migrated. An archived document is 409 INVALID_TRANSITION.",
         "operationId": "postDocumentsByIdShare",
@@ -26243,6 +28066,111 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/documents/{id}/versions/{versionId}/diff": {
+      "get": {
+        "description": "One line per block text. from is against, to is versionId. unified is a unified diff without file headers.",
+        "operationId": "getDocumentsByIdVersionsByVersionIdDiff",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The older version id",
+            "in": "query",
+            "name": "against",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "added": {
+                          "type": "integer"
+                        },
+                        "from": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "fromNumber": {
+                          "type": "integer"
+                        },
+                        "removed": {
+                          "type": "integer"
+                        },
+                        "to": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "toNumber": {
+                          "type": "integer"
+                        },
+                        "unified": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "to",
+                        "fromNumber",
+                        "toNumber",
+                        "unified",
+                        "added",
+                        "removed"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: details.field against"
+          },
+          "404": {
+            "description": "NOT_FOUND: a version of another document, or not the owner"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Line diff between two versions",
+        "tags": [
+          "documents"
+        ],
+        "x-owner": "core",
+        "x-planned": true
+      }
+    },
     "/api/v1/documents/{id}/versions/{versionId}/export": {
       "get": {
         "description": "A finalized version can be exported. A HUB_PROFILE document can also export its latest version before finalize (422 DOCUMENT_NOT_FINALIZED otherwise).",
@@ -26334,6 +28262,101 @@
           "documents"
         ],
         "x-owner": "ai"
+      }
+    },
+    "/api/v1/documents/{id}/versions/{versionId}/restore": {
+      "post": {
+        "description": "Copies the version into a new latest version (changeNote restored from v<N>); no version is deleted. Saving clears the finalized version, as POST /versions does.",
+        "operationId": "postDocumentsByIdVersionsByVersionIdRestore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "document": {
+                          "$ref": "#/components/schemas/Document"
+                        },
+                        "version": {
+                          "$ref": "#/components/schemas/DocumentVersion"
+                        }
+                      },
+                      "required": [
+                        "document",
+                        "version"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "REVISION_CONFLICT (details.currentRevision) or INVALID_TRANSITION for an archived document"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Restore a version as a new version",
+        "tags": [
+          "documents"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/experiments/{key}/assignment": {
@@ -28124,6 +30147,39 @@
           "integrations"
         ],
         "x-owner": "core"
+      },
+      "get": {
+        "description": "Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set.",
+        "operationId": "getIntegrationsNotion",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/NotionIntegration"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get Notion connection status",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/integrations/notion/callback": {
@@ -28406,6 +30462,80 @@
           "integrations"
         ],
         "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/notion/search": {
+      "get": {
+        "description": "For the page picker. Notion search, pages only. picked: the page is in the selection. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 502 PROVIDER_ERROR.",
+        "operationId": "getIntegrationsNotionSearch",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 to 100. A larger integer is clamped to 100. Zero or a non-integer is 400.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor from page.nextCursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/NotionPage"
+                      },
+                      "type": "array"
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List Notion pages the user's connection can read",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/interviews": {
@@ -29451,6 +31581,16 @@
             }
           },
           {
+            "description": "A conversation id of the caller: keeps materials made or attached in that conversation, and links first saved there. 404 when it is not the caller's.",
+            "in": "query",
+            "name": "conversation",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
             "description": "Rows per page of a section tab. A larger integer is clamped to 100.",
             "in": "query",
             "name": "limit",
@@ -29685,6 +31825,82 @@
           "auth"
         ],
         "x-owner": "core"
+      }
+    },
+    "/api/v1/me/agenda": {
+      "get": {
+        "description": "Reads bot tasks, operations, open vault requests and application checklists; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only.",
+        "operationId": "getMeAgenda",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "needs_me",
+                "in_progress",
+                "done_today"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Rows per page of a section tab",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Opaque cursor from the section's nextCursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AgendaPage"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "What needs me, what is running, what finished today",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/me/blocks": {
@@ -31371,6 +33587,77 @@
           "social"
         ],
         "x-owner": "core"
+      }
+    },
+    "/api/v1/me/followups/{id}/cancel": {
+      "post": {
+        "description": "Idempotent: a canceled one answers the same 200. 409 INVALID_TRANSITION once it runs or ran. 404 when it is not the caller's proposed wakeup.",
+        "operationId": "postMeFollowupsByIdCancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "id": {
+                          "format": "uuid",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "CANCELED"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "INVALID_TRANSITION"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Cancel a schedule the user approved",
+        "tags": [
+          "bots"
+        ],
+        "x-owner": "core",
+        "x-planned": true
       }
     },
     "/api/v1/me/links": {
@@ -33648,6 +35935,101 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/suggestion-outcomes": {
+      "post": {
+        "description": "The Idempotency-Key is the dedupe key: the same key is stored once (recorded false on a repeat). Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.",
+        "operationId": "postMeSuggestionOutcomes",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "itemKey": {
+                    "description": "The suggestion key, as check-feedback uses it",
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "enum": [
+                      "accepted",
+                      "started",
+                      "dismissed"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "itemKey",
+                  "outcome"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "itemKey": {
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "enum": [
+                            "accepted",
+                            "started",
+                            "dismissed"
+                          ],
+                          "type": "string"
+                        },
+                        "recorded": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "itemKey",
+                        "outcome",
+                        "recorded"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Record what the user did with a suggestion",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core",
+        "x-planned": true
+      }
+    },
     "/api/v1/me/suggestions/{id}/dismiss": {
       "post": {
         "operationId": "postMeSuggestionsByIdDismiss",
@@ -33774,6 +36156,101 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/tasks/{id}/status": {
+      "post": {
+        "description": "open reopens (also from done or canceled), canceled stops, done finishes. The status the task already has answers 200 unchanged true with no revision check, so a repeat is safe. Any 409: reload the list.",
+        "operationId": "postMeTasksByIdStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expectedRevision": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "open",
+                      "done",
+                      "canceled"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status",
+                  "expectedRevision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "task": {
+                          "$ref": "#/components/schemas/BotTask"
+                        },
+                        "unchanged": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "task",
+                        "unchanged"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "INVALID_TRANSITION, or REVISION_CONFLICT with details.currentRevision"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Move a bot task: reopen, retry, stop or finish",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "ai",
+        "x-planned": true
+      }
+    },
     "/api/v1/operations/{id}": {
       "get": {
         "operationId": "getOperationsById",
@@ -33820,6 +36297,7 @@
     },
     "/api/v1/operations/{id}/cancel": {
       "post": {
+        "description": "Idempotent. 202 when the operation was still queued, running or waiting: it is cancelled now. 200 when it had already ended: nothing changes and outcome is the one it ended with.",
         "operationId": "postOperationsByIdCancel",
         "parameters": [
           {
@@ -33852,7 +36330,28 @@
                 }
               }
             },
-            "description": "OK"
+            "description": "Already ended; unchanged"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/Operation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted: the run was active and is cancelled"
+          },
+          "404": {
+            "description": "NOT_FOUND: no such operation for the caller"
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -33915,7 +36414,7 @@
     },
     "/api/v1/operations/{id}/input": {
       "post": {
-        "description": "Only when status is NEEDS_INPUT; otherwise an invalid transition error.",
+        "description": "Only when status is NEEDS_INPUT. inputRequest.code HANDOVER (type BROWSER_HANDOVER): send fields {done: true} after the person finished the browser step; the operation becomes SUCCEEDED and the browser is handed back. Only the operation's user can finish it. An expired handover is FAILED with error HANDOVER_EXPIRED.",
         "operationId": "postOperationsByIdInput",
         "parameters": [
           {
@@ -33939,7 +36438,14 @@
                 "properties": {
                   "fields": {
                     "additionalProperties": {
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
                     },
                     "default": {},
                     "type": "object"
@@ -33981,6 +36487,15 @@
               }
             },
             "description": "OK"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: a bad field; details.field fields.done when done is not true"
+          },
+          "404": {
+            "description": "NOT_FOUND: no such operation for the caller"
+          },
+          "409": {
+            "description": "INVALID_TRANSITION: not waiting for input, or already finished"
           },
           "default": {
             "$ref": "#/components/responses/Error"

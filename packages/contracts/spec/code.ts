@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, ok, okList, obj, arr, str, int, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
+import { get, post, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
 
 // The gateway checks the user and the plan (PRO or ULTRA), then proxies these to the code-api worker.
 const codeModel = enumOf(
@@ -18,6 +18,8 @@ const ATTACHMENTS_RULE = "attachments: optional list of up to 10 ids from POST /
 const attachmentIds = { ...arr(uuid), maxItems: 10 };
 
 const ACTION_STATUSES = ["PENDING", "DONE", "DISCARDED", "FAILED"];
+
+const RUN_OUTCOME = { outcome: nullable(ref("RunOutcome")), endedAt: nullable(dateTime) };
 
 export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/attachments", {
@@ -52,11 +54,65 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",
     summary: "Send a message and stream the run",
-    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${ATTACHMENTS_RULE}`,
+    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.`,
     params: [pathParam("id")],
     body: body(obj({ text: str, model: codeModel, attachments: attachmentIds }, ["text"])),
-    responses: { 200: sse({ event: any }, "Run events") },
+    responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events") },
   }),
+  get("gateway", "/api/v1/code/sessions/{id}/stream/active", {
+    tag: "code",
+    summary: "Replay the session's active run stream",
+    description: "Frames are id: <seq> + data: <json> with the event kind in type. 409 NO_ACTIVE_STREAM when no run is active.",
+    params: [pathParam("id"), { name: "Last-Event-ID", in: "header", required: false, schema: str }],
+    responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events"), 409: { description: "NO_ACTIVE_STREAM" } },
+  }),
+  post("gateway", "/api/v1/code/sessions/{id}/stream/cancel", {
+    tag: "code",
+    summary: "Stop the session's run",
+    description: "Idempotent. 202 when a run was active and is stopped (outcome cancelled once it landed, else null). 200 when nothing runs: the last run's outcome, unchanged. Never 409.",
+    params: [pathParam("id")],
+    responses: {
+      202: ok(obj({ id: uuid, status: str, ...RUN_OUTCOME }), "Accepted"),
+      200: ok(obj({ id: uuid, status: str, ...RUN_OUTCOME }), "Nothing was running"),
+      404: { description: "NOT_FOUND" },
+    },
+  }),
+  get("gateway", "/api/v1/code/sessions/{id}/publish", {
+    tag: "code",
+    summary: "Read the session's pending publish",
+    description: "The diff a run proposes to push. 404 NO_PUBLISH when the session has no publish.",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("CodePublish")), 404: { description: "NOT_FOUND or NO_PUBLISH" } },
+  }),
+  post("gateway", "/api/v1/code/sessions/{id}/publish/approve", {
+    tag: "code",
+    summary: "Push the publish and open the pull request",
+    description: "Needs an Idempotency-Key. Pushes the branch and opens the pull request once; a replay with the same key returns the stored publish. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active, 503 PUBLISH_UNAVAILABLE when publishing is not configured.",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("CodePublish")), 404: { description: "NOT_FOUND or NO_PUBLISH" }, 409: { description: "PUBLISH_NOT_PENDING or SESSION_BUSY" } },
+  }),
+  post("gateway", "/api/v1/code/sessions/{id}/publish/discard", {
+    tag: "code",
+    summary: "Discard the session's pending publish",
+    description: "Drops the proposed push; nothing reaches GitHub. 404 NO_PUBLISH, 409 PUBLISH_NOT_PENDING once decided, 409 SESSION_BUSY while a run is active.",
+    params: [pathParam("id")],
+    responses: { 200: ok(ref("CodePublish")), 404: { description: "NOT_FOUND or NO_PUBLISH" }, 409: { description: "PUBLISH_NOT_PENDING or SESSION_BUSY" } },
+  }),
+  get("gateway", "/api/v1/code/plugins", {
+    tag: "code",
+    summary: "List Code plugins with the caller's install state",
+    responses: { 200: okList(ref("CodePlugin")) },
+  }),
+  ...(["install", "uninstall", "enable", "disable"] as const).map((action) => post("gateway", `/api/v1/code/plugins/{pluginId}/${action}`, {
+    tag: "code",
+    summary: `Plugin ${action}`,
+    description: action === "enable"
+      ? "Also the re-approval: stores the current permissions as granted, so reapprovalRequired becomes false. 409 NOT_INSTALLED before install."
+      : action === "install" ? "Body {config} optional. Grants the current permissions." : "404 NOT_FOUND for an unknown plugin.",
+    params: [pathParam("pluginId", str)],
+    body: action === "install" ? body(closed({ config: { type: "object", additionalProperties: true } }, []), false) : undefined,
+    responses: { 200: ok(ref("CodePlugin")) },
+  })),
   get("gateway", "/api/v1/code/sessions/{id}/files", {
     tag: "code",
     summary: "List files of the session repository",
@@ -91,6 +147,7 @@ const sessionFields = {
     id: uuid,
     title: str,
     status: enumOf("idle", "running", "waiting_input", "completed", "failed"),
+    ...RUN_OUTCOME,
     repoFullName: nullable(str),
     prUrl: nullable(str),
     conversationId: nullable(uuid),
@@ -112,6 +169,55 @@ const attachment = obj({
 
 export const schemas = {
   CodeSession: obj(sessionFields),
+  CodePublish: obj({
+    id: uuid,
+    status: enumOf("PENDING", "PUBLISHED", "DISCARDED", "FAILED"),
+    repo: str,
+    branch: str,
+    baseBranch: str,
+    commitSha: str,
+    title: str,
+    summary: str,
+    files: arr(obj({
+      path: str,
+      status: enumOf("added", "modified", "deleted", "renamed"),
+      added: int,
+      removed: int,
+    })),
+    totals: obj({ files: int, added: int, removed: int }),
+    diff: str,
+    diffTruncated: bool,
+    pullRequest: nullable(obj({ number: nullable(int), url: str })),
+    publishedAs: nullable(enumOf("user", "app")),
+    error: nullable(obj({ code: str, message: str })),
+    createdAt: dateTime,
+    publishedAt: nullable(dateTime),
+  }),
+  CodePlugin: obj({
+    id: str,
+    name: str,
+    description: str,
+    version: str,
+    kind: enumOf("skill", "tools"),
+    defaultInstalled: bool,
+    requirements: arr(enumOf("config", "account", "consent")),
+    installed: bool,
+    enabled: bool,
+    installedVersion: nullable(str),
+    config: { type: "object", additionalProperties: true },
+    ready: bool,
+    permissions: { ...arr(enumOf("skills", "agents", "hooks", "commands", "tools:push-app")), description: "What the current version declares" },
+    addedPermissions: { ...arr(str), description: "permissions the user has not granted yet" },
+    reapprovalRequired: { ...bool, description: "Installed and addedPermissions is not empty. The plugin stays out of runs until POST .../enable." },
+  }),
+  CodeNetworkBlocked: obj({
+    type: enumOf("status"),
+    phase: enumOf("network_blocked"),
+    host: { ...str, description: "The host the container tried to reach; not on the egress allowlist" },
+    message: { ...str, description: "Korean fallback line; the app may show its own text keyed on phase" },
+    seq: int,
+    at: dateTime,
+  }),
   CodeAttachment: attachment,
   CodeMessage: obj({
     id: uuid,

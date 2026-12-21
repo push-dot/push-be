@@ -6,7 +6,7 @@ import { handle, resetLimits } from '../src/handler.ts';
 import type { Deps, FrontEnv } from '../src/handler.ts';
 
 const SRC = new URL("../src/", import.meta.url).pathname;
-const FILES = [`${SRC}handler.ts`, `${SRC}routes/owner.ts`];
+const FILES = [`${SRC}handler.ts`, `${SRC}routes/owner.ts`, `${SRC}routes/code.ts`];
 
 type Owner = "gateway" | "core" | "ai" | "deny";
 
@@ -41,7 +41,7 @@ const ownerOfRoute = async (method: string, path: string): Promise<Owner> => {
 
 test("every route in openapi.json reaches its x-owner through the gateway", async () => {
   const wrong: Array<string> = [];
-  for (const route of specRoutes) {
+  for (const route of specRoutes.filter((r) => !r.planned)) {
     const owner = await ownerOfRoute(route.method, route.path);
     if (owner !== route.owner) {wrong.push(`${route.method} ${route.template}: spec ${route.owner}, gateway ${owner}`);}
   }

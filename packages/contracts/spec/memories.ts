@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, patch, del, ref, obj, closed, arr, str, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
+import { get, post, patch, del, ref, obj, closed, arr, str, bool, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
 
 const id = pathParam("id");
 const text = { ...str, minLength: 1, maxLength: 300, description: "One fact the bots keep about the user, in Korean. Outer spaces are dropped." };
@@ -56,5 +56,19 @@ export const routes: Array<Route> = [
     description: "action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.",
     body: body(ref("CheckFeedbackBody")),
     responses: { 200: ok(ref("CheckFeedback")) },
+  }),
+  post("core", "/api/v1/me/suggestion-outcomes", {
+    tag: "me",
+    summary: "Record what the user did with a suggestion",
+    description: "The Idempotency-Key is the dedupe key: the same key is stored once (recorded false on a repeat). Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.",
+    planned: true,
+    body: body(closed({
+      itemKey: { ...str, minLength: 1, maxLength: 200, description: "The suggestion key, as check-feedback uses it" },
+      outcome: enumOf("accepted", "started", "dismissed"),
+    })),
+    responses: {
+      200: ok(obj({ itemKey: str, outcome: enumOf("accepted", "started", "dismissed"), recorded: bool })),
+      400: { description: "VALIDATION_ERROR" },
+    },
   }),
 ];

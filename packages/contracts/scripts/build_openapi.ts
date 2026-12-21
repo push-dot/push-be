@@ -32,6 +32,7 @@ const operationOf = ({ method, path, owner, spec }: Route): Schema => {
     responses: { ...spec.responses, default: { $ref: "#/components/responses/Error" } },
   };
   if (spec.description) {operation.description = spec.description;}
+  if (spec.planned) {operation["x-planned"] = true;}
   if (auth === "public") {operation.security = [];}
   else if (auth === "optional") {operation.security = [{}, { bearer: [] }];}
   if (params.length) {operation.parameters = params;}

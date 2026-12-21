@@ -38,6 +38,14 @@ const healthLive = raw(obj({
   version: { type: "string", description: "Present when SENTRY_RELEASE is configured at deploy time." },
 }, ["status", "service"]));
 
+const usageWindow = [
+  query("from", str, "Inclusive start; a date or date-time Date.parse accepts"),
+  query("to", str, "Inclusive end"),
+  query("bucket", { ...enumOf("day", "week", "month"), default: "month" }, "day and week buckets start in tz; month uses the periods billing uses"),
+  query("tz", { type: "string", default: "Asia/Seoul" }, "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses."),
+];
+const usageTokens = { inputTokens: int, outputTokens: int, costMicroCredits: int };
+
 export const routes: Array<Route> = [
   get("gateway", "/health", {
     tag: "health",
@@ -138,9 +146,12 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Rotate refresh token",
     auth: "public",
-    description: "Reusing a revoked refresh token revokes every session of the user. An expired refresh token is 401 TOKEN_EXPIRED. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
+    description: "401 REFRESH_EXPIRED: the refresh token is past its expiry. 401 REFRESH_REVOKED: unknown token, or the session was ended (logout, password reset, account deletion or merge). 401 SESSION_REPLACED: this token was already rotated (another device or a second tab refreshed with it); every session of the user is revoked. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
     body: body(obj({ refreshToken: str }, [])),
-    responses: { 200: ok(ref("AuthTokens")) },
+    responses: {
+      200: ok(ref("AuthTokens")),
+      401: { description: "REFRESH_EXPIRED, REFRESH_REVOKED or SESSION_REPLACED" },
+    },
   }),
   post("core", "/api/v1/auth/logout", {
     tag: "auth",
@@ -492,6 +503,44 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     responses: { 200: ok(ref("AiJob")) },
   }),
+  get("core", "/api/v1/ai/usage/summary", {
+    tag: "ai",
+    summary: "My AI usage per day, week or month and per model",
+    description: "Only the caller's SETTLED usage. writeOffMicroCredits is the same period's WRITE_OFF ledger total; netMicroCredits = max(0, costMicroCredits - writeOffMicroCredits), so a month's net equals billing. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the same periods billing uses. 400 VALIDATION_ERROR for a bad bucket, tz or date.",
+    planned: true,
+    params: usageWindow,
+    responses: {
+      200: ok(obj({
+        bucket: enumOf("day", "week", "month"),
+        from: dateTime,
+        to: dateTime,
+        periods: arr(obj({
+          start: dateTime,
+          ...usageTokens,
+          writeOffMicroCredits: int,
+          netMicroCredits: int,
+          models: arr(obj({ model: str, ...usageTokens })),
+        })),
+        totals: obj({ ...usageTokens, writeOffMicroCredits: int, netMicroCredits: int }),
+      })),
+      400: { description: "VALIDATION_ERROR" },
+    },
+  }),
+  get("core", "/api/v1/ai/usage/export", {
+    tag: "ai",
+    summary: "My AI usage as CSV",
+    description: "Same window as /ai/usage/summary, including tz for day and week buckets and billing periods for month. Columns period_start, model, input_tokens, output_tokens, cost_micro_credits, then one write_off row per period. A cell starting with = + - @ tab or CR gets a leading '. At most 50000 rows; more sets X-Truncated: true.",
+    planned: true,
+    params: usageWindow,
+    responses: {
+      200: {
+        description: "CSV attachment",
+        headers: { "X-Truncated": { schema: { type: "string", enum: ["true"] } }, "Content-Disposition": { schema: str } },
+        content: { "text/csv": { schema: str } },
+      },
+      400: { description: "VALIDATION_ERROR" },
+    },
+  }),
   post("core", "/api/v1/postings/{id}/fit", {
     tag: "ai",
     summary: "Queue a posting fit analysis",
@@ -777,6 +826,8 @@ export const schemas = {
     id: uuid,
     type: enumOf("chat", "employer_ai", "document", "fit", "ingest", "notify"),
     status: enumOf("QUEUED", "RUNNING", "RETRY", "DONE", "FAILED", "DEAD", "CANCELLED"),
+    outcome: { ...nullable(ref("RunOutcome")), description: "DONE with result.awaiting: interrupted; DONE: succeeded; FAILED or DEAD: failed; CANCELLED: cancelled; otherwise null" },
+    endedAt: nullable(dateTime),
     progress: { ...any, description: "payload.progress or null" },
     result: { ...any, description: "Job result JSON or null" },
     error: { ...any, description: "Job error JSON or null" },
