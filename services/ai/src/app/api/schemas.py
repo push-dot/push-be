@@ -108,7 +108,8 @@ class DecisionReq(Req):
 
 
 class OpInputReq(Req):
-    fields: dict[str, str] = {}
+    # Text answers, or {"done": true} for a browser handover (1-8).
+    fields: dict[str, str | bool] = {}
     source_id: UUIDT | None = None
 
 
