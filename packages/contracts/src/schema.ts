@@ -3563,6 +3563,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/crash-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relay an app crash report
+         * @description Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.
+         */
+        post: operations["postMeCrashReports"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/devices": {
         parameters: {
             query?: never;
@@ -15650,6 +15670,72 @@ export interface operations {
         responses: {
             /** @description No Content */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeCrashReports: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    appVersion: string;
+                    breadcrumbs?: string[];
+                    build: string;
+                    message: string;
+                    /** Format: date-time */
+                    occurredAt: string;
+                    osVersion: string;
+                    /** @enum {string} */
+                    platform: "ios" | "android";
+                    /** @description At most 65536 UTF-8 bytes */
+                    stack?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            /** @constant */
+                            accepted: true;
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR: a bad or missing field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description UNAUTHENTICATED: missing or invalid bearer token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RATE_LIMITED: more than 20 crash reports in the last hour */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

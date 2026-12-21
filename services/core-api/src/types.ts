@@ -3,6 +3,7 @@ import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
 import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
+import type { AppCrashEvent } from "./observability.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { SmsSender } from "./sms/sender.ts";
 
@@ -151,6 +152,8 @@ export interface Deps {
   authCache?: AuthCache;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;
+  /** App crash forwarder. Injected so tests can observe it; defaults to captureAppCrash. */
+  crash?: (report: AppCrashEvent) => void;
 }
 
 export interface UserRow {

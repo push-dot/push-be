@@ -30809,6 +30809,128 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/crash-reports": {
+      "post": {
+        "description": "Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.",
+        "operationId": "postMeCrashReports",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "appVersion": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "breadcrumbs": {
+                    "items": {
+                      "maxLength": 500,
+                      "type": "string"
+                    },
+                    "maxItems": 50,
+                    "type": "array"
+                  },
+                  "build": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "message": {
+                    "maxLength": 2000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "occurredAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "osVersion": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "platform": {
+                    "enum": [
+                      "ios",
+                      "android"
+                    ],
+                    "type": "string"
+                  },
+                  "stack": {
+                    "description": "At most 65536 UTF-8 bytes",
+                    "maxLength": 65536,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appVersion",
+                  "build",
+                  "platform",
+                  "osVersion",
+                  "message",
+                  "occurredAt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "accepted": {
+                          "const": true,
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "accepted"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR: a bad or missing field"
+          },
+          "401": {
+            "description": "UNAUTHENTICATED: missing or invalid bearer token"
+          },
+          "429": {
+            "description": "RATE_LIMITED: more than 20 crash reports in the last hour"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Relay an app crash report",
+        "tags": [
+          "auth"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/devices": {
       "post": {
         "description": "Moves the token away from any other account. app says which iOS app owns the token: push (default) or push-bot. push-bot devices only get Bot notifications.",

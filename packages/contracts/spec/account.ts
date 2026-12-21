@@ -15,6 +15,16 @@ const messageReportBody = closed({
   reason: enumOf("harmful", "wrong", "other"),
   note: { type: "string", maxLength: 500 },
 }, ["messageId", "botId", "reason"]);
+const crashReportBody = closed({
+  appVersion: { type: "string", minLength: 1, maxLength: 32 },
+  build: { type: "string", minLength: 1, maxLength: 32 },
+  platform: enumOf("ios", "android"),
+  osVersion: { type: "string", minLength: 1, maxLength: 64 },
+  message: { type: "string", minLength: 1, maxLength: 2000 },
+  stack: { type: "string", maxLength: 65536, description: "At most 65536 UTF-8 bytes" },
+  breadcrumbs: { type: "array", items: { type: "string", maxLength: 500 }, maxItems: 50 },
+  occurredAt: dateTime,
+}, ["appVersion", "build", "platform", "osVersion", "message", "occurredAt"]);
 const email: Schema = { type: "string", format: "email" };
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
@@ -390,6 +400,18 @@ export const routes: Array<Route> = [
       200: ok(obj({ id: uuid }), "Already reported"),
       400: { description: "VALIDATION_ERROR: bad reason, messageId or botId, or note" },
       404: { description: "NOT_FOUND: the message is not in the caller's conversation with that bot" },
+    },
+  }),
+  post("core", "/api/v1/me/crash-reports", {
+    tag: "auth",
+    summary: "Relay an app crash report",
+    description: "Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.",
+    body: body(crashReportBody),
+    responses: {
+      202: accepted,
+      400: { description: "VALIDATION_ERROR: a bad or missing field" },
+      401: { description: "UNAUTHENTICATED: missing or invalid bearer token" },
+      429: { description: "RATE_LIMITED: more than 20 crash reports in the last hour" },
     },
   }),
 

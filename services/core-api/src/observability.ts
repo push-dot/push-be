@@ -5,8 +5,17 @@
  * writes the structured JSON console line and sends nothing.
  */
 
-import { captureException, withScope } from "@sentry/cloudflare";
+import { captureException, captureMessage, withScope } from "@sentry/cloudflare";
 import type { ErrorEvent } from "@sentry/cloudflare";
+
+export type AppCrashEvent = {
+  message: string;
+  stack: string;
+  breadcrumbs: Array<string>;
+  tags: Record<string, string>;
+  occurredAt: string;
+  userId: string;
+};
 
 export interface ObservabilityEnv {
   APP_ENV?: string;
@@ -132,6 +141,17 @@ export function captureToSentry(error: unknown, tags: Record<string, string>): v
   withScope((scope) => {
     for (const [key, value] of Object.entries(tags)) {scope.setTag(key, value);}
     captureException(error);
+  });
+}
+
+export function captureAppCrash(report: AppCrashEvent): void {
+  withScope((scope) => {
+    scope.setTag("source", "app");
+    for (const [key, value] of Object.entries(report.tags)) {scope.setTag(key, value);}
+    scope.setUser({ id: report.userId });
+    scope.setExtra("stack", report.stack);
+    for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
+    captureMessage(report.message, "error");
   });
 }
 
