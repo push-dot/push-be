@@ -385,10 +385,12 @@ test("a second concurrent run is refused", async () => {
 test("a sixth BYOK dispatch in a day is refused", async () => {
   const base = startAnswer(approvalRow(), "BYOK");
   const answer = (sql: string, params: Array<unknown>): Array<Row> | null =>
-    sql.startsWith("SELECT count(*)::int AS n") ? [{ n: 5 }] : base(sql, params);
+    sql.startsWith("SELECT count(*)::int AS n") ? [{ n: 5, oldest: "2026-12-06T12:00:00.000Z" }] : base(sql, params);
   const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL, key: "sk-ant-api03-user-key-1234567890" }, answer);
   assert.equal(res.status, 429);
-  assert.equal((await res.json()).error.code, "BYOK_DAILY_LIMIT");
+  const body = await res.json();
+  assert.equal(body.error.code, "BYOK_DAILY_LIMIT");
+  assert.equal(body.error.details.retryAfterSec, 43_200);
 });
 
 test("a Secret deletion that keeps failing is retried and recorded", async () => {

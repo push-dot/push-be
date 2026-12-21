@@ -3,8 +3,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import type { Query } from "../src/db.ts";
 import { handle } from "../src/handler.ts";
 import type { AppCrashEvent } from "../src/observability.ts";
+import { resetLimits } from "../src/ratelimit.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 
@@ -72,15 +74,47 @@ test("the 21st report in the same hour answers 429 and forwards nothing more", a
   const user = await db.person("PRO");
   const events: Array<AppCrashEvent> = [];
   const statuses: Array<number> = [];
+  const queryAs = (person: { id: string; plan: string }): Query => async (sql, params = []) => {
+    if (sql.includes("access_tokens")) {
+      return {
+        rows: [{
+          id: person.id, display_name: "crash test", locale: "ko", plan: person.plan,
+          subscription_status: "NONE", stripe_customer_id: null, period_ends_at: null,
+          created_at: "2026-11-12T00:00:00.000Z", token_expires_at: "2099-01-01T00:00:00Z",
+          is_employer: false, company_id: null, company_role: null,
+        }],
+        rowCount: 1,
+      };
+    }
+    return db!.pg.query(sql, params);
+  };
 
-  for (let i = 0; i < 21; i++) {
+  for (let i = 0; i < 20; i++) {
     const res = await db.call(user, "POST", "/me/crash-reports", validBody(),
       { crash: (event) => events.push(event), now: fixedNow }, { realLimits: true });
     statuses.push(res.status);
   }
+  // db.call keeps only the parsed body, so the 21st goes through handle to read the headers.
+  resetLimits();
+  const limited = await handle(new Request("https://core.example/api/v1/me/crash-reports", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer bots-pg",
+      "content-type": "application/json",
+      "idempotency-key": crypto.randomUUID(),
+    },
+    body: JSON.stringify(validBody()),
+  }), { APP_ENV: "production" }, {
+    query: queryAs(user),
+    transaction: db.pg.transaction,
+    now: fixedNow,
+    crash: (event) => events.push(event),
+  });
+  statuses.push(limited.status);
 
   assert.deepEqual(statuses.slice(0, 20), Array(20).fill(202));
   assert.equal(statuses[20], 429);
+  assert.equal(limited.headers.get("retry-after"), "3600");
   assert.equal(events.length, 20);
 });
 

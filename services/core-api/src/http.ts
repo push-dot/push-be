@@ -94,10 +94,25 @@ export function errorResponse(status: number, code: string, message: string, rid
   }, rid, "application/json; charset=utf-8");
 }
 
+export const secondsToWindowEnd = (nowMs: number, windowMinutes = 1): number => {
+  const span = windowMinutes * 60;
+  return Math.max(1, span - (Math.floor(nowMs / 1000) % span));
+};
+
+export const rateLimited = (
+  nowMs: number,
+  message = "too many requests",
+  extra: Record<string, string | number> = {},
+  windowMinutes = 1,
+): HttpError => new HttpError(429, "RATE_LIMITED", message, {
+  ...extra,
+  retryAfterSec: secondsToWindowEnd(nowMs, windowMinutes),
+});
+
 export function errorOf(err: HttpError, rid: string): Response {
   const res = errorResponse(err.status, err.code, err.message, rid, err.details);
   const details = err.details;
-  if (err.status === 429 && typeof details === "object" && details !== null && "retryAfterSec" in details && typeof details.retryAfterSec === "number") {
+  if ((err.status === 429 || err.status === 503) && typeof details === "object" && details !== null && "retryAfterSec" in details && typeof details.retryAfterSec === "number") {
     res.headers.set("retry-after", String(details.retryAfterSec));
   }
   return res;

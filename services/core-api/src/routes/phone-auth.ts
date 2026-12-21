@@ -1,6 +1,6 @@
 import { isReviewLogin, isReviewPhone } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
-import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
+import { HttpError, clientIp, data, fieldError, rateLimited, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
@@ -224,7 +224,7 @@ export const consumePhoneCode = async (ctx: Ctx, id: string): Promise<void> => {
 const checkReviewCode = async (ctx: Ctx, phone: string, code: string): Promise<void> => {
   const max = envInt(ctx.env.PHONE_CODE_MAX_ATTEMPTS, DEFAULT_ATTEMPTS, 20);
   if (!(await allow(ctx.deps.query, "phone-review", phone, max, ctx.now.getTime(), 1, HOUR_MINUTES))) {
-    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max });
+    throw rateLimited(ctx.now.getTime(), "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max }, HOUR_MINUTES);
   }
   if (!(await isReviewLogin(ctx.env, phone, code))) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
 };

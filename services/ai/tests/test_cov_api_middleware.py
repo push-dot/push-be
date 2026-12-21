@@ -182,9 +182,12 @@ async def test_public_path_skips_auth_until_ip_limit():
     for _ in range(60):
         status, _, _ = await call(m, d, "GET", "/api/v1/healthz")
         assert status == 200
-    status, _, body = await call(m, d, "GET", "/api/v1/healthz")
+    status, headers, body = await call(m, d, "GET", "/api/v1/healthz")
     assert status == 429 and _err(body)["code"] == "RATE_LIMITED"
     assert _err(body)["requestId"] == "rid-1"
+    retry_after = _err(body)["details"]["retryAfterSec"]
+    assert 1 <= retry_after <= 60
+    assert (b"retry-after", str(retry_after).encode()) in headers
     status, _, _ = await call(m, d, "GET", "/api/v1/healthz", client=("8.8.8.8", 1))
     assert status == 200 and d.auth.tokens == []
 
@@ -227,8 +230,11 @@ async def test_user_rate_limit():
     hdr = {"Authorization": "Bearer t"}
     for _ in range(600):
         assert (await call(m, d, "GET", headers=hdr))[0] == 200
-    status, _, body = await call(m, d, "GET", headers=hdr)
+    status, headers, body = await call(m, d, "GET", headers=hdr)
     assert status == 429 and _err(body)["code"] == "RATE_LIMITED"
+    retry_after = _err(body)["details"]["retryAfterSec"]
+    assert 1 <= retry_after <= 60
+    assert (b"retry-after", str(retry_after).encode()) in headers
 
 
 async def test_middleware_never_queries_postgres_for_rate_limits(monkeypatch):

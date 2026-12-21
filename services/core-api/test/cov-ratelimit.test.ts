@@ -96,6 +96,8 @@ test("ratelimit: an authenticated caller over budget gets 429 RATE_LIMITED befor
     { APP_ENV: "production" }, { query, now: () => new Date(T0) });
   assert.equal(res.status, 429);
   assert.equal(res.headers.get("x-request-id"), "rid-1");
+  const retryAfter = Number(res.headers.get("retry-after"));
+  assert.ok(retryAfter >= 1 && retryAfter <= 60);
   const body = await readJson<{ error: { code: string } }>(res);
   assert.equal(body.error.code, "RATE_LIMITED");
   const limit = seen.find((c) => c.sql.includes("rate_limits"))!;

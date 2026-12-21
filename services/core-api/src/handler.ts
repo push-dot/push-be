@@ -1,6 +1,6 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
-import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf, traceIdOf } from "./http.ts";
+import { HttpError, clientIp, errorOf, errorResponse, parseUuid, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
@@ -199,7 +199,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const user = await userForActAs(deps.query, runner);
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
@@ -209,7 +209,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const user = await userForActAs(deps.query, runner);
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       return (await dispatchBrowserInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
@@ -227,7 +227,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       }
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
         await releaseApproval(deps.query, acted);
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       const ctx = base(request, env, deps, rid, url, now, user);
       let routed = false;
@@ -242,7 +242,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     if (isPublic(request.method, path, authz)) {
       if (!(await allow(deps.query, "ip", clientIp(request), 60, now.getTime()))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       const user = isGuestRead(request.method, path) ? guestUser() : anonymous();
       const ctx = base(request, env, deps, rid, url, now, user);
@@ -253,7 +253,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     const user = await resolveUser(base(request, env, deps, rid, url, now, anonymous()), authz.slice(7));
     if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-      return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      return errorOf(rateLimited(now.getTime()), rid);
     }
     const ctx = base(request, env, deps, rid, url, now, user);
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.

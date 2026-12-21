@@ -1,4 +1,4 @@
-import { HttpError, codePoints, data, fieldError } from "../http.ts";
+import { codePoints, data, fieldError, rateLimited } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { captureAppCrash } from "../observability.ts";
 import type { AppCrashEvent } from "../observability.ts";
@@ -58,7 +58,7 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
     throw fieldError("occurredAt", "must be an ISO date-time");
   }
   if (!(await allow(ctx.deps.query, "crash-report", ctx.user.id, MAX_PER_HOUR, ctx.now.getTime(), 1, HOUR_MINUTES))) {
-    throw new HttpError(429, "RATE_LIMITED", "too many crash reports", { reason: "TOO_MANY_REPORTS", maxPerHour: MAX_PER_HOUR });
+    throw rateLimited(ctx.now.getTime(), "too many crash reports", { reason: "TOO_MANY_REPORTS", maxPerHour: MAX_PER_HOUR }, HOUR_MINUTES);
   }
   const event: AppCrashEvent = {
     message: scrubPii(message),
