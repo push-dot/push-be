@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   auditActorFromRequest,
   auditArgKeys,
+  auditStep,
   purgeExpiredAuditPartitions,
   recordAuditEvent,
 } from "../src/audit.ts";
@@ -63,4 +64,17 @@ test("purgeExpiredAuditPartitions calls the 24-month default", async () => {
   assert.equal(await purgeExpiredAuditPartitions(query), 2);
   assert.match(calls[0].text, /drop_expired_bot_audit_partitions/);
   assert.deepEqual(calls[0].params, [24]);
+});
+test("audit steps are sent snake_case, the only form record_bot_audit_event accepts", () => {
+  const STEP = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/;
+  for (const [given, sent] of [
+    ["disconnectNotion", "disconnect_notion"],
+    ["createRoutine", "create_routine"],
+    ["googleSync", "google_sync"],
+    ["note_signup", "note_signup"],
+    ["tool.execute", "tool.execute"],
+  ]) {
+    assert.equal(auditStep(given), sent);
+    assert.match(auditStep(given), STEP);
+  }
 });
