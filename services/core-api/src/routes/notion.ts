@@ -195,7 +195,7 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
 };
 
 export const disconnectNotion = async (ctx: Ctx): Promise<Response> => {
-  if (!enabled(ctx)) {throw featureOff();}
+  // No flag check: a user can always remove a connection and the data it imported.
   const work = async (q: Query): Promise<number> => {
     const deleted = await deleteImportedSources(q, ctx.user.id, "NOTION");
     await query(q, "DELETE FROM notion_page_selections WHERE user_id = $1", [ctx.user.id]);
