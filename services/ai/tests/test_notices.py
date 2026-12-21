@@ -8,17 +8,20 @@ from fastapi.testclient import TestClient
 
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.notices import (
+    SEOUL,
     NoticeError,
     NoticeMail,
     broadcast,
     dated,
     effective_on,
+    in_quiet_hours,
     parse_notice,
     resend_batch,
 )
 from app.queue.streams import StreamQueue
 
 NOW = datetime(2026, 12, 6, 16, 30, tzinfo=UTC)
+QUIET_NOW = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
 AUTH = {"authorization": "Bearer admin-secret"}
 BODY = {
     "key": "terms-1.1",
@@ -27,6 +30,18 @@ BODY = {
     "url": "https://push.example/terms",
     "mail": {"subject": "{effectiveOn} 약관 변경 안내", "text": "{effectiveOn}부터", "html": "<p>{effectiveOn}부터</p>"},
 }
+AD_BODY = {
+    **BODY,
+    "key": "benefit-1",
+    "kind": "ad",
+    "title": "(광고) 혜택이 도착했어요",
+    "body": "혜택을 확인해 보세요. 수신 거부: 설정 > 알림 > 혜택·이벤트 알림",
+    "mail": {
+        "subject": "(광고) 혜택이 도착했어요",
+        "text": "혜택을 확인해 보세요. 수신 거부: 설정 > 알림 > 혜택·이벤트 알림",
+        "html": "<p>혜택을 확인해 보세요. 수신 거부: 설정 > 알림 > 혜택·이벤트 알림</p>",
+    },
+}
 
 
 class FakeNoticeDb:
@@ -34,11 +49,13 @@ class FakeNoticeDb:
         self.sent = sent
         self.claimed = []
         self.finished = []
+        self.audiences = []
 
     async def close(self):
         pass
 
-    async def notice_audience(self, user_ids):
+    async def notice_audience(self, user_ids, kind="notice"):
+        self.audiences.append(kind)
         return {"personal": 2, "employer": 1, "emails": 1, "devices": 3}
 
     async def claim_notice(self, notice, now):
@@ -78,6 +95,33 @@ def test_parse_rejects_each_bad_field(change, field):
     with pytest.raises(NoticeError) as err:
         parse_notice({**BODY, **change})
     assert err.value.field == field
+
+
+def test_kind_defaults_to_notice():
+    assert parse_notice(BODY).kind == "notice"
+
+
+@pytest.mark.parametrize(("change", "field"), [
+    ({"title": "혜택이 도착했어요"}, "title"),
+    ({"mail": {**AD_BODY["mail"], "subject": "혜택이 도착했어요"}}, "subject"),
+    ({"body": "혜택을 확인해 보세요"}, "body"),
+    ({"mail": {**AD_BODY["mail"], "text": "혜택을 확인해 보세요"}}, "text"),
+    ({"mail": {**AD_BODY["mail"], "html": "<p>혜택을 확인해 보세요</p>"}}, "html"),
+])
+def test_ad_requires_the_ad_label_and_opt_out_path(change, field):
+    with pytest.raises(NoticeError) as err:
+        parse_notice({**AD_BODY, **change})
+    assert err.value.field == field
+
+
+@pytest.mark.parametrize(("now", "quiet"), [
+    (datetime(2026, 12, 6, 21, 0, tzinfo=SEOUL), True),
+    (datetime(2026, 12, 7, 7, 59, tzinfo=SEOUL), True),
+    (datetime(2026, 12, 7, 8, 0, tzinfo=SEOUL), False),
+    (datetime(2026, 12, 6, 20, 59, tzinfo=SEOUL), False),
+])
+def test_quiet_hours_are_21_to_08_kst(now, quiet):
+    assert in_quiet_hours(now) is quiet
 
 
 async def test_broadcast_pushes_in_batches_of_100_and_mails_employers():
@@ -123,12 +167,12 @@ async def test_resend_batch_counts_accepted_batches_and_keys_each_one():
     assert seen[0].headers["authorization"] == "Bearer re_key"
 
 
-def client(db, mail=None):
+def client(db, mail=None, now=NOW):
     async def open_db():
         return db
 
     dispatcher = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), open_db, "kick",
-                            admin_token="admin-secret", now=lambda: NOW, mail=mail)
+                            admin_token="admin-secret", now=lambda: now, mail=mail)
     return TestClient(kick_app(dispatcher))
 
 
@@ -147,6 +191,33 @@ def test_notice_route_dry_run_previews_without_sending():
     data = res.json()["data"]
     assert (data["effectiveOn"], data["body"], data["personal"], data["devices"]) == (
         "2027-01-06", "2027년 1월 6일부터 바뀐 약관이 적용돼요.", 2, 3)
+    assert data["kind"] == "notice"
+    assert db.claimed == []
+    assert db.audiences == ["notice"]
+
+
+def test_bad_kind_is_a_400():
+    res = client(FakeNoticeDb(), fake_mail).post(
+        "/admin/notices", headers=AUTH, json={**BODY, "kind": "promo"})
+    assert res.status_code == 400
+    assert res.json()["error"]["field"] == "kind"
+
+
+def test_ad_route_blocks_quiet_hours_but_allows_a_dry_run():
+    db = FakeNoticeDb()
+    http = client(db, fake_mail, now=QUIET_NOW)
+    res = http.post("/admin/notices", headers=AUTH, json={**AD_BODY, "dryRun": False})
+    assert res.status_code == 422
+    assert res.json() == {"error": {
+        "code": "QUIET_HOURS",
+        "message": "ads cannot be sent between 21:00 and 08:00 KST",
+    }}
+    assert db.claimed == []
+
+    dry = http.post("/admin/notices", headers=AUTH, json={**AD_BODY, "dryRun": True})
+    assert dry.status_code == 200
+    assert dry.json()["data"]["kind"] == "ad"
+    assert db.audiences == ["ad"]
     assert db.claimed == []
 
 

@@ -44,6 +44,7 @@ class Notice:
     mail: NoticeMail | None
     dry_run: bool
     effective_on: date | None = None
+    kind: str = "notice"
 
     @property
     def target(self) -> dict:
@@ -53,6 +54,11 @@ class Notice:
 
 def effective_on(now: datetime) -> date:
     return now.astimezone(SEOUL).date() + timedelta(days=NOTICE_DAYS)
+
+
+def in_quiet_hours(now: datetime) -> bool:
+    hour = now.astimezone(SEOUL).hour
+    return hour >= 21 or hour < 8
 
 
 def korean_day(day: date) -> str:
@@ -72,8 +78,9 @@ def dated(notice: Notice, now: datetime) -> Notice:
 
 def preview(notice: Notice, audience: dict) -> dict:
     mail = notice.mail and {"subject": notice.mail.subject, "text": notice.mail.text}
-    return {"key": notice.key, "effectiveOn": notice.target["effectiveOn"], "title": notice.title,
-            "body": notice.body, "target": notice.target, "mail": mail, **audience}
+    return {"key": notice.key, "kind": notice.kind, "effectiveOn": notice.target["effectiveOn"],
+            "title": notice.title, "body": notice.body, "target": notice.target, "mail": mail,
+            **audience}
 
 
 Push = Callable[[list[dict]], Awaitable[int]]
@@ -112,19 +119,36 @@ def parse_notice(raw: object) -> Notice:
     key = raw.get("key")
     if not isinstance(key, str) or not KEY.match(key):
         raise NoticeError("key", "must match ^[a-z0-9][a-z0-9.-]{0,63}$")
+    kind = raw.get("kind", "notice")
+    if kind not in ("notice", "ad"):
+        raise NoticeError("kind", 'must be "notice" or "ad"')
     url = _text(raw, "url", 500)
     if not url.startswith("https://"):
         raise NoticeError("url", "must be an https URL")
     dry_run = raw.get("dryRun", False)
     if not isinstance(dry_run, bool):
         raise NoticeError("dryRun", "must be a boolean")
-    return Notice(key, _text(raw, "title", 100), _text(raw, "body", 1000), url,
-                  _user_ids(raw.get("userIds")), _mail(raw.get("mail")), dry_run)
+    title = _text(raw, "title", 100)
+    body = _text(raw, "body", 1000)
+    mail = _mail(raw.get("mail"))
+    if kind == "ad":
+        if not title.startswith("(광고)"):
+            raise NoticeError("title", 'an ad title must start with "(광고)"')
+        if mail is not None and not mail.subject.startswith("(광고)"):
+            raise NoticeError("subject", 'an ad mail subject must start with "(광고)"')
+        if "수신 거부" not in body:
+            raise NoticeError("body", 'an ad body must contain the "수신 거부" opt-out path')
+        if mail is not None:
+            if "수신 거부" not in mail.text:
+                raise NoticeError("text", 'ad mail text must contain the "수신 거부" opt-out path')
+            if "수신 거부" not in mail.html:
+                raise NoticeError("html", 'ad mail html must contain the "수신 거부" opt-out path')
+    return Notice(key, title, body, url, _user_ids(raw.get("userIds")), mail, dry_run, kind=kind)
 
 
 async def broadcast(db, notice: Notice, now, push: Push | None, mail: Mail | None) -> dict | None:
-    """Writes one NOTICE per live account in one transaction, then pushes every device and mails every
-    employer. None when the key was sent before. The notice must be dated."""
+    """Writes one NOTICE per selected account in one transaction, then pushes every device and mails
+    the recipients. None when the key was sent before. The notice must be dated."""
     claimed = await db.claim_notice(notice, now)
     if claimed is None:
         return None

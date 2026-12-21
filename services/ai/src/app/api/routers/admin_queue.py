@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.queue.config import QUEUE_GROUPS
 from app.queue.credits import ShortBalance, lock_busy
-from app.queue.notices import NoticeError, broadcast, dated, parse_notice, preview
+from app.queue.notices import NoticeError, broadcast, dated, in_quiet_hours, parse_notice, preview
 
 
 def admin_router(dispatcher) -> APIRouter:
@@ -82,16 +82,23 @@ def admin_router(dispatcher) -> APIRouter:
 
     @router.post("/notices")
     async def notices(request: Request):
+        now = dispatcher.now()
         try:
-            notice = dated(parse_notice(await request.json()), dispatcher.now())
+            notice = dated(parse_notice(await request.json()), now)
         except ValueError as err:
             field = err.field if isinstance(err, NoticeError) else "body"
             return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR", "field": field,
                                                                     "message": str(err)}})
+        if notice.kind == "ad" and not notice.dry_run and in_quiet_hours(now):
+            return JSONResponse(status_code=422, content={"error": {
+                "code": "QUIET_HOURS",
+                "message": "ads cannot be sent between 21:00 and 08:00 KST",
+            }})
         if notice.mail is not None and dispatcher.mail is None:
             raise HTTPException(status_code=503, detail="MAIL_NOT_CONFIGURED")
         if notice.dry_run:
-            return ok(preview(notice, await with_db(lambda db: db.notice_audience(notice.user_ids))))
+            audience = await with_db(lambda db: db.notice_audience(notice.user_ids, notice.kind))
+            return ok(preview(notice, audience))
         sent = await with_db(lambda db: broadcast(db, notice, dispatcher.now(), dispatcher.push, dispatcher.mail))
         if sent is None:
             raise HTTPException(status_code=409, detail="ALREADY_SENT")
