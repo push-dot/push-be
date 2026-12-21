@@ -1,0 +1,58 @@
+# Daily provider check: embedding, rerank, posting analysis and document completion.
+# Alerts only; no CI or deploy job reads this workflow.
+name: Provider check
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * *" # 09:00 KST
+
+permissions:
+  contents: read
+
+concurrency: provider-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/ai/uv.lock
+
+      - name: Install AI service dependencies
+        working-directory: services/ai
+        run: uv sync --frozen
+
+      - name: Provider check
+        working-directory: services/ai
+        env:
+          APP_ENV: staging
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
+          EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
+          EMBEDDING_API_MODEL: ${{ vars.EMBEDDING_API_MODEL }}
+          RERANK_PROVIDER: ${{ vars.RERANK_PROVIDER }}
+          AI_BASE_URL: ${{ vars.AI_BASE_URL }}
+        run: uv run --no-sync python scripts/provider_check.py
+
+      - name: Alert operators when the provider check fails
+        if: failure()
+        env:
+          DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DISCORD_ALERT_WEBHOOK_URL:-}" ]; then
+            echo "DISCORD_ALERT_WEBHOOK_URL is not set; no alert sent"
+            exit 0
+          fi
+          RUN_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          PAYLOAD="$(node -e 'console.log(JSON.stringify({content: process.argv[1]}))' \
+            "provider check failed: ${RUN_URL}")"
+          curl -fsS -H "Content-Type: application/json" -d "$PAYLOAD" "$DISCORD_ALERT_WEBHOOK_URL"

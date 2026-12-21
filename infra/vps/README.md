@@ -307,6 +307,8 @@ curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
 1. Discord에 `#push-alerts` 채널과 웹훅을 만들어 `DISCORD_ALERT_WEBHOOK_URL`에 넣는다.
 2. Better Stack 무료 업타임 체크 2개(게이트웨이 `/healthz`, `https://<AI_HOST>/healthz`)를 만들고 같은 Discord 채널에 연결한다. `AGENT_HOST`를 쓰면 `https://<AGENT_HOST>/healthz`도 추가한다.
 
+매일 09:00(KST) GitHub Actions provider check가 임베딩·리랭크·공고 분석·문서 생성 호출을 확인하고, 실패하면 같은 Discord 채널로 알린다. 배포는 막지 않는다.
+
 ## 보관 정리
 
 1시간 스윕마다 끝난 지 30일이 지난 `ai_jobs`(`DONE`, `FAILED`, `DEAD`, `CANCELLED`)를 지운다. `outbox`, `chat_events`, `credit_reservations`는 함께 지워지고, `ai_usage.job_id`는 `NULL`이 된다. 비용 기록인 `ai_usage` 행은 남는다.
