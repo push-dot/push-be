@@ -34,12 +34,12 @@ test("relay keeps the upstream error, adds userMessage and retry-after, and keep
   const binding = {
     fetch: async () => new Response(JSON.stringify({
       error: { code: "RATE_LIMITED", message: "m", requestId: "r1", details: { retryAfterSec: 7 } },
-    }), { status: 429, headers: { "content-type": "application/json", "set-cookie": "a=1" } }),
+    }), { status: 429, headers: [["content-type", "application/json"], ["set-cookie", "a=1"], ["set-cookie", "b=2"]] }),
   };
   const res = await proxy(new Request("https://gw.example/api/v1/x"), binding, "rid");
   assert.equal(res.status, 429);
   assert.equal(res.headers.get("retry-after"), "7");
-  assert.equal(res.headers.get("set-cookie"), "a=1");
+  assert.deepEqual(res.headers.getSetCookie(), ["a=1", "b=2"]);
   const body = await readJson<{ error: { userMessage: string; requestId: string } }>(res);
   assert.equal(body.error.userMessage, CODES.RATE_LIMITED.ko);
   assert.equal(body.error.requestId, "r1");

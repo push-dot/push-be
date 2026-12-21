@@ -144,8 +144,10 @@ export async function finishError(res: Response, out: Headers, rid: string): Pro
   const details = "details" in err ? err.details ?? null : null;
   const fixed = errorResponse(res.status, err.code, message, upstreamRid, details);
   for (const [name, value] of out) {
-    if (["content-type", "content-length", "retry-after"].includes(name.toLowerCase())) {continue;}
-    fixed.headers.set(name, value);
+    const lower = name.toLowerCase();
+    if (["content-type", "content-length", "retry-after"].includes(lower)) {continue;}
+    // Iteration yields each set-cookie on its own; set() would keep only the last one.
+    if (lower === "set-cookie") {fixed.headers.append(name, value);} else {fixed.headers.set(name, value);}
   }
   if (!fixed.headers.has("retry-after")) {
     const retryAfter = out.get("retry-after");
