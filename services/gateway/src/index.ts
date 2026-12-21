@@ -3,7 +3,7 @@ import { setTag, withSentry } from "@sentry/cloudflare";
 
 import { withNeonRetry } from './db-retry.ts';
 import { handle } from './handler.ts';
-import type { FrontEnv, Query } from './handler.ts';
+import type { Deps, FrontEnv, Query } from './handler.ts';
 import { requestIdOf } from './http.ts';
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
@@ -40,7 +40,8 @@ const worker = {
         : async () => {
           throw new Error("DATABASE_URL is not configured");
         };
-      response = await handle(request, env, { query, waitUntil: later });
+      const slots = env.DATABASE_URL ? neonSlots(env.DATABASE_URL) : undefined;
+      response = await handle(request, env, { query, slots, waitUntil: later });
     } catch (error) {
       reportError(error, config, request, rid, { waitUntil: later });
       response = new Response(
@@ -61,4 +62,35 @@ function neonQuery(databaseUrl: string): Query {
     const rows = await sql.query(text, params);
     return rows;
   });
+}
+
+function neonSlots(databaseUrl: string): NonNullable<Deps["slots"]> {
+  const sql = neon(databaseUrl);
+  return {
+    async acquire(scope, holder, cap, ttlMs) {
+      const results = await sql.transaction([
+        sql.query("SELECT pg_advisory_xact_lock(hashtext($1))", [scope]),
+        sql.query("DELETE FROM concurrency_slots WHERE scope = $1 AND expires_at <= now()", [scope]),
+        sql.query(
+          "INSERT INTO concurrency_slots (scope, holder, expires_at) "
+          + "SELECT $1, $2, now() + ($4::int * interval '1 millisecond') "
+          + "WHERE (SELECT count(*) FROM concurrency_slots WHERE scope = $1) < $3 "
+          + "ON CONFLICT (scope, holder) DO UPDATE SET expires_at = EXCLUDED.expires_at "
+          + "RETURNING holder",
+          [scope, holder, cap, ttlMs],
+        ),
+      ]);
+      return results[2].length > 0;
+    },
+    async renew(scope, holder, ttlMs) {
+      await sql.query(
+        "UPDATE concurrency_slots SET expires_at = now() + ($3::int * interval '1 millisecond') "
+        + "WHERE scope = $1 AND holder = $2",
+        [scope, holder, ttlMs],
+      );
+    },
+    async release(scope, holder) {
+      await sql.query("DELETE FROM concurrency_slots WHERE scope = $1 AND holder = $2", [scope, holder]);
+    },
+  };
 }
