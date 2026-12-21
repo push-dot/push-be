@@ -402,25 +402,27 @@ export const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
 
 const CARD_TYPES = new Map([["SECURE_INPUT", "request_secure_input"], ["SECRET_USE", "request_secret_use"]]);
 
+export const vaultFrame = (row: Row): JsonObject => {
+  const payload = jsonOf(row.tool_args);
+  const kind = String(row.kind);
+  const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
+  if (kind === "SECURE_INPUT") {
+    Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
+  } else {
+    Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
+  }
+  frame.status = "pending";
+  frame.expiresAt = ts(row.expires_at);
+  return frame;
+};
+
 export const listRequests = async (ctx: Ctx): Promise<Response> => {
   if (ctx.url.searchParams.get("status") !== "pending") {throw fieldError("status", "must be pending");}
   const rows = await query(ctx.deps.query,
     `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)
      ORDER BY created_at DESC, id LIMIT ${LIST_LIMIT}`,
     [ctx.user.id, VAULT_KINDS, ctx.now.toISOString()]);
-  const items = rows.rows.map((row): JsonObject => {
-    const payload = jsonOf(row.tool_args);
-    const kind = String(row.kind);
-    const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
-    if (kind === "SECURE_INPUT") {
-      Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
-    } else {
-      Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
-    }
-    frame.status = "pending";
-    frame.expiresAt = ts(row.expires_at);
-    return frame;
-  });
+  const items = rows.rows.map((row): JsonObject => vaultFrame(row));
   return data(200, { items }, ctx.rid);
 };
 

@@ -40,7 +40,6 @@ export const routes: Array<Route> = [
     tag: "me",
     summary: "What needs me, what is running, what finished today",
     description: "Reads bot tasks, operations, open vault requests and application checklists; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only.",
-    planned: true,
     params: [
       query("tab", { ...enumOf("all", "needs_me", "in_progress", "done_today"), default: "all" }),
       query("limit", { type: "integer", minimum: 1, maximum: 100, default: 20 }, "Rows per page of a section tab"),

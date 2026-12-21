@@ -31897,8 +31897,7 @@
         "tags": [
           "me"
         ],
-        "x-owner": "core",
-        "x-planned": true
+        "x-owner": "core"
       }
     },
     "/api/v1/me/blocks": {
