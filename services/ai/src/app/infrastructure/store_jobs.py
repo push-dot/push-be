@@ -12,6 +12,15 @@ _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, so
              "created_at, updated_at")
 _ANALYSIS_COLS = ("id, user_id, application_id, job_id, job_revision, evidence_ids, matched, "
                   "missing, preferred_missing, risks, fit_score, method, stale, created_at")
+_URL_SOURCE_KINDS = frozenset({"URL", "LINK", "DOM"})
+_URL_SOURCE_TEXT_CAP = 2000
+
+
+def stored_source_text(source_kind: str, source_text: str) -> str:
+    """A fetched posting keeps its link and a short excerpt; pasted text stays whole."""
+    if source_kind in _URL_SOURCE_KINDS:
+        return source_text[:_URL_SOURCE_TEXT_CAP]
+    return source_text
 
 
 def _job(row) -> JobPosting:
@@ -26,7 +35,8 @@ class JobStore(Store):
         await self.q().execute(
             f"INSERT INTO jobs ({_JOB_COLS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
             j.id, j.user_id, j.revision, j.company, j.title, j.source_kind, j.source_url,
-            j.source_text, dump(j.requirements), dump(j.preferred), dump(j.keywords),
+            stored_source_text(j.source_kind, j.source_text),
+            dump(j.requirements), dump(j.preferred), dump(j.keywords),
             dump(j.risks), j.deadline.date() if j.deadline else None, j.language, j.archived, j.created_at, j.updated_at)
 
     async def get(self, user_id: UUID, id_: UUID) -> JobPosting:
@@ -62,7 +72,8 @@ class JobStore(Store):
             "preferred = $9, keywords = $10, risks = $11, deadline = $12, language = $13, "
             "archived = $14, updated_at = $15 "
             "WHERE id = $1 AND user_id = $2 AND revision = $16",
-            j.id, j.user_id, j.company, j.title, j.source_kind, j.source_url, j.source_text,
+            j.id, j.user_id, j.company, j.title, j.source_kind, j.source_url,
+            stored_source_text(j.source_kind, j.source_text),
             dump(j.requirements), dump(j.preferred), dump(j.keywords), dump(j.risks),
             j.deadline.date() if j.deadline else None, j.language, j.archived, j.updated_at, expected)
 

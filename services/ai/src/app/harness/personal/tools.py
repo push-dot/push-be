@@ -469,6 +469,9 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
     )
 
 
+SITE_ACTIONS_FLAG = "BOT_SITE_ACTIONS_ENABLED"
+
+
 def _flag_on(name: str) -> bool:
     return os.environ.get(name) == "true"
 
@@ -1580,6 +1583,8 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
 
     A second read of the same text in one thread is a one-line reference.
     """
+    if args.name == "site_apply" and not _flag_on(SITE_ACTIONS_FLAG):
+        return {"error": "NOT_FOUND"}
     try:
         text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
     except OSError:
@@ -1633,7 +1638,10 @@ async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
         await _mark_link_check(ctx, args.url, False)
         raise
     await _mark_link_check(ctx, args.url, True)
-    return {"url": page.url, "text": page.text}
+    result = {"url": page.url, "text": page.text}
+    if reason := getattr(page, "reason", ""):
+        result["reason"] = reason
+    return result
 
 
 async def _mark_link_check(ctx: ToolContext, url: str, ok: bool) -> None:
@@ -1949,6 +1957,8 @@ FLAG_TOOL_ENV = {
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",
+    # External recruiting-site login, form filling and submit. Off unless the flag is on.
+    **{tool.name: SITE_ACTIONS_FLAG for tool in (*SITE_TOOLS, *VAULT_TOOLS)},
 }
 
 

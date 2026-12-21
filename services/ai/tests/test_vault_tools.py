@@ -15,6 +15,11 @@ REF = "22222222-2222-4222-8222-222222222222"
 SRC = Path(__file__).resolve().parents[1] / "src" / "app"
 
 
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+
+
 class FakeCore:
     def __init__(self, sites=None, fail=None, created=None):
         self.calls = []

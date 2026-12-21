@@ -26,6 +26,12 @@ from app.harness.personal.vault import SiteArg
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
+
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+
+
 DOMAIN = "shop.example.test"
 REF = "22222222-2222-4222-8222-222222222222"
 OTHER_REF = "33333333-3333-4333-8333-333333333333"

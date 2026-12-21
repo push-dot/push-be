@@ -133,7 +133,8 @@ async def test_net_dns_rebinding_dials_the_address_that_was_checked(monkeypatch)
     with pytest.raises(httpx.ConnectError):
         await web_page.fetch_page("https://rebind.example/job")
     assert asked == ["rebind.example"]
-    assert dialed == ["93.184.216.34"]
+    # robots.txt and the page both use the one address that was checked.
+    assert dialed == ["93.184.216.34", "93.184.216.34"]
 
 
 _open_connection = asyncio.open_connection

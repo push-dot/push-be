@@ -30,6 +30,12 @@ from app.harness.personal.site_tools import (
 from app.harness.policy import Decision, Tier, decide
 from app.harness.tools import ToolContext
 
+
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+
+
 DOMAIN = "shop.example.test"
 URL = f"https://{DOMAIN}/apply"
 

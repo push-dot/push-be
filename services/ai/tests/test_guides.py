@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.framework.untrusted import as_data
@@ -18,6 +19,11 @@ from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
 GUIDES = Path(__file__).resolve().parents[1] / "src" / "app" / "harness" / "guides"
+
+
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
 
 
 def _ctx(read: frozenset[tuple[str, str]] = frozenset()) -> ToolContext:
