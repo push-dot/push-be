@@ -14,7 +14,7 @@ const ACT_AS_USER = `SELECT id, display_name, locale, plan, subscription_status,
 // handler rejects never spends the person's approval.
 export type ActAs = { userId: string; companyId: string | null; claimed: Array<{ id: string; key: string | null }> };
 
-const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
+export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/postings$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/postings\/[^/]+$/, new Set(["GET", "PATCH"])],
   [/^\/api\/v1\/postings\/[^/]+\/bookmark$/, new Set(["POST", "DELETE"])],
@@ -53,6 +53,8 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/internal\/code-sessions\/[^/]+\/published$/, new Set(["POST"])],
   // Code actions: code-api reads the session pull request and runs an approved merge, issue or comment (routes/code-actions.ts).
   [/^\/api\/v1\/internal\/code-actions\/[^/]+\/(pull-state|merge|issue|comment)$/, new Set(["POST"])],
+  // 4-6: the propose_followup tool, after the user approved its card.
+  [/^\/api\/v1\/internal\/bots\/[^/]+\/followups$/, new Set(["POST"])],
   // Vault: the AI opens a secure-input card, asks whether a secret exists, and reveals one from the browser fill step only (routes/vault.ts).
   [/^\/api\/v1\/internal\/vault\/requests$/, new Set(["POST"])],
   [/^\/api\/v1\/vault\/sites$/, new Set(["GET"])],
@@ -71,6 +73,31 @@ const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/profiles\/[^/]+\/offer$/, new Set(["POST"])],
   [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
 ];
+
+// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch,
+// all /api/v1/internal/* code, vault, browser log routes) is a read or infrastructure, not an AI write.
+export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
+  [/^\/api\/v1\/postings$/, new Set(["POST"])],
+  [/^\/api\/v1\/postings\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/postings\/[^/]+\/bookmark$/, new Set(["POST", "DELETE"])],
+  [/^\/api\/v1\/postings\/[^/]+\/(apply|close)$/, new Set(["POST"])],
+  [/^\/api\/v1\/postings\/[^/]+\/applicants\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/me\/offers\/[^/]+\/(accept|decline|messages)$/, new Set(["POST"])],
+  [/^\/api\/v1\/me\/profile$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/calendar\/events$/, new Set(["POST"])],
+  [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
+  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
+  [/^\/api\/v1\/posts$/, new Set(["POST"])],
+  [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
+  [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
+  [/^\/api\/v1\/profiles\/[^/]+\/offer$/, new Set(["POST"])],
+  [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
+];
+
+export const isAiWrite = (method: string, path: string): boolean =>
+  AI_WRITE_ROUTES.some(([pattern, methods]) => methods.has(method) && pattern.test(path));
 
 // AI calls that commit the user need the TOOL_ACTION card the user approved for the same target, in
 // every access mode (약관 9조3항). services/ai/src/app/harness/policy.py ALWAYS_ASK_TOOLS asks for them.
@@ -154,6 +181,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
   { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
+  { method: "POST", pattern: /^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/, need: fixed("propose_followup", [], ["at", "note"]) },
 ];
 
 // Cards stored before the AI service wrote tool_args as an object hold a JSON string; unwrap it.
@@ -163,6 +191,8 @@ const CONSUME_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_a
   AND (CASE WHEN jsonb_typeof(tool_args) = 'string' THEN (tool_args #>> '{}')::jsonb ELSE tool_args END) @> $4::jsonb
   AND (consumed_at IS NULL OR consumed_key = $5::uuid)
   RETURNING id, (consumed_at = now()) AS fresh`;
+
+const CONSUME_ANY_APPROVAL = `UPDATE approvals SET consumed_at = COALESCE(consumed_at, now()), consumed_key = $3::uuid WHERE id = $1 AND $2::uuid IN (user_id, decided_by) AND kind = 'TOOL_ACTION' AND status = 'APPROVED' AND option_id = 'approve' AND (consumed_at IS NULL OR consumed_key = $3::uuid) RETURNING id`;
 
 const RELEASE_APPROVAL = `UPDATE approvals SET consumed_at = NULL, consumed_key = NULL
   WHERE id = $1 AND consumed_key IS NOT DISTINCT FROM $2::uuid AND consumed_at IS NOT NULL`;
@@ -180,11 +210,13 @@ const requireApproval = async (request: Request, path: string, userId: string, c
 };
 
 const claimEach = async (request: Request, path: string, userId: string, companyId: string | null, query: Query, claimed: ActAs["claimed"]): Promise<void> => {
+  let bound = false;
   for (const route of APPROVAL_ROUTES) {
     const match = request.method === route.method ? route.pattern.exec(path) : null;
     if (!match) {continue;}
     const need = await route.need({ match, request, query, userId, companyId });
     if (!need) {continue;}
+    bound = true;
     const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
     const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
     const row = approvalId ? await one(query, CONSUME_APPROVAL, [approvalId, userId, need.tool, JSON.stringify(need.target), retryKey]) : null;
@@ -192,6 +224,13 @@ const claimEach = async (request: Request, path: string, userId: string, company
     // A retry of a call that already spent the card holds nothing new to give back.
     else if (row.fresh === true || row.fresh === "t") {claimed.push({ id: approvalId, key: retryKey });}
   }
+  if (bound || !isAiWrite(request.method, path) || !request.headers.has("x-push-approval")) {return;}
+  const approvalId = parseUuid(request.headers.get("x-push-approval") || "");
+  if (!approvalId) {throw new HttpError(403, "APPROVAL_REQUIRED", "approval card is not valid");}
+  const retryKey = parseUuid(request.headers.get("idempotency-key") || "");
+  const row = await one(query, CONSUME_ANY_APPROVAL, [approvalId, userId, retryKey]);
+  if (!row) {throw new HttpError(403, "APPROVAL_REQUIRED", "approval card is not valid");}
+  claimed.push({ id: approvalId, key: retryKey });
 };
 
 export const releaseApproval = async (query: Query, acted: ActAs): Promise<void> => {
@@ -248,7 +287,8 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
     throw new HttpError(401, "UNAUTHORIZED", "unauthorized");
   }
   if (!hasAct) {return null;}
-  if (!actAsAllowed(request.method, new URL(request.url).pathname)) {
+  const path = new URL(request.url).pathname;
+  if (!actAsAllowed(request.method, path)) {
     throw new HttpError(403, "FORBIDDEN", "not available to the ai worker");
   }
   const userId = parseUuid(request.headers.get("x-push-act-as") || "");
@@ -260,7 +300,13 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
     const member = await one(query, "SELECT 1 FROM company_members WHERE user_id = $1 AND company_id = $2", [userId, companyId]);
     if (!member) {throw new HttpError(403, "FORBIDDEN", "not a member of this company");}
   }
-  const claimed = await requireApproval(request, new URL(request.url).pathname, userId, companyId, query);
+  if (isAiWrite(request.method, path)) {
+    const settings = await one(query, "SELECT to_jsonb(s) ->> 'ai_access_mode' AS mode FROM user_settings s WHERE s.user_id = $1", [userId]);
+    if (settings?.mode === "READ_ONLY") {
+      throw new HttpError(403, "READ_ONLY", "this account lets the AI read only");
+    }
+  }
+  const claimed = await requireApproval(request, path, userId, companyId, query);
   return { userId, companyId, claimed };
 };
 

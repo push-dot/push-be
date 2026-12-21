@@ -31,6 +31,10 @@ const LIVE_OWNER = "SELECT id FROM users WHERE id = $1 AND deletion_requested_at
 
 const EXISTING = "SELECT id, queue FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2";
 
+// 2-8: the worker writes provider_blocks when the provider circuit opens and clears it on a probe.
+const PROVIDER_BLOCK = "SELECT cause FROM provider_blocks ORDER BY opened_at LIMIT 1";
+const PROVIDER_JOB_TYPES = new Set(["chat", "employer_ai", "document", "fit", "ingest"]);
+
 const INSERT_WITH_RESERVE = `WITH ins_job AS (
   INSERT INTO ai_jobs (
     id, type, queue, user_id, company_id, plan, status, attempts, max_attempts,
@@ -170,6 +174,16 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
   if (input.idempotencyKey) {
     const existing = await one(db, EXISTING, [input.userId, input.idempotencyKey]);
     if (existing) {return queued(existing);}
+  }
+  // Only the job types the worker holds behind the provider circuit (ai queue/worker.py _provider_of) are refused.
+  if (PROVIDER_JOB_TYPES.has(input.type)) {
+    const block = await one(db, PROVIDER_BLOCK);
+    if (block) {
+      throw new HttpError(503, "NEEDS_PERSON", "AI provider needs an operator", {
+        cause: String(block.cause),
+        retryAfterSec: 60,
+      });
+    }
   }
   const audience: Audience = input.companyId ? "EMPLOYER" : "PERSONAL";
   const queue = queueFor(input.type, input.plan, audience);

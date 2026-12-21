@@ -8,7 +8,7 @@ import { isoTimestamp } from "./postgres.ts";
 import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 import type {
-  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, PluginInstallEvent, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
 
 const keyOf = (userId: string, id: string): string => `${userId}\0${id}`;
@@ -19,12 +19,15 @@ export class MemoryStore implements SessionStore {
   private readonly events: Array<CodeEvent> = [];
   private readonly seq = new Map<string, number>();
   private readonly installs = new Map<string, PluginInstall>();
+  readonly installEvents: Array<PluginInstallEvent> = [];
   private readonly dismissals = new Set<string>();
   private readonly attachments = new Map<string, AttachmentMeta>();
   private readonly publishes = new Map<string, Publish>();
   private readonly actions: Array<Action> = [];
   /** What the code_attachments_purge and code_publishes_purge triggers queue. */
   private readonly purges = new Set<string>();
+  /** scope -> holder -> expiry (ms). Expired rows are dropped on the next acquire. */
+  private readonly slots = new Map<string, Map<string, number>>();
 
   insertSession(row: NewSession): Promise<Session | null> {
     if (row.idempotencyKey) {
@@ -44,6 +47,8 @@ export class MemoryStore implements SessionStore {
       botId: row.botId,
       model: row.model,
       idempotencyKey: row.idempotencyKey,
+      outcome: null,
+      endedAt: null,
       createdAt: isoTimestamp(row.at),
       updatedAt: isoTimestamp(row.at),
     };
@@ -92,6 +97,39 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve({ mine: running.filter((session) => session.ownerUserId === userId).length, total: running.length });
   }
 
+  acquireRunSlots(holder: string, userId: string, caps: { perUser: number; total: number }, ttlMs: number): Promise<"ok" | "user" | "service"> {
+    const now = Date.now();
+    const mine = this.liveSlots(`code:user:${userId}`, now);
+    const total = this.liveSlots("code:total", now);
+    if (mine.size >= caps.perUser) {return Promise.resolve("user");}
+    if (total.size >= caps.total) {return Promise.resolve("service");}
+    const expiresAt = now + ttlMs;
+    mine.set(holder, expiresAt);
+    total.set(holder, expiresAt);
+    return Promise.resolve("ok");
+  }
+
+  releaseRunSlots(holder: string, userId: string): Promise<void> {
+    for (const scope of [`code:user:${userId}`, "code:total"]) {
+      const rows = this.slots.get(scope);
+      rows?.delete(holder);
+      if (rows?.size === 0) {this.slots.delete(scope);}
+    }
+    return Promise.resolve();
+  }
+
+  private liveSlots(scope: string, now: number): Map<string, number> {
+    let rows = this.slots.get(scope);
+    if (!rows) {
+      rows = new Map<string, number>();
+      this.slots.set(scope, rows);
+    }
+    for (const [holder, expiresAt] of rows) {
+      if (expiresAt <= now) {rows.delete(holder);}
+    }
+    return rows;
+  }
+
   setModel(id: string, model: string, at: string): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {
@@ -110,11 +148,18 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
+  setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void> {
     const session = this.sessions.get(id);
     if (session) {
       session.status = status;
       session.updatedAt = at;
+      if (outcome === null) {
+        session.outcome = null;
+        session.endedAt = null;
+      } else if (outcome !== undefined) {
+        session.outcome = outcome;
+        session.endedAt = at;
+      }
     }
     return Promise.resolve();
   }
@@ -210,17 +255,17 @@ export class MemoryStore implements SessionStore {
   listInstalls(userId: string): Promise<Array<PluginInstall>> {
     const rows: Array<PluginInstall> = [];
     for (const row of this.installs.values()) {
-      if (row.userId === userId) {rows.push({ ...row, config: { ...row.config } });}
+      if (row.userId === userId) {rows.push({ ...row, config: { ...row.config }, grantedPermissions: [...row.grantedPermissions] });}
     }
     return Promise.resolve(rows);
   }
 
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null> {
     const row = this.installs.get(keyOf(userId, pluginId));
-    return Promise.resolve(row ? { ...row, config: { ...row.config } } : null);
+    return Promise.resolve(row ? { ...row, config: { ...row.config }, grantedPermissions: [...row.grantedPermissions] } : null);
   }
 
-  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void> {
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; grantedPermissions: Array<string>; at: string }): Promise<void> {
     const key = keyOf(row.userId, row.pluginId);
     // A dismissal read earlier in the request can be stale. Check again at insert time.
     if (this.dismissals.has(key)) {return Promise.resolve();}
@@ -231,6 +276,7 @@ export class MemoryStore implements SessionStore {
         enabled: row.enabled,
         version: row.version,
         config: { ...row.config },
+        grantedPermissions: [...row.grantedPermissions],
         createdAt: isoTimestamp(row.at),
         updatedAt: isoTimestamp(row.at),
       });
@@ -238,25 +284,36 @@ export class MemoryStore implements SessionStore {
     return Promise.resolve();
   }
 
-  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean> {
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string, grantedPermissions?: Array<string>): Promise<boolean> {
     const row = this.installs.get(keyOf(userId, pluginId));
     if (!row) {return Promise.resolve(false);}
     row.enabled = enabled;
+    if (grantedPermissions) {row.grantedPermissions = [...grantedPermissions];}
     row.updatedAt = isoTimestamp(at);
     return Promise.resolve(true);
   }
 
-  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean> {
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, grantedPermissions: Array<string>, at: string): Promise<boolean> {
     const row = this.installs.get(keyOf(userId, pluginId));
     if (!row) {return Promise.resolve(false);}
     row.version = version;
     row.config = { ...config };
+    row.grantedPermissions = [...grantedPermissions];
     row.updatedAt = isoTimestamp(at);
     return Promise.resolve(true);
   }
 
   removeInstall(userId: string, pluginId: string): Promise<void> {
     this.installs.delete(keyOf(userId, pluginId));
+    return Promise.resolve();
+  }
+
+  recordInstallEvent(event: PluginInstallEvent): Promise<void> {
+    this.installEvents.push({
+      ...event,
+      fromPermissions: event.fromPermissions ? [...event.fromPermissions] : null,
+      toPermissions: event.toPermissions ? [...event.toPermissions] : null,
+    });
     return Promise.resolve();
   }
 

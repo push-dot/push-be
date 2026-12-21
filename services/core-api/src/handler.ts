@@ -1,6 +1,6 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
-import { HttpError, clientIp, errorOf, errorResponse, parseUuid, requestIdOf, traceIdOf } from "./http.ts";
+import { HttpError, clientIp, errorOf, errorResponse, parseUuid, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
@@ -12,7 +12,7 @@ import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
 import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
 import { createEvent, deleteEvent, listEvents, patchEvent } from "./routes/calendar.ts";
 import { archiveConversation, createConversation, deleteConversation, getArtifact, patchConversation, postAttachment, postMessage, resolveApproval, withApprovalAnswerKey } from "./routes/conversations.ts";
-import { listUsage } from "./routes/usage.ts";
+import { listUsage, usageSummary } from "./routes/usage.ts";
 import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jobs.ts";
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
 import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
@@ -31,18 +31,20 @@ import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/gith
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
-import { dispatchConsents } from "./routes/consents.ts";
+import { dispatchConsents, termsValid } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
+import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
 import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
 import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
 import { dispatchDrive } from "./routes/drive.ts";
-import { dispatchNotion } from "./routes/notion.ts";
+import { dispatchNotion, isNotionCallback } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
-import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
+import { dispatchCheckFeedback, dispatchSuggestionOutcomes } from "./routes/check-feedback.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
+import { dispatchCrashReports } from "./routes/crash-reports.ts";
 import { dispatchMessageReports } from "./routes/message-reports.ts";
 import { dispatchOffers } from "./routes/offers.ts";
 import { dispatchPostings } from "./routes/postings.ts";
@@ -51,6 +53,7 @@ import { dispatchProfiles } from "./routes/profiles.ts";
 import { dispatchSearch } from "./routes/search.ts";
 import { dispatchBotApprovals } from "./routes/bot-approvals.ts";
 import { dispatchBotChat } from "./routes/bot-chat.ts";
+import { dispatchAgenda } from "./routes/agenda.ts";
 import { dispatchRoutines } from "./routes/routines.ts";
 import { dispatchBots } from "./routes/bots.ts";
 import { dispatchMaterials } from "./routes/materials.ts";
@@ -109,6 +112,18 @@ const isGuestRead = (method: string, path: string): boolean => {
     || APPLICANT_COUNTS.test(path);
 };
 
+const TERMS_OPEN = new Set([
+  "GET /api/v1/me",
+  "DELETE /api/v1/me",
+  "GET /api/v1/me/consents",
+  "PUT /api/v1/me/consents",
+  "PUT /api/v1/me/consents/terms",
+]);
+
+// The terms screen, account deletion, and sign-out must work before the terms are accepted.
+const termsOpen = (method: string, path: string): boolean =>
+  TERMS_OPEN.has(`${method} ${path}`) || path.startsWith("/api/v1/auth/");
+
 const guestUser = (): UserRow => ({ ...anonymous(), id: GUEST_ID });
 
 export type { CoreEnv, Deps };
@@ -160,6 +175,10 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     if (request.method === "POST" && path === "/api/v1/internal/ingest") {
       return await requestIngest(base(request, env, deps, rid, url, now, anonymous()));
     }
+    if (request.method === "POST" && path.startsWith("/api/v1/internal/signup-reviews/")) {
+      const review = await dispatchSignupReviews(base(request, env, deps, rid, url, now, anonymous()), path);
+      if (review) {return review;}
+    }
     // Code run routes hand out a model key and a repository token: code-api only, never a user's bearer token.
     if (path === CODE_RUNS || path.startsWith(CODE_RUNS + "/")) {
       const runner = await actAs(request, env, deps.query);
@@ -193,7 +212,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const user = await userForActAs(deps.query, runner);
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       return (await dispatchVaultInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
@@ -203,7 +222,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const user = await userForActAs(deps.query, runner);
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       return (await dispatchBrowserInternal(base(request, env, deps, rid, url, now, user), path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
     }
@@ -221,7 +240,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       }
       if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
         await releaseApproval(deps.query, acted);
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       const ctx = base(request, env, deps, rid, url, now, user);
       let routed = false;
@@ -236,7 +255,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
     }
     if (isPublic(request.method, path, authz)) {
       if (!(await allow(deps.query, "ip", clientIp(request), 60, now.getTime()))) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return errorOf(rateLimited(now.getTime()), rid);
       }
       const user = isGuestRead(request.method, path) ? guestUser() : anonymous();
       const ctx = base(request, env, deps, rid, url, now, user);
@@ -246,8 +265,11 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       return errorResponse(401, "UNAUTHENTICATED", "missing bearer token", rid);
     }
     const user = await resolveUser(base(request, env, deps, rid, url, now, anonymous()), authz.slice(7));
+    if (!termsValid(user.termsVersion ?? null, now) && !termsOpen(request.method, path)) {
+      return errorResponse(403, "TERMS_REQUIRED", "terms and age confirmation are required", rid);
+    }
     if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
-      return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      return errorOf(rateLimited(now.getTime()), rid);
     }
     const ctx = base(request, env, deps, rid, url, now, user);
     // The secret save holds the secret in its body: no body hash, no stored response. requestId dedupes it.
@@ -265,7 +287,7 @@ function anonymous(): UserRow {
   return {
     id: "", displayName: "", locale: "ko", email: "", provider: "", plan: "FREE", subscriptionStatus: "NONE",
     stripeCustomerId: null, periodEndsAt: null, createdAt: "",
-    accountType: "PERSONAL", companyId: null, companyRole: null,
+    accountType: "PERSONAL", companyId: null, companyRole: null, termsVersion: null,
   };
 }
 
@@ -283,6 +305,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
+  if (isNotionCallback(method, path)) {return true;}
   if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
   if (isCalendarWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
@@ -346,6 +369,7 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "POST" && path === "/api/v1/billing/webhook/app-store") {return appleWebhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/google-play") {return googleWebhook(ctx);}
 
+  if (method === "GET" && path === "/api/v1/ai/usage/summary") {return usageSummary(ctx);}
   if (method === "GET" && path === "/api/v1/ai/usage") {return listUsage(ctx);}
   const queueJob = path.match(/^\/api\/v1\/ai\/jobs\/([^/]+)$/);
   if (method === "GET" && queueJob) {return getQueueJob(ctx, queueJob[1]);}
@@ -372,6 +396,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (botChat) {return botChat;}
   const routines = await dispatchRoutines(ctx, path);
   if (routines) {return routines;}
+  const agenda = await dispatchAgenda(ctx, path);
+  if (agenda) {return agenda;}
   const bots = await dispatchBots(ctx, path);
   if (bots) {return bots;}
   if (bots) {return bots;}
@@ -385,12 +411,16 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (blocks) {return blocks;}
   const messageReports = await dispatchMessageReports(ctx, path);
   if (messageReports) {return messageReports;}
+  const crashReports = await dispatchCrashReports(ctx, path);
+  if (crashReports) {return crashReports;}
   const posts = await dispatchPosts(ctx, path);
   if (posts) {return posts;}
   const memories = await dispatchMemories(ctx, path);
   if (memories) {return memories;}
   const feedback = await dispatchCheckFeedback(ctx, path);
   if (feedback) {return feedback;}
+  const suggestionOutcomes = await dispatchSuggestionOutcomes(ctx, path);
+  if (suggestionOutcomes) {return suggestionOutcomes;}
   const mine = await dispatchMe(ctx, path);
   if (mine) {return mine;}
   const companies = await dispatchCompanies(ctx, path);

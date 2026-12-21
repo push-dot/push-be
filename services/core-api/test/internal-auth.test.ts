@@ -240,6 +240,41 @@ test("act-as apply, offer accept and stage change need the approved card for tha
   }
 });
 
+test("a proposed follow-up needs the approved card with the same at and note", async () => {
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const at = "2026-10-21T00:10:00.000Z";
+  const note = "지원한 공고의 다음 단계를 확인해요";
+  const asked: Array<Array<unknown>> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {asked.push(params); return empty;}
+    return queryFor(COMPANY)(sql, params);
+  };
+  const call = (headers: Record<string, string>) => {
+    resetLimits();
+    return handle(new Request("https://core.example/api/v1/internal/bots/push/followups", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, ...headers,
+      },
+      body: JSON.stringify({ at, note }),
+    }), env(), deps(query));
+  };
+
+  const bare = await call({});
+  assert.equal(bare.status, 403);
+  assert.equal(await code(bare), "APPROVAL_REQUIRED");
+  assert.deepEqual(asked, []);
+
+  const unapproved = await call({ "x-push-approval": approval });
+  assert.equal(unapproved.status, 403);
+  assert.equal(await code(unapproved), "APPROVAL_REQUIRED");
+  assert.deepEqual(asked[0], [
+    approval, USER, "propose_followup", JSON.stringify({ at, note }),
+    "61616161-6161-4161-8161-616161616161",
+  ]);
+});
+
 test("an apply card only approves the attachment ids it lists", async () => {
   const posting = "21212121-2121-4121-8121-212121212121";
   const approval = "51515151-5151-4151-8151-515151515151";

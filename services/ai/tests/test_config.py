@@ -1,6 +1,8 @@
+import logging
+
 import pytest
 
-from app.config import Config, load_config, require_core_notify
+from app.config import Config, check_config, config_problems, load_config, require_core_notify
 
 
 def test_app_env_defaults_to_production(monkeypatch):
@@ -73,3 +75,72 @@ def test_missing_internal_api_secret_skips_core(monkeypatch, caplog):
     monkeypatch.setattr(worker, "_warned_core_missing", False)
     assert worker.core_from_env() is None
     assert any("INTERNAL_API_SECRET" in r.message for r in caplog.records)
+
+
+def test_check_config_rejects_short_secret_outside_production(monkeypatch):
+    monkeypatch.setenv("INTERNAL_JOB_TOKEN", "short")
+    with pytest.raises(RuntimeError) as excinfo:
+        check_config(Config(app_env="development"))
+    assert "INTERNAL_JOB_TOKEN" in str(excinfo.value)
+    assert "short" not in str(excinfo.value)
+
+
+def test_check_config_rejects_bad_origin_outside_production(monkeypatch):
+    monkeypatch.setenv("CORE_ORIGIN", "not a url")
+    with pytest.raises(RuntimeError) as excinfo:
+        check_config(Config(app_env="development"))
+    assert "CORE_ORIGIN" in str(excinfo.value)
+
+
+def test_check_config_rejects_unknown_app_env():
+    with pytest.raises(RuntimeError) as excinfo:
+        check_config(Config(app_env="prod"))
+    assert "APP_ENV" in str(excinfo.value)
+
+
+def test_check_config_rejects_out_of_range_chat_max_output_tokens(monkeypatch):
+    monkeypatch.setenv("CHAT_MAX_OUTPUT_TOKENS", "10")
+    with pytest.raises(RuntimeError) as excinfo:
+        check_config(Config(app_env="development"))
+    assert "CHAT_MAX_OUTPUT_TOKENS" in str(excinfo.value)
+
+
+def test_production_reports_config_problems_to_sentry_and_log(monkeypatch, caplog):
+    import sentry_sdk
+
+    messages = []
+
+    def record(message, level="info"):
+        messages.append((message, level))
+
+    monkeypatch.setattr(sentry_sdk, "capture_message", record)
+    monkeypatch.setenv("INTERNAL_API_SECRET", "short")
+    for name in (
+        "INTERNAL_JOB_TOKEN",
+        "AI_SHARED_SECRET",
+        "CORE_ORIGIN",
+        "AI_BASE_URL",
+        "BROWSER_WORKER_ORIGIN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("CHAT_MAX_OUTPUT_TOKENS", raising=False)
+    with caplog.at_level(logging.ERROR):
+        check_config(Config(app_env="production"))
+    assert len(messages) == 1
+    assert "INTERNAL_API_SECRET" in messages[0][0]
+    assert "short" not in messages[0][0]
+    assert any(
+        r.levelno == logging.ERROR
+        and "INTERNAL_API_SECRET" in r.message
+        and "short" not in r.message
+        for r in caplog.records
+    )
+
+
+def test_production_config_problems_empty_when_valid(monkeypatch):
+    for name in ("INTERNAL_JOB_TOKEN", "INTERNAL_API_SECRET", "AI_SHARED_SECRET"):
+        monkeypatch.setenv(name, "test-secret-0123456789")
+    for name in ("CORE_ORIGIN", "AI_BASE_URL", "BROWSER_WORKER_ORIGIN"):
+        monkeypatch.setenv(name, "https://example.com")
+    monkeypatch.delenv("CHAT_MAX_OUTPUT_TOKENS", raising=False)
+    assert config_problems(Config(app_env="production")) == []

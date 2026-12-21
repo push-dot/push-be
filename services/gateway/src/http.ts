@@ -3,9 +3,13 @@
  * previous single-module handler.
  */
 
+import errorCodes from "../../../packages/contracts/error-codes.json" with { type: "json" };
 import { pyJson } from "./time.ts";
 import { weakEtag } from "./middleware/cache.ts";
 import type { FrontEnv, Query } from "./types.ts";
+
+const CODES: Record<string, { ko: string }> = errorCodes;
+export const userMessageOf = (code: string): string => (CODES[code] ?? CODES.INTERNAL).ko;
 
 type Row = Awaited<ReturnType<Query>>[number];
 const isRow = (item: unknown): item is Row => typeof item === "object" && item !== null;
@@ -105,9 +109,51 @@ export function jsonResponse(status: number, body: unknown, rid: string, content
 }
 
 export function errorResponse(status: number, code: string, message: string, rid: string, details: unknown = null): Response {
-  return jsonResponse(status, {
-    error: { code, message, requestId: rid, details },
+  const res = jsonResponse(status, {
+    error: { code, message, userMessage: userMessageOf(code), requestId: rid, details },
   }, rid, "application/json; charset=utf-8");
+  const wait = details && typeof details === "object" && "retryAfterSec" in details ? Number(details.retryAfterSec) : Number.NaN;
+  if ((status === 429 || status === 503) && Number.isFinite(wait)) {
+    res.headers.set("retry-after", String(Math.ceil(wait)));
+  }
+  return res;
+}
+
+export const rateLimited = (rid: string, nowMs = Date.now(), message = "too many requests"): Response =>
+  errorResponse(429, "RATE_LIMITED", message, rid, { retryAfterSec: Math.max(1, 60 - Math.floor(nowMs / 1000) % 60) });
+
+export const unavailable = (rid: string): Response =>
+  errorResponse(503, "TEMPORARILY_UNAVAILABLE", "upstream unavailable", rid, { retryAfterSec: 5 });
+
+// Error bodies are small; buffer only those.
+export async function finishError(res: Response, out: Headers, rid: string): Promise<Response> {
+  const json = (res.headers.get("content-type") || "").includes("application/json");
+  if (!json) {
+    return [502, 503, 504].includes(res.status)
+      ? unavailable(rid)
+      : new Response(res.body, { status: res.status, headers: out });
+  }
+  const body: unknown = await res.json().catch(() => null);
+  const err = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {
+    out.delete("content-length");
+    return new Response(JSON.stringify(body), { status: res.status, headers: out });
+  }
+  const message = "message" in err ? String(err.message ?? "") : "";
+  const upstreamRid = "requestId" in err ? String(err.requestId ?? rid) : rid;
+  const details = "details" in err ? err.details ?? null : null;
+  const fixed = errorResponse(res.status, err.code, message, upstreamRid, details);
+  for (const [name, value] of out) {
+    const lower = name.toLowerCase();
+    if (["content-type", "content-length", "retry-after"].includes(lower)) {continue;}
+    // Iteration yields each set-cookie on its own; set() would keep only the last one.
+    if (lower === "set-cookie") {fixed.headers.append(name, value);} else {fixed.headers.set(name, value);}
+  }
+  if (!fixed.headers.has("retry-after")) {
+    const retryAfter = out.get("retry-after");
+    if (retryAfter) {fixed.headers.set("retry-after", retryAfter);}
+  }
+  return fixed;
 }
 
 export function fieldError(field: string, message: string, rid: string): Response {

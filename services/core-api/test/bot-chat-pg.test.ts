@@ -188,13 +188,23 @@ test("without consent a send creates no thread and a card answer starts no run",
   await call(user, "POST", "/bots/push/messages/stream", { text: "지원해 줘" });
   const [thread] = await rows("SELECT id FROM conversations WHERE user_id = $1::uuid", [user.id]);
   const card = await seedCard(user, String(thread.id));
-  await db.pg.query("UPDATE user_consents SET reference_data = false WHERE user_id = $1::uuid", [user.id]);
+  await db.pg.query("UPDATE user_consents SET ai_transfer_at = NULL, ai_transfer_version = NULL WHERE user_id = $1::uuid", [user.id]);
 
   const answer = await call(user, "POST", `/bots/push/approvals/${card}`, { optionId: "approve" });
 
   assert.deepEqual([answer.status, answer.error?.code], [403, "CONSENT_REQUIRED"]);
   assert.deepEqual(await rows("SELECT status FROM approvals WHERE id = $1::uuid", [card]), [{ status: "PENDING" }]);
   assert.equal((await rows("SELECT id FROM ai_jobs WHERE user_id = $1::uuid", [user.id])).length, 1, "only the send's job");
+});
+
+test("a send with the AI transfer but reference data off is allowed", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  await db.pg.query("UPDATE user_consents SET reference_data = false WHERE user_id = $1::uuid", [user.id]);
+
+  const sent = await call(user, "POST", "/bots/push/messages/stream", { text: "안녕" });
+
+  assert.equal(sent.status, 202);
 });
 
 test("a send with the read switch off is refused like a send without consent, and nothing starts", async (t) => {
@@ -232,6 +242,33 @@ test("a card is answered by bot, and the answer names no job", async (t) => {
   assert.deepEqual(resumed, [{ resume: { approvalId: card, optionId: "approve" } }]);
   const again = await call(user, "POST", `/bots/${bot.id}/approvals/${card}`, { optionId: "approve" });
   assert.deepEqual([again.status, again.error?.code], [409, "APPROVAL_ALREADY_RESOLVED"]);
+});
+
+test("a loop guard answer enqueues a resume job with the picked option", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "Loop");
+  await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "지원해 줘" });
+  const [thread] = await threadsOf(bot.id);
+  const card = crypto.randomUUID();
+  await db.pg.query(
+    `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options)
+     VALUES ($1::uuid, $2::uuid, 'LOOP_GUARD', $1::uuid, 'h', 'PENDING', $3::uuid, '같은 작업을 반복하고 있어서 멈췄어요', $4::jsonb)`,
+    [card, user.id, thread.id, JSON.stringify([
+      { id: "retry_other", label: "다른 방법으로 다시 해 줘" },
+      { id: "stop", label: "여기서 멈춰" },
+    ])]);
+
+  const answer = await call(user, "POST", `/bots/${bot.id}/approvals/${card}`, { optionId: "retry_other" });
+
+  assert.equal(answer.status, 202);
+  assert.equal(answer.data.id, card);
+  assert.equal(answer.data.status, "APPROVED");
+  assert.equal(answer.data.optionId, "retry_other");
+  const resumed = await rows(
+    "SELECT payload->'resume' AS resume FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'",
+    [thread.id]);
+  assert.deepEqual(resumed, [{ resume: { approvalId: card, optionId: "retry_other" } }]);
 });
 
 // The bot is deleted from another session just before the named statement of the send runs.

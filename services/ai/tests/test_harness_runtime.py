@@ -228,6 +228,52 @@ async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
     assert svc.messages == []
 
 
+async def test_loop_guard_retry_other_runs_a_system_note_turn():
+    from app.harness.runtime import LOOP_RETRY_NOTE
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "LOOP_GUARD", "tool_args": None,
+    }
+    ScriptedLC.replies = [{"content": "다른 방법으로 해 볼게요"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "retry_other"}))
+
+    state = await runtime._graph(REGISTRY["personal"]).aget_state(
+        {"configurable": {"thread_id": str(CONV)}})
+    notes = [m.content for m in state.values["messages"] if isinstance(m, HumanMessage)]
+    assert LOOP_RETRY_NOTE in notes
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("ASSISTANT", "다른 방법으로 해 볼게요")]
+
+
+async def test_loop_guard_stop_runs_no_turn(monkeypatch):
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "LOOP_GUARD", "tool_args": None,
+    }
+    svc = service(rows)
+    runtime = HarnessRuntime(svc)
+
+    async def fail(*args, **kwargs):
+        raise AssertionError("the graph ran")
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", fail)
+    await run(runtime, _payload(
+        "", ai=None, job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": approval_id, "optionId": "stop"}))
+    assert svc.messages == []
+
+
 async def test_start_document_cancel_choice_resets_flow():
     from app.harness.personal import tools
     from app.harness.router import select_harness

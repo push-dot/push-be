@@ -1,7 +1,7 @@
 import { INVITE_USES, OPEN_SEATS, directSource, inviteUrl, newInviteCode, parseInviteCode } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
-import { HttpError, data, fieldError } from "../http.ts";
+import { HttpError, data, fieldError, rateLimited } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
@@ -115,7 +115,7 @@ const redeem = async (ctx: Ctx): Promise<Response> => {
   const code = parseInviteCode((await readObject(ctx.request)).code);
   if (!code) {throw fieldError("code", "must be an invite code");}
   if (!(await allow(ctx.deps.query, "bot-redeem", ctx.user.id, REDEEM_PER_HOUR, ctx.now.getTime(), 1, HOUR_MINUTES))) {
-    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR });
+    throw rateLimited(ctx.now.getTime(), "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR }, HOUR_MINUTES);
   }
   const state = await stateOf(ctx);
   const phone = verifiedPhone(state);

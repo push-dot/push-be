@@ -3,11 +3,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import fields
+from datetime import date
 from pathlib import Path
 
 from app.config import Config
 from app.domain.entities import OPENAI_MODELS, ai_cost_micro_credits
-from app.domain.entities.ai_usage import CREDIT_MULTIPLIER, MODEL_MICRO_PER_1M
+from app.domain.entities.ai_usage import (
+    CREDIT_MULTIPLIER,
+    DENIED_MODELS,
+    MODEL_CHECKS,
+    MODEL_MICRO_PER_1M,
+)
 from app.domain.plan_levers import _US_PROVIDERS
 
 AI_ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +40,29 @@ def _used_models() -> set[str]:
         used |= _slugs(path.read_text())
     for path in (REPO / "infra" / "vps").glob("compose*.yaml"):
         used |= _slugs(path.read_text())
+    for name in ("core-api", "code-api", "gateway"):
+        for path in (REPO / "services" / name / "src").rglob("*.ts"):
+            # code-api agent.ts sends the dotted id of the same model
+            used |= {re.sub(r"^(anthropic/claude-[a-z]+-\d+)\.(\d+)$", r"\1-\2", slug)
+                     for slug in _slugs(path.read_text())}
     return used
+
+
+def model_record_problems(used: set[str], checks: dict, denied: dict) -> list[str]:
+    problems = []
+    for model in sorted(used):
+        if model not in checks:
+            problems.append(f"no check record: {model}")
+        if model in denied:
+            problems.append(f"denied: {model}: {denied[model]}")
+    for model, (checked_on, _, fallback) in sorted(checks.items()):
+        try:
+            date.fromisoformat(checked_on)
+        except ValueError:
+            problems.append(f"bad check date: {model}: {checked_on}")
+        if fallback is not None and fallback not in checks:
+            problems.append(f"fallback not checked: {model} -> {fallback}")
+    return problems
 
 
 def test_every_configured_or_used_model_has_a_price():
@@ -42,6 +70,26 @@ def test_every_configured_or_used_model_has_a_price():
     assert {"anthropic/claude-sonnet-5-5", "deepseek/deepseek-v4.1-flash"} <= used
     missing = sorted(used - set(MODEL_MICRO_PER_1M))
     assert not missing, f"add these models to MODEL_MICRO_PER_1M: {missing}"
+
+
+def test_every_used_model_has_a_check_record():
+    assert model_record_problems(_used_models(), MODEL_CHECKS, DENIED_MODELS) == []
+
+
+def test_every_priced_model_has_a_check_record():
+    assert set(MODEL_MICRO_PER_1M) == set(MODEL_CHECKS)
+
+
+def test_denied_model_fails_with_its_reason():
+    problems = model_record_problems(
+        {"x/y"}, {"x/y": ("2026-12-21", "ok", None)}, {"x/y": "retired"}
+    )
+    assert "denied: x/y: retired" in problems
+
+
+def test_unchecked_fallback_fails():
+    problems = model_record_problems(set(), {"x/y": ("2026-12-21", "ok", "a/b")}, {})
+    assert "fallback not checked: x/y -> a/b" in problems
 
 
 def test_every_price_is_positive_for_input():

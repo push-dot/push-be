@@ -71,7 +71,7 @@ test("core errors come back as JSON before any stream", async () => {
       { status, headers: { "content-type": "application/json" } },
     )), deps(async () => { throw new Error("no event reads on an error"); }));
     assert.equal(res.status, status);
-    assert.equal(res.headers.get("content-type"), "application/json");
+    assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
     assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, code);
   }
 });

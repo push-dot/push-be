@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import Any, Final
+from urllib.parse import urlsplit
 from uuid import UUID
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_DEV_USER_ID: Final = UUID("00000000-0000-4000-8000-000000000001")
 
@@ -129,3 +133,48 @@ def require_core_notify(cfg: Config) -> None:
     missing = [k for k, v in values.items() if not v.strip()]
     if missing:
         raise RuntimeError("missing required env: " + ", ".join(missing))
+
+
+APP_ENVS: Final = frozenset({"production", "staging", "development", "test"})
+SECRET_MIN: Final = 16
+_SECRETS: Final = ("INTERNAL_JOB_TOKEN", "INTERNAL_API_SECRET", "AI_SHARED_SECRET")
+_ORIGINS: Final = ("CORE_ORIGIN", "AI_BASE_URL", "BROWSER_WORKER_ORIGIN")
+
+
+def config_problems(cfg: Config) -> list[str]:
+    """Format problems in the running env, each naming the variable and the fix, never its value."""
+    problems: list[str] = []
+    if cfg.app_env not in APP_ENVS:
+        problems.append("APP_ENV: must be one of " + ", ".join(sorted(APP_ENVS)))
+    for name in _SECRETS:
+        value = env(name)
+        if value and len(value) < SECRET_MIN:
+            problems.append(
+                f"{name}: must be at least {SECRET_MIN} characters; set a longer secret"
+            )
+    for name in _ORIGINS:
+        value = env(name)
+        if not value:
+            continue
+        parts = urlsplit(value)
+        schemes = {"https"} if cfg.app_env == "production" else {"https", "http"}
+        scheme = "https" if cfg.app_env == "production" else "http(s)"
+        if parts.scheme not in schemes or not parts.hostname:
+            problems.append(f"{name}: must be an {scheme} URL with a host")
+    raw = env("CHAT_MAX_OUTPUT_TOKENS")
+    if raw and (not raw.isdigit() or not 256 <= int(raw) <= 65536):
+        problems.append("CHAT_MAX_OUTPUT_TOKENS: must be a whole number from 256 to 65536")
+    return problems
+
+
+def check_config(cfg: Config) -> None:
+    """Production reports problems and keeps running; everywhere else a bad value stops start-up."""
+    problems = config_problems(cfg)
+    if not problems:
+        return
+    if cfg.app_env != "production":
+        raise RuntimeError("bad config: " + "; ".join(problems))
+    import sentry_sdk
+    for problem in problems:
+        logger.error("config problem: %s", problem)
+        sentry_sdk.capture_message(f"config problem: {problem}", level="error")

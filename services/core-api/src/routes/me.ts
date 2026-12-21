@@ -30,6 +30,18 @@ const CONTACT = new Set(["accepted", "followers", "everyone", "private"]);
 
 const AI_ACCESS_MODES = new Set(["ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"]);
 
+// Same address rule as the AI service's _canon: one trailing slash, scheme and host case do not make
+// a different link. Path and query are kept as they are.
+function canonUrl(url: string): string {
+  const trimmed = url.endsWith("/") ? url.slice(0, -1) : url;
+  const at = trimmed.indexOf("://");
+  if (at < 0) {return trimmed;}
+  const rest = trimmed.slice(at + 3);
+  const slash = rest.indexOf("/");
+  const host = slash < 0 ? rest : rest.slice(0, slash);
+  return trimmed.slice(0, at).toLowerCase() + "://" + host.toLowerCase() + (slash < 0 ? "" : rest.slice(slash));
+}
+
 function inferKind(url: string): string {
   let host: string;
   try { host = new URL(url).hostname.toLowerCase(); } catch { return "other"; }
@@ -83,6 +95,11 @@ async function createLink(ctx: Ctx): Promise<Response> {
   if (!LINK_KINDS.has(kind)) {throw unprocessable("kind", "unsupported kind");}
   const title = textOf(body.title ?? "", "title", 0, 300);
   const aiRead = (body.aiRead === null || body.aiRead === undefined) ? false : boolOf(body.aiRead, "aiRead");
+  const wanted = canonUrl(url);
+  const existing = (await query(ctx.deps.query,
+    "SELECT id, kind, url, title, status, fit_count, ai_read, created_at FROM user_links WHERE user_id = $1 AND deleted_at IS NULL",
+    [ctx.user.id])).rows.find((row) => canonUrl(String(row.url ?? "")) === wanted);
+  if (existing) {return data(200, linkDto(existing), ctx.rid);}
   const id = crypto.randomUUID();
   const now = ctx.now.toISOString();
   const status = "READ";
@@ -198,6 +215,7 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
 
 const CURRENT_NOTICE = `SELECT key, title, body, target->>'url' AS url, effective_on::text AS effective_on FROM notice_broadcasts
   WHERE effective_on > ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND (user_ids IS NULL OR $1::uuid = ANY(user_ids))
+    AND publish_at <= $2::timestamptz AND withdrawn_at IS NULL
   ORDER BY created_at DESC LIMIT 1`;
 
 const currentNotice = async (ctx: Ctx): Promise<Response> => {

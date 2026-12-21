@@ -32,8 +32,8 @@ const SECRETS = [PASSWORD, USERNAME, CODE, "Hunter2!x-chat"];
 const COOKIE = "session-cookie-unique-7c1f";
 const seen: Array<string> = [];
 
-type Parsed = { data?: Row; error?: { code: string } };
-type Answer = { status: number; data: Row; error?: { code: string }; text: string; headers: Headers };
+type Parsed = { data?: Row; error?: { code: string; details?: { field?: string } } };
+type Answer = { status: number; data: Row; error?: { code: string; details?: { field?: string } }; text: string; headers: Headers };
 type CallOptions = { key?: string | null; headers?: Record<string, string>; env?: Partial<CoreEnv>; deps?: Partial<Deps>; bearer?: boolean };
 
 const envOf = (user: Person, extra: Partial<CoreEnv> = {}): CoreEnv => ({
@@ -318,7 +318,7 @@ test("a 주민등록번호 or a card number is refused at the API, in every fiel
   assert.equal(ok.status, 201);
 });
 
-test("the AI cannot open a card that asks for a 주민등록번호 or a card number", async (t) => {
+test("the AI cannot open a card that asks for a 주민등록번호, a card number or an identity document", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
   for (const label of ["주민등록번호", "주민번호 뒷자리", "카드 번호", "신용카드 번호", "Resident registration number", "Credit card number", "CVC"]) {
@@ -326,24 +326,37 @@ test("the AI cannot open a card that asks for a 주민등록번호 or a card num
     assert.equal(answer.status, 400, label);
     assert.equal(answer.error?.code, "SECRET_KIND_REFUSED", label);
   }
+  for (const label of ["여권 번호", "운전면허 번호", "외국인등록번호", "Passport number"]) {
+    const answer = await openCard(s, "SECURE_INPUT", { kind: "secret", label, mode: "persistent" });
+    assert.equal(answer.status, 400, label);
+    assert.equal(answer.error?.code, "SECRET_KIND_REFUSED", label);
+  }
   assert.equal((await openCard(s, "SECURE_INPUT", { kind: "secret", label: "ok", note: "카드번호" })).status, 400, "an unknown key is refused too");
+  const identity = await openCard(s, "SECURE_INPUT", { kind: "secret", label: "메모", mode: "persistent", identity: true });
+  assert.equal(identity.status, 400);
+  assert.equal(identity.error?.code, "VALIDATION_ERROR");
+  assert.equal(identity.error?.details?.field, "payload.identity");
   assert.deepEqual(await rows("SELECT id FROM approvals WHERE user_id = $1::uuid", [s.user.id]), [], "no card was stored");
-  assert.equal((await openCard(s, "SECURE_INPUT", { kind: "secret", label: "여권 번호", mode: "persistent", identity: true })).status, 201);
 });
 
-test("an identity document needs the user's separate consent", async (t) => {
+test("an old card that asks for an identity document is refused, and a normal secret stores identity false", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const s = await scene();
-  const requestId = await secureCard(s, { kind: "secret", label: "여권 번호", mode: "persistent", identity: true });
+  const requestId = await secureCard(s, { kind: "secret", label: "메모", mode: "persistent" });
+  await rows("UPDATE approvals SET tool_args = jsonb_set(tool_args, '{identity}', 'true') WHERE id = $1::uuid", [requestId]);
   const send = (extra: JsonObject) => call(s.user, "POST", "/vault/secrets", { requestId, kind: "secret", mode: "persistent", fields: { value: "M12345678" }, ...extra }, { key: null });
-  const refusals: Array<JsonObject> = [{}, { identityConsent: false }, { identityConsent: "true" }];
-  for (const extra of refusals) {
+  const extras: Array<JsonObject> = [{}, { identityConsent: false }, { identityConsent: "true" }, { identityConsent: true }];
+  for (const extra of extras) {
     const answer = await send(extra);
-    assert.equal(answer.status, 403);
-    assert.equal(answer.error?.code, "IDENTITY_CONSENT_REQUIRED");
+    assert.equal(answer.status, 422);
+    assert.equal(answer.error?.code, "IDENTITY_NOT_ACCEPTED");
   }
-  assert.equal((await send({ identityConsent: true })).status, 201);
-  assert.equal((await rows("SELECT identity FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]))[0].identity, true);
+  assert.deepEqual(await rows("SELECT id FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]), [], "nothing was stored");
+  const normal = await secureCard(s, { kind: "secret", label: "메모", mode: "persistent" });
+  const saved = await call(s.user, "POST", "/vault/secrets", { requestId: normal, kind: "secret", mode: "persistent", fields: { value: "M12345678" } }, { key: null });
+  assert.equal(saved.status, 201, saved.text);
+  const [row] = await rows("SELECT identity FROM vault_secrets WHERE id = $1::uuid", [String(saved.data.secretRef)]);
+  assert.equal(row.identity, false);
 });
 
 test("a request must be the caller's own, pending, unexpired card of the right kind and shape", async (t) => {

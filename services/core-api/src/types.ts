@@ -3,6 +3,7 @@ import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
 import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
+import type { AppCrashEvent } from "./observability.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { SmsSender } from "./sms/sender.ts";
 
@@ -44,7 +45,8 @@ export interface CoreEnv {
   GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
   NOTION_ENABLED?: string;
-  NOTION_API_TOKEN?: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
   GITHUB_READ_ENABLED?: string;
   /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
   INBOUND_EMAIL_DOMAIN?: string;
@@ -151,6 +153,8 @@ export interface Deps {
   authCache?: AuthCache;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;
+  /** App crash forwarder. Injected so tests can observe it; defaults to captureAppCrash. */
+  crash?: (report: AppCrashEvent) => void;
 }
 
 export interface UserRow {
@@ -167,6 +171,7 @@ export interface UserRow {
   accountType: "PERSONAL" | "EMPLOYER";
   companyId: string | null;
   companyRole: string | null;
+  termsVersion?: string | null;
 }
 
 export interface Ctx {

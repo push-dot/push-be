@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -38,9 +40,10 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.memories import LIMITS
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -102,6 +105,12 @@ class CalendarUpdate(_Camel):
     title: str | None = None
     starts_at: str | None = None
     ends_at: str | None = None
+
+
+class ProposeFollowup(BaseModel):
+    at: str = Field(description="확인할 시각, RFC3339, 지금부터 5분 뒤 ~ 30일 안")
+    note: str = Field(
+        min_length=1, max_length=200, description="그때 무엇을 확인할지 한 문장")
 
 
 class CalendarRange(BaseModel):
@@ -309,10 +318,13 @@ class PrepareArgs(BaseModel):
 
 
 class RememberArgs(BaseModel):
-    text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
+    text: str = Field(min_length=1, max_length=LIMITS["fact"] * 4, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
-    kind: Literal["fact", "preference", "rule"] = "fact"
+    kind: Literal["fact", "preference", "rule", "decision"] = Field(
+        default="fact",
+        description="사실·선호·규칙·결정 중 하나. 결정은 사용자가 정한 선택",
+    )
     pinned: bool = False
 
 
@@ -343,8 +355,8 @@ class ReadMemoryTopicArgs(BaseModel):
 
 class WriteMemoryTopicArgs(BaseModel):
     slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    title: str = Field(min_length=1, max_length=120)
-    body: str = Field(min_length=1, max_length=20000)
+    title: str = Field(min_length=1, max_length=LIMITS["topic_title"] * 4)
+    body: str = Field(min_length=1, max_length=LIMITS["topic_body"] * 4)
 
 
 class RecentOutcomesArgs(BaseModel):
@@ -455,6 +467,9 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
+
+
+SITE_ACTIONS_FLAG = "BOT_SITE_ACTIONS_ENABLED"
 
 
 def _flag_on(name: str) -> bool:
@@ -722,6 +737,27 @@ async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
         idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
     )
+
+
+async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
+    bot = ctx.bot_id or "push"
+    try:
+        return await ctx.core.call(
+            "POST",
+            f"/api/v1/internal/bots/{bot}/followups",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"at": args.at, "note": args.note},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code != "FOLLOWUP_LIMIT":
+            raise
+        return {
+            "error": "FOLLOWUP_LIMIT",
+            "text": "예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.",
+        }
 
 
 async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
@@ -1307,6 +1343,7 @@ async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
         source_conversation_id=ctx.conversation_id,
         source_message_id=user_message_id(ctx.job_id),
         source_exposure=ctx.exposure.value, model=turn_model.get(),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
     )
     if result.get("saved") and result.get("memory_id"):
         memory_id = result["memory_id"]
@@ -1366,19 +1403,25 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
 
 async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     from app.harness.personal.memories import forget
-    return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
+    return await forget(
+        ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
+    )
 
 
 async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import read_topic
     topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
-    return topic if topic is not None else {"error": "NOT_FOUND"}
+    if topic is None:
+        return {"error": "NOT_FOUND"}
+    return {**topic, "body": as_data(topic["body"], "memory_topic")}
 
 
 async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import upsert_topic
     return await upsert_topic(
-        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx))
+        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx),
+        conversation_id=ctx.conversation_id, tool="write_memory_topic")
 
 
 async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
@@ -1524,24 +1567,41 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 
+GUIDE_TOOLS_LINE = re.compile(r"\A<!-- tools: ([^>]*) -->\n")
+
+
+def guide_tools(text: str) -> frozenset[str]:
+    """Write tools a guide declares on its first line."""
+    match = GUIDE_TOOLS_LINE.match(text)
+    if match is None:
+        return frozenset()
+    return frozenset(name.strip() for name in match.group(1).split(",") if name.strip())
+
 
 async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
     """A-29: long procedures live in guides/.
 
-    A second read in one thread is a one-line reference.
+    A second read of the same text in one thread is a one-line reference.
     """
-    if args.name in ctx.read_guides:
+    if args.name == "site_apply" and not _flag_on(SITE_ACTIONS_FLAG):
+        return {"error": "NOT_FOUND"}
+    try:
+        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "NOT_FOUND"}
+    tools = sorted(guide_tools(text))
+    text = GUIDE_TOOLS_LINE.sub("", text, count=1)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    if (args.name, digest) in ctx.read_guides:
         return {
             "name": args.name,
             "reference": (
                 f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
             ),
+            "tools": tools,
+            "hash": digest,
         }
-    try:
-        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
-    except OSError:
-        return {"error": "NOT_FOUND"}
-    return {"name": args.name, "text": text}
+    return {"name": args.name, "text": text, "tools": tools, "hash": digest}
 
 
 async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:
@@ -1578,7 +1638,10 @@ async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
         await _mark_link_check(ctx, args.url, False)
         raise
     await _mark_link_check(ctx, args.url, True)
-    return {"url": page.url, "text": page.text}
+    result = {"url": page.url, "text": page.text}
+    if reason := getattr(page, "reason", ""):
+        result["reason"] = reason
+    return result
 
 
 async def _mark_link_check(ctx: ToolContext, url: str, ok: bool) -> None:
@@ -1752,6 +1815,7 @@ CARD_LABEL = {
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "캘린더 변경 알림",
+    "propose_followup": "확인 예약",
     "drive_import_file": "Drive 파일 가져오기",
     "notion_import_page": "Notion 페이지 가져오기",
 }
@@ -1874,6 +1938,8 @@ PERSONAL_TOOLS = [
           write=True, drop=("event_id",), revision=True),
     _spec("watch_calendar", Tier.RISKY_WRITE, EmptyArgs, _watch_calendar,
           "캘린더 변경 알림을 켜요"),
+    _spec("propose_followup", Tier.RISKY_WRITE, ProposeFollowup, _propose_followup,
+          "나중에 다시 확인하도록 예약해요"),
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]
@@ -1891,6 +1957,8 @@ FLAG_TOOL_ENV = {
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",
+    # External recruiting-site login, form filling and submit. Off unless the flag is on.
+    **{tool.name: SITE_ACTIONS_FLAG for tool in (*SITE_TOOLS, *VAULT_TOOLS)},
 }
 
 

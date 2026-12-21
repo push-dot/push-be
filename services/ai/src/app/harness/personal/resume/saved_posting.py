@@ -4,6 +4,8 @@ import json
 import logging
 from uuid import UUID, uuid4
 
+from app.infrastructure.store_jobs import stored_source_text
+
 _log = logging.getLogger(__name__)
 
 _URL_DEDUPE_SQL = (
@@ -53,7 +55,7 @@ async def save_posting(db, user_id: str, pages: dict, body: dict) -> str | None:
             title[:300],
             source_kind,
             source_url,
-            text,
+            stored_source_text(source_kind, text),
             json.dumps(body.get("required") or [], ensure_ascii=False),
             json.dumps(body.get("preferred") or [], ensure_ascii=False),
             json.dumps(body.get("keywords") or [], ensure_ascii=False),

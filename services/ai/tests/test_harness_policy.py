@@ -41,7 +41,8 @@ def test_always_ask_names_real_tools():
     names = {tool.name for tool in PERSONAL_TOOLS}
     names |= {tool.name for spec in REGISTRY.values() for tool in spec.tools}
     assert {
-        "apply_to_posting", "accept_offer", "change_applicant_stage", "watch_calendar",
+        "apply_to_posting", "accept_offer", "change_applicant_stage", "propose_followup",
+        "watch_calendar",
     } == ALWAYS_ASK_TOOLS
     assert names >= ALWAYS_ASK_TOOLS
 

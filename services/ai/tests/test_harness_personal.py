@@ -47,6 +47,7 @@ _TIERS = {
     "search_calendar_events": Tier.READ,
     "find_free_slots": Tier.READ,
     "watch_calendar": Tier.RISKY_WRITE,
+    "propose_followup": Tier.RISKY_WRITE,
     "drive_import_file": Tier.RISKY_WRITE,
     "notion_import_page": Tier.RISKY_WRITE,
     "github_list_files": Tier.READ,
@@ -169,6 +170,9 @@ _CORE = {
     "get_my_profile": ({}, ("GET", "/api/v1/me/profile")),
     "search_profiles": ({"q": "이하은"}, ("GET", "/api/v1/profiles")),
     "update_my_profile": ({"display_name": "김"}, ("PATCH", "/api/v1/me/profile")),
+    "propose_followup": (
+        {"at": "2026-10-23T01:00:00Z", "note": "다음 단계를 확인해요"},
+        ("POST", "/api/v1/internal/bots/push/followups")),
 }
 
 _WRITES = {"POST", "PATCH", "DELETE"}
@@ -337,7 +341,7 @@ async def test_search_postings_phrase_hit_uses_one_call():
 
 _CORE_FIELDS = {
     "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline",
-    "message", "documentIds", "sourceIds"}
+    "message", "documentIds", "sourceIds", "at", "note"}
 
 
 async def test_calendar_and_profile_bodies_use_core_names():
@@ -427,6 +431,9 @@ class _Approvals:
     async def fetchrow(self, sql, *args):
         self.calls.append((sql, args))
         return self.rows.get(str(args[0]))
+
+    async def fetchval(self, sql, *args):
+        return args[0]
 
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
@@ -629,6 +636,9 @@ class _ResumeDB:
     async def fetchrow(self, sql, *args):
         return None
 
+    async def fetchval(self, sql, *args):
+        return args[0]
+
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
         return "UPDATE 1"
@@ -679,7 +689,7 @@ def _flow_graph(saver, model, db):
 def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
     payload = {
         "messages": [{"role": "user", "content": "서류 써줘"}],
-        "user_id": "user-1",
+        "user_id": "88888888-8888-4888-8888-888888888888",
         "conversation_id": conversation_id,
         "job_id": _JOB,
         "access_mode": "AUTO",
@@ -689,7 +699,7 @@ def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
             "status": "active",
             "phase": phase,
             "conversation_id": conversation_id,
-            "user_id": "user-1",
+            "user_id": "88888888-8888-4888-8888-888888888888",
             "job_id": _JOB,
             "access_mode": "ALWAYS_ASK",
         }

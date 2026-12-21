@@ -5,6 +5,8 @@ import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
 
+export type SessionOutcome = "succeeded" | "interrupted" | "cancelled" | "failed";
+
 export type EventKind = "token" | "status" | "tool" | "diff" | "done" | "error" | "cancelled" | "publish_pending" | "action_pending";
 
 export type MessageRole = "user" | "assistant" | "system";
@@ -22,6 +24,10 @@ export interface Session {
   /** Model the session runs on. Null for sessions made before models were stored. */
   model: string | null;
   idempotencyKey: string | null;
+  /** How the last run ended. Null when it never ran or while a run is going. */
+  outcome: SessionOutcome | null;
+  /** When the last run ended. Null when it never ran or while a run is going. */
+  endedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -61,8 +67,22 @@ export interface PluginInstall {
   enabled: boolean;
   version: string;
   config: JsonObject;
+  grantedPermissions: Array<string>;
   createdAt: string;
   updatedAt: string;
+}
+
+export type PluginInstallAction = "install" | "uninstall" | "enable" | "disable";
+
+export interface PluginInstallEvent {
+  userId: string;
+  pluginId: string;
+  action: PluginInstallAction;
+  fromVersion: string | null;
+  toVersion: string | null;
+  fromPermissions: Array<string> | null;
+  toPermissions: Array<string> | null;
+  at: string;
 }
 
 export interface AttachmentMeta {
@@ -96,9 +116,14 @@ export interface SessionStore {
   getSession(id: string): Promise<Session | null>;
   /** Removes the session. Messages and events go with it. Used when a start never begins. */
   deleteSession(id: string): Promise<void>;
-  setStatus(id: string, status: SessionStatus, at: string): Promise<void>;
+  /** `undefined` leaves outcome/endedAt untouched, `null` clears both, a value sets them at `at`. */
+  setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void>;
   /** Sessions running now, for this user and for everyone. Ones last touched before `since` are ignored: their run died. */
   runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }>;
+  /** Takes this run's per-user and service slots, or names the cap that is full. */
+  acquireRunSlots(holder: string, userId: string, caps: { perUser: number; total: number }, ttlMs: number): Promise<"ok" | "user" | "service">;
+  /** Gives back both of this run's slots. Missing rows are fine: they expire on their own. */
+  releaseRunSlots(holder: string, userId: string): Promise<void>;
   setModel(id: string, model: string, at: string): Promise<void>;
   setPrUrl(id: string, prUrl: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
@@ -143,11 +168,13 @@ export interface SessionStore {
   updateAction(next: Action, from: Array<ActionStatus>): Promise<boolean>;
   listInstalls(userId: string): Promise<Array<PluginInstall>>;
   getInstall(userId: string, pluginId: string): Promise<PluginInstall | null>;
-  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; at: string }): Promise<void>;
-  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string): Promise<boolean>;
-  /** Updates version and config. Leaves enabled as the user set it. */
-  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, at: string): Promise<boolean>;
+  insertInstall(row: { userId: string; pluginId: string; enabled: boolean; version: string; config: JsonObject; grantedPermissions: Array<string>; at: string }): Promise<void>;
+  /** Enable also stores the granted permissions (re-approval). Disable leaves them alone. */
+  setEnabled(userId: string, pluginId: string, enabled: boolean, at: string, grantedPermissions?: Array<string>): Promise<boolean>;
+  /** Updates version, config, and granted permissions. Leaves enabled as the user set it. */
+  updateInstall(userId: string, pluginId: string, version: string, config: JsonObject, grantedPermissions: Array<string>, at: string): Promise<boolean>;
   removeInstall(userId: string, pluginId: string): Promise<void>;
+  recordInstallEvent(event: PluginInstallEvent): Promise<void>;
   listDismissals(userId: string): Promise<Array<string>>;
   dismiss(userId: string, pluginId: string, at: string): Promise<void>;
   undismiss(userId: string, pluginId: string): Promise<void>;
@@ -179,9 +206,9 @@ export interface CodeEnv {
   CODE_INSTANCE?: string;
   /** Milliseconds a session's container sleeps after its last request (sandbox.ts idleMsOf): 300000 to 600000, clamped. Default 600000. */
   CODE_IDLE_MS?: string;
-  /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
+  /** On by default: the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). "0" turns it off (local dev only). */
   CODE_KEY_PROXY?: string;
-  /** "1": the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. Needs CODE_KEY_PROXY=1. */
+  /** On by default: the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. "0" turns it off (local dev only). Needs the key proxy. */
   CODE_EGRESS_ALLOWLIST?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;

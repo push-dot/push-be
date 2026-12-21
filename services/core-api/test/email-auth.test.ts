@@ -718,9 +718,10 @@ test("password reset confirm changes the password and revokes refresh tokens", a
   );
   assert.equal(res.status, 204);
   assert.notEqual(db.users[0].password_hash, previous);
-  const revoke = db.sqls.slice(before).find((call) => call.sql.includes("UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1"));
+  const revoke = db.sqls.slice(before).find((call) => call.sql.includes("UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1"));
   assert.ok(revoke);
   assert.equal(revoke.params[0], userId);
+  assert.equal(revoke.params[2], "password_reset");
   assert.ok(db.refresh.some((row) => row.user_id === userId));
   assert.ok(db.refresh.filter((row) => row.user_id === userId).every((row) => (row.revoked_at !== null && row.revoked_at !== undefined)));
   resetLimits();

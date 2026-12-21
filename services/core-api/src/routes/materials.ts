@@ -25,9 +25,10 @@ const Q_MAX = 200;
 
 /**
  * A kind of material. In every fragment `x` is the kind's row, $1 the caller, $2 the search text or
- * null, $3 a bot of the caller or null. `live` is the caller's rows the app lists. A deleted material
- * is kept 30 days in its kind's own deleted state, which the retention purge erases: an archived
- * document, a soft-deleted link, and a file or bookmark moved into material_bin.
+ * null, $3 a bot of the caller or null, $4 a conversation of the caller or null. `live` is the
+ * caller's rows the app lists. A deleted material is kept 30 days in its kind's own deleted state,
+ * which the retention purge erases: an archived document, a soft-deleted link, and a file or
+ * bookmark moved into material_bin.
  */
 type KindRule = {
   section: Section;
@@ -202,32 +203,44 @@ const KINDS: Record<Kind, KindRule> = {
 
 const kindsOf = (section: Section): Array<Kind> => KIND_NAMES.filter((kind) => KINDS[kind].section === section);
 
-// What bot $3's chat attached, read once per statement. A probe per material walked the whole thread
-// for each one: 0.4 s for 300 materials and a 2,000-message thread.
+// What bot $3's chat attached, and what conversation $4's messages attached, read once per
+// statement. A probe per material walked the whole thread for each one: 0.4 s for 300 materials and a
+// 2,000-message thread.
 const ATTACHED = `WITH attached AS MATERIALIZED (
     SELECT a->>'kind' AS kind, a->>'id' AS id
     FROM conversations c JOIN messages m ON m.conversation_id = c.id
     CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.attachments) = 'array' THEN m.attachments END) a
-    WHERE c.bot_id = $3 AND m.attachments <> '[]'::jsonb)`;
+    WHERE c.bot_id = $3 AND m.attachments <> '[]'::jsonb),
+attached_c AS MATERIALIZED (
+    SELECT a->>'kind' AS kind, a->>'id' AS id
+    FROM messages m
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(m.attachments) = 'array' THEN m.attachments END) a
+    WHERE m.conversation_id = $4::uuid AND m.attachments <> '[]'::jsonb)`;
 
-/** The caller's live materials of a kind that match the search and belong to the bot: made by it or attached in its chat. */
+/**
+ * The caller's live materials of a kind that match the search, belong to the bot (made by it or
+ * attached in its chat), and are in the conversation: a link saved there or a material its messages
+ * attached.
+ */
 const matching = (kind: Kind): string => {
   const rule = KINDS[kind];
   const found = rule.search.map((col) => `strpos(lower(${col}), lower($2)) > 0`).join(" OR ");
   const attached = `x.id::text IN (SELECT id FROM attached WHERE kind = '${kind}')`;
   const ofBot = rule.maker ? `${rule.maker} = $3 OR ${attached}` : attached;
-  return `${rule.live} AND ($2::text IS NULL OR ${found}) AND ($3::uuid IS NULL OR ${ofBot})`;
+  const inConversation = `x.id::text IN (SELECT id FROM attached_c WHERE kind = '${kind}')`;
+  const inConv = kind === "link" ? `x.conversation_id = $4::uuid OR ${inConversation}` : inConversation;
+  return `${rule.live} AND ($2::text IS NULL OR ${found}) AND ($3::uuid IS NULL OR ${ofBot}) AND ($4::uuid IS NULL OR ${inConv})`;
 };
 
 const COUNTS = `${ATTACHED} SELECT ${SECTION_NAMES.map((section) =>
   `(${kindsOf(section).map((kind) => `(SELECT count(*) FROM ${KINDS[kind].from} WHERE ${matching(kind)})`).join(" + ")})::int AS ${section}`).join(", ")}`;
 
-// $4 and $5 are the cursor, $6 the row count.
+// $4 is the conversation, $5 and $6 are the cursor, $7 the row count.
 const PAGE = Object.fromEntries(SECTION_NAMES.map((section) => [section,
   `${ATTACHED} SELECT kind, id, at FROM (${kindsOf(section).map((kind) =>
     `SELECT '${kind}' AS kind, x.id, ${KINDS[kind].at} AS at FROM ${KINDS[kind].from} WHERE ${matching(kind)}`).join(" UNION ALL ")}) m
-   WHERE $4::timestamptz IS NULL OR (m.at, m.id) < ($4::timestamptz, $5::uuid)
-   ORDER BY m.at DESC, m.id DESC LIMIT $6`]));
+   WHERE $5::timestamptz IS NULL OR (m.at, m.id) < ($5::timestamptz, $6::uuid)
+   ORDER BY m.at DESC, m.id DESC LIMIT $7`]));
 
 const ROWS = Object.fromEntries(KIND_NAMES.map((kind) => {
   const { from, live, at, cols, maker } = KINDS[kind];
@@ -257,7 +270,7 @@ const materialsOf = async (ctx: Ctx, kind: Kind, ids: Array<string>): Promise<Ar
   });
 };
 
-type Filter = [userId: string, q: string | null, botId: string | null];
+type Filter = [userId: string, q: string | null, botId: string | null, conversationId: string | null];
 
 const countsOf = async (ctx: Ctx, filter: Filter) => {
   const row = await one(ctx.deps.query, COUNTS, filter);
@@ -266,7 +279,7 @@ const countsOf = async (ctx: Ctx, filter: Filter) => {
 
 /** Materials made by the bot or attached in its chat. The profile's number equals the count of its materials list. */
 export const materialCountOf = async (ctx: Ctx, botId: string): Promise<number> => {
-  const counts = await countsOf(ctx, [ctx.user.id, null, botId]);
+  const counts = await countsOf(ctx, [ctx.user.id, null, botId, null]);
   return counts.doc + counts.bookmark + counts.link;
 };
 
@@ -296,7 +309,14 @@ const listMaterials = async (ctx: Ctx): Promise<Response> => {
   const page = pageOf(ctx.url);
   const botRaw = params.get("bot");
   const botId = (botRaw === null || botRaw === undefined) ? null : String((await resolveBot(ctx, botRaw)).id);
-  const filter: Filter = [ctx.user.id, q || null, botId];
+  const conversationRaw = params.get("conversation");
+  let conversationId: string | null = null;
+  if (conversationRaw !== null && conversationRaw !== undefined) {
+    conversationId = requireUuid(conversationRaw, "conversation");
+    const owned = await one(ctx.deps.query, "SELECT 1 FROM conversations WHERE id = $1 AND user_id = $2", [conversationId, ctx.user.id]);
+    if (!owned) {throw new HttpError(404, "NOT_FOUND", "conversation not found");}
+  }
+  const filter: Filter = [ctx.user.id, q || null, botId, conversationId];
   const limit = params.has("limit") ? page.limit : LIMIT_DEFAULT;
   const [counts, ...pages] = await Promise.all([
     countsOf(ctx, filter),

@@ -69,7 +69,7 @@ jobs:
           vps=false
           sms_api=false
           code=false
-          if match '^(services/ai/|packages/contracts/|\.github/workflows/ci\.yml)'; then ai=true; fi
+          if match '^(services/ai/|infra/vps/|packages/contracts/|services/code-api/src/models\.ts|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
           if match '^(services/core-api/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
@@ -182,6 +182,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -192,6 +193,20 @@ jobs:
         run: |
           npm ci
           npm run lint
+      - name: contracts tests
+        run: node --experimental-strip-types --test packages/contracts/test/*.test.ts
+      - name: dependency pins
+        run: |
+          node .github/scripts/check-pins.mjs
+          node --test .github/scripts/check-pins.test.mjs
+          node --test .github/scripts/check-config.test.mjs
+          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh
+      - name: contracts are generated
+        run: |
+          npm run contracts
+          git diff --exit-code packages/contracts/
+      - name: api compatibility with main
+        run: node --experimental-strip-types packages/contracts/scripts/api_compat.ts
 
   test-gateway:
     needs: changes
@@ -282,8 +297,8 @@ jobs:
         run: |
           set -euo pipefail
           register="$GITHUB_WORKSPACE/scripts/sql-check/register.mjs"
-          (cd services/core-api && node --expose-gc --experimental-strip-types --import "$register" --test 'test/**/*.ts')
-          (cd services/gateway && node --experimental-strip-types --import "$register" --test 'test/**/*.ts')
+          (cd services/core-api && node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
+          (cd services/gateway && node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
           (cd services/ai && PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture)
       # The retention purge and the thread erase on the migrated schema (skipped elsewhere); -rs prints a skip if
       # the URL is lost. The erase runs the real LangGraph Postgres checkpointer, which is in the local extra.
@@ -614,6 +629,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check deploy config formats
+        env:
+          AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
+          DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+        run: node .github/scripts/check-config.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -640,6 +665,7 @@ jobs:
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          ADMIN_TOKENS: ${{ secrets.ADMIN_TOKENS }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
@@ -747,7 +773,7 @@ jobs:
           jq -nr '
             env
             | {DATABASE_URL, REDIS_PASSWORD, AI_SHARED_SECRET, INTERNAL_API_SECRET, INTERNAL_JOB_TOKEN,
-               DISPATCH_SECRET, ADMIN_TOKEN, OPENROUTER_API_KEY, EMBEDDING_API_KEY, RESEND_API_KEY,
+               DISPATCH_SECRET, ADMIN_TOKEN, ADMIN_TOKENS, OPENROUTER_API_KEY, EMBEDDING_API_KEY, RESEND_API_KEY,
                DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,

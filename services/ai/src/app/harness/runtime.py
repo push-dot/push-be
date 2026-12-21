@@ -19,6 +19,7 @@ from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import INTERNAL, DomainError
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
+from app.framework.tasks import spawn
 from app.framework.untrusted import strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
@@ -77,7 +78,7 @@ def _column(row: Any, key: str) -> Any:
 
 async def _shield_settle_turn(coro) -> None:
     """Finish usage settle/release when the stream generator is torn down on shutdown."""
-    task = asyncio.create_task(coro)
+    task = spawn(coro, name="runtime.settle_turn")
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -154,6 +155,12 @@ def _evidence_added_note(args: dict) -> str:
     )
 
 
+LOOP_RETRY_NOTE = (
+    "같은 도구를 같은 값으로 여러 번 불러서 멈췄어요. "
+    "이번에는 다른 도구나 다른 값으로 방법을 바꿔서 다시 해 주세요."
+)
+
+
 def _saved_resume(raw) -> dict:
     if isinstance(raw, str):
         try:
@@ -225,6 +232,7 @@ def _state(payload: dict, conversation: dict) -> dict:
         "tool_seen": {},
         "tool_cache": {},
         "force_text": False,
+        "final_attempt": bool(payload.get("final_attempt", False)),
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }
@@ -584,6 +592,12 @@ class HarnessRuntime:
             text = _evidence_added_note(card_args)
             payload = {**payload, "text": text, "resume": {}, "system_note": True}
             resume = {}
+        if kind == "LOOP_GUARD":
+            if resume.get("optionId") != "retry_other":
+                return
+            text = LOOP_RETRY_NOTE
+            payload = {**payload, "text": text, "resume": {}, "system_note": True}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -827,6 +841,8 @@ class HarnessRuntime:
                 raw = json.loads(raw)
             except json.JSONDecodeError:
                 return "", {}
+        if raw is None:
+            return str(kind or ""), {}
         if not isinstance(raw, dict):
             return "", {}
         return str(kind or ""), raw

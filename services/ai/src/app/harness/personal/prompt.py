@@ -26,6 +26,19 @@ GUIDE_NOTE = (
     "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
     "site_apply, documents, job_search가 있어요."
 )
+GUIDE_NOTE_NO_SITE = (
+    "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
+    "documents, job_search가 있어요."
+)
+SITE_ACTIONS_OFF_NOTE = (
+    "다른 채용 사이트에 로그인하거나 지원서를 대신 내는 일은 지금 하지 않아요. "
+    "공개된 공고 읽기만 도와요."
+)
+_SITE_ACTIONS_PREFIX = "사이트 일은 site_open으로"
+
+
+def _site_actions_on() -> bool:
+    return os.environ.get("BOT_SITE_ACTIONS_ENABLED") == "true"
 
 
 def capability_block() -> str:
@@ -57,7 +70,16 @@ def _rules() -> str:
     # Identity and plan wording are variable: web says 에이전트/요금제, the app says Bot/플랜.
     # They travel in a separate system message so messages[0] stays byte-identical.
     drop = {WEB_IDENTITY, PLAN_WEB, BILLING_WEB}
-    return "\n".join(line for line in rules.splitlines() if line not in drop)
+    site_actions = _site_actions_on()
+    lines = []
+    for line in rules.splitlines():
+        if line in drop:
+            continue
+        if not site_actions and line.startswith(_SITE_ACTIONS_PREFIX):
+            lines.append(SITE_ACTIONS_OFF_NOTE)
+            continue
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def personal_prompt() -> str:
@@ -71,7 +93,8 @@ def fixed_prompt() -> str:
     """The one fixed system prompt every user shares, with the fixed tail blocks."""
     from app.framework.untrusted import DATA_RULE
 
-    return f"{personal_prompt()}\n{DATA_RULE}\n{GUIDE_NOTE}\n{capability_block()}\n"
+    guide_note = GUIDE_NOTE if _site_actions_on() else GUIDE_NOTE_NO_SITE
+    return f"{personal_prompt()}\n{DATA_RULE}\n{guide_note}\n{capability_block()}\n"
 
 
 def identity_prompt(bot: dict[str, Any] | None) -> str:

@@ -1,10 +1,12 @@
 import { recordAuditEvent } from "../audit.ts";
-import { strictBody } from "../body.ts";
+import { parseTimeField, strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
-import type { Query, Row } from "../db.ts";
+import type { Query, Row, Transaction } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { enqueueResumeJob } from "../ai-jobs.ts";
+import { asJsonObject } from "../json.ts";
+import { errorForLog } from "../observability.ts";
 import type { JsonObject } from "../json.ts";
 import { recordCheckFeedback } from "./check-feedback.ts";
 import { ensureEventTriggers } from "./event-triggers.ts";
@@ -21,6 +23,14 @@ const GRACE_MS = 10 * 60 * 1000;
 const MAX_CANDIDATES = 20;
 
 const CHECK_LIMIT = { FREE: 2, BASIC: 2, PRO: 6, ULTRA: 24 } as const;
+
+const FOLLOWUP_PENDING_LIMIT = 5;
+const FOLLOWUP_DAILY_LIMIT = 10;
+const FOLLOWUP_MIN_MS = 5 * 60 * 1000;
+const FOLLOWUP_MAX_MS = 30 * DAY_MS;
+
+const inTransactionOf = (ctx: Ctx): Transaction =>
+  ctx.deps.transaction ?? ((work) => work(ctx.deps.query));
 
 const isPlan = (value: string): value is keyof typeof CHECK_LIMIT => value in CHECK_LIMIT;
 
@@ -302,7 +312,8 @@ export const deleteRoutine = async (ctx: Ctx, rawId: string): Promise<Response> 
 export const listWakeups = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
   const botId = await botIdOf(ctx, rawBotId);
   const rows = await query(ctx.deps.query,
-    `SELECT id, routine_id, source, slot_key, scheduled_for, status, reason, model_called, job_id, created_at
+    `SELECT id, routine_id, source, slot_key, scheduled_for, status, reason, model_called, job_id, created_at,
+            payload->>'note' AS note
      FROM bot_wakeups WHERE bot_id = $1 ORDER BY created_at DESC LIMIT 50`, [botId]);
   return data(200, {
     wakeups: rows.rows.map((row) => ({
@@ -313,11 +324,85 @@ export const listWakeups = async (ctx: Ctx, rawBotId: string): Promise<Response>
       scheduledFor: row.scheduled_for,
       status: String(row.status),
       reason: row.reason ?? null,
+      note: String(row.source) === "proposed" ? (row.note ?? null) : null,
       modelCalled: row.model_called === true || row.model_called === "t",
       jobId: row.job_id ?? null,
       createdAt: row.created_at,
     })),
   }, ctx.rid);
+};
+
+const kstDayStart = (now: Date): Date => {
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - KST_OFFSET_MS);
+};
+
+export const proposeFollowup = async (ctx: Ctx, rawBotId: string): Promise<Response> => {
+  const botId = await botIdOf(ctx, rawBotId);
+  const { values } = await strictBody(ctx.request, {
+    at: { kind: "str", required: true },
+    note: { kind: "str", required: true },
+  });
+  const at = new Date(parseTimeField(values.at, "at"));
+  const offset = at.getTime() - ctx.now.getTime();
+  if (offset < FOLLOWUP_MIN_MS || offset > FOLLOWUP_MAX_MS) {
+    throw fieldError("at", "must be between 5 minutes and 30 days from now");
+  }
+  const note = String(values.note);
+  if (note.length < 1 || note.length > 200) {
+    throw fieldError("note", "must be 1 to 200 characters");
+  }
+  const now = ctx.now;
+  const id = await inTransactionOf(ctx)(async (q) => {
+    await query(q, "SELECT pg_advisory_xact_lock(hashtext('followups:' || $1))", [ctx.user.id]);
+    const pending = await one(q,
+      `SELECT count(*)::int AS n FROM bot_wakeups
+       WHERE user_id = $1 AND source = 'proposed' AND status = 'QUEUED'`, [ctx.user.id]);
+    if (Number(pending?.n ?? 0) >= FOLLOWUP_PENDING_LIMIT) {
+      throw new HttpError(409, "FOLLOWUP_LIMIT", "too many scheduled checks", {
+        reason: "PENDING", limit: FOLLOWUP_PENDING_LIMIT,
+      });
+    }
+    const today = await one(q,
+      `SELECT count(*)::int AS n FROM bot_wakeups
+       WHERE user_id = $1 AND source = 'proposed' AND created_at >= $2`,
+      [ctx.user.id, kstDayStart(now).toISOString()]);
+    if (Number(today?.n ?? 0) >= FOLLOWUP_DAILY_LIMIT) {
+      throw new HttpError(409, "FOLLOWUP_LIMIT", "too many scheduled checks today", {
+        reason: "DAILY", limit: FOLLOWUP_DAILY_LIMIT,
+      });
+    }
+    const row = await one(q,
+      `INSERT INTO bot_wakeups (routine_id, user_id, bot_id, dedupe_key, slot_key, scheduled_for,
+         status, reason, model_called, source, payload, created_at, updated_at)
+       VALUES (NULL, $1, $2, $3, $4, $5, 'QUEUED', NULL, false, 'proposed', $6::jsonb, $7, $7)
+       RETURNING id`,
+      [ctx.user.id, botId, `proposed:${crypto.randomUUID()}`, at.toISOString(), at.toISOString(),
+        JSON.stringify({ note }), now.toISOString()]);
+    if (!row) {throw new HttpError(500, "INTERNAL", "follow-up was not written");}
+    return String(row.id);
+  });
+  return data(201, { id, scheduledFor: at.toISOString(), note, status: "QUEUED" }, ctx.rid);
+};
+
+export const cancelFollowup = async (ctx: Ctx, rawId: string): Promise<Response> => {
+  const id = requireUuid(rawId, "id");
+  const canceled = await one(ctx.deps.query,
+    `UPDATE bot_wakeups SET status = 'CANCELED', updated_at = $3
+     WHERE id = $1 AND user_id = $2 AND source = 'proposed' AND status = 'QUEUED'
+     RETURNING id`,
+    [id, ctx.user.id, ctx.now.toISOString()]);
+  if (canceled) {return data(200, { id, status: "CANCELED" }, ctx.rid);}
+  const existing = await one(ctx.deps.query,
+    "SELECT status, source FROM bot_wakeups WHERE id = $1 AND user_id = $2",
+    [id, ctx.user.id]);
+  if (!existing || String(existing.source) !== "proposed") {
+    throw new HttpError(404, "NOT_FOUND", "resource not found");
+  }
+  if (String(existing.status) === "CANCELED") {
+    return data(200, { id, status: "CANCELED" }, ctx.rid);
+  }
+  throw new HttpError(409, "INVALID_TRANSITION", "follow-up already ran or is running");
 };
 
 const setSuggestionStatus = async (
@@ -351,6 +436,10 @@ const setSuggestionStatus = async (
 };
 
 export const dispatchRoutines = async (ctx: Ctx, path: string): Promise<Response | null> => {
+  const followups = path.match(/^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/);
+  if (followups && ctx.request.method === "POST") {return proposeFollowup(ctx, followups[1]);}
+  const cancel = path.match(/^\/api\/v1\/me\/followups\/([^/]+)\/cancel$/);
+  if (cancel && ctx.request.method === "POST") {return cancelFollowup(ctx, cancel[1]);}
   const suggestion = path.match(/^\/api\/v1\/me\/suggestions\/([^/]+)\/(dismiss|done)$/);
   if (suggestion && ctx.request.method === "POST") {
     return setSuggestionStatus(ctx, suggestion[1], suggestion[2] === "done" ? "done" : "dismissed");
@@ -544,8 +633,95 @@ export const runRoutines = async (ctx: Ctx): Promise<number> => {
       if (await runRoutine(ctx, routine, now, dbTime)) {queued += 1;}
     } catch (error) {
       console.error(JSON.stringify({
-        routineError: String(routine.id), message: String(error instanceof Error ? error.message : error),
+        routineError: String(routine.id), message: errorForLog(error),
       }));
+    }
+  }
+  return queued;
+};
+
+const proposedNote = (raw: unknown): string => {
+  let payload = raw;
+  if (typeof raw === "string") {
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      payload = {};
+    }
+  }
+  const note = asJsonObject(payload).note;
+  return typeof note === "string" ? note : "";
+};
+
+export const runProposedFollowups = async (ctx: Ctx): Promise<number> => {
+  const dbTime = await dbNow(ctx);
+  const claimed = await query(ctx.deps.query,
+    `UPDATE bot_wakeups SET status = 'RUNNING', updated_at = $2
+     WHERE id IN (
+       SELECT id FROM bot_wakeups
+       WHERE source = 'proposed' AND status = 'QUEUED' AND scheduled_for <= $1
+       ORDER BY scheduled_for LIMIT 50 FOR UPDATE SKIP LOCKED
+     )
+     RETURNING id, user_id, bot_id, payload`,
+    [dbTime.toISOString(), ctx.now.toISOString()]);
+  let queued = 0;
+  for (const row of claimed.rows) {
+    const wakeupId = String(row.id);
+    const userId = String(row.user_id);
+    const botId = String(row.bot_id);
+    try {
+      const user = await one(ctx.deps.query,
+        "SELECT plan, deletion_requested_at FROM users WHERE id = $1", [userId]);
+      const skip = async (reason: string): Promise<void> => {
+        await query(ctx.deps.query,
+          `UPDATE bot_wakeups SET status = 'SKIPPED', reason = $2, model_called = false, updated_at = $3
+           WHERE id = $1`,
+          [wakeupId, reason, ctx.now.toISOString()]);
+      };
+      if (user?.deletion_requested_at) {
+        await skip("account");
+        continue;
+      }
+      const conversationId = await threadFor(ctx, botId);
+      if (!conversationId) {
+        await skip("no_thread");
+        continue;
+      }
+      const allowed = await consumeCheckBudget(
+        ctx.deps.query, userId, String(user?.plan ?? "FREE"), ctx.now);
+      if (!allowed) {
+        await skip("quota");
+        continue;
+      }
+      const text = `사용자가 승인한 예약 확인 시간이에요. 확인할 것: ${proposedNote(row.payload)}`;
+      try {
+        const jobId = await enqueueRoutineTurn(ctx, {
+          userId, botId, conversationId, text,
+          idempotencyKey: `followup:${wakeupId}`,
+          payload: { wakeupId },
+        });
+        await query(ctx.deps.query,
+          "UPDATE bot_wakeups SET job_id = $2, model_called = true, updated_at = $3 WHERE id = $1",
+          [wakeupId, jobId, ctx.now.toISOString()]);
+        queued += 1;
+      } catch (error) {
+        const code = error instanceof HttpError ? error.code : "ENQUEUE_FAILED";
+        const skipped = code === "INSUFFICIENT_CREDITS";
+        await refundCheckBudget(ctx.deps.query, userId, ctx.now);
+        await query(ctx.deps.query,
+          `UPDATE bot_wakeups SET status = $2, reason = $3, model_called = false, updated_at = $4
+           WHERE id = $1`,
+          [wakeupId, skipped ? "SKIPPED" : "FAILED", skipped ? "credits" : code, ctx.now.toISOString()]);
+      }
+    } catch (error) {
+      console.error(JSON.stringify({
+        proposedFollowupError: wakeupId,
+        message: errorForLog(error),
+      }));
+      // A claimed row never returns to QUEUED; leaving it RUNNING would also block its cancel.
+      await query(ctx.deps.query,
+        "UPDATE bot_wakeups SET status = 'FAILED', reason = 'error', updated_at = $2 WHERE id = $1 AND status = 'RUNNING' AND job_id IS NULL",
+        [wakeupId, ctx.now.toISOString()]).catch(() => undefined);
     }
   }
   return queued;

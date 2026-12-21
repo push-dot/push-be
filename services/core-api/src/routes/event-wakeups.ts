@@ -2,6 +2,7 @@ import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
 import { HttpError } from "../http.ts";
+import { errorForLog } from "../observability.ts";
 import type { Ctx } from "../types.ts";
 import { classifyByRules } from "../mail-classification.ts";
 import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";
@@ -118,13 +119,14 @@ const eventCandidates = async (
   }
   if (service === "EMAIL") {
     const rows = await query(ctx.deps.query,
-      `SELECT id, sender, subject, snippet, received_at FROM inbound_emails
+      `SELECT id, sender, sender_verified, subject, snippet, received_at FROM inbound_emails
        WHERE user_id = $1 AND created_at > $2 ORDER BY received_at LIMIT ${MAX_EVENT_BATCH}`,
       [userId, sinceIso]);
     return map(rows.rows, (row) => ({
       eventKey: eventKeyOf(service, String(row.id)), id: String(row.id),
       title: String(row.subject ?? ""), snippet: String(row.snippet ?? ""),
-      sender: String(row.sender ?? ""), at: String(row.received_at ?? ""),
+      sender: row.sender_verified === true ? String(row.sender ?? "") : "",
+      at: String(row.received_at ?? ""),
     }));
   }
   if (service === "GOOGLE_CALENDAR") {
@@ -366,7 +368,7 @@ export const runEventTriggers = async (ctx: Ctx): Promise<number> => {
     } catch (error) {
       console.error(JSON.stringify({
         eventTriggerError: `${String(trigger.service)}:${String(trigger.event_type)}`,
-        message: String(error instanceof Error ? error.message : error),
+        message: errorForLog(error),
       }));
     }
   }

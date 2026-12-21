@@ -93,8 +93,9 @@ def env(monkeypatch):
     monkeypatch.setattr(app.queue.worker, "Worker", FakeWorker)
     monkeypatch.setenv("REDIS_URL", "redis://fake:6379/0")
     monkeypatch.setenv("DATABASE_URL", "postgresql://fake/db")
-    for name in ("QUEUE_GROUP", "QUEUE_CONSUMER", "QUEUE_CONCURRENCY", "SERVE_API", "EXPO_ACCESS_TOKEN",
-                 "DISPATCH_SECRET", "ADMIN_TOKEN", "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM"):
+    for name in ("QUEUE_GROUP", "QUEUE_CONSUMER", "QUEUE_CONCURRENCY", "SERVE_API",
+                 "EXPO_ACCESS_TOKEN", "DISPATCH_SECRET", "ADMIN_TOKEN", "ADMIN_TOKENS",
+                 "DISCORD_ALERT_WEBHOOK_URL", "ALERT_EMAIL_TO", "RESEND_API_KEY", "MAIL_FROM"):
         monkeypatch.delenv(name, raising=False)
     Env.made["pool"] = pool
     return Env.made
@@ -181,9 +182,11 @@ async def test_notify_worker_cleans_up_on_crash_and_honours_env(env, monkeypatch
 class FakeDispatcher:
     fail = None
 
-    def __init__(self, queue, open_db, secret, *, admin_token="", alerts=None, push=None, mail=None):
+    def __init__(self, queue, open_db, secret, *, admin_tokens=None, alerts=None,
+                 push=None, mail=None, client=None):
         Env.made["dispatcher"] = SimpleNamespace(
-            queue=queue, open_db=open_db, secret=secret, admin_token=admin_token, alerts=alerts, push=push, mail=mail)
+            queue=queue, open_db=open_db, secret=secret, admin_tokens=admin_tokens,
+            alerts=alerts, push=push, mail=mail, client=client)
 
     async def run_forever(self):
         if FakeDispatcher.fail:
@@ -201,10 +204,18 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     await dispatcher_main.main()
     d = dispatcher_env["dispatcher"]
     assert isinstance(d.queue, StreamQueue) and d.queue.redis is dispatcher_env["redis"]
-    assert (d.secret, d.admin_token, d.alerts, d.push, d.mail) == ("", "", None, None, None)
+    assert (d.secret, d.admin_tokens, d.alerts, d.mail) == ("", {}, None, None)
+    assert callable(d.push)  # Expo push works without an access token
     assert d.open_db is dispatcher_main.open_db
+    assert d.client is dispatcher_env["clients"][0]
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
+
+
+async def test_dispatcher_passes_operator_tokens_and_skips_bad_entries(dispatcher_env, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKENS", f"alice:{'a' * 32},broken:short")
+    await dispatcher_main.main()
+    assert dispatcher_env["dispatcher"].admin_tokens == {"a" * 32: "alice"}
 
 
 async def test_dispatcher_passes_secrets_and_alerts_and_cleans_up_on_crash(dispatcher_env, monkeypatch):
@@ -218,7 +229,7 @@ async def test_dispatcher_passes_secrets_and_alerts_and_cleans_up_on_crash(dispa
     with pytest.raises(RuntimeError):
         await dispatcher_main.main()
     d = dispatcher_env["dispatcher"]
-    assert (d.secret, d.admin_token) == ("s3cret", "adm")
+    assert (d.secret, d.admin_tokens) == ("s3cret", {"adm": "owner"})
     assert d.alerts is not None and d.alerts.client is dispatcher_env["clients"][0]
     assert callable(d.push) and callable(d.mail)
     assert_closed(dispatcher_env)

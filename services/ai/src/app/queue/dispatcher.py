@@ -12,11 +12,13 @@ from fastapi.responses import JSONResponse
 
 from app.account_purge import purge_deleted
 from app.clock import utcnow
+from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
 from app.ratelimit import sweep
 from app.queue.alerts import db_conditions, redis_conditions
 from app.queue.config import ALERT_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
 logger = logging.getLogger(__name__)
@@ -78,6 +80,15 @@ class PgJobs(AdminJobs):
             now, BATCH)
         return [_row(row, "id", "queue", "updated_at") for row in rows]
 
+    async def log_admin_access(self, operator, method, path, status, detail) -> None:
+        await self.conn.execute(
+            "INSERT INTO admin_access_log (operator, method, path, status, detail) "
+            "VALUES ($1, $2, $3, $4, $5)",
+            operator, method, path, status, detail)
+
+    async def send_due_notices(self, now, push, mail):
+        return await send_due_notice_rows(self, now, push, mail)
+
     async def reconcile_credits(self, now) -> int:
         """Close reservations left RESERVED when a worker died between finish and settle."""
         before = now - timedelta(seconds=RECONCILE_AFTER_S)
@@ -95,13 +106,18 @@ def _row(row, *keys):
 
 class Dispatcher:
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
-                 admin_token: str = "", now=utcnow, alerts=None, push=None, mail=None):
+                 admin_token: str = "", admin_tokens: dict | None = None,
+                 now=utcnow, alerts=None, push=None, mail=None, client=None):
         self.queue = queue
         self.push = push
         self.mail = mail
+        self.client = client
         self.open_db = open_db
         self.secret = secret
         self.admin_token = admin_token
+        self.admin_tokens = dict(admin_tokens or {})
+        if admin_token:
+            self.admin_tokens.setdefault(admin_token, "owner")
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}
@@ -117,6 +133,19 @@ class Dispatcher:
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
+
+    async def send_due_notices(self, now) -> list[dict]:
+        db = await self.open_db()
+        try:
+            return await self._send_due(db, now)
+        finally:
+            await db.close()
+
+    async def _send_due(self, db, now) -> list[dict]:
+        send = getattr(db, "send_due_notices", None)
+        if send is None:
+            return []
+        return await send(now, self.push, self.mail)
 
     async def tick(self, now) -> None:
         """The fast pass: Redis every time, the full Postgres pass while work is in flight,
@@ -135,6 +164,7 @@ class Dispatcher:
         try:
             if await self._dispatch_outbox(db, now):
                 self._busy = True
+            await self._send_due(db, now)
         finally:
             await db.close()
 
@@ -149,6 +179,7 @@ class Dispatcher:
             self._outbox_read_at = now
             pending = await db.pending_jobs(now)
             rehydrated = await self._rehydrate(pending, now)
+            await self._send_due(db, now)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
             self._busy = bool(running or pending or promoted or dispatched)
             if maintain:
@@ -156,6 +187,7 @@ class Dispatcher:
                 await db.compact_finished(now)
                 await db.purge_finished(now)
                 await db.expire_approvals(now)
+                await db.expire_handovers(now)
                 pool = getattr(db, "conn", None)
                 storage = os.environ.get("STORAGE_DIR") or None
                 await sweep(pool)
@@ -205,9 +237,10 @@ class Dispatcher:
                         logger.exception("dispatcher periodic task failed")
 
         return [
-            asyncio.create_task(every(SWEEP_S, lambda now: self.run_once(now, maintain=True))),
-            asyncio.create_task(every(ALERT_S, self.check_alerts)),
-            asyncio.create_task(every(PROMOTE_S, self.tick)),
+            spawn(every(SWEEP_S, lambda now: self.run_once(now, maintain=True)),
+                  name="dispatcher.sweep"),
+            spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
+            spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
         ]
 
     async def _requeue_stale(self, db, running, now) -> int:

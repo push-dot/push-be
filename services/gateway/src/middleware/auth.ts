@@ -7,7 +7,7 @@ import type { CachedUser } from "./cache.ts";
 import { clampTtl } from "./cache.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 import type { User } from "../types.ts";
-import { asBool, codedError, errorResponse, secretEquals, sha256Hex } from "../http.ts";
+import { asBool, codedError, errorResponse, rateLimited, secretEquals, sha256Hex } from "../http.ts";
 import {
   acceptGrant, allow, allowShared, AUTH_RATE_SQL, AUTH_SQL, isolate, leases,
   nextBatch, queryToleratingCompany, rateParams, readCap, releaseExpired, remoteHits, spendLease, tsText, windowOf,
@@ -58,14 +58,14 @@ export function interpretAuth(
   const user = userFrom(row);
   if (!shared) {
     if (!allow(`user:${user.id}:${windowOf(moment)}`, limit, windowMs, moment.getTime())) {
-      return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+      return rateLimited(rid);
     }
     return user;
   }
   if (! Object.hasOwn(row, "hits")) {return user;}
   const cap = readCap(limit);
   if (!acceptGrant(cacheKey, row, cap, moment.getTime(), `user:${user.id}:${windowOf(moment)}`, deps)) {
-    return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+    return rateLimited(rid);
   }
   if (remember) {rememberAuth(remember.hash, user, expires, moment.getTime(), remember.ttlMs);}
   return user;
@@ -126,7 +126,7 @@ export async function tokenContext(request: Request, env: FrontEnv, deps: Deps, 
   const known = remoteHits.get(cacheKey);
   const cap = readCap(limits.user);
   if (known !== undefined && known >= cap && leaseLeft <= 0 && release <= 0) {
-    return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+    return rateLimited(rid);
   }
   const cached = isolate.getAuth(hash, moment.getTime());
   if (cached && leaseLeft > 0) {
@@ -188,7 +188,7 @@ export async function requireUser(request: Request, env: FrontEnv, deps: Deps, r
       const resolved = await resolveDevUser(env, deps);
       if (!resolved) {return errorResponse(401, "UNAUTHENTICATED", "invalid access token", rid);}
       if (!await allowShared(deps, "user", resolved.id, limits.user, limits.windowMs, ctx.moment)) {
-        return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+        return rateLimited(rid);
       }
       return resolved;
     } catch (error) {

@@ -75,6 +75,33 @@ test("creating, listing, and reading a session follows the signed user", async (
   assert.equal(stranger.status, 404);
 });
 
+test("session create, list, and read expose the last run outcome and endedAt", async () => {
+  const api = app();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Outcome", text: "ship it" })));
+  assert.equal(created.status, 201);
+  const body = await read<{ data: { id: string; outcome: string | null; endedAt: string | null } }>(created);
+  assert.ok("outcome" in body.data);
+  assert.ok("endedAt" in body.data);
+
+  let detail: { data: { status: string; outcome: string | null; endedAt: string | null } } | null = null;
+  for (let i = 0; i < 100; i += 1) {
+    const res = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${body.data.id}`, ""));
+    detail = await read<{ data: { status: string; outcome: string | null; endedAt: string | null } }>(res);
+    if (detail.data.status === "completed") {break;}
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+  }
+  assert.equal(detail?.data.status, "completed");
+  assert.equal(detail?.data.outcome, "succeeded");
+  assert.equal(detail?.data.endedAt, NOW.toISOString());
+
+  const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
+  const list = await read<{ data: Array<{ id: string; outcome: string | null; endedAt: string | null }> }>(listed);
+  assert.deepEqual(
+    list.data.map((session) => ({ id: session.id, outcome: session.outcome, endedAt: session.endedAt })),
+    [{ id: body.data.id, outcome: "succeeded", endedAt: NOW.toISOString() }],
+  );
+});
+
 test("an internal create is rejected for a user audience and a mismatched user", async () => {
   const api = app();
   const userAudience = await api.call(await signedRequest("POST", "/internal/code/sessions", JSON.stringify({ userId: USER, title: "From card" })));

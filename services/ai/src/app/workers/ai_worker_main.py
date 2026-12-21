@@ -80,7 +80,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
         fair_queue=fair_queue,
         settle=settle,
         release=release,
-        circuit=ProviderCircuit(redis),
+        circuit=ProviderCircuit(redis, db=app.state.db),
         probe=managed_probe(getattr(app.state.deps, "config", None)),
     )
     stop_on_signals(worker.stop)

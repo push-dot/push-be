@@ -60,6 +60,28 @@ test("an object stays while any row points at it and goes with the last one", { 
   assert.equal(await queued(pg, key), false);
 });
 
+test("two rows sharing one content-hash object keep it until the last row is deleted", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const user = await db.person("PRO");
+  const key = `sources/${user.id}/sha256/${crypto.randomUUID().replaceAll("-", "")}`;
+  const bucket = new MemoryBucket();
+  await bucket.put(key, new Uint8Array([1]));
+  const first = await insertSource(pg, user.id, key);
+  const second = await insertSource(pg, user.id, key);
+
+  await pg.query("DELETE FROM sources WHERE id = $1", [first]);
+  await purgeFiles(pg.query, { files: bucket }, LATER);
+  assert.equal(bucket.objects.has(key), true, "the second row still points at the object");
+  assert.equal(await queued(pg, key), false, "a referenced key leaves the queue");
+
+  await pg.query("DELETE FROM sources WHERE id = $1", [second]);
+  assert.equal(await queued(pg, key), true);
+  await purgeFiles(pg.query, { files: bucket }, LATER);
+  assert.equal(bucket.objects.has(key), false);
+  assert.equal(await queued(pg, key), false);
+});
+
 test("a row without a key queues nothing", { skip: URL_ ? false : SKIP }, async () => {
   if (!db) {throw new Error(SKIP);}
   const { pg } = db;

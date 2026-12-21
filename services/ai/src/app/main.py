@@ -39,9 +39,10 @@ from app.api.routers import (
     me,
     operations,
     projects,
+    tasks,
 )
 from app.api.routers.evidence import MAX_SOURCE_BYTES
-from app.config import Config, load_config, require_core_notify
+from app.config import Config, check_config, load_config, require_core_notify
 from app.db import DB, NotFoundError, create_pool, migrations_dir, run_migrations
 from app.domain.errors import DomainError
 from app.domain.services.ai import AIGate, AIService
@@ -194,6 +195,7 @@ async def ensure_ready(app: FastAPI, cfg: Config | None = None) -> None:
             return
         cfg = cfg or load_config()
         require_core_notify(cfg)
+        check_config(cfg)
         await _bootstrap(app, cfg)
 
 
@@ -280,7 +282,7 @@ async def _shutdown(app: FastAPI) -> None:
 API_ROUTERS = (
     evidence.router, jobs.router, applications.router, documents.router, projects.router,
     interviews.router, conversations.router, bots.router, approvals.router, operations.router,
-    ai.router, me.router,
+    ai.router, me.router, tasks.router,
 )
 
 

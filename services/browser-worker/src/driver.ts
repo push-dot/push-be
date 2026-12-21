@@ -13,6 +13,7 @@ import {
   MASK_BY_LABEL_JS,
   MASK_SELECTORS,
   PAGE_TEXT_JS,
+  isPrivateHost,
   isRecord,
   normalizeStorageState,
   sanitizeForm,
@@ -104,6 +105,21 @@ export class CloudflareBrowserDriver implements BrowserDriver {
     return this.activePage.locator(`[data-push-idx="${i}"]`);
   }
 
+  /** Block navigations (redirect hops included) to private, loopback and metadata addresses. */
+  private async guardPage(page: Page): Promise<void> {
+    await page.route("**/*", (route) => {
+      const request = route.request();
+      if (!request.isNavigationRequest()) {return route.continue();}
+      let host: string;
+      try {
+        host = new URL(request.url()).hostname.replaceAll(/^\[|\]$/g, "");
+      } catch {
+        return route.abort("blockedbyclient");
+      }
+      return isPrivateHost(host) ? route.abort("blockedbyclient") : route.continue();
+    });
+  }
+
   async open(options: DriverOpenOptions): Promise<void> {
     const { launch } = await import("@cloudflare/playwright");
     // No userAgent option: the browser keeps its default, and Browser Run identifies itself.
@@ -130,6 +146,7 @@ export class CloudflareBrowserDriver implements BrowserDriver {
       },
     });
     this.page = await this.context.newPage();
+    await this.guardPage(this.page);
     await this.page.goto(`https://${options.domain}/`, {
       waitUntil: "domcontentloaded",
       timeout: GOTO_TIMEOUT_MS,
@@ -147,6 +164,7 @@ export class CloudflareBrowserDriver implements BrowserDriver {
     this.browser = browser;
     this.context = context;
     this.page = context.pages()[0] ?? (await context.newPage());
+    await this.guardPage(this.page);
     return true;
   }
 

@@ -13,6 +13,7 @@ from app.domain.employer_chat import turn_from_payload
 from app.domain.errors import DomainError, FAILED_REPLY, missing_provider_key
 from app.domain.services.ai import AIGate
 from app.domain.services.interview import InterviewService
+from app.framework.tasks import spawn
 from app.domain.a2ui import CARD_KINDS, mint_sid, surfaces
 from app.jobs import get_job_scheduler, set_job_scheduler
 from app.infrastructure.store_ai import AiUsageStore
@@ -195,7 +196,7 @@ class ConversationService:
             recovered = await self.jobs.reset_stale(0)
             if recovered:
                 logging.getLogger(__name__).info("requeued %d stale chat jobs", recovered)
-            self._worker_task = asyncio.create_task(self._worker_loop())
+            self._worker_task = spawn(self._worker_loop(), name="conversation.worker_loop")
         except Exception:
             set_job_scheduler(self._prev_scheduler)
             self._scheduler_installed = False
@@ -253,7 +254,7 @@ class ConversationService:
                 delay = await self._idle_pause(delay)
                 continue
             delay = IDLE_MIN_S
-            t = asyncio.create_task(self._run_claimed(job))
+            t = spawn(self._run_claimed(job), name="conversation.run_claimed")
             self._inflight.add(t)
             t.add_done_callback(self._inflight.discard)
 

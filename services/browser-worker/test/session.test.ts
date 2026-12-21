@@ -5,7 +5,7 @@ import type { BrowserActionInput } from "../src/core.ts";
 import type { BrowserDriver, DriverOpenOptions, DriverSnapshot, FieldFill } from "../src/driver.ts";
 import { formHash, sanitizeForm } from "../src/policy.ts";
 import { BrowserSession } from "../src/session.ts";
-import type { DoState, DoStorage } from "../src/session.ts";
+import type { DoState, DoStorage, StoredValue } from "../src/session.ts";
 import type { BrowserEnv, StorageState } from "../src/types.ts";
 
 function deferred<T>() {
@@ -21,13 +21,13 @@ const APPROVAL = "22222222-2222-4222-8222-222222222222";
 const DOMAIN = "shop.example.test";
 
 class MemoryStorage implements DoStorage {
-  data = new Map<string, unknown>();
+  data = new Map<string, StoredValue>();
   alarm: number | null = null;
-  async get(key: string): Promise<object | null> {
-    const value = this.data.get(key);
-    return typeof value === "object" && value !== null ? value : null;
+  async get(key: string): Promise<StoredValue> {
+    return this.data.get(key) ?? null;
   }
-  async put(key: string, value: unknown): Promise<void> {this.data.set(key, value);}
+  async put(key: string, value: StoredValue): Promise<void> {this.data.set(key, value);}
+  async delete(key: string): Promise<void> {this.data.delete(key);}
   async setAlarm(time: number): Promise<void> {this.alarm = time;}
   async getAlarm(): Promise<number | null> {return this.alarm;}
 }
@@ -353,4 +353,107 @@ test("close saves cookies and forgets the session", async () => {
   assert.equal(core.saved.length, 1);
   assert.equal(driver.closed, 1);
   assert.equal(storage.data.get("session"), null);
+});
+
+test("fill and submit are refused when the intent audit cannot be recorded", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  core.recordAction = async () => {
+    throw new Error("core unavailable");
+  };
+  const fill = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(fill.body, { status: "refused", reason: "AUDIT_UNAVAILABLE" });
+  assert.equal(driver.fills.length, 0);
+
+  const snapshot = await call(session, "/session/snapshot", {});
+  const hash = await formHash(sanitizeForm(snapshot.body.snapshot.form));
+  const submit = await call(session, "/session/submit", {
+    snapshotId: snapshot.body.snapshotId,
+    formHash: hash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.deepEqual(submit.body, { status: "refused", reason: "AUDIT_UNAVAILABLE" });
+  assert.equal(driver.clicks.length, 0);
+});
+
+test("an approved submit records the attempt before clicking and the result after", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  const order: Array<string> = [];
+  core.recordAction = async (input) => {
+    core.actions.push(input);
+    order.push(input.outcome);
+  };
+  driver.clickSubmit = async (label) => {
+    driver.clicks.push(label);
+    order.push("click");
+  };
+  const hash = await formHash(sanitizeForm(opened.snapshot.form));
+  const result = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: hash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(result.body.status, "submitted");
+  assert.deepEqual(order, ["attempted", "click", "submitted"]);
+});
+
+test("live view locks fill and submit until handover ends or ten minutes pass", async () => {
+  let now = 1_000_000;
+  const { session, driver, storage } = setup({ now: () => now });
+  const opened = await open(session);
+  await call(session, "/session/live-view", {});
+  assert.equal(storage.data.get("handoverUntil"), now + 10 * 60_000);
+
+  const fill = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(fill.body, { status: "refused", reason: "HANDOVER" });
+  const submit = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: "00",
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.deepEqual(submit.body, { status: "refused", reason: "HANDOVER" });
+  assert.equal(driver.fills.length, 0);
+  assert.equal(driver.clicks.length, 0);
+
+  const ended = await call(session, "/session/handover-end", {});
+  assert.deepEqual(ended.body, { status: "ok" });
+  assert.equal(storage.data.has("handoverUntil"), false);
+  const afterEnd = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.equal(afterEnd.body.status, "ok");
+  const endSnapshot = await call(session, "/session/snapshot", {});
+  const endHash = await formHash(sanitizeForm(endSnapshot.body.snapshot.form));
+  const endSubmit = await call(session, "/session/submit", {
+    snapshotId: endSnapshot.body.snapshotId,
+    formHash: endHash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(endSubmit.body.status, "submitted");
+
+  await call(session, "/session/live-view", {});
+  now += 10 * 60_000 + 1;
+  const snapshot = await call(session, "/session/snapshot", {});
+  const expiryFill = await call(session, "/session/fill", {
+    snapshotId: snapshot.body.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.equal(expiryFill.body.status, "ok");
+  const expirySnapshot = await call(session, "/session/snapshot", {});
+  const expiryHash = await formHash(sanitizeForm(expirySnapshot.body.snapshot.form));
+  const afterExpiry = await call(session, "/session/submit", {
+    snapshotId: expirySnapshot.body.snapshotId,
+    formHash: expiryHash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(afterExpiry.body.status, "submitted");
 });

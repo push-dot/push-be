@@ -6,6 +6,7 @@ import { createMailer } from '../mail/mailer.ts';
 import type { Mailer } from '../mail/mailer.ts';
 import { hashPassword, verifyPassword } from "../mail/password.ts";
 import { allow } from "../ratelimit.ts";
+import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
@@ -206,6 +207,7 @@ const verify = async (ctx: Ctx): Promise<Response> => {
     if (taken) {throw emailTaken(taken);}
     throw error;
   }
+  await noteSignup(ctx, userId, email);
   await Promise.all([
     // agreeTerms: true means 만 14세 이상 + 이용약관 + 개인정보 처리방침, and the signup request (its created_at) is when.
     // user_consents_terms_chk wants all four of terms_version and the three timestamps, or none.
@@ -259,7 +261,7 @@ const confirmReset = async (ctx: Ctx): Promise<Response> => {
   const row = await resetRow(ctx, token);
   if (!(await consumeToken(ctx, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
   await query(ctx.deps.query, "UPDATE users SET password_hash = $2 WHERE id = $1", [String(row.user_id), await hashPassword(password)]);
-  await revokeAll(ctx, String(row.user_id));
+  await revokeAll(ctx, String(row.user_id), "password_reset");
   return noContent(ctx.rid);
 };
 

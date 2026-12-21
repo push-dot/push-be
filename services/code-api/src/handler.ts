@@ -11,7 +11,7 @@ import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from
 import type { BlobBucket } from "./blobs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
-import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
+import { HttpError, data, errorForLog, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";
@@ -43,6 +43,8 @@ interface SessionBody {
   id: string;
   title: string;
   status: Session["status"];
+  outcome: Session["outcome"];
+  endedAt: string | null;
   repoFullName: string | null;
   prUrl: string | null;
   conversationId: string | null;
@@ -58,6 +60,8 @@ function present(session: Session): SessionBody {
     id: session.id,
     title: session.title,
     status: session.status,
+    outcome: session.outcome,
+    endedAt: session.endedAt,
     repoFullName: session.repoFullName,
     prUrl: session.prUrl,
     conversationId: session.conversationId,
@@ -161,7 +165,7 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     return await route(request, url, path, verified, deps, rid);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
-    console.error(`code-api failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`code-api failed: ${errorForLog(error)}`);
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }

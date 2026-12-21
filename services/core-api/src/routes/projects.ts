@@ -656,10 +656,12 @@ const assertStartLimits = async (ctx: Ctx, access: string): Promise<void> => {
   if (access === "BYOK") {
     const since = new Date(ctx.now.getTime() - 86_400_000).toISOString();
     const used = await one(ctx.deps.query,
-      "SELECT count(*)::int AS n FROM cli_runs WHERE user_id = $1 AND key_mode = 'BYOK' AND started_at >= $2",
+      "SELECT count(*)::int AS n, min(started_at) AS oldest FROM cli_runs WHERE user_id = $1 AND key_mode = 'BYOK' AND started_at >= $2",
       [ctx.user.id, since]);
     if (Number(used?.n ?? 0) >= BYOK_DAILY_LIMIT) {
-      throw new HttpError(429, "BYOK_DAILY_LIMIT", "BYOK runs are limited to 5 per day");
+      throw new HttpError(429, "BYOK_DAILY_LIMIT", "BYOK runs are limited to 5 per day", {
+        retryAfterSec: Math.max(1, Math.ceil((Date.parse(String(used?.oldest)) + 86_400_000 - ctx.now.getTime()) / 1000)),
+      });
     }
   }
   const recent = await query(ctx.deps.query,

@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from app.framework.provider_failure import AUTH, CREDIT
+
 logger = logging.getLogger(__name__)
 
 FAIL_WINDOW_S = 120
@@ -24,19 +26,24 @@ _FAILURES = "circuit:provider:{provider}:failures"
 _OPEN = "circuit:provider:{provider}:open"
 _PROBE = "circuit:provider:{provider}:probe"
 
+_BLOCK_CAUSES = {AUTH: "provider_auth", CREDIT: "provider_credit"}
+
 Probe = Callable[[str], Awaitable[bool]]
 
 
 class ProviderCircuit:
-    def __init__(self, redis: Any, *, now: Callable[[], datetime] | None = None):
+    def __init__(self, redis: Any, *, now: Callable[[], datetime] | None = None, db: Any = None):
         self.redis = redis
         self.now = now or (lambda: datetime.now(UTC))
+        self.db = db
 
     @staticmethod
     def _key(template: str, provider: str) -> str:
         return template.format(provider=provider)
 
-    async def record_failure(self, provider: str, now: datetime | None = None) -> bool:
+    async def record_failure(
+        self, provider: str, now: datetime | None = None, cause: str = AUTH
+    ) -> bool:
         """Record one AUTH/CREDIT failure; True when the circuit is open."""
         moment = now or self.now()
         key = self._key(_FAILURES, provider)
@@ -45,6 +52,18 @@ class ProviderCircuit:
         await self.redis.expire(key, FAIL_WINDOW_S)
         if int(await self.redis.zcard(key)) >= FAIL_THRESHOLD:
             await self.redis.set(self._key(_OPEN, provider), str(moment.timestamp()))
+            if self.db is not None:
+                try:
+                    await self.db.q().execute(
+                        "INSERT INTO provider_blocks (provider, cause, opened_at) "
+                        "VALUES ($1, $2, $3) "
+                        "ON CONFLICT (provider) DO UPDATE SET cause = EXCLUDED.cause",
+                        provider,
+                        _BLOCK_CAUSES.get(cause, "provider_auth"),
+                        moment,
+                    )
+                except Exception:
+                    logger.warning("provider block write failed", exc_info=True)
             logger.error("provider circuit opened", extra={"provider": provider})
             return True
         return await self.is_open(provider)
@@ -58,6 +77,13 @@ class ProviderCircuit:
             self._key(_FAILURES, provider),
             self._key(_PROBE, provider),
         )
+        if self.db is not None:
+            try:
+                await self.db.q().execute(
+                    "DELETE FROM provider_blocks WHERE provider = $1", provider
+                )
+            except Exception:
+                logger.warning("provider block clear failed", exc_info=True)
 
     async def open_providers(self) -> list[str]:
         found: list[str] = []
@@ -65,6 +91,17 @@ class ProviderCircuit:
             parts = str(key).split(":")
             if len(parts) == 4:
                 found.append(parts[2])
+        # A block row whose Redis key was lost (restart, flush) must still be probed and cleared,
+        # or core would refuse every new job forever.
+        if self.db is not None:
+            try:
+                rows = await self.db.q().fetch("SELECT provider FROM provider_blocks")
+            except Exception:
+                logger.warning("provider block read failed", exc_info=True)
+                rows = []
+            for row in rows or []:
+                if str(row["provider"]) not in found:
+                    found.append(str(row["provider"]))
         return found
 
     async def probe_open(self, probe: Probe, now: datetime | None = None) -> bool:

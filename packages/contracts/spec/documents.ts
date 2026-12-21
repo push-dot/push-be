@@ -151,7 +151,7 @@ export const routes: Array<Route> = [
     params: [id],
     body: body(closed({ versionId: uuid }, []), false),
     responses: {
-      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime })),
+      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime, expiresAt: dateTime })),
     },
   }),
   del("core", "/api/v1/documents/{id}/share", {
@@ -160,6 +160,17 @@ export const routes: Array<Route> = [
     description: "Owner only. Sets revoked_at and does not delete the row. revoked is false when no share is active. 404 SHARING_UNAVAILABLE when document_shares is not migrated.",
     params: [id],
     responses: { 200: ok(obj({ revoked: bool })) },
+  }),
+  get("core", "/api/v1/documents/{id}/share", {
+    tag: "documents",
+    summary: "Get the active share of a document",
+    description: "Owner only. null when no share is active (revoked or past expiresAt). The token is never returned again; POST a new share to get a link. 404 SHARING_UNAVAILABLE when document_shares is not migrated.",
+    planned: true,
+    params: [id],
+    responses: {
+      200: ok(nullable(obj({ versionId: uuid, createdAt: dateTime, expiresAt: dateTime }))),
+      404: { description: "NOT_FOUND for a non-owner" },
+    },
   }),
   get("core", "/api/v1/documents/shared/{token}", {
     tag: "documents",
@@ -292,6 +303,29 @@ export const routes: Array<Route> = [
     summary: "Get a document version",
     params: [id, versionId],
     responses: { 200: ok(ref("DocumentVersion")) },
+  }),
+  get("core", "/api/v1/documents/{id}/versions/{versionId}/diff", {
+    tag: "documents",
+    summary: "Line diff between two versions",
+    description: "One line per block text. from is against, to is versionId. unified is a unified diff without file headers.",
+    params: [id, versionId, { ...query("against", uuid, "The older version id"), required: true }],
+    responses: {
+      200: ok(obj({ from: uuid, to: uuid, fromNumber: int, toNumber: int, unified: str, added: int, removed: int })),
+      400: { description: "VALIDATION_ERROR: details.field against" },
+      404: { description: "NOT_FOUND: a version of another document, or not the owner" },
+    },
+  }),
+  post("core", "/api/v1/documents/{id}/versions/{versionId}/restore", {
+    tag: "documents",
+    summary: "Restore a version as a new version",
+    description: "Copies the version into a new latest version (changeNote restored from v<N>); no version is deleted. Saving clears the finalized version, as POST /versions does.",
+    params: [id, versionId],
+    body: body(strictRevision),
+    responses: {
+      201: { ...versionSaved, description: "Created" },
+      404: { description: "NOT_FOUND" },
+      409: { description: "REVISION_CONFLICT (details.currentRevision) or INVALID_TRANSITION for an archived document" },
+    },
   }),
   get("ai", "/api/v1/documents/{id}/versions/{versionId}/export", {
     tag: "documents",

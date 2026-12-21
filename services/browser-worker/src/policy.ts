@@ -42,6 +42,75 @@ export const isGoogleHost = (host: string): boolean => GOOGLE_HOST.test(host);
 export const isSiteHost = (host: string, domain: string): boolean =>
   host === domain || host.endsWith(`.${domain}`);
 
+const ipv4Bytes = (host: string): Array<number> | null => {
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!match) {return null;}
+  const bytes = match.slice(1).map(Number);
+  return bytes.every((part) => part <= 255) ? bytes : null;
+};
+
+const isPrivateIPv4 = (bytes: Array<number>): boolean => {
+  const [a, b] = bytes;
+  return a === 0 || a === 10 || a === 127
+    || (a === 100 && (b & 0xc0) === 64)
+    || (a === 169 && b === 254)
+    || (a === 172 && (b & 0xf0) === 16)
+    || (a === 192 && b === 168)
+    || a >= 224;
+};
+
+const ipv6Bytes = (host: string): Array<number> | null => {
+  let text = host;
+  if (text.includes(".")) {
+    const colon = text.lastIndexOf(":");
+    if (colon < 0) {return null;}
+    const v4 = ipv4Bytes(text.slice(colon + 1));
+    if (!v4) {return null;}
+    text = `${text.slice(0, colon + 1)}${((v4[0] << 8) | v4[1]).toString(16)}:${((v4[2] << 8) | v4[3]).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) {return null;}
+  const left = halves[0] ? halves[0].split(":") : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  if (halves.length === 1 ? left.length !== 8 : left.length + right.length > 7) {return null;}
+  const groups = [
+    ...left,
+    ...Array<string>(8 - left.length - right.length).fill("0"),
+    ...right,
+  ];
+  const bytes: Array<number> = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(group)) {return null;}
+    const value = Number.parseInt(group, 16);
+    bytes.push(value >> 8, value & 0xff);
+  }
+  return bytes;
+};
+
+const isPrivateIPv6 = (bytes: Array<number>): boolean => {
+  if (bytes.slice(0, 10).every((byte) => byte === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isPrivateIPv4(bytes.slice(12));
+  }
+  if (bytes.slice(0, 15).every((byte) => byte === 0)) {
+    return bytes[15] === 0 || bytes[15] === 1;
+  }
+  return (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
+};
+
+/** Private, loopback, link-local and metadata destinations a browser action must not reach. */
+export const isPrivateHost = (host: string): boolean => {
+  const name = (host || "").trim().toLowerCase().replace(/\.$/, "");
+  if (!name) {return false;}
+  const v4 = ipv4Bytes(name);
+  if (v4) {return isPrivateIPv4(v4);}
+  if (name.includes(":")) {
+    const v6 = ipv6Bytes(name);
+    return v6 ? isPrivateIPv6(v6) : false;
+  }
+  return name === "localhost" || name.endsWith(".localhost")
+    || name.endsWith(".internal") || name.endsWith(".local");
+};
+
 /** A host in one comparable form, or null. A look-alike with a non-ASCII letter becomes punycode. */
 export function normalizeDomain(raw: unknown): string | null {
   const text = typeof raw === "string" ? raw.trim() : "";

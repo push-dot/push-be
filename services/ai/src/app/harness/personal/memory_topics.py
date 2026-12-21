@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
-from app.harness.personal.memories import _uid
+from app.harness.personal.memories import _blocked_tombstone, _key, _uid, too_long
 
 # Only titles are cheap enough for every turn; the body is read on demand (O-29).
 TITLE_LIMIT = 20
@@ -48,18 +48,56 @@ async def read_topic(db, user_id, slug: str, bot_id=None) -> dict | None:
     return {"slug": str(row["slug"]), "title": str(row["title"]), "body": str(row["body"])}
 
 
-async def upsert_topic(db, user_id, slug: str, title: str, body: str, *, bot_id=None) -> dict:
+async def upsert_topic(
+    db,
+    user_id,
+    slug: str,
+    title: str,
+    body: str,
+    *,
+    bot_id=None,
+    conversation_id=None,
+    tool=None,
+) -> dict:
     uid = _uid(user_id)
     bid = _uid(bot_id)
     if db is None or uid is None:
         return {"saved": False}
+    refused = too_long("topic_title", title) or too_long("topic_body", body)
+    if refused:
+        return refused
+    key = _key(title)
+    blocked = []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if line.startswith(("- ", "* ")):
+            line = line[2:].strip()
+        if line and await _blocked_tombstone(db.q(), uid, bid, line):
+            blocked.append(line)
+    if blocked:
+        return {"saved": False, "reason": "TOMBSTONE", "lines": blocked}
+    existing = await db.q().fetchrow(
+        "SELECT slug FROM user_memory_topics WHERE user_id = $1 "
+        "AND COALESCE(bot_id, '00000000-0000-0000-0000-000000000000'::uuid) "
+        "= COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid) "
+        "AND norm_key = $3 LIMIT 1",
+        uid,
+        bid,
+        key,
+    )
+    if existing is not None:
+        slug = str(existing["slug"])
     topic_id = uuid4()
     row = await db.q().fetchrow(
-        "INSERT INTO user_memory_topics (id, user_id, bot_id, slug, title, body) "
-        "VALUES ($1, $2, $3, $4, $5, $6) "
+        "INSERT INTO user_memory_topics "
+        "(id, user_id, bot_id, slug, title, body, norm_key, source_conversation_id, source_tool) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
         "ON CONFLICT (user_id, COALESCE(bot_id, "
         "'00000000-0000-0000-0000-000000000000'::uuid), slug) "
-        "DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, updated_at = now() "
+        "DO UPDATE SET title = EXCLUDED.title, body = EXCLUDED.body, "
+        "norm_key = EXCLUDED.norm_key, "
+        "source_conversation_id = EXCLUDED.source_conversation_id, "
+        "source_tool = EXCLUDED.source_tool, updated_at = now() "
         "RETURNING id, slug, title, updated_at",
         topic_id,
         uid,
@@ -67,6 +105,9 @@ async def upsert_topic(db, user_id, slug: str, title: str, body: str, *, bot_id=
         slug,
         title,
         body,
+        key,
+        _uid(conversation_id),
+        tool,
     )
     return {
         "saved": True,

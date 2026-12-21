@@ -23,7 +23,7 @@ RETENTION = {
     "idempotency_key": "1 day",  # idempotency_keys and their cached responses: after created_at
     "search_query": "30 days",   # search_queries (term only, no user): after created_at
     "email_signup": "1 day",     # unverified email signups with no live verify mail left
-    "payment": "5 years",        # billing_ledger rows whose owner was purged (전자상거래법)
+    "payment": "5 years",        # payment records whose owner was purged (전자상거래법)
     "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
@@ -125,6 +125,15 @@ EMAIL_SIGNUPS_SQL = (
     "WHERE t.signup_id = s.id AND t.expires_at > now()) LIMIT $2)"
 )
 # Balances are read from the ledger, so rows of a live account or company stay.
+# The owner links go NULL when the account or company is purged (0018, 0028, 0155).
+IAP_PAYMENTS_SQL = (
+    "DELETE FROM iap_subscriptions WHERE ctid IN (SELECT ctid FROM iap_subscriptions "
+    "WHERE user_id IS NULL AND detached_at < now() - $1::text::interval LIMIT $2)"
+)
+TOSS_PAYMENTS_SQL = (
+    "DELETE FROM toss_orders WHERE ctid IN (SELECT ctid FROM toss_orders "
+    "WHERE company_id IS NULL AND detached_at < now() - $1::text::interval LIMIT $2)"
+)
 PAYMENTS_SQL = (
     "DELETE FROM billing_ledger WHERE ctid IN (SELECT ctid FROM billing_ledger "
     "WHERE user_id IS NULL AND company_id IS NULL "
@@ -194,6 +203,13 @@ async def _sweep(pool, sql: str, period: str) -> None:
                        redact(f"{type(exc).__name__}: {exc}")[:400])
 
 
+# D6: 전자상거래법 5-year retention of payment records after the owner is gone
+async def sweep_payment_records(pool) -> None:
+    await _sweep(pool, IAP_PAYMENTS_SQL, "payment")
+    await _sweep(pool, TOSS_PAYMENTS_SQL, "payment")
+    await _sweep(pool, PAYMENTS_SQL, "payment")
+
+
 async def purge_deleted(pool, storage_dir: str | None) -> None:
     """Called from the existing cron."""
     if pool is None:
@@ -212,7 +228,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, IDEMPOTENCY_SQL, "idempotency_key")
     await _sweep(pool, SEARCHES_SQL, "search_query")
     await _sweep(pool, EMAIL_SIGNUPS_SQL, "email_signup")
-    await _sweep(pool, PAYMENTS_SQL, "payment")
+    await sweep_payment_records(pool)
     await _sweep(pool, REPORTS_SQL, "report")
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, LINKS_SQL, "document")

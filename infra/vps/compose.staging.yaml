@@ -120,6 +120,7 @@ services:
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      ADMIN_TOKENS: ${ADMIN_TOKENS:-}
       # POST /admin/notices: send a test notice to test accounts only (userIds).
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}

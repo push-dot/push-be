@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import json
+
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import _child_resume, astream_harness, build_harness_graph
+from app.harness.graph import (
+    _OVER_NOTE,
+    _child_resume,
+    _turn_guide_tools,
+    astream_harness,
+    build_harness_graph,
+    tool_bundle,
+)
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
@@ -22,9 +32,14 @@ class IdArgs(BaseModel):
 class MemApprovals:
     def __init__(self):
         self.rows = []
+        self.audit_calls = []
 
     def q(self):
         return self
+
+    async def fetchval(self, sql, *args):
+        self.audit_calls.append((sql, args))
+        return args[0]
 
     async def fetchrow(self, sql, *args):
         wanted = str(args[0])
@@ -85,7 +100,7 @@ def _config():
 def _input(mode: str, text: str = "hi") -> dict:
     return {
         "messages": [HumanMessage(content=text)],
-        "user_id": "user-1",
+        "user_id": "00000000-0000-4000-8000-000000000001",
         "company_id": None,
         "conversation_id": "conv-1",
         "job_id": "job-1",
@@ -99,6 +114,130 @@ async def _events(graph, payload):
     async for event in astream_harness(graph, payload, _config()):
         out.append(event)
     return out
+
+
+class _RecordingChat(ScriptedChat):
+    def __init__(self, replies: list[dict]):
+        super().__init__(replies)
+        self.bound_names: list[list[str]] = []
+
+    def bind_tools(self, tools, **kwargs):
+        self.bound_names.append([tool.name for tool in tools])
+        return super().bind_tools(tools, **kwargs)
+
+
+def _guide_spec() -> HarnessSpec:
+    async def run(ctx: ToolContext, args: IdArgs) -> dict:
+        return {"ok": True}
+
+    def summary(args: IdArgs) -> str:
+        return args.id
+
+    return HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[
+            ToolSpec("search_postings", Tier.READ, IdArgs, run, summary),
+            ToolSpec("start_document", Tier.SAFE_WRITE, IdArgs, run, summary),
+            ToolSpec("edit_document", Tier.SAFE_WRITE, IdArgs, run, summary),
+            ToolSpec("apply_to_posting", Tier.RISKY_WRITE, IdArgs, run, summary),
+        ],
+    )
+
+
+def test_tool_bundle_hides_writes_the_guide_does_not_declare():
+    names = {"search_postings", "start_document", "apply_to_posting"}
+    writes = frozenset({"start_document", "apply_to_posting"})
+    state = {"guide_tools": frozenset({"start_document"})}
+
+    assert tool_bundle(state, names, writes) == {"search_postings", "start_document"}
+
+
+def test_tool_bundle_without_a_guide_read_is_unchanged():
+    names = {"search_postings", "start_document", "apply_to_posting"}
+    writes = frozenset({"start_document", "apply_to_posting"})
+
+    assert tool_bundle({}, names, writes) == names
+
+
+def test_turn_guide_tools_unions_two_guides_read_this_turn():
+    messages = [
+        HumanMessage(content="도와줘"),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "read_guide", "args": {"name": "documents"}, "id": "g1"},
+                {"name": "read_guide", "args": {"name": "job_search"}, "id": "g2"},
+            ],
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({"name": "documents", "tools": ["start_document", "edit_document"]}),
+                "read_guide",
+            ),
+            tool_call_id="g1",
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({"name": "job_search", "tools": ["apply_to_posting"]}),
+                "read_guide",
+            ),
+            tool_call_id="g2",
+        ),
+    ]
+
+    assert _turn_guide_tools(messages) == frozenset(
+        {"start_document", "edit_document", "apply_to_posting"}
+    )
+
+
+def test_turn_guide_tools_ignores_guides_from_earlier_turns():
+    messages = [
+        HumanMessage(content="earlier"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "read_guide", "args": {"name": "documents"}, "id": "g1"}],
+        ),
+        ToolMessage(
+            content=as_data(json.dumps({"name": "documents", "tools": ["edit_document"]}),
+                           "read_guide"),
+            tool_call_id="g1",
+        ),
+        AIMessage(content="done"),
+        HumanMessage(content="next"),
+    ]
+
+    assert _turn_guide_tools(messages) == frozenset()
+
+
+async def test_agent_offers_only_the_write_tools_the_guide_declares():
+    model = _RecordingChat([{"content": "done"}])
+    graph = build_harness_graph(
+        _guide_spec(), MemorySaver(), model=model, db=MemApprovals(), core=object())
+    history = [
+        HumanMessage(content="서류 만들어줘"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "read_guide", "args": {"name": "documents"}, "id": "g1"}],
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({
+                    "name": "documents",
+                    "text": "guide",
+                    "tools": ["start_document", "edit_document"],
+                    "hash": "abc",
+                }),
+                "read_guide",
+            ),
+            tool_call_id="g1",
+        ),
+    ]
+
+    await _events(graph, {**_input("AUTO", "서류 만들어줘"), "messages": history})
+
+    assert model.bound_names
+    assert set(model.bound_names[-1]) == {"search_postings", "start_document", "edit_document"}
 
 
 async def test_auto_runs_safe_and_asks_risky():
@@ -134,6 +273,33 @@ async def test_agent_messages_carry_kst_now_after_the_fixed_prompt():
         if isinstance(message, SystemMessage) and str(message.content).startswith("지금은 ")
     ]
     assert len(notes) == 1
+
+
+async def test_request_drops_an_early_tool_call_that_never_got_a_result():
+    runs = []
+    model = ScriptedChat([{"content": "done"}])
+    graph, _db = _graph(model, runs)
+    history = [
+        HumanMessage(content="earlier"),
+        AIMessage(
+            content="",
+            tool_calls=[_call("bookmark_posting", "c1"), _call("apply_to_posting", "c2")],
+        ),
+        ToolMessage(content="{}", tool_call_id="c1"),
+        AIMessage(content="answered"),
+        HumanMessage(content="next"),
+    ]
+    await _events(graph, {**_input("AUTO", "next"), "messages": history})
+    sent = model.seen[-1]
+    calls = [
+        call["id"] for message in sent if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
+    answered = {
+        message.tool_call_id for message in sent if isinstance(message, ToolMessage)
+    }
+    assert calls == ["c1"]
+    assert set(calls) <= answered
 
 
 async def test_resume_approve_executes_once():
@@ -206,6 +372,18 @@ async def test_two_declines_end_tool_use_for_the_turn():
     )
     assert model.bound_calls[-1] is False
     assert True in model.bound_calls[:-1]
+
+
+async def test_the_last_retry_sums_up_without_tools():
+    runs = []
+    model = ScriptedChat([{"content": "마무리"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, {**_input("AUTO"), "final_attempt": True})
+    assert model.bound_calls == [False]
+    assert any(
+        isinstance(message, SystemMessage) and message.content == _OVER_NOTE
+        for message in model.seen[-1]
+    )
 
 
 async def test_bypass_runs_writes_but_asks_before_applying():
@@ -324,7 +502,8 @@ async def test_after_cap_the_model_answers_without_tool_calls():
 def _state_input():
     from app.harness.runtime import _state
     return _state(
-        {"text": "again", "user_id": "user-1", "conversation_id": "conv-1",
+        {"text": "again", "user_id": "00000000-0000-4000-8000-000000000001",
+         "conversation_id": "conv-1",
          "job_id": "job-2", "access_mode": "BYPASS"},
         {},
     )
@@ -1049,3 +1228,144 @@ async def test_sensitive_numbers_never_reach_a_write_tool():
     tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
     assert tool_messages and "SENSITIVE_VALUE_BLOCKED" in tool_messages[-1].content
     assert "900101-1234567" not in tool_messages[-1].content
+
+
+class _AuditDown(MemApprovals):
+    async def fetchval(self, sql, *args):
+        raise RuntimeError("audit insert failed")
+
+
+class _OrderedAudit(MemApprovals):
+    def __init__(self, order):
+        super().__init__()
+        self.order = order
+
+    async def fetchval(self, sql, *args):
+        self.order.append("audit")
+        return await super().fetchval(sql, *args)
+
+
+async def test_write_does_not_run_when_the_audit_row_cannot_be_written():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1")]},
+        {"content": "done"},
+    ])
+    graph = build_harness_graph(
+        _spec(runs), MemorySaver(), model=model, db=_AuditDown(), core=object())
+    await _events(graph, _input("AUTO"))
+    assert runs == []
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and "AUDIT_UNAVAILABLE" in tool_messages[-1].content
+
+
+async def test_write_audit_row_is_written_before_the_tool_runs():
+    order = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1", "s3cr3t-value")]},
+        {"content": "done"},
+    ])
+    db = _OrderedAudit(order)
+    graph = build_harness_graph(
+        _spec(order), MemorySaver(), model=model, db=db, core=object())
+    await _events(graph, _input("AUTO"))
+    assert order == ["audit", ("bookmark", "s3cr3t-value")]
+    assert len(db.audit_calls) == 1
+    params = db.audit_calls[0][1]
+    assert params[1] == "tool.executing"
+    assert params[8] == ["argKeys"]
+    assert "s3cr3t-value" not in repr(db.audit_calls)
+
+
+async def test_read_tool_still_runs_when_the_audit_row_cannot_be_written():
+    runs = []
+
+    async def read(ctx: ToolContext, args: IdArgs) -> dict:
+        runs.append(("read", args.id))
+        return {"ok": True}
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_posting", Tier.READ, IdArgs, read, lambda args: args.id)],
+    )
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_posting", "c1")]},
+        {"content": "done"},
+    ])
+    graph = build_harness_graph(
+        spec, MemorySaver(), model=model, db=_AuditDown(), core=object())
+    await _events(graph, _input("AUTO"))
+    assert runs == [("read", "p1")]
+
+
+def _read_spec(runs: list) -> HarnessSpec:
+    async def read(ctx: ToolContext, args: IdArgs) -> dict:
+        runs.append(args.id)
+        return {"text": "결과"}
+
+    return HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_same", Tier.READ, IdArgs, read, lambda args: args.id)],
+    )
+
+
+async def test_third_identical_read_audits_loop_guard_and_asks_once(monkeypatch):
+    inserted = []
+
+    async def fake_insert(db, user_id, conversation_id, event, document_id, tool_args=None):
+        inserted.append(event)
+
+    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_same", "c1")]},
+        {"tool_calls": [_call("read_same", "c2")]},
+        {"tool_calls": [_call("read_same", "c3")]},
+        {"tool_calls": [_call("read_same", "c4")]},
+        {"content": "끝"},
+    ])
+    db = MemApprovals()
+    graph = build_harness_graph(
+        _read_spec(runs), MemorySaver(), model=model, db=db, core=object())
+    events = await _events(graph, _input("AUTO"))
+
+    assert runs == ["p1"], "only the first identical read executes"
+    audits = [call for call in db.audit_calls if "record_bot_audit_event" in call[0]]
+    assert len(audits) == 1
+    params = audits[0][1]
+    assert params[3] == "policy.loop_guard"
+    assert params[9] == "REPEATED_CALL"
+    assert len(inserted) == 1
+    card = inserted[0]
+    assert card["kind"] == "LOOP_GUARD"
+    assert [option["id"] for option in card["options"]] == ["retry_other", "stop"]
+    choices = [event for event in events if event.get("type") == "choice"]
+    assert len(choices) == 1
+    assert choices[0]["id"] == card["id"]
+
+
+async def test_third_identical_read_without_db_refuses_without_a_card(monkeypatch):
+    inserted = []
+
+    async def fake_insert(*args, **kwargs):
+        inserted.append(args)
+
+    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_same", "c1")]},
+        {"tool_calls": [_call("read_same", "c2")]},
+        {"tool_calls": [_call("read_same", "c3")]},
+        {"content": "끝"},
+    ])
+    graph = build_harness_graph(
+        _read_spec(runs), MemorySaver(), model=model, db=None, core=object())
+    events = await _events(graph, _input("AUTO"))
+
+    assert runs == ["p1"]
+    assert inserted == []
+    assert not [event for event in events if event.get("type") == "choice"]
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and "같은 읽기 도구를 세 번" in tool_messages[-1].content

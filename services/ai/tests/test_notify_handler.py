@@ -124,7 +124,7 @@ async def test_expo_push_raises_on_503_and_network_error():
 
 
 @pytest.mark.asyncio
-async def test_expo_push_is_skipped_without_token_and_sends_bearer_with_one():
+async def test_expo_push_sends_without_token_and_sends_bearer_with_one():
     seen = []
 
     def handler(request):
@@ -132,11 +132,11 @@ async def test_expo_push_is_skipped_without_token_and_sends_bearer_with_one():
         return httpx.Response(200, json={})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await expo_push("", client)([{"to": "t"}]) == 0
-        assert await expo_push("expo-secret", client)([{"to": "t"}]) == 1
-    assert len(seen) == 1
-    assert str(seen[0].url) == EXPO_PUSH
-    assert seen[0].headers["authorization"] == "Bearer expo-secret"
+        await expo_push("", client)([{"to": "t"}])
+        await expo_push("expo-secret", client)([{"to": "t"}])
+    assert [str(request.url) for request in seen] == [EXPO_PUSH, EXPO_PUSH]
+    assert "authorization" not in seen[0].headers
+    assert seen[1].headers["authorization"] == "Bearer expo-secret"
 
 
 @pytest.mark.asyncio

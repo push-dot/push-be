@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, patch, del, ref, obj, closed, arr, str, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
+import { get, post, patch, del, ref, obj, closed, arr, str, int, uuid, dateTime, nullable, enumOf, body, ok, noContent, pathParam } from "./shared.ts";
 
 const id = pathParam("id");
 const text = { ...str, minLength: 1, maxLength: 300, description: "One fact the bots keep about the user, in Korean. Outer spaces are dropped." };
@@ -56,5 +56,35 @@ export const routes: Array<Route> = [
     description: "action=hide or not_useful. The SQL detection step skips the item until expiresAt; repeating the same action refreshes the 30 days.",
     body: body(ref("CheckFeedbackBody")),
     responses: { 200: ok(ref("CheckFeedback")) },
+  }),
+  post("core", "/api/v1/me/suggestion-outcomes", {
+    tag: "me",
+    summary: "Record what the user did with a suggestion",
+    description: "The Idempotency-Key is the dedupe key: the first write answers 201, a repeat of the same key answers 200 and stores nothing. Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.",
+    body: body(closed({
+      itemKey: { ...str, minLength: 1, maxLength: 200, description: "The suggestion key, as check-feedback uses it" },
+      outcome: enumOf("accepted", "started", "dismissed"),
+    })),
+    responses: {
+      201: ok(obj({ itemKey: str, outcome: enumOf("accepted", "started", "dismissed") }), "Recorded"),
+      200: ok(obj({ itemKey: str, outcome: enumOf("accepted", "started", "dismissed") }), "Already recorded"),
+      400: { description: "VALIDATION_ERROR" },
+    },
+  }),
+  get("core", "/api/v1/me/suggestion-outcomes/summary", {
+    tag: "me",
+    summary: "Count suggestion outcomes per outcome and per item key",
+    description: "Only the caller's rows with createdAt in [from, to], at most 366 days. totals counts every outcome; items lists the top 100 item keys by total.",
+    params: [
+      { name: "from", in: "query", required: true, schema: dateTime },
+      { name: "to", in: "query", required: true, schema: dateTime },
+    ],
+    responses: {
+      200: ok(obj({
+        totals: obj({ accepted: int, started: int, dismissed: int }),
+        items: arr(obj({ itemKey: str, accepted: int, started: int, dismissed: int })),
+      })),
+      400: { description: "VALIDATION_ERROR" },
+    },
   }),
 ];

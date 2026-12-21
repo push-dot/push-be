@@ -1,3 +1,4 @@
+<!-- tools: start_document, edit_document -->
 # 서류 작성·수정 절차
 
 1. 새 이력서, 포트폴리오, 자기소개서는 start_document로 시작해요. 공고나 자료에 맞춰 만들어 달라는 요청도 같아요.

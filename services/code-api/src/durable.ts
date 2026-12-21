@@ -91,21 +91,27 @@ export class CodeSession {
   }
 }
 
-/** The key proxy's entrypoint factory, or undefined when CODE_KEY_PROXY is not "1". */
+/** The key proxy's entrypoint factory, or undefined when CODE_KEY_PROXY is "0". */
 export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefined {
-  if (env.CODE_KEY_PROXY !== "1") {return undefined;}
+  if (env.CODE_KEY_PROXY === "0") {
+    if ((env.APP_ENV || "production") !== "development") {
+      throw new Error("CODE_KEY_PROXY=0 is not allowed in production: the key proxy pins Code model calls to approved US providers (D4)");
+    }
+    // D4: the provider pin lives in the key proxy; CODE_KEY_PROXY=0 is for local tests only.
+    return undefined;
+  }
   const make = state.exports?.OpenRouterEgress;
   if (!make) {throw new Error("CODE_KEY_PROXY is on but the OpenRouterEgress export is missing");}
   return (key) => make({ props: { key } });
 }
 
 /**
- * The allowlist's gate for this session, or undefined when CODE_EGRESS_ALLOWLIST is not "1". The gate needs the key proxy:
+ * The allowlist's gate for this session, or undefined when CODE_EGRESS_ALLOWLIST is "0". The gate needs the key proxy:
  * with no internet, openrouter.ai is reachable only through OpenRouterEgress.
  */
 export function gateOf(state: DoState, env: CodeEnv, sessionId: string): EgressBinding | undefined {
-  if (env.CODE_EGRESS_ALLOWLIST !== "1") {return undefined;}
-  if (env.CODE_KEY_PROXY !== "1") {throw new Error("CODE_EGRESS_ALLOWLIST=1 needs CODE_KEY_PROXY=1: without the key proxy the container could not reach openrouter.ai");}
+  if (env.CODE_EGRESS_ALLOWLIST === "0") {return undefined;}
+  if (env.CODE_KEY_PROXY === "0") {throw new Error("CODE_EGRESS_ALLOWLIST=1 needs CODE_KEY_PROXY=1: without the key proxy the container could not reach openrouter.ai");}
   const make = state.exports?.EgressGate;
   if (!make) {throw new Error("CODE_EGRESS_ALLOWLIST is on but the EgressGate export is missing");}
   return make({ props: { sessionId } });
@@ -122,6 +128,10 @@ function neonQuery(databaseUrl: string): Sql {
   const sql = neon(databaseUrl);
   return {
     query: async (text, params) => rowsOf(await sql.query(text, params ?? [])),
+    transaction: async (statements) => {
+      const results = await sql.transaction(statements.map((statement) => sql.query(statement.text, statement.params ?? [])));
+      return results.map((rows) => rowsOf(rows));
+    },
   };
 }
 

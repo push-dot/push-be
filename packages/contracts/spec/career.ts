@@ -555,11 +555,12 @@ export const routes: Array<Route> = [
     responses: { 200: ok(obj({ wakeups: arr(obj({
       id: uuid,
       routineId: nullable(uuid),
-      source: enumOf("routine", "event"),
+      source: enumOf("routine", "event", "proposed"),
       slotKey: str,
       scheduledFor: dateTime,
-      status: enumOf("QUEUED", "RUNNING", "DONE", "SKIPPED", "FAILED"),
+      status: enumOf("QUEUED", "RUNNING", "DONE", "SKIPPED", "FAILED", "CANCELED"),
       reason: nullable(str),
+      note: { ...nullable(str), description: "proposed: what the Bot said it will check" },
       modelCalled: bool,
       jobId: nullable(uuid),
       createdAt: dateTime,
@@ -599,6 +600,17 @@ export const routes: Array<Route> = [
     summary: "Mark a routine suggestion done",
     params: [pathParam("id")],
     responses: { 200: ok(obj({ id: uuid, status: enumOf("done") })) },
+  }),
+  post("core", "/api/v1/me/followups/{id}/cancel", {
+    tag: "bots",
+    summary: "Cancel a schedule the user approved",
+    description: "Idempotent: a canceled one answers the same 200. 409 INVALID_TRANSITION once it runs or ran. 404 when it is not the caller's proposed wakeup.",
+    params: [pathParam("id")],
+    responses: {
+      200: ok(obj({ id: uuid, status: enumOf("CANCELED") })),
+      404: { description: "NOT_FOUND" },
+      409: { description: "INVALID_TRANSITION" },
+    },
   }),
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
@@ -651,16 +663,59 @@ export const routes: Array<Route> = [
     body: body(closed({ fileId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
+  get("core", "/api/v1/integrations/notion", {
+    tag: "integrations",
+    summary: "Get Notion connection status",
+    description: "Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set.",
+    planned: true,
+    responses: { 200: ok(ref("NotionIntegration")) },
+  }),
+  get("core", "/api/v1/integrations/notion/search", {
+    tag: "integrations",
+    summary: "List Notion pages the user's connection can read",
+    description: "For the page picker. Notion search, pages only. picked: the page is in the selection. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 502 PROVIDER_ERROR.",
+    planned: true,
+    params: [query("q", { type: "string", maxLength: 200 }), ...pageParams],
+    responses: { 200: okPage(ref("NotionPage")) },
+  }),
+  get("core", "/api/v1/integrations/notion/connect", {
+    tag: "integrations",
+    summary: "Start a per-user Notion OAuth connection",
+    description: "Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
+    responses: { 200: ok(obj({ authorizationUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  get("core", "/api/v1/integrations/notion/callback", {
+    tag: "integrations",
+    summary: "Notion OAuth callback",
+    description: "Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>.",
+    auth: "public",
+    params: [query("state"), query("code")],
+    responses: { 302: redirect("Redirect to the app with the connection status") },
+  }),
   post("core", "/api/v1/integrations/notion/import", {
     tag: "integrations",
     summary: "Import a user-picked Notion page into RAG",
-    description: "K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.",
+    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page.",
     body: body(closed({ pageId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
+  }),
+  get("core", "/api/v1/integrations/notion/pages", {
+    tag: "integrations",
+    summary: "List the Notion pages the user picked for import",
+    description: "K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    responses: { 200: ok(obj({ pageIds: arr(str) })) },
+  }),
+  put("core", "/api/v1/integrations/notion/pages", {
+    tag: "integrations",
+    summary: "Replace the Notion pages the user picks for import",
+    description: "K-07: stores 0 to 100 page ids, replacing the previous selection, and returns the sorted unique list. 400 VALIDATION_ERROR when an id is not a Notion page id or there are more than 100. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    body: body(closed({ pageIds: { type: "array", items: str, maxItems: 100 } })),
+    responses: { 200: ok(obj({ pageIds: arr(str) })) },
   }),
   del("core", "/api/v1/integrations/notion", {
     tag: "integrations",
     summary: "Disconnect Notion and delete its imported sources",
+    description: "Deletes imported Notion sources, page selections and the stored per-user connection.",
     responses: { 204: noContent },
   }),
   get("core", "/api/v1/integrations/github/contents", {
@@ -703,6 +758,8 @@ export const routes: Array<Route> = [
 
 export const schemas = {
   RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
+  NotionIntegration: obj({ enabled: bool, connected: bool, pageIds: arr(str) }),
+  NotionPage: obj({ id: str, title: str, url: nullable(str), lastEditedAt: dateTime, picked: bool }),
   CareerAiOptions: {
     ...obj({
       provider: str,

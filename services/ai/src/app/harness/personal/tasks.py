@@ -14,8 +14,8 @@ TERMINAL = frozenset({"done", "canceled"})
 TRANSITIONS = {
     "open": frozenset({"waiting", "done", "canceled"}),
     "waiting": frozenset({"open", "done", "canceled"}),
-    "done": frozenset(),
-    "canceled": frozenset(),
+    "done": frozenset({"open"}),
+    "canceled": frozenset({"open"}),
 }
 
 _COLS = (
@@ -219,7 +219,7 @@ async def upsert_task(
         old_status = str(current["status"])
         new_status = status or old_status
         if old_status in TERMINAL and (
-            new_status != old_status
+            (new_status != old_status and new_status not in TRANSITIONS[old_status])
             or (clean_title is not None and clean_title != str(current["title"]))
             or (due_at is not None and due_at != current["due_at"])
         ):
@@ -292,3 +292,42 @@ async def upsert_task(
     if hasattr(db, "do"):
         return to_jsonable(await db.do(work))  # type: ignore[no-untyped-call, no-any-return]
     return to_jsonable(await work())  # type: ignore[no-untyped-call, no-any-return]
+
+
+async def set_task_status(
+    db: Any, user_id: Any, task_id: UUID, status: str, expected_revision: int,
+    *, now: datetime | None = None,
+) -> dict[str, Any]:
+    """User route: the status the task already has answers unchanged with no revision check."""
+    uid = _uid(user_id)
+    if db is None or uid is None:
+        return {"error": "NOT_FOUND", "status": 404}
+    row = await db.q().fetchrow(
+        f"SELECT {_COLS} FROM bot_tasks WHERE id = $1 AND user_id = $2",
+        task_id,
+        uid,
+    )
+    if row is None:
+        return {"error": "NOT_FOUND", "status": 404}
+    old_status = str(row["status"])
+    if old_status == status:
+        return to_jsonable({"task": _row(row), "unchanged": True})
+    if status not in TRANSITIONS[old_status]:
+        return {
+            "error": "INVALID_TRANSITION",
+            "status": 409,
+            "from": old_status,
+            "to": status,
+        }
+    result = await upsert_task(
+        db,
+        uid,
+        task_id=task_id,
+        status=status,
+        expected_revision=expected_revision,
+        actor="user",
+        now=now,
+    )
+    if "task" in result:
+        result["unchanged"] = False
+    return result

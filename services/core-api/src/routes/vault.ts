@@ -178,8 +178,9 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
   const bound = site ?? cardSite;
   if (kind === "login" && !bound) {throw fieldError("site.domain", "is required for a login");}
   if (Object.values(fields).some(refusedValue)) {throw refused();}
-  if (identityOf(asked) && body.identityConsent !== true) {
-    throw new HttpError(403, "IDENTITY_CONSENT_REQUIRED", "consent is required for an identity document");
+  // An old card opened before D2 may still ask for an identity document; it is never saved.
+  if (identityOf(asked)) {
+    throw new HttpError(422, "IDENTITY_NOT_ACCEPTED", "identity documents are not accepted");
   }
   const domain = bound ? bound.domain : null;
   const label = typeof asked.label === "string" ? asked.label : "";
@@ -193,7 +194,7 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
     if (kind === "login") {await query(q, "DELETE FROM vault_secrets WHERE user_id = $1 AND kind = 'login' AND site_domain = $2", [ctx.user.id, domain]);}
     await query(q,
       "INSERT INTO vault_secrets (id, user_id, kind, label, site_domain, mode, ciphertext, nonce, key_version, identity, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'base64'), decode($8, 'base64'), $9, $10, $11::timestamptz, $12::timestamptz)",
-      [secretRef, ctx.user.id, kind, label, domain, mode, sealed.ciphertext, sealed.nonce, sealed.keyVersion, identityOf(asked), ctx.now.toISOString(), expiresAt]);
+      [secretRef, ctx.user.id, kind, label, domain, mode, sealed.ciphertext, sealed.nonce, sealed.keyVersion, false, ctx.now.toISOString(), expiresAt]);
     if (kind === "login") {
       const loginSite = cardSite ?? bound;
       if (loginSite) {
@@ -402,25 +403,27 @@ export const answerSecretUse = async (ctx: Ctx): Promise<Response> => {
 
 const CARD_TYPES = new Map([["SECURE_INPUT", "request_secure_input"], ["SECRET_USE", "request_secret_use"]]);
 
+export const vaultFrame = (row: Row): JsonObject => {
+  const payload = jsonOf(row.tool_args);
+  const kind = String(row.kind);
+  const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
+  if (kind === "SECURE_INPUT") {
+    Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
+  } else {
+    Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
+  }
+  frame.status = "pending";
+  frame.expiresAt = ts(row.expires_at);
+  return frame;
+};
+
 export const listRequests = async (ctx: Ctx): Promise<Response> => {
   if (ctx.url.searchParams.get("status") !== "pending") {throw fieldError("status", "must be pending");}
   const rows = await query(ctx.deps.query,
     `SELECT id, kind, expires_at, tool_args FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING' AND (expires_at IS NULL OR expires_at > $3::timestamptz)
      ORDER BY created_at DESC, id LIMIT ${LIST_LIMIT}`,
     [ctx.user.id, VAULT_KINDS, ctx.now.toISOString()]);
-  const items = rows.rows.map((row): JsonObject => {
-    const payload = jsonOf(row.tool_args);
-    const kind = String(row.kind);
-    const frame: JsonObject = { type: CARD_TYPES.get(kind) ?? kind, requestId: String(row.id) };
-    if (kind === "SECURE_INPUT") {
-      Object.assign(frame, { kind: payload.kind ?? null, label: payload.label ?? "", site: payload.site ?? null, mode: payload.mode ?? "persistent", identity: payload.identity === true });
-    } else {
-      Object.assign(frame, { secretRef: payload.secretRef ?? null, site: payload.site ?? null, label: payload.label ?? "" });
-    }
-    frame.status = "pending";
-    frame.expiresAt = ts(row.expires_at);
-    return frame;
-  });
+  const items = rows.rows.map((row): JsonObject => vaultFrame(row));
   return data(200, { items }, ctx.rid);
 };
 
@@ -447,6 +450,7 @@ const requestPayload = async (ctx: Ctx, kind: (typeof AI_KINDS)[number], raw: Js
     if (secretKind === "login" && !site) {throw fieldError("payload.site", "is required for a login");}
     const identity = raw.identity === undefined ? false : raw.identity;
     if (typeof identity !== "boolean") {throw fieldError("payload.identity", "must be true or false");}
+    if (identity) {throw fieldError("payload.identity", "identity documents are not accepted");}
     return { kind: secretKind, label: textOf(raw.label, "payload.label", 1, 100), site: siteJson(site), mode: oneOf(MODES, raw.mode ?? "persistent", "payload.mode"), identity };
   }
   forbidExtra(raw, ["secretRef"]);

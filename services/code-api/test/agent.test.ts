@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
@@ -88,7 +88,7 @@ class FakeSandbox implements Sandbox {
   killed = 0;
   agent: (signal: AbortSignal) => AsyncIterable<string>;
   agentExit = 0;
-  keyProxy?: KeyProxy;
+  keyProxy: KeyProxy | undefined = { setKey: async () => undefined };
   allowlist?: boolean;
   diff: Array<string> = PATCH;
   ahead = 1;
@@ -233,7 +233,7 @@ class FakeCore implements CoreRuns {
   }
 
   pushTokens: Array<string> = [];
-  failPush: HttpError | null = null;
+  failPush: Error | null = null;
   pushAs: PublishedAs = "app";
 
   pushToken(runId: string) {
@@ -332,7 +332,7 @@ test("secrets stay out of events and each reaches only the command that needs it
   assert.doesNotMatch(stored, /sk-or-v1-/);
   assert.doesNotMatch(stored, /ghs_/);
   const agentEnv = sandbox.envOf("opencode");
-  assert.equal(agentEnv.OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(agentEnv.OPENROUTER_API_KEY, PROXIED_KEY);
   assert.equal(Object.values(agentEnv).some((value) => value.includes(GH_TOKEN)), false);
   assert.equal(agentEnv.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
   assert.doesNotMatch(agentEnv.OPENCODE_CONFIG_CONTENT ?? "", /sk-or-v1-/);
@@ -406,7 +406,7 @@ test("the agent waits for both the key and the container: the container starts b
   const { outcome, events } = await pending;
   assert.equal(outcome, "completed");
   assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
-  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, PROXIED_KEY);
   assert.deepEqual(core.keys, [core.settled[0]?.runId]);
   assert.deepEqual(events.slice(0, 2).map((event) => event.payload.phase), ["preparing", "running"]);
 });
@@ -470,7 +470,7 @@ test("a session without a repository works in a scratch folder and opens no pull
   assert.equal(core.pulls.length, 0);
   assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "git"), false);
   assert.equal(events.at(-1)?.payload.prUrl, undefined);
-  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, PROXIED_KEY);
 });
 
 test("a follow-up keeps the open pull request link and the agent session", async () => {
@@ -781,7 +781,11 @@ test("through the session runtime: /cancel stops the agent, the session goes idl
   assert.equal((await post(rt, "/start", id, JSON.stringify({ text: "add a test" }))).status, 202);
   await until(() => sandbox.execs.some((exec) => exec.argv[0] === "opencode"));
   const cancelled = await post(rt, "/cancel", id);
-  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.status, 202);
+  const cancelledBody: { data: { status: string; outcome: string | null; endedAt: string | null } } = await cancelled.json();
+  assert.equal(cancelledBody.data.status, "idle");
+  assert.equal(cancelledBody.data.outcome, "cancelled");
+  assert.equal(cancelledBody.data.endedAt, AT);
   assert.equal((await store.getSession(id))?.status, "idle");
   await until(() => core.settled.length === 1);
   assert.ok(sandbox.killed >= 1);
@@ -945,6 +949,30 @@ test("through the session runtime: a failed push marks the publish FAILED and ap
   sandbox.pushExit = 0;
   assert.equal((await approve(rt, id, "k")).status, 200);
   assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
+});
+
+test("through the session runtime: a database error during the push stores and returns only its SQLSTATE", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
+  const core = new FakeCore();
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "test-secret", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  core.failPush = Object.assign(
+    new Error('duplicate key value violates unique constraint "users_email_key" Key (email)=(someone@example.com)'),
+    { code: "23505", constraint: "users_email_key", table: "users" },
+  );
+  const failed = await approve(rt, id, "k");
+  assert.equal(failed.status, 502);
+  const failedBody: { error: { code: string; message: string } } = await failed.json();
+  assert.equal(failedBody.error.code, "GITHUB_PUSH_FAILED");
+  assert.equal(failedBody.error.message, "database error");
+  assert.equal(JSON.stringify(failedBody).includes("someone@example.com"), false);
+  const stored = await store.getPublish(id);
+  assert.deepEqual(stored?.error, { code: "DATABASE_ERROR", message: "database error" });
+  assert.equal(JSON.stringify(stored ?? null).includes("someone@example.com"), false);
 });
 
 test("with a repository the agent gets push-action; what it proposed becomes pending actions, scrubbed, after the run", async () => {
@@ -1419,11 +1447,19 @@ test("key proxy on: the agent gets a dummy key and the CA env, the real key is s
   assert.equal(outcome, "completed");
   assert.deepEqual(keys, [OR_KEY, ""]);
   const env = sandbox.envOf("opencode");
-  assert.equal(env.OPENROUTER_API_KEY, "push-proxied");
+  assert.equal(env.OPENROUTER_API_KEY, PROXIED_KEY);
   assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
   assert.equal(env.SSL_CERT_FILE, "/etc/ssl/certs/ca-certificates.crt");
   for (const exec of sandbox.execs) {assert.ok(!JSON.stringify(exec.options.env ?? {}).includes(OR_KEY));}
   assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("a normal proxied run never puts the real key in an exec env value", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  const { outcome } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  const values = sandbox.execs.flatMap((exec) => Object.values(exec.options.env ?? {}));
+  assert.equal(values.includes(OR_KEY), false);
 });
 
 test("key proxy on: a failed agent run still clears the key", async () => {
@@ -1449,13 +1485,16 @@ test("key proxy on: a container that cannot use the proxy fails the run before t
   assert.ok(!JSON.stringify(events).includes(OR_KEY));
 });
 
-test("key proxy off: the agent gets the real key and no proxy env", async () => {
+test("no key proxy: run fails KEY_PROXY_UNAVAILABLE and no exec env contains the real key", async () => {
   const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
-  await run(sandbox, new FakeCore());
-  const env = sandbox.envOf("opencode");
-  assert.equal(env.OPENROUTER_API_KEY, OR_KEY);
-  assert.equal(env.NODE_EXTRA_CA_CERTS, undefined);
-  assert.equal(env.SSL_CERT_FILE, undefined);
+  sandbox.keyProxy = undefined;
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.equal(events.at(-1)?.payload.code, "KEY_PROXY_UNAVAILABLE");
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  for (const exec of sandbox.execs) {
+    assert.equal(Object.values(exec.options.env ?? {}).includes(OR_KEY), false);
+  }
 });
 
 /** A container that records the intercepts and what runs as root. `caExit` is what the CA script exits with. */

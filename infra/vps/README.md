@@ -60,7 +60,8 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be`. AI 서비스가 act-as 요청에 HMAC 서명을 붙이는 키다. AI는 값을 보내지 않고 게이트웨이가 서명을 확인한 뒤 서비스 바인딩으로 core에 넘긴다 |
 | `INTERNAL_JOB_TOKEN` | VPS, `push-be-core`. AI 서비스가 core `/api/v1/internal/notifications/*`를 부를 때 쓰는 Bearer 토큰 |
 | `DISPATCH_SECRET` | VPS, `push-be-core`. `sms-api`도 이 값(`SMS_API_SECRET`)으로 core 요청을 확인한다 |
-| `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` |
+| `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` (`owner` 운영자) |
+| `ADMIN_TOKENS` | VPS 디스패처 `/admin/*` 운영자별 토큰(선택). `이름:토큰`의 쉼표 목록 |
 | `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
 | `OPENROUTER_API_KEY` | VPS |
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
@@ -97,6 +98,20 @@ VPS에서는 `push-bot`, `push-agent`, `ingest-worker`, `dispatcher`, `notify-wo
 | **Direct** (pooler 없는 호스트) | compute당 `max_connections`가 작다. 여러 VPS 컨테이너 풀 + Workers 동시 호출이 겹치면 `too many connections`가 날 수 있다. `migrate.yml`처럼 마이그레이션 전용으로만 쓰는 편이 낫다. |
 
 Neon 문서: [Connection pooling](https://neon.com/docs/connect/connection-pooling). 풀 크기 튜닝은 `DB_POOL_*`, `CHECKPOINTER_POOL_MAX_SIZE` env로 한다. 기본 10/4는 풀러 URL을 전제로 한 보수적인 상한이다.
+
+## DB 백업과 복원 연습
+
+Neon 시점 복원(PITR)의 보존 기간은 요금제에 달렸다. 콘솔 **Settings > Storage**에서 확인한다. 기간 값은 이 문서에 적지 않는다.
+
+복원 연습은 `scripts/db-restore-rehearsal.sh`가 한다. 부모 브랜치의 한 시점에서 `rehearsal-<UTC 시각>` 브랜치를 만들고, 그 브랜치에 `db/tests/schema_checks.sql`을 적용한 뒤 `schema_migrations`의 마지막 이름과 `users` 행 수를 읽는다. 필요한 env는 `NEON_API_KEY`, `NEON_PROJECT_ID`, `NEON_PARENT_BRANCH_ID`다. `NEON_DATABASE`(기본 `neondb`), `NEON_ROLE`(기본 `neondb_owner`), `REHEARSAL_AT`(RFC3339, 기본 1시간 전)은 선택이다. 마지막 줄이 `schema checks passed`로 끝나면 통과다. 만든 브랜치는 스크립트가 지우지 않는다. 승인 뒤 콘솔에서 손으로만 지운다.
+
+백업은 `scripts/db-backup.sh`가 한다. `DATABASE_URL`, age 공개 키 `AGE_RECIPIENT`, `BACKUP_DIR`를 env로 준다. `pg_dump -Fc` 출력을 곧바로 `age`로 암호화하므로 평문 덤프는 디스크에 닿지 않는다. 파일 이름은 `push-<UTC 시각>.dump.age`다. age 개인 키는 서버나 저장소에 두지 않는다. 볼트 마스터 키와 암호화 키는 백업과 같은 곳에 두지 않는다. 정기 백업은 아직 없다. cron도 워크플로 스케줄도 없다.
+
+실제 복원 순서:
+
+1. 복원 시점 브랜치를 만든다. 연습 스크립트에 `REHEARSAL_AT`을 주거나 콘솔에서 만든다.
+2. 그 브랜치에서 `schema_checks.sql`이 통과하는지 확인한다.
+3. 앱 `DATABASE_URL`을 바꾸기 전에 운영 책임자 승인을 받는다.
 
 ## 테스트 서버 (staging)
 
@@ -243,9 +258,14 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 디스패처 호스트에서 `Authorization: Bearer <ADMIN_TOKEN>`으로 부른다.
 
+운영자마다 다른 토큰을 줘요. `ADMIN_TOKENS`에 `이름:토큰`을 쉼표로 이어서 넣어요. 이름은 소문자·숫자·하이픈 1~32자, 토큰은 32자 이상이에요. 예: `ADMIN_TOKENS=minji:<32자 이상>,hyunsoo:<32자 이상>`. 기존의 `ADMIN_TOKEN`은 `owner` 운영자 토큰으로 그대로 동작해요. 잘못된 항목은 건너뛰고 경고를 남겨요.
+
+모든 `/admin/*` 호출은 `admin_access_log`에 운영자, 메서드, 경로, 응답 상태, 시각으로 2년 동안 남아요. 토큰과 요청 본문은 기록하지 않아요. core-api 크론이 1년 지난 `browser_actions`와 `bot_audit_events`를 지워요.
+
 | 요청 | 결과 |
 | --- | --- |
 | `GET /admin/queue/stats` | 스트림별 `{length, oldestAgeSec, pending}`, 작업 종류별 24시간 `{waitP50, waitP95, runP50, runP95, failRate, dead}`, `neon:{dbSizeBytes, ragNodes}` |
+| `GET /admin/doctor` | `db`·`queue`·`mail`·`sms`·`r2`·`model`을 동시에 확인한다. 각각 `ok`·`fail`·`skipped`이고 `ok`는 `fail`이 하나도 없을 때만 true다. 응답에는 이름과 상태만 있고 예외 메시지·URL·키는 넣지 않는다 |
 | `GET /admin/jobs?status=DEAD` | 작업 목록 (최대 200건) |
 | `POST /admin/jobs/{id}/retry` | `DEAD`·`FAILED` 작업을 `QUEUED`로 되돌리고 크레딧을 다시 예약한다. 아래 응답은 아무것도 바꾸지 않는다. 대상이 `DEAD`·`FAILED`가 아니면 `409` |
 | `402 INSUFFICIENT_CREDITS` | 사용 가능 잔액이 예약액보다 적다. 잔액이 채워진 뒤 다시 부른다 |
@@ -258,8 +278,15 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 
 약관·처리방침을 바꿀 때 30일 전에 알린다. 한 요청이 살아 있는 모든 계정(탈퇴 신청 중 제외)에 `NOTICE` 알림을 쓰고, 모든 기기에 푸시를 보내고(Push, Push Bot 둘 다), 기업 계정 이메일로 같은 내용을 Resend로 보낸다. 서비스 운영에 필요한 법정 고지라 광고가 아니므로 광고 수신 동의와 알림 설정을 보지 않고 "(광고)"를 붙이지 않는다.
 
-- 시행일은 보낸 날(Asia/Seoul) + 30일이다. 서버가 정하고, 제목·본문·메일의 `{effectiveOn}`을 `2027년 1월 5일`처럼 바꾼다.
+- `kind: "ad"`는 마케팅 수신에 동의한 계정에만 보내요. 기업 계정만이 아니라 이메일 주소가 있는 동의 계정 모두에 메일을 보내요.
+- 광고는 한국 시간(Asia/Seoul)으로 21:00부터 다음 날 08:00까지 보낼 수 없어요(`422 QUIET_HOURS`). `dryRun: true`는 시간과 관계없이 확인할 수 있어요.
+- 광고는 제목과 메일 제목이 `(광고)`로 시작해야 하고, 본문과 메일 `text`·`html`에 `수신 거부` 안내가 있어야 해요.
+- 시행일은 보내는 날(Asia/Seoul) + 30일이다. `publishAt`으로 예약하면 예약한 날(Asia/Seoul) + 30일이다. 서버가 정하고, 제목·본문·메일의 `{effectiveOn}`을 `2027년 1월 5일`처럼 바꾼다.
 - `key`가 같은 공지는 다시 보내지 않는다(`409 ALREADY_SENT`). 보낸 기록과 수는 `notice_broadcasts`에 남는다.
+- `publishAt`(ISO 시각)을 주면 그 시각에 보낸다. 지금부터 60일 안의 미래만 되고, 응답은 `202`와 `key`, `publishAt`, `effectiveOn`, `revision`이다. 예약한 공지는 그 시각까지 알림·푸시·메일을 쓰지 않는다.
+- 예약한 공지는 `PATCH /admin/notices/{key}`로 고친다. 본문에 `revision`을 함께 보내고, `title`·`body`·`url`·`mail`·`publishAt` 중 바꿀 것만 보낸다. 서버는 `revision`이 같을 때만 고치고 1을 올린다. 다르면 `409 REVISION_CONFLICT`, 이미 보냈으면 `409 ALREADY_SENT`다.
+- `POST /admin/notices/{key}/withdraw`는 공지를 거둔다. 예약한 공지는 보내지 않고, 보낸 공지는 앱 배너에서만 숨긴다. `notice_broadcasts` 행과 `NOTICE` 알림은 지우지 않는다. 두 번 불러도 처음 시각이 남는다.
+- 만든·예약한·고친·거둔·예약 발송한 기록은 `admin_access_log`의 `detail`에 `key`, `action`(`send`·`schedule`·`patch`·`withdraw`·`scheduled_send`), `revision`으로 남는다. 예약 발송은 `operator`가 `dispatcher`다.
 - `userIds`(최대 100개)를 주면 그 계정에만 보낸다. 앱 배너(`GET /api/v1/me/notice`)도 그 계정에만 보인다.
 - `dryRun: true`는 아무것도 쓰지 않고, 날짜를 넣은 문구와 받는 사람 수(`personal`, `employer`, `emails`, `devices`)를 돌려준다.
 - `mail`을 주었는데 `RESEND_API_KEY`나 `MAIL_FROM`이 없으면 `503`이다. `EXPO_ACCESS_TOKEN`이 없으면 알림 목록에만 쓰고 푸시는 0건이다.
@@ -297,6 +324,8 @@ curl -sS -X POST "https://$DISPATCH_HOST/admin/notices" \
 
 1. Discord에 `#push-alerts` 채널과 웹훅을 만들어 `DISCORD_ALERT_WEBHOOK_URL`에 넣는다.
 2. Better Stack 무료 업타임 체크 2개(게이트웨이 `/healthz`, `https://<AI_HOST>/healthz`)를 만들고 같은 Discord 채널에 연결한다. `AGENT_HOST`를 쓰면 `https://<AGENT_HOST>/healthz`도 추가한다.
+
+매일 09:00(KST) GitHub Actions provider check가 임베딩·리랭크·공고 분석·문서 생성 호출을 확인하고, 실패하면 같은 Discord 채널로 알린다. 배포는 막지 않는다.
 
 ## 보관 정리
 

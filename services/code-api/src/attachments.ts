@@ -7,7 +7,7 @@
 
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { HttpError, fieldError, parseUuid } from "./http.ts";
+import { HttpError, errorForLog, fieldError, parseUuid } from "./http.ts";
 import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
 
 export const ATTACHMENT_MAX_BYTES = 10 << 20;
@@ -129,7 +129,7 @@ export async function storeUpload(
     });
   } catch (error) {
     await bucket.delete(objectKey).catch((error_: unknown) => {
-      console.error(`attachment cleanup failed: ${error_ instanceof Error ? error_.message : String(error_)}`);
+      console.error(`attachment cleanup failed: ${errorForLog(error_)}`);
     });
     throw error;
   }

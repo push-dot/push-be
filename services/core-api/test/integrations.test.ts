@@ -190,3 +190,27 @@ test("an invalid_grant refresh marks the integration as needing reauthorization,
   assert.equal(body.data.gmailStatus, "NEEDS_REAUTH");
   assert.equal(body.data.calendarStatus, "NEEDS_REAUTH");
 });
+
+test("google connect asks for gmail only while the gmail beta flag is on (D5)", async () => {
+  const { googleConnect } = await import("../src/routes/integrations.ts");
+  const { masterKey } = await import("../src/crypto.ts");
+  const { ctxFor } = await import("../test-support/recorder.ts");
+  const master = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
+  await masterKey(master);
+  const off = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: master };
+  const on = { ...off, GOOGLE_GMAIL_BETA_ENABLED: "true" };
+  const scopeOf = async (env: typeof off): Promise<string> => {
+    const { query } = recorder();
+    const ctx = ctxFor({ query }, env, NOW);
+    ctx.request = new Request("https://core.example/api/v1/integrations/google/connect", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ codeChallenge: "x".repeat(43), codeChallengeMethod: "S256", redirectUri: "push://integrations/google/callback" }),
+    });
+    ctx.url = new URL(ctx.request.url);
+    const body = parseJson<{ data: { authorizationUrl: string } }>(await (await googleConnect(ctx)).text());
+    return new URL(body.data.authorizationUrl).searchParams.get("scope") ?? "";
+  };
+  assert.equal((await scopeOf(off)).includes("gmail"), false);
+  assert.equal((await scopeOf(off)).includes("calendar"), true);
+  assert.equal((await scopeOf(on)).includes("gmail.readonly"), true);
+});

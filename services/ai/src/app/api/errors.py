@@ -53,6 +53,17 @@ def redact_value(value: Any) -> Any:
     return value
 
 
+def error_text(err: BaseException) -> str:
+    """Error text safe to store or log: a database error keeps only its
+    SQLSTATE and names, never row values."""
+    sqlstate = getattr(err, "sqlstate", None)
+    if isinstance(sqlstate, str) and sqlstate:
+        names = [f"{attr}={value}" for attr in ("constraint_name", "table_name")
+                 if isinstance(value := getattr(err, attr, None), str) and value]
+        return " ".join([f"database error {sqlstate}", *names])
+    return redact(str(err))[:500]
+
+
 redact_error = redact_value
 
 

@@ -63,6 +63,11 @@ def _ticket(member: str, score: float) -> tuple[str, float, str]:
         return ticket, score, rest
 
 
+def _auth(token: str) -> dict[str, str]:
+    """Expo needs the access token only when the account turns on enhanced push security (off for cyjoon)."""
+    return {"authorization": "Bearer " + token} if token else {}
+
+
 async def check_receipts(token: str, client: httpx.AsyncClient, redis,
                          prune: Callable[[list[str]], Awaitable[object]], now: float | None = None) -> int:
     """A token can be gone only in the later receipt, not in the ticket. Returns the tokens pruned."""
@@ -74,12 +79,12 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
     if expired:
         await redis.zrem(RECEIPTS_KEY, *expired)
     due = {member: parts for member, parts in due.items() if member not in expired}
-    if not due or not token:
+    if not due:
         return 0
     tokens = {ticket: to for ticket, _, to in due.values()}
     try:
         res = await client.post(EXPO_RECEIPTS, json={"ids": list(tokens)}, headers={
-            "authorization": "Bearer " + token, "accept": "application/json", **trace_headers()})
+            **_auth(token), "accept": "application/json", **trace_headers()})
         receipts = res.json().get("data") if res.status_code == 200 else None
     except (httpx.HTTPError, ValueError, AttributeError):
         return 0
@@ -114,8 +119,6 @@ def expo_push(token: str, client: httpx.AsyncClient,
               prune: Callable[[list[str]], Awaitable[object]] | None = None,
               remember: Callable[[list[tuple[str, str]]], Awaitable[object]] | None = None):
     async def push(messages: list[dict]) -> int:
-        if not token:
-            return 0
         trace_id = current_trace_id()
         if trace_id:
             logger.info(json.dumps(
@@ -127,7 +130,7 @@ def expo_push(token: str, client: httpx.AsyncClient,
                 EXPO_PUSH,
                 json=messages,
                 headers={
-                    "authorization": "Bearer " + token,
+                    **_auth(token),
                     "accept": "application/json",
                     **trace_headers(),
                 },

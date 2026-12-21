@@ -309,3 +309,50 @@ async def test_cron_and_second_workflow_cannot_steal_a_live_job():
             await pool.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
         finally:
             await pool.close()
+
+
+@pytest.mark.skipif(not _postgres_up(), reason="postgres not reachable")
+@pytest.mark.asyncio
+async def test_local_claim_runs_one_job_per_conversation():
+    pool = PgPool(DSN, transport="tcp")
+    schema = "claim_" + uuid4().hex[:8]
+    store = ChatJobStore(_DB(pool))
+    try:
+        await pool.execute(f"CREATE SCHEMA {schema}")
+        await pool.execute(f"SET search_path TO {schema}")
+        await pool.execute(
+            "CREATE TABLE chat_jobs ("
+            "id uuid PRIMARY KEY, user_id uuid NOT NULL, "
+            "conversation_id uuid NOT NULL, payload jsonb NOT NULL DEFAULT '{}', "
+            "status text NOT NULL DEFAULT 'PENDING', attempt int NOT NULL DEFAULT 0, "
+            "run_at timestamptz NOT NULL DEFAULT now(), "
+            "created_at timestamptz NOT NULL DEFAULT now(), "
+            "updated_at timestamptz NOT NULL DEFAULT now(), error text, "
+            "checkpoint jsonb NOT NULL DEFAULT '{}')")
+        uid = uuid4()
+        conversation = uuid4()
+        running = uuid4()
+        blocked = uuid4()
+        free = uuid4()
+        await pool.execute(
+            "INSERT INTO chat_jobs (id, user_id, conversation_id, status) "
+            "VALUES ($1,$2,$3,'RUNNING')", running, uid, conversation)
+        await pool.execute(
+            "INSERT INTO chat_jobs (id, user_id, conversation_id, created_at) "
+            "VALUES ($1,$2,$3, now() - interval '1 minute')",
+            blocked, uid, conversation)
+        await pool.execute(
+            "INSERT INTO chat_jobs (id, user_id, conversation_id) VALUES ($1,$2,$3)",
+            free, uid, uuid4())
+        claimed = await store.claim()
+        assert claimed["id"] == free
+        assert (await store.get(blocked))["status"] == "PENDING"
+        await pool.execute("UPDATE chat_jobs SET status='DONE' WHERE id=$1", running)
+        claimed = await store.claim()
+        assert claimed["id"] == blocked
+    finally:
+        try:
+            await pool.execute("SET search_path TO public")
+            await pool.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        finally:
+            await pool.close()

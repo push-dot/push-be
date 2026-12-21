@@ -2,6 +2,7 @@
 // bot filter and the 30-day bin are rules of the SQL, so only the real store shows them.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 
 import { botsPg } from '../test-support/bots-pg.ts';
@@ -51,6 +52,22 @@ const link = async (user: Person, url: string, kind: string, minutesAgo: number,
      VALUES ($1, $2, $3, $4, '', now() - make_interval(mins => $5), CASE WHEN $6::boolean THEN now() END)`,
     [id, user.id, kind, url, minutesAgo, deleted]);
   return id;
+};
+
+const conversation = async (user: Person, title: string): Promise<string> => {
+  const id = crypto.randomUUID();
+  await sql("INSERT INTO conversations (id, user_id, title) VALUES ($1, $2, $3)", [id, user.id, title]);
+  return id;
+};
+
+const message = async (
+  user: Person, conversationId: string, text: string,
+  attachments: Array<{ kind: string; id: string }> = [], minutesAgo = 0,
+): Promise<void> => {
+  await sql(
+    `INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, created_at)
+     VALUES ($1, $2, $3, 'USER', $4, $5::jsonb, now() - make_interval(mins => $6))`,
+    [crypto.randomUUID(), user.id, conversationId, text, JSON.stringify(attachments), minutesAgo]);
 };
 
 const isItem = (value: unknown): value is Item => typeof value === "object" && value !== null && "id" in value && typeof value.id === "string";
@@ -247,6 +264,63 @@ test("a bot's materials are the ones its chat attached and the ones it made, aft
   assert.equal((await db.call(user, "DELETE", `/bots/${dotori}`)).status, 204);
   assert.deepEqual((await db.call(user, "GET", `/materials/file/${resume}`)).data.usedBy, [ref(moapay, "모아페이")], "a deleted bot's chat is gone with it");
   assert.equal((await db.call(user, "GET", "/materials?bot=" + dotori)).status, 404);
+});
+
+test("a conversation's materials are the links saved there and what its messages attached", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const stranger = await db.person("PRO");
+  const a = await conversation(user, "A");
+  const b = await conversation(user, "B");
+  const savedLink = crypto.randomUUID();
+  await sql(
+    `INSERT INTO user_links (id, user_id, kind, url, title, created_at, conversation_id)
+     VALUES ($1, $2, 'blog', 'https://example.com/a', '', now() - make_interval(mins => 1), $3)`,
+    [savedLink, user.id, a]);
+  const fileId = await file(user, "B에서 올린 파일.pdf", 2);
+  const documentId = await doc(user, "A에서 쓴 문서", 3);
+  await message(user, b, "이 파일 봐 줘", [{ kind: "file", id: fileId }], 2);
+  await message(user, a, "이 문서 봐 줘", [{ kind: "document", id: documentId }], 3);
+  await file(user, "아무 대화에도 없는 파일.pdf", 1);
+  await link(user, "https://example.com/none", "blog", 1);
+
+  const inA = await db.call(user, "GET", `/materials?conversation=${a}`);
+  assert.equal(inA.status, 200);
+  assert.deepEqual(inA.data.counts, { doc: 1, bookmark: 0, link: 1 });
+  assert.deepEqual(sectionsOf(inA.data).map((s) => [s.section, s.items.map((item) => item.id)]), [
+    ["doc", [documentId]], ["bookmark", []], ["link", [savedLink]],
+  ]);
+
+  const inB = await db.call(user, "GET", `/materials?conversation=${b}`);
+  assert.equal(inB.status, 200);
+  assert.deepEqual(inB.data.counts, { doc: 1, bookmark: 0, link: 0 });
+  assert.deepEqual(sectionsOf(inB.data).map((s) => [s.section, s.items.map((item) => item.id)]), [
+    ["doc", [fileId]], ["bookmark", []], ["link", []],
+  ]);
+
+  const other = await conversation(stranger, "남의 대화");
+  assert.equal((await db.call(user, "GET", `/materials?conversation=${other}`)).status, 404);
+  const bad = await db.call(user, "GET", "/materials?conversation=x");
+  assert.equal(bad.status, 400);
+  assert.deepEqual(bad.error?.details, { field: "conversation" });
+});
+
+test("migration 0151 backfills a link from the earliest message of its user that contains the url", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const older = await conversation(user, "먼저");
+  const newer = await conversation(user, "나중");
+  const url = `https://backfill.example/${crypto.randomUUID()}`;
+  const id = crypto.randomUUID();
+  await sql("INSERT INTO user_links (id, user_id, kind, url, title) VALUES ($1, $2, 'blog', $3, '')", [id, user.id, url]);
+  await message(user, newer, `나중 ${url}`, [], 1);
+  await message(user, older, `먼저 ${url}`, [], 2);
+
+  const migration = readFileSync(new URL("../../../db/migrations/0151_user_links_conversation.sql", import.meta.url), "utf8");
+  await db.pg.query(migration.slice(migration.indexOf("UPDATE")));
+
+  const [row] = await sql("SELECT conversation_id FROM user_links WHERE id = $1", [id]);
+  assert.equal(row.conversation_id, older);
 });
 
 test("a material keeps its maker's name until the bot is deleted, then reads as made by no one known", async (t) => {

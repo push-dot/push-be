@@ -31,6 +31,7 @@ function isPython(method: string, path: string): boolean {
   if (method === "POST" && /^\/api\/v1\/documents\/[^/]+\/revisions$/.test(path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/export$/.test(path)) {return true;}
   if (method === "GET" && path === "/api/v1/me/profile/pdf") {return true;}
+  if (method === "POST" && /^\/api\/v1\/me\/tasks\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && path === "/api/v1/career-evidence/import") {return true;}
   if (method === "GET" && /^\/api\/v1\/sources\/[^/]+\/profile-draft$/.test(path)) {return true;}
   if (method === "POST" && path === "/api/v1/projects/blueprints") {return true;}
@@ -93,7 +94,7 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/vault\/secrets\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/vault/sites" || path === "/api/v1/vault/requests") {return method === "GET";}
   if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "DELETE";}
-  if (path === "/api/v1/ai/usage") {return method === "GET";}
+  if (path === "/api/v1/ai/usage" || path === "/api/v1/ai/usage/summary") {return method === "GET";}
   if (/^\/api\/v1\/ai\/jobs\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/documents\/[^/]+\/generate$/.test(path)) {return method === "POST";}
   // AI worker act-as routes; core checks document ownership.
@@ -107,6 +108,8 @@ function isCore(method: string, path: string): boolean {
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
   if (/^\/api\/v1\/documents\/[^/]+\/share$/.test(path)) {return method === "POST" || method === "DELETE";}
   if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/diff$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/(review|finalize|archive|restore)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/revisions\/[^/]+\/apply$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/exports\/[^/]+\/result$/.test(path)) {return method === "POST";}
@@ -139,7 +142,10 @@ function isCore(method: string, path: string): boolean {
   // The Email Worker posts here with its own shared secret.
   if (path === "/api/v1/internal/email/inbound") {return method === "POST";}
   if (path === "/api/v1/integrations/drive/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/notion/connect") {return method === "GET";}
+  if (path === "/api/v1/integrations/notion/callback") {return method === "GET";}
   if (path === "/api/v1/integrations/notion/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/notion/pages") {return method === "GET" || method === "PUT";}
   if (path === "/api/v1/integrations/notion") {return method === "DELETE";}
   if (path === "/api/v1/integrations/github/contents") {return method === "GET";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
@@ -177,6 +183,8 @@ function isCore(method: string, path: string): boolean {
   }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
   if (/^\/api\/v1\/routines\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
+  if (path === "/api/v1/me/suggestion-outcomes") {return method === "POST";}
+  if (path === "/api/v1/me/suggestion-outcomes/summary") {return method === "GET";}
   if (isRecruiting(path)) {return true;}
   return false;
 }

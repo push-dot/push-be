@@ -5,8 +5,17 @@
  * writes the structured JSON console line and sends nothing.
  */
 
-import { captureException, withScope } from "@sentry/cloudflare";
+import { captureException, captureMessage, withScope } from "@sentry/cloudflare";
 import type { ErrorEvent } from "@sentry/cloudflare";
+
+export type AppCrashEvent = {
+  message: string;
+  stack: string;
+  breadcrumbs: Array<string>;
+  tags: Record<string, string>;
+  occurredAt: string;
+  userId: string;
+};
 
 export interface ObservabilityEnv {
   APP_ENV?: string;
@@ -135,8 +144,32 @@ export function captureToSentry(error: unknown, tags: Record<string, string>): v
   });
 }
 
+export function captureAppCrash(report: AppCrashEvent): void {
+  withScope((scope) => {
+    scope.setTag("source", "app");
+    for (const [key, value] of Object.entries(report.tags)) {scope.setTag(key, value);}
+    scope.setUser({ id: report.userId });
+    scope.setExtra("stack", report.stack);
+    for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
+    captureMessage(report.message, "error");
+  });
+}
+
 export function redact(value: string): string {
   return value.replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
+}
+
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+/** Error text safe to log or store: a database error keeps only its SQLSTATE, constraint and table, never row values. */
+export function errorForLog(error: unknown): string {
+  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && SQLSTATE.test(error.code)) {
+    const named: Array<string> = [];
+    if ("constraint" in error && typeof error.constraint === "string") {named.push(`constraint=${error.constraint}`);}
+    if ("table" in error && typeof error.table === "string") {named.push(`table=${error.table}`);}
+    return ["database error " + error.code, ...named].join(" ");
+  }
+  return redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
 }
 
 function errorDetail(error: unknown): ErrorDetail {

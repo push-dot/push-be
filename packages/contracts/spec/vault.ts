@@ -26,7 +26,7 @@ export const schemas = {
     site: nullable(closed({ domain: str, name: str }, ["domain"])),
     mode,
     fields: closed({ username: str, password: str, code: str, value: str }, []),
-    identityConsent: bool,
+    identityConsent: { ...bool, description: "Ignored. Identity documents are not accepted." },
   }, ["requestId", "kind", "mode", "fields"]),
   VaultSecretSaved: obj({ secretRef: uuid, status: enumOf("saved") }),
   VaultRequestBody: closed({ requestId: uuid }),
@@ -62,7 +62,7 @@ export const routes: Array<Route> = [
       + "The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. "
       + "404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). "
       + "400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). "
-      + "403 IDENTITY_CONSENT_REQUIRED when the card asks for an identity document and identityConsent is not true. "
+      + "422 IDENTITY_NOT_ACCEPTED when the card asks for a passport, driver's license or foreign registration number. identityConsent is ignored. "
       + "A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.",
     body: body(ref("SaveVaultSecretBody")),
     responses: { 201: ok(ref("VaultSecretSaved")) },

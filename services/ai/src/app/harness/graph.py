@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
@@ -37,7 +37,9 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
+from app.harness.approvals import insert_chat_approval
 from app.harness.memory import (
+    drop_unanswered_calls,
     memory_update,
     merge_memory,
     message_text,
@@ -127,6 +129,8 @@ class HarnessState(TypedDict, total=False):
     tool_cache: dict[str, str]
     # B-23: a third identical read forces a text-only answer.
     force_text: bool
+    # The job's last retry: answer with what it has, no tools.
+    final_attempt: bool
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -262,6 +266,7 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
             event_code="tool.refused",
             trigger="check" if background else "bot_turn",
             step=("policy.outbound_guard" if reason == "SENSITIVE_VALUE_BLOCKED"
+                  else "policy.loop_guard" if reason == "REPEATED_CALL"
                   else "policy.read_only"),
             actor=AuditActor(
                 kind="check" if background else "bot_turn",
@@ -273,6 +278,55 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
         )
     except Exception:
         return
+
+
+def loop_guard_card_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:loop-guard:" + conversation_id + ":" + job_id))
+
+
+async def _loop_guard_card(db: Any, state: HarnessState) -> None:
+    if db is None or not state.get("conversation_id") or not state.get("job_id"):
+        return
+    card = {
+        "type": "choice",
+        "id": loop_guard_card_id(state["conversation_id"], state["job_id"]),
+        "kind": "LOOP_GUARD",
+        "title": "같은 작업을 반복하고 있어서 멈췄어요",
+        "options": [
+            {"id": "retry_other", "label": "다른 방법으로 다시 해 줘"},
+            {"id": "stop", "label": "여기서 멈춰"},
+        ],
+    }
+    try:
+        await insert_chat_approval(
+            db, state["user_id"], state["conversation_id"], card, None)
+    except Exception:
+        return
+    waiting(card["id"], "answer")
+    emit(card)
+
+
+async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any) -> None:
+    """Write the audit row a write tool needs before it runs. The caller refuses the write
+    when this raises, so no exception is swallowed here. Arg values never leave this function."""
+    from app.audit import AuditActor, record_audit_event
+    origin = _origin(state)
+    background = origin is not Origin.USER_TURN
+    payload: dict[str, Any] = (
+        args if isinstance(args, dict) else args.model_dump(mode="json"))
+    await record_audit_event(
+        db,
+        event_code="tool.executing",
+        trigger="check" if background else "bot_turn",
+        step="tool.execute",
+        actor=AuditActor(
+            kind="check" if background else "bot_turn",
+            user_id=state.get("user_id"),
+        ),
+        target_id=tool_name,
+        args={"argKeys": sorted(payload.keys())},
+        refusal_reason=None,
+    )
 
 
 def _exposure(state: dict, tools_by_name: dict) -> Exposure:
@@ -318,19 +372,77 @@ def _placeholders(args: Any) -> list[str]:
     return list(dict.fromkeys(_PLACEHOLDER.findall(text)))
 
 
-def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[str]:
-    """A-29: guide calls earlier in this thread, excluding the call being answered now."""
-    names: set[str] = set()
+_DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
+
+
+def _tool_result_json(text: str) -> Any:
+    """Tool results are stored as as_data blocks; read the JSON inside."""
+    match = _DATA_RESULT.match(text.strip())
+    return json.loads(match.group(1) if match else text)
+
+
+def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[tuple[str, str]]:
+    """A-29: (name, hash) of guide results earlier in this thread, excluding the call now."""
+    call_ids = {
+        str(call.get("id"))
+        for message in messages
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide" and call.get("id") != current_call_id
+    }
+    originals = _original_results(messages)
+    found: set[tuple[str, str]] = set()
     for message in messages:
-        if not isinstance(message, AIMessage):
+        if not isinstance(message, ToolMessage):
             continue
-        for call in message.tool_calls or []:
-            if call.get("name") != "read_guide" or call.get("id") == current_call_id:
-                continue
-            name = (call.get("args") or {}).get("name")
-            if isinstance(name, str):
-                names.add(name)
-    return frozenset(names)
+        call_id = str(message.tool_call_id)
+        if call_id not in call_ids:
+            continue
+        raw = originals.get(call_id)
+        if raw is None:
+            raw = _content(message)
+        try:
+            result = _tool_result_json(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        name = result.get("name")
+        digest = result.get("hash")
+        if isinstance(name, str) and isinstance(digest, str):
+            found.add((name, digest))
+    return frozenset(found)
+
+
+def _turn_guide_tools(messages: list[Any]) -> frozenset[str]:
+    """Write tools declared by guides read since the last user message."""
+    last_human = max(
+        (index for index, message in enumerate(messages) if isinstance(message, HumanMessage)),
+        default=-1)
+    recent = messages[last_human + 1:]
+    call_ids = {
+        str(call.get("id"))
+        for message in recent
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide"
+    }
+    found: set[str] = set()
+    for message in recent:
+        if not isinstance(message, ToolMessage):
+            continue
+        if str(message.tool_call_id) not in call_ids:
+            continue
+        try:
+            result = _tool_result_json(_content(message))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        tools = result.get("tools")
+        if isinstance(tools, (list, tuple, set, frozenset)):
+            found.update(tool for tool in tools if isinstance(tool, str))
+    return frozenset(found)
 
 
 def _original_results(messages: list[Any]) -> dict[str, str]:
@@ -351,27 +463,35 @@ def _call_key(name: str, args: Any) -> str:
     return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
 
-def tool_bundle(state: dict[str, Any], names: Any) -> set[str]:
+def tool_bundle(state: dict[str, Any], names: Any,
+                writes: frozenset[str] = frozenset()) -> set[str]:
     """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
 
     No tool search: the server picks the bundle. Plan turns and quick starts have their own fixed
-    sets; a caller may narrow further with `connected_tools`.
+    sets; a caller may narrow further with `connected_tools`. Once a guide is read this turn, write
+    tools it does not declare are left out; read tools always stay.
     """
     from app.harness.personal.code_session import PLAN_READ_TOOLS
+
+    def finish(available: set[str]) -> set[str]:
+        guide_tools = state.get("guide_tools")
+        if isinstance(guide_tools, (set, frozenset)) and guide_tools:
+            return {name for name in available if name not in writes or name in guide_tools}
+        return available
 
     available = {str(name) for name in names}
     connected = state.get("connected_tools")
     if isinstance(connected, (list, tuple, set, frozenset)):
         available &= {str(name) for name in connected}
     if state.get("plan_write"):
-        return available & set(PLAN_READ_TOOLS)
+        return finish(available & set(PLAN_READ_TOOLS))
     quick = state.get("quick_start")
     if isinstance(quick, dict):
         picked = {str(name) for name in (quick.get("read_tools") or ())}
         picked |= {str(name) for name in (quick.get("write_tools") or ())}
         if picked:
-            return available & picked
-    return available
+            return finish(available & picked)
+    return finish(available)
 
 
 def _grounding_text(state: dict[str, Any]) -> str:
@@ -877,6 +997,9 @@ def bot_prompt(prompt: str, bot: dict[str, Any] | None) -> str:
 def build_harness_graph(spec, checkpointer, *, model, db, core):
     tools_by_name = {tool.name: tool for tool in spec.tools}
     structured = {tool.name: to_structured_tool(tool) for tool in spec.tools}
+    write_names = frozenset(
+        name for name, tool in tools_by_name.items()
+        if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE))
     labels: dict[str, str] = {}
     if spec.id == "personal":
         from app.harness.personal.tools import CARD_LABEL as labels
@@ -1003,7 +1126,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         repeated = bool(state.get("force_text"))
-        over = stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+        over = (
+            stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+            or bool(state.get("final_attempt"))
+        )
         if over:
             note = (
                 rejection.STOP_NOTE
@@ -1016,7 +1142,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.code_session import PLAN_NOTE
 
         plan_only = bool(state.get("plan_write"))
-        offered_names = tool_bundle(state, structured.keys())
+        guide_tools = _turn_guide_tools(state.get("messages") or [])
+        offered_names = tool_bundle(
+            {**state, "guide_tools": guide_tools}, structured.keys(), writes=write_names)
         offered = [tool for name, tool in structured.items() if name in offered_names]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
@@ -1024,6 +1152,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if shortened:
             by_id = {m.id: m for m in shortened}
             messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
+        messages = drop_unanswered_calls(messages)
         target = chat if over else chat.bind_tools(offered)
         thinking()
 
@@ -1284,6 +1413,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 seen[read_key] = count + 1
                 answer = {"notice": _REPEAT_NOTE}
                 emit(_tool_event(tool.name, "err", summary, tier, answer))
+                if count == 2:
+                    await _audit_refusal(db, state, tool.name, args, "REPEATED_CALL")
+                    await _loop_guard_card(db, state)
                 return _tool_command(
                     state,
                     [
@@ -1377,6 +1509,17 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         working(tool_status(tool.name))
         started = _utc_now()
         emit(_tool_event(tool.name, "run", summary, tier, started_at=started))
+        if tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE) and db is not None:
+            try:
+                await _audit_intent(db, state, tool.name, args)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "tool.executing audit failed: %s", type(exc).__name__)
+                blocked = {
+                    "error": "AUDIT_UNAVAILABLE",
+                    "message": "기록을 남기지 못해서 실행하지 않았어요.",
+                }
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}

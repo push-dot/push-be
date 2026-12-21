@@ -28,6 +28,7 @@ test("the worker re-reads users.plan and returns PLAN_REQUIRED when it is no lon
       queries.push(text);
       return Promise.resolve([{ plan: "BASIC" }]);
     },
+    transaction: () => Promise.resolve([]),
   };
   const res = await handleWorker(
     await signedRequest("GET", "/api/v1/code/plugins", "", { at: new Date() }),

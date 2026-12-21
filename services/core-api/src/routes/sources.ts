@@ -1,5 +1,5 @@
 import { isUndefinedColumn, one, query } from "../db.ts";
-import { objectKeyOf, readFile, requireFilesBucket, sourceKey } from "../files.ts";
+import { objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
 import { HttpError, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
@@ -43,12 +43,15 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
   const payload = mime === "text/plain" || mime === "text/markdown" ? normalizeText(bytes) : bytes;
   if (payload === null) {throw fieldError("file", "unsupported file type " + declared);}
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, payload.length);
   const sha = hex(await crypto.subtle.digest("SHA-256", payload));
+  const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
+  const shared = await one(ctx.deps.query, "SELECT 1 AS hit FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey]);
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, shared ? 0 : payload.length);
   const id = crypto.randomUUID();
   const docKind = kind.trim().slice(0, 40) || null;
   const bucket = requireFilesBucket(ctx.env.FILES);
-  const objectKey = sourceKey(ctx.user.id, id);
+  // A queued purge may already have picked this key; drop it before the row that uses it lands.
+  await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
   await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
   const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
   try {
@@ -63,7 +66,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
         stored);
     }
   } catch (error) {
-    await bucket.delete(objectKey).catch(() => undefined);
+    await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => undefined);
     throw error;
   }
   const { jobId } = await enqueueJob(ctx.deps.query, {

@@ -2,7 +2,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import type { Query } from "../src/db.ts";
 import { sweepOrphans } from "../src/files.ts";
+import { handle } from "../src/handler.ts";
+import { resetLimits } from "../src/ratelimit.ts";
 import { companyStorageUsage, storageUsage } from "../src/upload-rules.ts";
 import { MemoryBucket } from "../test-support/memory-bucket.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
@@ -14,6 +17,28 @@ const SKIP = "set BILLING_PG_URL to a migrated Postgres";
 let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
 after(async () => { await db?.close(); });
+
+const uploadAs = async (userId: string, plan: string, bytes: Uint8Array<ArrayBuffer>, bucket: MemoryBucket): Promise<Response> => {
+  resetLimits();
+  const query: Query = async (sql, params = []) => {
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("access_tokens")) {
+      return { rows: [{ id: userId, display_name: "quota", locale: "ko", plan, created_at: "2026-01-01T00:00:00Z", token_expires_at: "2099-01-01T00:00:00Z" }], rowCount: 1 };
+    }
+    if (sql.includes("idempotency_keys")) {
+      return sql.includes("INSERT") ? { rows: [{ id: crypto.randomUUID() }], rowCount: 1 } : { rows: [], rowCount: 0 };
+    }
+    return db!.pg.query(sql, params);
+  };
+  return handle(new Request("https://core.example/api/v1/sources?kind=RESUME", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer quota-test", "idempotency-key": crypto.randomUUID(),
+      "content-type": "text/plain", "x-file-name": "cv.txt",
+    },
+    body: bytes,
+  }), { APP_ENV: "production", FILES: bucket }, { query, now: () => new Date() });
+};
 
 test("a person's usage counts every kind once, however many rows share the bytes", { skip: URL_ ? false : SKIP }, async () => {
   if (!db) {throw new Error(SKIP);}
@@ -57,6 +82,23 @@ test("a person's usage counts every kind once, however many rows share the bytes
   // 1000 (shared key) + 30 (legacy source and its copy) + 200 + 3 + 500; the attachment belongs to the company.
   assert.deepEqual(await storageUsage(pg.query, user.id), { limitBytes: 1 << 30, usedBytes: 1733 });
   assert.deepEqual(await storageUsage(pg.query, boss.id), { limitBytes: 200 << 20, usedBytes: 0 });
+});
+
+test("a second identical upload stores one object and adds no used bytes", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const user = await db.person("PRO");
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("identical resume bytes");
+  assert.equal((await uploadAs(user.id, "PRO", bytes, bucket)).status, 201);
+  const afterFirst = await storageUsage(pg.query, user.id);
+  assert.equal((await uploadAs(user.id, "PRO", bytes, bucket)).status, 201);
+  const afterSecond = await storageUsage(pg.query, user.id);
+  assert.equal(afterFirst.usedBytes, bytes.length);
+  assert.equal(afterSecond.usedBytes, afterFirst.usedBytes);
+  assert.equal(bucket.objects.size, 1);
+  const keys = (await pg.query("SELECT object_key FROM sources WHERE user_id = $1", [user.id])).rows.map((row) => String(row.object_key));
+  assert.equal(new Set(keys).size, 1);
 });
 
 test("a company's pool counts its attachments once per object, and the plan sets its size", { skip: URL_ ? false : SKIP }, async () => {

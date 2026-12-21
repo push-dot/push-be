@@ -106,7 +106,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     const rows = merged ? await one(q, COPY_DOCUMENTS, [other, ctx.user.id, ctx.now.toISOString()]) : null;
     if (merged) {
       await query(q, MARK_DELETED, [other, ctx.now.toISOString()]);
-      await revokeAll(tx, other);
+      await revokeAll(tx, other, "merged");
     }
     await query(q, RELEASE_PHONE, [other, phone]);
     await query(q, DROP_PHONE_LOGIN, [other, phone]);

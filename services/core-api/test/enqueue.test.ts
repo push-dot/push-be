@@ -97,6 +97,55 @@ test("enqueue rejects when reservation exceeds balance with 402 INSUFFICIENT_CRE
   assert.equal(calls.some((sql) => sql.includes("INSERT INTO ai_jobs")), false);
 });
 
+test("enqueue refuses a new job with 503 NEEDS_PERSON while a provider block is open", async () => {
+  const calls: Array<string> = [];
+  const db = scripted((sql, params): Row | null => {
+    if (sql.includes("FROM provider_blocks")) {return { cause: "provider_credit" };}
+    if (sql.includes("INSERT INTO ai_jobs")) {return { id: String(params[0]), queue: String(params[2]) };}
+    return null;
+  }, calls);
+  await assert.rejects(
+    () => enqueueJob(db, { type: "chat", userId: USER, plan: "FREE", payload: {} }),
+    (err: unknown) => {
+      assert.ok(err instanceof HttpError);
+      assert.equal(err.status, 503);
+      assert.equal(err.code, "NEEDS_PERSON");
+      const details = err.details;
+      assert.ok(typeof details === "object" && details !== null && "cause" in details && "retryAfterSec" in details);
+      assert.equal(details.cause, "provider_credit");
+      assert.equal(details.retryAfterSec, 60);
+      const res = errorOf(err, "rid");
+      assert.equal(res.status, 503);
+      assert.equal(res.headers.get("retry-after"), "60");
+      return true;
+    },
+  );
+  assert.equal(calls.some((sql) => sql.includes("INSERT INTO ai_jobs")), false);
+});
+
+test("enqueue proceeds when no provider block is open", async () => {
+  const calls: Array<string> = [];
+  const out = await enqueueJob(funded(calls, 10_000_000n), {
+    type: "chat", userId: USER, plan: "FREE", payload: {},
+  });
+  assert.equal(out.queue, "q:chat");
+  assert.equal(calls.some((sql) => sql.includes("FROM provider_blocks")), true);
+  assert.equal(calls.some((sql) => sql.includes("INSERT INTO ai_jobs")), true);
+});
+
+test("a notify job still enqueues while a provider block is open", async () => {
+  const calls: Array<string> = [];
+  const db = scripted((sql, params): Row | null => {
+    if (sql.includes("FROM provider_blocks")) {return { cause: "provider_auth" };}
+    if (sql.includes("INSERT INTO ai_jobs")) {return { id: String(params[0]), queue: String(params[2]) };}
+    return null;
+  }, calls);
+  const out = await enqueueJob(db, { type: "notify", userId: USER, plan: "FREE", payload: {} });
+  assert.equal(out.queue, "q:notify");
+  assert.equal(calls.some((sql) => sql.includes("FROM provider_blocks")), false);
+  assert.equal(calls.some((sql) => sql.includes("INSERT INTO ai_jobs")), true);
+});
+
 test("every AI job reserves credits", async () => {
   for (const type of ["chat", "employer_ai", "document", "fit"] as const) {
     const calls: Array<string> = [];

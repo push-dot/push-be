@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --experimental-strip-types --test test/**/*.ts",
-    "test:coverage": "node --experimental-strip-types --experimental-test-coverage --test 'test/**/*.ts'",
+    "test": "node --experimental-strip-types --import ./test-support/no-network.ts --test test/**/*.ts",
+    "test:coverage": "node --experimental-strip-types --import ./test-support/no-network.ts --experimental-test-coverage --test 'test/**/*.ts'",
     "typecheck": "tsc -p . --noEmit"
   },
   "dependencies": {

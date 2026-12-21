@@ -13,6 +13,7 @@ from app.harness.personal.resume.graph import (
 from app.harness.personal.resume.saved_posting import save_posting
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
+from app.infrastructure.store_jobs import stored_source_text
 from tests.harness_fakes import CONV, USER, Rows, service
 from tests.test_harness_resume import _Approvals, _base, _config
 from tests.test_read_failure import _VALID_POSTING, _Reread
@@ -73,6 +74,36 @@ async def test_url_page_inserts_once_with_url_source():
     assert str(args[0]) == job_id
     assert args[1] == UUID(user_id)
     assert args[2:7] == ("예시랩", "백엔드 개발자", "URL", "https://jobs.example/1", "공고 본문")
+
+
+def test_url_source_text_is_capped_and_pasted_text_is_not():
+    assert stored_source_text("URL", "가" * 5000) == "가" * 2000
+    assert stored_source_text("DOM", "가" * 5000) == "가" * 2000
+    assert stored_source_text("TEXT", "가" * 5000) == "가" * 5000
+
+
+async def test_url_posting_stores_at_most_2000_characters():
+    db = _FakeDb()
+    text = "가" * 5000
+
+    job_id = await save_posting(db, str(uuid4()), {"https://jobs.example/1": text}, _body())
+
+    assert job_id is not None
+    _, args = db.executed[0]
+    assert args[4] == "URL"
+    assert args[6] == "가" * 2000
+
+
+async def test_pasted_text_posting_is_not_capped():
+    db = _FakeDb()
+    text = "가" * 5000
+
+    job_id = await save_posting(db, str(uuid4()), {"붙여넣은 공고": text}, _body())
+
+    assert job_id is not None
+    _, args = db.executed[0]
+    assert args[4] == "TEXT"
+    assert args[6] == text
 
 
 async def test_same_url_with_existing_row_returns_it_without_insert():

@@ -227,10 +227,13 @@ async def test_a_document_edit_card_waits_for_a_confirm():
 
 
 def test_every_tool_of_both_harnesses_says_what_it_does_while_it_runs():
+    # Flag-off tools (site actions, Gmail beta) leave the registry but keep their status line.
+    from app.harness.personal.tools import PERSONAL_TOOLS
+
     names = {tool.name for harness in REGISTRY.values() for tool in harness.tools}
 
     assert names <= set(TOOL_STATUS)
-    assert set(TOOL_STATUS) <= names
+    assert set(TOOL_STATUS) <= names | {tool.name for tool in PERSONAL_TOOLS}
 
 
 def test_every_tool_status_is_a_short_noun_phrase_in_progress():

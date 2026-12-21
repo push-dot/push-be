@@ -29,6 +29,9 @@ class Rows:
     async def fetch(self, sql, *args):
         return []
 
+    async def fetchval(self, sql, *args):
+        return args[0] if args else None
+
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
         if "UPDATE conversations SET resume_state" in sql:

@@ -90,7 +90,7 @@ export async function signCoreRequest(
 }
 
 export interface ToolCallContext {
-  /** Approval card id. Required for SAFE_WRITE and RISKY_WRITE. Sent as x-push-approval. */
+  /** Approval card id. Required for SAFE_WRITE and RISKY_WRITE. Sent as x-push-approval; core consumes the card single-use. */
   approvalId?: string;
   /** Employer company id. Sent as x-push-company when set. */
   companyId?: string;

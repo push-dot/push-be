@@ -5,6 +5,8 @@ import ipaddress
 import os
 import re
 import socket
+import time
+import urllib.robotparser
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -21,14 +23,24 @@ except ImportError:  # pragma: no cover - Workers only
 
 from app.domain.validators import validate_https_url
 
-_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+_UA = "PushBot/1.0 (+https://push.devcyjoon.tech/bot)"
 # identity: a gzip bomb can inflate one 64 KB chunk far past _MAX_BYTES.
 _HEADERS = {"User-Agent": _UA, "Accept-Language": "ko,en;q=0.8", "Accept-Encoding": "identity"}
 _MAX_BYTES = 1_000_000
 _MAX_TEXT = 8000
 _MAX_HOPS = 6
 _HTTP_TIMEOUT = 15
+_ROBOTS_TIMEOUT = 5
+_ROBOTS_MAX_BYTES = 100_000
+_ROBOTS_TTL = 3600
+_SITE_PAUSE_SECONDS = 2.0
+ROBOTS_REASON = (
+    "이 사이트는 자동으로 읽는 것을 허용하지 않아요. "
+    "공고 내용을 복사해 붙여 넣어 주세요."
+)
+# host -> monotonic time of the last page request; host -> (expires, parsed robots or None).
+_last_site_request: dict[str, float] = {}
+_robots_cache: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
 # httpx timeouts are per read; these cap a slow-drip server end to end.
 _FETCH_DEADLINE = 25
 _RENDER_DEADLINE = 60
@@ -76,6 +88,7 @@ type AllowHop = Callable[[str], bool] | None
 class Page:
     url: str  # where the text came from, after redirects
     text: str
+    reason: str = ""  # why a page could not be read, when the site asked us not to
 
 
 class LeftSite(Exception):
@@ -86,6 +99,14 @@ class LeftSite(Exception):
         self.to = to
 
 
+class RobotsDisallowed(Exception):
+    """robots.txt asked us not to read this URL. Nothing of it was fetched."""
+
+    def __init__(self, url: str):
+        super().__init__(url)
+        self.url = url
+
+
 def _is_public(ip: IPAddress) -> bool:
     if isinstance(ip, ipaddress.IPv6Address):
         if ip.ipv4_mapped is not None:
@@ -93,6 +114,9 @@ def _is_public(ip: IPAddress) -> bool:
         elif any(ip in net for net in _V4_EMBEDDING_NETS):
             return False
     return ip.is_global and not ip.is_multicast
+
+
+is_public_ip = _is_public
 
 
 def _url_host(url: str) -> str:
@@ -134,6 +158,56 @@ def _assert_public_sync(url: str) -> list[str]:
 
 async def _assert_public(url: str) -> list[str]:
     return await asyncio.to_thread(_assert_public_sync, url)
+
+
+async def _fetch_robots(
+    client: httpx.AsyncClient, host: str
+) -> urllib.robotparser.RobotFileParser | None:
+    """robots.txt for one host. Missing or unreachable means allowed."""
+    url = f"https://{host}/robots.txt"
+    try:
+        async with client.stream("GET", url, timeout=_ROBOTS_TIMEOUT) as r:
+            if r.status_code != 200:
+                return None
+            buf = bytearray()
+            async for chunk in r.aiter_bytes():
+                buf += chunk
+                if len(buf) >= _ROBOTS_MAX_BYTES:
+                    break
+    except Exception:
+        return None
+    parser = urllib.robotparser.RobotFileParser()
+    parser.set_url(url)
+    try:
+        parser.parse(
+            bytes(buf[:_ROBOTS_MAX_BYTES]).decode("utf-8", errors="replace").splitlines()
+        )
+    except Exception:
+        return None
+    return parser
+
+
+async def _robots_allows(client: httpx.AsyncClient, url: str) -> bool:
+    host = _url_host(url)
+    now = time.monotonic()
+    cached = _robots_cache.get(host)
+    if cached is not None and cached[0] > now:
+        parser = cached[1]
+    else:
+        parser = await _fetch_robots(client, host)
+        _robots_cache[host] = (now + _ROBOTS_TTL, parser)
+    return parser is None or parser.can_fetch("PushBot", url)
+
+
+async def _pause_site(host: str) -> None:
+    # shortcut: per-process only; a shared limiter (Redis) when more than one worker fetches
+    now = time.monotonic()
+    last = _last_site_request.get(host)
+    if last is not None:
+        wait = _SITE_PAUSE_SECONDS - (now - last)
+        if wait > 0:
+            await asyncio.sleep(wait)
+    _last_site_request[host] = time.monotonic()
 
 
 class _PinnedBackend:
@@ -367,6 +441,7 @@ async def _read_page(client: httpx.AsyncClient, url: str,
     """Follow redirects, checking every hop. Returns (final url, text, is_html)."""
     for _ in range(_MAX_HOPS):
         await check_hop(url)
+        await _pause_site(_url_host(url))
         async with client.stream("GET", url) as r:
             if r.is_redirect and "location" in r.headers:
                 url = urljoin(url, r.headers["location"])
@@ -412,21 +487,27 @@ async def _with_render_fallback(url: str, text: str, is_html: bool,
 async def fetch_page(url: str, *, allow_hop: AllowHop = None) -> Page:
     transport = _PinnedTransport()
 
-    async def pin_hop(hop: str) -> None:
-        ips = await _assert_public(hop)
-        transport.pins.clear()
-        transport.pins[_url_host(hop)] = ips
-
     async with httpx.AsyncClient(transport=transport, headers=_HEADERS,
                                  timeout=_HTTP_TIMEOUT) as client:
-        async with asyncio.timeout(_FETCH_DEADLINE):
-            url, text, is_html = await _read_page(client, url, pin_hop, allow_hop)
+        async def check_hop(hop: str) -> None:
+            ips = await _assert_public(hop)
+            transport.pins.clear()
+            transport.pins[_url_host(hop)] = ips
+            if not await _robots_allows(client, hop):
+                raise RobotsDisallowed(hop)
+
+        try:
+            async with asyncio.timeout(_FETCH_DEADLINE):
+                url, text, is_html = await _read_page(client, url, check_hop, allow_hop)
+        except RobotsDisallowed as denied:
+            return Page(denied.url, "", ROBOTS_REASON)
     render = _render_text if allow_hop is None else (lambda page: _render_text(page, allow_hop))
     return Page(url, await _with_render_fallback(url, text, is_html, render))
 
 
 async def fetch_page_text(url: str) -> str:
-    return (await fetch_page(url)).text
+    page = await fetch_page(url)
+    return page.text or page.reason
 
 
 _GH_USER_RE = re.compile(
