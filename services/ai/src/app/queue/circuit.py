@@ -91,6 +91,17 @@ class ProviderCircuit:
             parts = str(key).split(":")
             if len(parts) == 4:
                 found.append(parts[2])
+        # A block row whose Redis key was lost (restart, flush) must still be probed and cleared,
+        # or core would refuse every new job forever.
+        if self.db is not None:
+            try:
+                rows = await self.db.q().fetch("SELECT provider FROM provider_blocks")
+            except Exception:
+                logger.warning("provider block read failed", exc_info=True)
+                rows = []
+            for row in rows or []:
+                if str(row["provider"]) not in found:
+                    found.append(str(row["provider"]))
         return found
 
     async def probe_open(self, probe: Probe, now: datetime | None = None) -> bool:

@@ -38,12 +38,19 @@ class BlockDB:
             self.blocks.pop(args[0], None)
         return "OK"
 
+    async def fetch(self, sql, *args):
+        self.calls.append((sql, args))
+        return [{"provider": p} for p in self.blocks]
+
 
 class BrokenBlockDB:
     def q(self):
         return self
 
     async def execute(self, sql, *args):
+        raise RuntimeError("db down")
+
+    async def fetch(self, sql, *args):
         raise RuntimeError("db down")
 
 
@@ -195,3 +202,25 @@ async def test_held_job_runs_after_a_successful_probe():
     msg = (await box.queue.read("ai", "worker-a", ["q:chat"], 1, 0))[0]
     assert await box.process(msg) == "done"
     assert db.jobs[job_id]["status"] == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_a_block_row_without_its_redis_key_is_probed_and_cleared():
+    redis = FakeRedis(decode_responses=True)
+    db = BlockDB()
+    db.blocks["OPENAI"] = "provider_credit"
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=db)
+    assert await circuit.open_providers() == ["OPENAI"]
+
+    async def healthy(provider):
+        return True
+
+    assert await circuit.probe_open(healthy, NOW) is True
+    assert db.blocks == {}
+
+
+@pytest.mark.asyncio
+async def test_open_providers_survives_a_db_read_failure():
+    redis = FakeRedis(decode_responses=True)
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=BrokenBlockDB())
+    assert await circuit.open_providers() == []
