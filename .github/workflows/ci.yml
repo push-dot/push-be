@@ -192,6 +192,8 @@ jobs:
         run: |
           npm ci
           npm run lint
+      - name: contracts tests
+        run: node --experimental-strip-types --test packages/contracts/test/
 
   test-gateway:
     needs: changes

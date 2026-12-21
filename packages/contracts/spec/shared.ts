@@ -1,3 +1,5 @@
+import errorCodes from "../error-codes.json" with { type: "json" };
+
 type SchemaValue = string | number | boolean | null | Array<SchemaValue> | { [key: string]: SchemaValue };
 export type Schema = Record<string, SchemaValue>;
 export type Owner = "gateway" | "core" | "ai";
@@ -104,7 +106,7 @@ export const del = route("delete");
 export const sharedSchemas = {
   Error: obj({
     error: obj({
-      code: { type: "string", description: "VALIDATION_ERROR, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CONSENT_REQUIRED, FEATURE_DISABLED, BUSINESS_NOT_VERIFIED, PLAN_REQUIRED, NOT_FOUND, CONFLICT, REVISION_CONFLICT, IDEMPOTENCY_CONFLICT, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, UNSUPPORTED_CLAIM, INVALID_TRANSITION, ALREADY_SUBSCRIBED, ADMIN_TRANSFER_REQUIRED, REAUTH_REQUIRED, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FREE_MAIL_DOMAIN, COMPANY_EXISTS, INTEGRATION_REQUIRED, DOCUMENT_NOT_FINALIZED, RATE_LIMITED, QUEUE_BUSY, PAYLOAD_TOO_LARGE, INSUFFICIENT_CREDITS, PHONE_CODE_INVALID, PHONE_CODE_EXPIRED, PHONE_TAKEN, NOT_CONFIGURED, BILLING_MISCONFIGURED, PROVIDER_ERROR, TOKEN_EXPIRED, BLOCKED, INTERNAL, BOT_LIMIT, DEFAULT_BOT_PROTECTED, PHONE_REQUIRED, BOT_ACCESS_REQUIRED, INVITE_EXHAUSTED, INVITE_USED, ..." },
+      code: { type: "string", description: `Stable code; the full list with user sentences is packages/contracts/error-codes.json: ${Object.keys(errorCodes).join(", ")}` },
       message: { type: "string", description: "Developer text in English. Not for display." },
       userMessage: { type: "string", description: "A sentence the app may show (Korean by default). Set by the gateway on every error." },
       requestId: str,
