@@ -105,7 +105,13 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
   assert.equal(res.status, 500);
   const body: unknown = await res.json();
   assert.deepEqual(body, {
-    error: { code: "INTERNAL", message: "internal error", requestId: "req_err", details: null },
+    error: {
+      code: "INTERNAL",
+      message: "internal error",
+      userMessage: "잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.",
+      requestId: "req_err",
+      details: null,
+    },
   });
 
   assert.equal(captured.length, 1);

@@ -7,7 +7,7 @@ type Row = Awaited<ReturnType<Deps["query"]>>[number];
 const rowOf = (entries: Iterable<readonly [string, DbValue]>): Row => Object.fromEntries(entries);
 import {
   asBool, conditional, errorResponse, fieldError, freshRead, jsonResponse, jsonRows,
-  pageLimit, parseUuid, sha256Hex, USER_CACHE_CONTROL,
+  pageLimit, parseUuid, rateLimited, sha256Hex, USER_CACHE_CONTROL,
 } from "../http.ts";
 import { proxy } from "./proxy.ts";
 import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
@@ -605,7 +605,7 @@ const keepaliveFrame = (seq: number, at: unknown): string => "data: " + pyJson({
 
 const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null, first: JsonObject | null = null): Promise<Response> => {
   const release = openStream(await sha256Hex(request.headers.get("authorization") || ""));
-  if (!release) {return errorResponse(429, "RATE_LIMITED", "too many open streams", rid);}
+  if (!release) {return rateLimited(rid, Date.now(), "too many open streams");}
   let after = start;
   const version = a2uiVersion(request);
   const polls = Math.min(MAX_POLLS, Math.max(1, Number(env.SSE_MAX_POLLS || "20") || 20));

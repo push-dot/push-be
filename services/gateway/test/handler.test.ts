@@ -529,8 +529,9 @@ test("a rejected python proxy still returns a response", async () => {
     headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
     body: "{}",
   }), env({ async fetch() { throw new Error("socket stolen"); } }), deps(auth));
-  assert.equal(failed.status, 500);
-  assert.equal((await readJson<{ error: { code: string } }>(failed)).error.code, "INTERNAL");
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get("retry-after"), "5");
+  assert.equal((await readJson<{ error: { code: string } }>(failed)).error.code, "TEMPORARILY_UNAVAILABLE");
 
   const empty = await handle(new Request(`https://push-be.example/api/v1/conversations/${USER}/messages/stream/active`, {
     headers: { authorization: "Bearer secret-token", origin: "http://localhost:5173" },
