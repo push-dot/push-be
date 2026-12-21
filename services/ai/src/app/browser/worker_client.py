@@ -133,6 +133,9 @@ class BrowserWorkerClient:
     async def live_view(self, user_id: str) -> dict[str, Any]:
         return await self.call("/session/live-view", user_id=user_id, payload={})
 
+    async def end_handover(self, user_id: str) -> dict[str, Any]:
+        return await self.call("/session/handover-end", user_id=user_id, payload={})
+
     async def close(self, user_id: str) -> dict[str, Any]:
         return await self.call("/session/close", user_id=user_id, payload={})
 
@@ -202,6 +205,9 @@ class RemoteGateway:
             "url": str(data.get("url") or ""),
             "expires_in": int(data.get("expiresIn") or 60),
         }
+
+    async def end_handover(self, ctx: Any) -> dict[str, Any]:
+        return await self.client.end_handover(ctx.user_id)
 
     async def close(self, ctx: Any) -> dict[str, Any]:
         return await self.client.close(ctx.user_id)

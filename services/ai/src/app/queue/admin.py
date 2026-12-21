@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 
 from app.domain.chat_turns import compaction
@@ -156,6 +157,18 @@ class AdminJobs:
         await self.conn.execute(
             "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "
             "WHERE status = 'PENDING' AND expires_at < $1", now)
+
+    async def expire_handovers(self, now) -> int:
+        error = json.dumps({
+            "code": "HANDOVER_EXPIRED",
+            "message": "시간이 지나서 멈췄어요. 다시 시작해 주세요.",
+            "retryable": False,
+        }, ensure_ascii=False)
+        tag = await self.conn.execute(
+            "UPDATE operations SET status = 'FAILED', input_request = NULL, error = $2::jsonb, "
+            "updated_at = $1 WHERE type = 'BROWSER_HANDOVER' AND status = 'NEEDS_INPUT' "
+            "AND created_at < $1 - interval '10 minutes'", now, error)
+        return int(tag.split()[-1])
 
     async def purge_finished(self, now) -> int:
         tag = await self.conn.execute(_PURGE_FINISHED, now - RETENTION)

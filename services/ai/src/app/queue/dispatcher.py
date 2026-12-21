@@ -156,6 +156,7 @@ class Dispatcher:
                 await db.compact_finished(now)
                 await db.purge_finished(now)
                 await db.expire_approvals(now)
+                await db.expire_handovers(now)
                 pool = getattr(db, "conn", None)
                 storage = os.environ.get("STORAGE_DIR") or None
                 await sweep(pool)

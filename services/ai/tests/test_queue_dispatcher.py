@@ -70,6 +70,9 @@ class MemoryDB:
     async def expire_approvals(self, now):
         return None
 
+    async def expire_handovers(self, now):
+        return 0
+
     async def neon_stats(self):
         return {"dbSizeBytes": 0, "ragNodes": 0}
 
@@ -357,6 +360,26 @@ async def test_maintenance_pass_reconciles_credits():
         async def reconcile_credits(self, now):
             seen.append(now)
             return 2
+
+    holder = {"live": 0, "opened": 0}
+
+    async def open_db():
+        return Recording(holder, [], [])
+
+    box = Dispatcher(StreamQueue(redis), open_db, SECRET)
+    await box.run_once(NOW, maintain=True)
+    assert seen == [NOW]
+
+
+@pytest.mark.asyncio
+async def test_maintenance_pass_expires_browser_handovers():
+    redis = FakeRedis(decode_responses=True)
+    seen = []
+
+    class Recording(MemoryDB):
+        async def expire_handovers(self, now):
+            seen.append(now)
+            return 0
 
     holder = {"live": 0, "opened": 0}
 

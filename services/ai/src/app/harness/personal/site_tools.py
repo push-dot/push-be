@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import mimetypes
 import re
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from typing import Any, Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
 
@@ -39,12 +40,14 @@ from app.browser.site_session import (
 )
 from app.browser.worker_client import gateway_for
 from app.clock import utcnow
+from app.domain import entities as ent
 from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
 from app.harness.personal.vault import SiteArg, _site, is_google
 from app.harness.policy import Tier
 from app.harness.tools import ToolContext, ToolSpec
 from app.infrastructure.files import stored_bytes
+from app.infrastructure.store_operations import OperationStore
 
 BROWSER = SiteBrowser()
 
@@ -799,6 +802,26 @@ def _start_handover(session: SiteSession | None) -> None:
     session.handover_until = utcnow() + timedelta(minutes=HANDOVER_MINUTES)
 
 
+async def _record_handover(ctx: ToolContext) -> ent.Operation | None:
+    if getattr(ctx, "db", None) is None:
+        return None
+    try:
+        now = utcnow()
+        op = ent.Operation(
+            id=uuid4(), user_id=UUID(str(ctx.user_id)), type=ent.OP_BROWSER_HANDOVER,
+            status=ent.OP_NEEDS_INPUT,
+            input_request=ent.InputRequest(
+                code="HANDOVER",
+                message="화면을 넘겨받았어요. 다 끝나면 완료를 눌러 주세요.",
+                fields=[ent.InputField(name="done", label="완료", type="BOOLEAN")]),
+            created_at=now, updated_at=now)
+        await OperationStore(ctx.db).create(op)
+    except Exception:
+        logging.getLogger(__name__).warning("failed to record browser handover operation")
+        return None
+    return op
+
+
 async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, Any]:
     gateway = gateway_for(BROWSER)
     if isinstance(gateway, BrowserGateway):
@@ -806,6 +829,9 @@ async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, 
     result = await gateway.live_view(ctx)
     if result.get("status") == "live_view":
         _start_handover(BROWSER.session_of(ctx.user_id))
+        op = await _record_handover(ctx)
+        if op is not None:
+            result = {**result, "operationId": str(op.id)}
     return result
 
 
