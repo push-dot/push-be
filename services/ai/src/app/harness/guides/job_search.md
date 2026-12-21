@@ -1,3 +1,4 @@
+<!-- tools: apply_to_posting -->
 # 공고 찾기·마감 확인 절차
 
 1. 조건이 있으면 search_postings로 찾아요. 결과가 없으면 단어로 나눠 다시 찾아요.

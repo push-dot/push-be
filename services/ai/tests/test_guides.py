@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from app.harness.personal.tools import (
     ReadGuideArgs,
     _read_guide,
 )
+from app.harness.policy import Tier
 from app.harness.tools import ToolContext
 
 GUIDES = Path(__file__).resolve().parents[1] / "src" / "app" / "harness" / "guides"
@@ -42,6 +44,7 @@ async def test_read_guide_returns_the_document_once_then_a_reference():
     )
     assert "reference" in again and "text" not in again
     assert again["hash"] == first["hash"]
+    assert again["tools"] == first["tools"]
 
 
 async def test_read_guide_sends_the_new_text_when_the_guide_changed(monkeypatch, tmp_path):
@@ -85,6 +88,28 @@ def test_every_guide_name_has_a_file_and_the_tool_is_registered():
     assert {"read_guide", "recall_result"} <= names
     for name in ("site_apply", "documents", "job_search"):
         assert (GUIDES / f"{name}.md").is_file()
+
+
+async def test_read_guide_strips_the_tools_line_and_returns_it():
+    result = await _read_guide(_ctx(), ReadGuideArgs(name="documents"))
+
+    assert "<!-- tools:" not in result["text"]
+    assert result["text"].startswith("# 서류 작성·수정 절차")
+    assert result["tools"] == ["edit_document", "start_document"]
+    assert result["hash"] == hashlib.sha256(result["text"].encode("utf-8")).hexdigest()[:12]
+
+
+def test_every_guide_declares_only_registered_write_tools():
+    write_tools = {
+        tool.name for tool in PERSONAL_TOOLS
+        if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE)
+    }
+    for name in ("site_apply", "documents", "job_search"):
+        text = (GUIDES / f"{name}.md").read_text(encoding="utf-8")
+        assert personal_tools.GUIDE_TOOLS_LINE.match(text), name
+        declared = personal_tools.guide_tools(text)
+        assert declared, name
+        assert declared <= write_tools, (name, sorted(declared - write_tools))
 
 
 def test_guides_read_ignores_the_call_being_answered():

@@ -1,14 +1,24 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
+from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import _OVER_NOTE, _child_resume, astream_harness, build_harness_graph
+from app.harness.graph import (
+    _OVER_NOTE,
+    _child_resume,
+    _turn_guide_tools,
+    astream_harness,
+    build_harness_graph,
+    tool_bundle,
+)
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
@@ -104,6 +114,130 @@ async def _events(graph, payload):
     async for event in astream_harness(graph, payload, _config()):
         out.append(event)
     return out
+
+
+class _RecordingChat(ScriptedChat):
+    def __init__(self, replies: list[dict]):
+        super().__init__(replies)
+        self.bound_names: list[list[str]] = []
+
+    def bind_tools(self, tools, **kwargs):
+        self.bound_names.append([tool.name for tool in tools])
+        return super().bind_tools(tools, **kwargs)
+
+
+def _guide_spec() -> HarnessSpec:
+    async def run(ctx: ToolContext, args: IdArgs) -> dict:
+        return {"ok": True}
+
+    def summary(args: IdArgs) -> str:
+        return args.id
+
+    return HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[
+            ToolSpec("search_postings", Tier.READ, IdArgs, run, summary),
+            ToolSpec("start_document", Tier.SAFE_WRITE, IdArgs, run, summary),
+            ToolSpec("edit_document", Tier.SAFE_WRITE, IdArgs, run, summary),
+            ToolSpec("apply_to_posting", Tier.RISKY_WRITE, IdArgs, run, summary),
+        ],
+    )
+
+
+def test_tool_bundle_hides_writes_the_guide_does_not_declare():
+    names = {"search_postings", "start_document", "apply_to_posting"}
+    writes = frozenset({"start_document", "apply_to_posting"})
+    state = {"guide_tools": frozenset({"start_document"})}
+
+    assert tool_bundle(state, names, writes) == {"search_postings", "start_document"}
+
+
+def test_tool_bundle_without_a_guide_read_is_unchanged():
+    names = {"search_postings", "start_document", "apply_to_posting"}
+    writes = frozenset({"start_document", "apply_to_posting"})
+
+    assert tool_bundle({}, names, writes) == names
+
+
+def test_turn_guide_tools_unions_two_guides_read_this_turn():
+    messages = [
+        HumanMessage(content="도와줘"),
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"name": "read_guide", "args": {"name": "documents"}, "id": "g1"},
+                {"name": "read_guide", "args": {"name": "job_search"}, "id": "g2"},
+            ],
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({"name": "documents", "tools": ["start_document", "edit_document"]}),
+                "read_guide",
+            ),
+            tool_call_id="g1",
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({"name": "job_search", "tools": ["apply_to_posting"]}),
+                "read_guide",
+            ),
+            tool_call_id="g2",
+        ),
+    ]
+
+    assert _turn_guide_tools(messages) == frozenset(
+        {"start_document", "edit_document", "apply_to_posting"}
+    )
+
+
+def test_turn_guide_tools_ignores_guides_from_earlier_turns():
+    messages = [
+        HumanMessage(content="earlier"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "read_guide", "args": {"name": "documents"}, "id": "g1"}],
+        ),
+        ToolMessage(
+            content=as_data(json.dumps({"name": "documents", "tools": ["edit_document"]}),
+                           "read_guide"),
+            tool_call_id="g1",
+        ),
+        AIMessage(content="done"),
+        HumanMessage(content="next"),
+    ]
+
+    assert _turn_guide_tools(messages) == frozenset()
+
+
+async def test_agent_offers_only_the_write_tools_the_guide_declares():
+    model = _RecordingChat([{"content": "done"}])
+    graph = build_harness_graph(
+        _guide_spec(), MemorySaver(), model=model, db=MemApprovals(), core=object())
+    history = [
+        HumanMessage(content="서류 만들어줘"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "read_guide", "args": {"name": "documents"}, "id": "g1"}],
+        ),
+        ToolMessage(
+            content=as_data(
+                json.dumps({
+                    "name": "documents",
+                    "text": "guide",
+                    "tools": ["start_document", "edit_document"],
+                    "hash": "abc",
+                }),
+                "read_guide",
+            ),
+            tool_call_id="g1",
+        ),
+    ]
+
+    await _events(graph, {**_input("AUTO", "서류 만들어줘"), "messages": history})
+
+    assert model.bound_names
+    assert set(model.bound_names[-1]) == {"search_postings", "start_document", "edit_document"}
 
 
 async def test_auto_runs_safe_and_asks_risky():

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -1536,6 +1537,16 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 
+GUIDE_TOOLS_LINE = re.compile(r"\A<!-- tools: ([^>]*) -->\n")
+
+
+def guide_tools(text: str) -> frozenset[str]:
+    """Write tools a guide declares on its first line."""
+    match = GUIDE_TOOLS_LINE.match(text)
+    if match is None:
+        return frozenset()
+    return frozenset(name.strip() for name in match.group(1).split(",") if name.strip())
+
 
 async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
     """A-29: long procedures live in guides/.
@@ -1546,6 +1557,8 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
         text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
     except OSError:
         return {"error": "NOT_FOUND"}
+    tools = sorted(guide_tools(text))
+    text = GUIDE_TOOLS_LINE.sub("", text, count=1)
     digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
     if (args.name, digest) in ctx.read_guides:
         return {
@@ -1553,9 +1566,10 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
             "reference": (
                 f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
             ),
+            "tools": tools,
             "hash": digest,
         }
-    return {"name": args.name, "text": text, "hash": digest}
+    return {"name": args.name, "text": text, "tools": tools, "hash": digest}
 
 
 async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:

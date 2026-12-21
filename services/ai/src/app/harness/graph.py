@@ -414,6 +414,37 @@ def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[tuple[s
     return frozenset(found)
 
 
+def _turn_guide_tools(messages: list[Any]) -> frozenset[str]:
+    """Write tools declared by guides read since the last user message."""
+    last_human = max(
+        (index for index, message in enumerate(messages) if isinstance(message, HumanMessage)),
+        default=-1)
+    recent = messages[last_human + 1:]
+    call_ids = {
+        str(call.get("id"))
+        for message in recent
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide"
+    }
+    found: set[str] = set()
+    for message in recent:
+        if not isinstance(message, ToolMessage):
+            continue
+        if str(message.tool_call_id) not in call_ids:
+            continue
+        try:
+            result = _tool_result_json(_content(message))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        tools = result.get("tools")
+        if isinstance(tools, (list, tuple, set, frozenset)):
+            found.update(tool for tool in tools if isinstance(tool, str))
+    return frozenset(found)
+
+
 def _original_results(messages: list[Any]) -> dict[str, str]:
     """B-36: full tool results that shorten_tool_results replaced, kept on the stored message."""
     found: dict[str, str] = {}
@@ -432,27 +463,35 @@ def _call_key(name: str, args: Any) -> str:
     return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
 
-def tool_bundle(state: dict[str, Any], names: Any) -> set[str]:
+def tool_bundle(state: dict[str, Any], names: Any,
+                writes: frozenset[str] = frozenset()) -> set[str]:
     """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
 
     No tool search: the server picks the bundle. Plan turns and quick starts have their own fixed
-    sets; a caller may narrow further with `connected_tools`.
+    sets; a caller may narrow further with `connected_tools`. Once a guide is read this turn, write
+    tools it does not declare are left out; read tools always stay.
     """
     from app.harness.personal.code_session import PLAN_READ_TOOLS
+
+    def finish(available: set[str]) -> set[str]:
+        guide_tools = state.get("guide_tools")
+        if isinstance(guide_tools, (set, frozenset)) and guide_tools:
+            return {name for name in available if name not in writes or name in guide_tools}
+        return available
 
     available = {str(name) for name in names}
     connected = state.get("connected_tools")
     if isinstance(connected, (list, tuple, set, frozenset)):
         available &= {str(name) for name in connected}
     if state.get("plan_write"):
-        return available & set(PLAN_READ_TOOLS)
+        return finish(available & set(PLAN_READ_TOOLS))
     quick = state.get("quick_start")
     if isinstance(quick, dict):
         picked = {str(name) for name in (quick.get("read_tools") or ())}
         picked |= {str(name) for name in (quick.get("write_tools") or ())}
         if picked:
-            return available & picked
-    return available
+            return finish(available & picked)
+    return finish(available)
 
 
 def _grounding_text(state: dict[str, Any]) -> str:
@@ -958,6 +997,9 @@ def bot_prompt(prompt: str, bot: dict[str, Any] | None) -> str:
 def build_harness_graph(spec, checkpointer, *, model, db, core):
     tools_by_name = {tool.name: tool for tool in spec.tools}
     structured = {tool.name: to_structured_tool(tool) for tool in spec.tools}
+    write_names = frozenset(
+        name for name, tool in tools_by_name.items()
+        if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE))
     labels: dict[str, str] = {}
     if spec.id == "personal":
         from app.harness.personal.tools import CARD_LABEL as labels
@@ -1100,7 +1142,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.code_session import PLAN_NOTE
 
         plan_only = bool(state.get("plan_write"))
-        offered_names = tool_bundle(state, structured.keys())
+        guide_tools = _turn_guide_tools(state.get("messages") or [])
+        offered_names = tool_bundle(
+            {**state, "guide_tools": guide_tools}, structured.keys(), writes=write_names)
         offered = [tool for name, tool in structured.items() if name in offered_names]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
