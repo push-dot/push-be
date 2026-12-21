@@ -454,5 +454,23 @@ test("account deletion revokes the apple grant with the bundle id", async () => 
   assert.equal(calls[1]?.form.get("token_type_hint"), "refresh_token");
   assert.equal(calls[1]?.form.get("client_secret")?.split(".").length, 3);
 
-  await assert.rejects(revokeAppleGrant({ ...ctx, env: env({ APPLE_PRIVATE_KEY: "" }) }, "auth-code"), /not configured/);
+  const botCalls: Array<string> = [];
+  const botFetch: typeof fetch = async (input, init) => {
+    const form = new URLSearchParams(String(init?.body ?? ""));
+    botCalls.push(`${String(input).split("/").pop()}:${form.get("client_id")}`);
+    if (String(input).endsWith("/auth/token")) {
+      return form.get("client_id") === "app.push.bot" ? Response.json({ refresh_token: "rt-2" }) : Response.json({ error: "invalid_grant" }, { status: 400 });
+    }
+    return new Response(null, { status: 200 });
+  };
+  const botEnv = env({ APPLE_BOT_BUNDLE_ID: "app.push.bot" });
+  const botCtx = { ...ctxFor({ query: async () => ({ rows: [], rowCount: 0 }), fetch: botFetch }, botEnv, NOW), request: new Request("https://core.example", { headers: { "x-client-app": "push-bot" } }) };
+  await revokeAppleGrant(botCtx, "bot-code");
+  assert.deepEqual(botCalls, ["token:app.push.bot", "revoke:app.push.bot"]);
+  botCalls.length = 0;
+  // An older Push Bot build without the header still revokes: the Push app id fails, the bot id is tried next.
+  await revokeAppleGrant({ ...botCtx, request: new Request("https://core.example") }, "bot-code");
+  assert.deepEqual(botCalls, [`token:${BUNDLE_ID}`, "token:app.push.bot", "revoke:app.push.bot"]);
+
+  await assert.rejects(revokeAppleGrant({ ...ctx, env: env({ APPLE_PRIVATE_KEY:"" }) }, "auth-code"), /not configured/);
 });

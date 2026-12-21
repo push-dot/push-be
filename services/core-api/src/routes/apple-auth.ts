@@ -271,28 +271,36 @@ const postForm = async (ctx: Ctx, url: string, form: Record<string, string>): Pr
   });
 
 // App Store guideline 5.1.1(v): deleting an account revokes the Sign in with Apple grant the app made.
-// The app sends a fresh authorization code, so no Apple token is stored.
+// The app sends a fresh authorization code, so no Apple token is stored. Apple issues the code to the app's own bundle
+// id, so the revoke must use that id (D7): Push Bot (x-client-app: push-bot) is APPLE_BOT_BUNDLE_ID. The other id is
+// tried after it, so an older client without the header still revokes.
 export const revokeAppleGrant = async (ctx: Ctx, code: string): Promise<void> => {
-  const clientId = ctx.env.APPLE_BUNDLE_ID || "";
   const teamId = ctx.env.APPLE_TEAM_ID || "";
   const keyId = ctx.env.APPLE_KEY_ID || "";
   const privateKey = ctx.env.APPLE_PRIVATE_KEY || "";
-  if (!clientId || !teamId || !keyId || !privateKey) {throw new HttpError(503, "NOT_CONFIGURED", "apple revoke is not configured");}
-  const secret = await clientSecret(ctx, { clientId, teamId, keyId, privateKey });
-  const tokenRes = await postForm(ctx, APPLE_TOKEN, { client_id: clientId, client_secret: secret, code, grant_type: "authorization_code" });
-  const parsed: unknown = await tokenRes.json().catch(() => ({}));
-  const tokens = isJsonObject(parsed) ? parsed : {};
-  const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
-  const accessToken = typeof tokens.access_token === "string" ? tokens.access_token : "";
-  const token = refreshToken || accessToken;
-  if (!tokenRes.ok || !token) {throw new HttpError(502, "PROVIDER_ERROR", "apple code exchange failed");}
-  const res = await postForm(ctx, APPLE_REVOKE, {
-    client_id: clientId,
-    client_secret: secret,
-    token,
-    token_type_hint: refreshToken ? "refresh_token" : "access_token",
-  });
-  if (!res.ok) {throw new HttpError(502, "PROVIDER_ERROR", "apple revoke failed");}
+  const fromBot = (ctx.request.headers.get("x-client-app") || "").trim().toLowerCase() === "push-bot";
+  const ordered = fromBot ? [ctx.env.APPLE_BOT_BUNDLE_ID, ctx.env.APPLE_BUNDLE_ID] : [ctx.env.APPLE_BUNDLE_ID, ctx.env.APPLE_BOT_BUNDLE_ID];
+  const clientIds = ordered.filter((id): id is string => Boolean(id));
+  if (clientIds.length === 0 || !teamId || !keyId || !privateKey) {throw new HttpError(503, "NOT_CONFIGURED", "apple revoke is not configured");}
+  for (const clientId of clientIds) {
+    const secret = await clientSecret(ctx, { clientId, teamId, keyId, privateKey });
+    const tokenRes = await postForm(ctx, APPLE_TOKEN, { client_id: clientId, client_secret: secret, code, grant_type: "authorization_code" });
+    const parsed: unknown = await tokenRes.json().catch(() => ({}));
+    const tokens = isJsonObject(parsed) ? parsed : {};
+    const refreshToken = typeof tokens.refresh_token === "string" ? tokens.refresh_token : "";
+    const accessToken = typeof tokens.access_token === "string" ? tokens.access_token : "";
+    const token = refreshToken || accessToken;
+    if (!tokenRes.ok || !token) {continue;}
+    const res = await postForm(ctx, APPLE_REVOKE, {
+      client_id: clientId,
+      client_secret: secret,
+      token,
+      token_type_hint: refreshToken ? "refresh_token" : "access_token",
+    });
+    if (!res.ok) {throw new HttpError(502, "PROVIDER_ERROR", "apple revoke failed");}
+    return;
+  }
+  throw new HttpError(502, "PROVIDER_ERROR", "apple code exchange failed");
 };
 
 export const dispatchAppleAuth = async (ctx: Ctx, path: string): Promise<Response | null> => {
