@@ -23,10 +23,10 @@ const USER_BY_ID = "SELECT id, display_name, locale, plan, subscription_status, 
 const USER_BY_TOKEN_BASE = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
 const USER_BY_TOKEN = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
 
-const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
-const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
+const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
+const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
 // Logout deletes the device row of push token ($3). Without a token (device unknown, rows hold no session link) the Push app (app = push) deletes all its rows; push-bot deletes none.
-const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
+const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
 
 const INSERT_EXCHANGE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)";
 const INSERT_EXCHANGE_WITH_PICTURE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type, picture_url) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12)";
@@ -463,8 +463,10 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   return data(200, await issue(ctx, userId), ctx.rid);
 }
 
-export async function revokeAll(ctx: Ctx, userId: string): Promise<void> {
-  await query(ctx.deps.query, REVOKE_ALL, [userId, ctx.now.toISOString()]);
+type RevokeReason = "reuse" | "password_reset" | "account_deleted" | "merged";
+
+export async function revokeAll(ctx: Ctx, userId: string, reason: RevokeReason): Promise<void> {
+  await query(ctx.deps.query, REVOKE_ALL, [userId, ctx.now.toISOString(), reason]);
 }
 
 export async function refresh(ctx: Ctx): Promise<Response> {
@@ -472,20 +474,24 @@ export async function refresh(ctx: Ctx): Promise<Response> {
   const token = requireString(body, "refreshToken");
   const hash = await sha256Hex(token);
   const rec = await one(ctx.deps.query,
-    "SELECT id, user_id, expires_at, revoked_at, login_at FROM refresh_tokens WHERE token_hash = $1",
+    "SELECT id, user_id, expires_at, revoked_at, revoked_reason, login_at FROM refresh_tokens WHERE token_hash = $1",
     [hash]);
-  if (!rec) {throw new HttpError(401, "UNAUTHENTICATED", "invalid refresh token");}
+  if (!rec) {throw new HttpError(401, "REFRESH_REVOKED", "refresh token is not valid");}
   if ((rec.revoked_at !== null && rec.revoked_at !== undefined)) {
-    await revokeAll(ctx, String(rec.user_id));
-    throw new HttpError(401, "UNAUTHENTICATED", "refresh token revoked");
+    const reason = (rec.revoked_reason === null || rec.revoked_reason === undefined) ? "" : String(rec.revoked_reason);
+    if (reason === "rotated" || reason === "reuse") {
+      await revokeAll(ctx, String(rec.user_id), "reuse");
+      throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
+    }
+    throw new HttpError(401, "REFRESH_REVOKED", "refresh token was revoked");
   }
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {
-    throw new HttpError(401, "TOKEN_EXPIRED", "access token expired");
+    throw new HttpError(401, "REFRESH_EXPIRED", "refresh token expired");
   }
   const revoked = await one(ctx.deps.query, ROTATE_REFRESH, [String(rec.id), ctx.now.toISOString()]);
   if (!revoked) {
-    await revokeAll(ctx, String(rec.user_id));
-    throw new HttpError(401, "UNAUTHENTICATED", "refresh token revoked");
+    await revokeAll(ctx, String(rec.user_id), "reuse");
+    throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
   }
   return data(200, await issue(ctx, String(rec.user_id), (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString()), ctx.rid);
 }
@@ -542,7 +548,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
   // A restored account must not push to a phone someone else may own by then; the apps register again on the next sign-in.
   // One transaction, so a failure leaves neither half done.
   await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
-    await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id);
+    await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
     for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {

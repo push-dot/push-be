@@ -261,7 +261,7 @@ const confirmReset = async (ctx: Ctx): Promise<Response> => {
   const row = await resetRow(ctx, token);
   if (!(await consumeToken(ctx, String(row.id)))) {throw new HttpError(401, "UNAUTHENTICATED", "invalid token");}
   await query(ctx.deps.query, "UPDATE users SET password_hash = $2 WHERE id = $1", [String(row.user_id), await hashPassword(password)]);
-  await revokeAll(ctx, String(row.user_id));
+  await revokeAll(ctx, String(row.user_id), "password_reset");
   return noContent(ctx.rid);
 };
 
