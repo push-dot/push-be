@@ -11,6 +11,7 @@ import { ReadCache } from "./read-cache.ts";
 import { handleInboundEmail } from "./email-handler.ts";
 import type { InboundEmailMessage } from "./email-handler.ts";
 import { purgeExpiredAuditPartitions } from "./audit.ts";
+import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import {
@@ -121,6 +122,9 @@ const worker = {
         console.error(`scheduled audit retention threw: ${error instanceof Error ? error.message : String(error)}`);
       },
     ));
+    ctx.waitUntil(sweepPaymentRecords(deps.query).catch((error: unknown) => {
+      console.error(`scheduled payment record sweep threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
   },
 };
 
