@@ -9,6 +9,7 @@ from fastapi.routing import APIRoute
 
 from app.queue.config import QUEUE_GROUPS
 from app.queue.credits import ShortBalance, lock_busy
+from app.queue.doctor import run_doctor
 from app.queue.notices import NoticeError, broadcast, dated, in_quiet_hours, parse_notice, preview
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,10 @@ def admin_router(dispatcher) -> APIRouter:
         if name not in QUEUE_GROUPS:
             raise HTTPException(status_code=404)
         return name
+
+    @router.get("/doctor")
+    async def doctor():
+        return ok(await run_doctor(dispatcher, dispatcher.client))
 
     @router.get("/queue/stats")
     async def stats():

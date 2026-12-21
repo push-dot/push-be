@@ -183,10 +183,10 @@ class FakeDispatcher:
     fail = None
 
     def __init__(self, queue, open_db, secret, *, admin_tokens=None, alerts=None,
-                 push=None, mail=None):
+                 push=None, mail=None, client=None):
         Env.made["dispatcher"] = SimpleNamespace(
             queue=queue, open_db=open_db, secret=secret, admin_tokens=admin_tokens,
-            alerts=alerts, push=push, mail=mail)
+            alerts=alerts, push=push, mail=mail, client=client)
 
     async def run_forever(self):
         if FakeDispatcher.fail:
@@ -207,6 +207,7 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     assert (d.secret, d.admin_tokens, d.alerts, d.mail) == ("", {}, None, None)
     assert callable(d.push)  # Expo push works without an access token
     assert d.open_db is dispatcher_main.open_db
+    assert d.client is dispatcher_env["clients"][0]
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
 

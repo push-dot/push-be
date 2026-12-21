@@ -251,6 +251,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 | 요청 | 결과 |
 | --- | --- |
 | `GET /admin/queue/stats` | 스트림별 `{length, oldestAgeSec, pending}`, 작업 종류별 24시간 `{waitP50, waitP95, runP50, runP95, failRate, dead}`, `neon:{dbSizeBytes, ragNodes}` |
+| `GET /admin/doctor` | `db`·`queue`·`mail`·`sms`·`r2`·`model`을 동시에 확인한다. 각각 `ok`·`fail`·`skipped`이고 `ok`는 `fail`이 하나도 없을 때만 true다. 응답에는 이름과 상태만 있고 예외 메시지·URL·키는 넣지 않는다 |
 | `GET /admin/jobs?status=DEAD` | 작업 목록 (최대 200건) |
 | `POST /admin/jobs/{id}/retry` | `DEAD`·`FAILED` 작업을 `QUEUED`로 되돌리고 크레딧을 다시 예약한다. 아래 응답은 아무것도 바꾸지 않는다. 대상이 `DEAD`·`FAILED`가 아니면 `409` |
 | `402 INSUFFICIENT_CREDITS` | 사용 가능 잔액이 예약액보다 적다. 잔액이 채워진 뒤 다시 부른다 |
