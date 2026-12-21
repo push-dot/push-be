@@ -35,7 +35,7 @@ async def main() -> None:
     dispatcher = Dispatcher(
         StreamQueue(redis), open_db, os.environ.get("DISPATCH_SECRET", ""),
         admin_token=os.environ.get("ADMIN_TOKEN", ""), alerts=alerts_from_env(client),
-        push=expo_push(expo_token, client) if expo_token else None,
+        push=expo_push(expo_token, client),
         mail=resend_batch(client, resend_key, mail_from) if resend_key and mail_from else None)
     try:
         await dispatcher.run_forever()
