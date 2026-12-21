@@ -28224,7 +28224,7 @@
     },
     "/api/v1/integrations/notion/import": {
       "post": {
-        "description": "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+        "description": "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page.",
         "operationId": "postIntegrationsNotionImport",
         "parameters": [
           {
@@ -28291,6 +28291,117 @@
           }
         },
         "summary": "Import a user-picked Notion page into RAG",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/notion/pages": {
+      "get": {
+        "description": "K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+        "operationId": "getIntegrationsNotionPages",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "pageIds": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "pageIds"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List the Notion pages the user picked for import",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "put": {
+        "description": "K-07: stores 0 to 100 page ids, replacing the previous selection, and returns the sorted unique list. 400 VALIDATION_ERROR when an id is not a Notion page id or there are more than 100. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+        "operationId": "putIntegrationsNotionPages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "pageIds": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "pageIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "pageIds": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "pageIds"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Replace the Notion pages the user picks for import",
         "tags": [
           "integrations"
         ],

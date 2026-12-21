@@ -19,6 +19,7 @@ const CALLBACK_PATH = "/api/v1/integrations/notion/callback";
 const APP_REDIRECT = "push://integrations/notion/callback";
 const NOTION_VERSION = "2022-06-28";
 const MAX_TEXT = 1_000_000;
+const MAX_PAGES = 100;
 const STATE_TTL_MS = 10 * 60 * 1000;
 const STATE_PURPOSE = "NOTION";
 const TOKEN_PURPOSE = "notion";
@@ -157,6 +158,10 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
     "SELECT encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce FROM notion_connections WHERE user_id = $1",
     [ctx.user.id]);
   if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+  const picked = await one(ctx.deps.query,
+    "SELECT 1 FROM notion_page_selections WHERE user_id = $1 AND page_id = $2",
+    [ctx.user.id, pageId]);
+  if (!picked) {throw new HttpError(403, "PAGE_NOT_SELECTED", "pick this page in Notion settings first");}
   const key = await cipher(ctx);
   const token = await open(key, connection.access_ciphertext, connection.access_nonce, ctx.user.id, TOKEN_PURPOSE);
   const pageRes = await notionRead(ctx, token, `/pages/${pageId}`);
@@ -194,6 +199,45 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
   return data(200, { sourceId, title, text: text.slice(0, 20_000) }, ctx.rid);
 };
 
+const notionConnection = async (ctx: Ctx): Promise<void> => {
+  const connection = await one(ctx.deps.query, "SELECT 1 FROM notion_connections WHERE user_id = $1", [ctx.user.id]);
+  if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+};
+
+export const notionPages = async (ctx: Ctx): Promise<Response> => {
+  if (!enabled(ctx)) {throw featureOff();}
+  await notionConnection(ctx);
+  const selected = await query(ctx.deps.query,
+    "SELECT page_id FROM notion_page_selections WHERE user_id = $1 ORDER BY page_id", [ctx.user.id]);
+  return data(200, { pageIds: selected.rows.map((row) => String(row.page_id)) }, ctx.rid);
+};
+
+export const putNotionPages = async (ctx: Ctx): Promise<Response> => {
+  if (!enabled(ctx)) {throw featureOff();}
+  const { values } = await strictBody(ctx.request, { pageIds: { kind: "str[]", required: true } });
+  const raw = values.pageIds;
+  if (!Array.isArray(raw) || !raw.every((pageId): pageId is string => typeof pageId === "string")) {
+    throw fieldError("pageIds", "must be a list of Notion page ids");
+  }
+  const pageIds = raw;
+  if (pageIds.length > MAX_PAGES) {throw fieldError("pageIds", "at most 100 pages");}
+  for (const pageId of pageIds) {
+    if (!PAGE_ID.test(pageId)) {throw fieldError("pageIds", "must be a Notion page id");}
+  }
+  await notionConnection(ctx);
+  const unique = [...new Set(pageIds)].sort();
+  const work = async (q: Query): Promise<void> => {
+    await query(q, "DELETE FROM notion_page_selections WHERE user_id = $1", [ctx.user.id]);
+    for (const pageId of unique) {
+      await query(q,
+        "INSERT INTO notion_page_selections (user_id, page_id, created_at) VALUES ($1,$2,$3)",
+        [ctx.user.id, pageId, ts(ctx.now)]);
+    }
+  };
+  await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+  return data(200, { pageIds: unique }, ctx.rid);
+};
+
 export const disconnectNotion = async (ctx: Ctx): Promise<Response> => {
   // No flag check: a user can always remove a connection and the data it imported.
   const work = async (q: Query): Promise<number> => {
@@ -223,6 +267,12 @@ export const dispatchNotion = async (ctx: Ctx, path: string): Promise<Response |
   if (isNotionCallback(ctx.request.method, path)) {return notionCallback(ctx);}
   if (path === "/api/v1/integrations/notion/import" && ctx.request.method === "POST") {
     return importNotionPage(ctx);
+  }
+  if (path === "/api/v1/integrations/notion/pages" && ctx.request.method === "GET") {
+    return notionPages(ctx);
+  }
+  if (path === "/api/v1/integrations/notion/pages" && ctx.request.method === "PUT") {
+    return putNotionPages(ctx);
   }
   if (path === "/api/v1/integrations/notion" && ctx.request.method === "DELETE") {
     return disconnectNotion(ctx);

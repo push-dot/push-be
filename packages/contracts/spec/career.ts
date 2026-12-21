@@ -668,9 +668,22 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/notion/import", {
     tag: "integrations",
     summary: "Import a user-picked Notion page into RAG",
-    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page.",
     body: body(closed({ pageId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
+  }),
+  get("core", "/api/v1/integrations/notion/pages", {
+    tag: "integrations",
+    summary: "List the Notion pages the user picked for import",
+    description: "K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    responses: { 200: ok(obj({ pageIds: arr(str) })) },
+  }),
+  put("core", "/api/v1/integrations/notion/pages", {
+    tag: "integrations",
+    summary: "Replace the Notion pages the user picks for import",
+    description: "K-07: stores 0 to 100 page ids, replacing the previous selection, and returns the sorted unique list. 400 VALIDATION_ERROR when an id is not a Notion page id or there are more than 100. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    body: body(closed({ pageIds: { type: "array", items: str, maxItems: 100 } })),
+    responses: { 200: ok(obj({ pageIds: arr(str) })) },
   }),
   del("core", "/api/v1/integrations/notion", {
     tag: "integrations",

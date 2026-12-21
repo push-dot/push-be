@@ -130,6 +130,12 @@ const importRequest = () => new Request("https://core.example/api/v1/integration
   body: JSON.stringify({ pageId: NOTION_PAGE }),
 });
 
+const pagesRequest = (method: string, body?: unknown) => new Request("https://core.example/api/v1/integrations/notion/pages", {
+  method,
+  headers: { authorization: "Bearer t", "content-type": "application/json" },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
 test("notion import without a connection is 403 and never calls Notion", async () => {
   const { query } = recorder();
   let fetches = 0;
@@ -155,6 +161,7 @@ test("a picked Notion page is imported with the caller's token, and disconnect d
     if (sql.startsWith("SELECT") && sql.includes("FROM notion_connections")) {
       return [{ access_ciphertext: sealed.ct, access_nonce: sealed.nonce }];
     }
+    if (sql.startsWith("SELECT 1 FROM notion_page_selections")) {return [{ "?column?": 1 }];}
     if (sql.includes("INSERT INTO sources")) {return [{ id: "source-notion" }];}
     if (sql.startsWith("DELETE FROM sources")) {return [{ id: "source-notion" }];}
     return null;
@@ -186,6 +193,97 @@ test("a picked Notion page is imported with the caller's token, and disconnect d
   assert.ok(calls.some((call) => call.sql.startsWith("DELETE FROM sources") && call.params[1] === "NOTION"));
   assert.ok(calls.some((call) => call.sql.startsWith("DELETE FROM notion_page_selections") && call.params[0] === USER));
   assert.ok(calls.some((call) => call.sql.startsWith("DELETE FROM notion_connections") && call.params[0] === USER));
+});
+
+test("notion import of a page the user did not pick is 403 and never calls Notion", async () => {
+  const master = "test-master-key";
+  const sealed = await seal(await masterKey(master), "notion-token", USER, "notion");
+  const { query } = recorder((sql) => {
+    if (sql.startsWith("SELECT") && sql.includes("FROM notion_connections")) {
+      return [{ access_ciphertext: sealed.ct, access_nonce: sealed.nonce }];
+    }
+    return null;
+  });
+  let fetches = 0;
+  const res = await handle(importRequest(), notionEnv(master), {
+    query,
+    now: () => NOW,
+    fetch: async () => { fetches += 1; return new Response("{}", { status: 500 }); },
+  });
+  assert.equal(res.status, 403);
+  assert.equal(parseJson<{ error: { code: string } }>(await res.text()).error.code, "PAGE_NOT_SELECTED");
+  assert.equal(fetches, 0);
+});
+
+test("notion page selection rejects more than 100 pages", async () => {
+  const { query } = recorder();
+  const res = await handle(
+    pagesRequest("PUT", { pageIds: Array.from({ length: 101 }, () => NOTION_PAGE) }),
+    notionEnv("test-master-key"),
+    { query, now: () => NOW },
+  );
+  assert.equal(res.status, 400);
+  const body = parseJson<{ error: { code: string; details?: { field?: string } } }>(await res.text());
+  assert.equal(body.error.code, "VALIDATION_ERROR");
+  assert.equal(body.error.details?.field, "pageIds");
+});
+
+test("notion page selection rejects an id that is not a Notion page id", async () => {
+  const { query } = recorder();
+  const res = await handle(
+    pagesRequest("PUT", { pageIds: ["not-a-page"] }),
+    notionEnv("test-master-key"),
+    { query, now: () => NOW },
+  );
+  assert.equal(res.status, 400);
+  const body = parseJson<{ error: { code: string; details?: { field?: string } } }>(await res.text());
+  assert.equal(body.error.code, "VALIDATION_ERROR");
+  assert.equal(body.error.details?.field, "pageIds");
+});
+
+test("notion page selection requires a connection", async () => {
+  const { query } = recorder();
+  const put = await handle(
+    pagesRequest("PUT", { pageIds: [NOTION_PAGE] }),
+    notionEnv("test-master-key"),
+    { query, now: () => NOW },
+  );
+  assert.equal(put.status, 403);
+  assert.equal(parseJson<{ error: { code: string } }>(await put.text()).error.code, "NOT_CONNECTED");
+  const get = await handle(pagesRequest("GET"), notionEnv("test-master-key"), { query, now: () => NOW });
+  assert.equal(get.status, 403);
+  assert.equal(parseJson<{ error: { code: string } }>(await get.text()).error.code, "NOT_CONNECTED");
+});
+
+test("notion page selection needs the feature flag", async () => {
+  const { query } = recorder();
+  const env: CoreEnv = { APP_ENV: "production" };
+  const put = await handle(pagesRequest("PUT", { pageIds: [NOTION_PAGE] }), env, { query, now: () => NOW });
+  assert.equal(put.status, 403);
+  assert.equal(parseJson<{ error: { code: string } }>(await put.text()).error.code, "FEATURE_DISABLED");
+  const get = await handle(pagesRequest("GET"), env, { query, now: () => NOW });
+  assert.equal(get.status, 403);
+});
+
+test("a PUT replaces the picked Notion pages and GET returns them sorted unique", async () => {
+  const other = "fedcba9876543210fedcba9876543210";
+  const stored = new Set<string>();
+  const { query } = recorder((sql, params) => {
+    if (sql.startsWith("SELECT 1 FROM notion_connections")) {return [{ "?column?": 1 }];}
+    if (sql.startsWith("DELETE FROM notion_page_selections")) {stored.clear(); return [];}
+    if (sql.startsWith("INSERT INTO notion_page_selections")) {stored.add(String(params[1])); return [];}
+    if (sql.startsWith("SELECT page_id FROM notion_page_selections")) {
+      return [...stored].sort().map((pageId) => ({ page_id: pageId }));
+    }
+    return null;
+  });
+  const deps = { query, now: () => NOW };
+  const put = await handle(pagesRequest("PUT", { pageIds: [other, NOTION_PAGE, other] }), notionEnv("test-master-key"), deps);
+  assert.equal(put.status, 200);
+  assert.deepEqual(parseJson<{ data: { pageIds: Array<string> } }>(await put.text()).data.pageIds, [NOTION_PAGE, other]);
+  const get = await handle(pagesRequest("GET"), notionEnv("test-master-key"), deps);
+  assert.equal(get.status, 200);
+  assert.deepEqual(parseJson<{ data: { pageIds: Array<string> } }>(await get.text()).data.pageIds, [NOTION_PAGE, other]);
 });
 
 test("notionRead refuses any path except page reads and block children, and any non-GET method", async () => {
