@@ -12,8 +12,8 @@
  *    wait for the user to approve them (publish.ts). Approve pushes the branch and opens the pull request;
  * 5. core settles the tokens at the model's price and revokes the key, whatever the run's end.
  *
- * The GitHub token only reaches the git commands that need it (as an env value of that one command)
- * and the model key only the agent process. Both are scrubbed from every event before it is stored.
+ * The GitHub token only reaches the git commands that need it (as an env value of that one command).
+ * The model key only reaches the key proxy, never the container. Both are scrubbed from every event before it is stored.
  *
  * With a repository the agent also gets `push-action`, a command that proposes a merge, issue or comment
  * by writing it to a file. After the agent ends, each proposal becomes a pending action (actions.ts) that
@@ -653,15 +653,14 @@ export class ContainerRunner implements AgentRunner {
         return emit(event);
       };
       const proxy = this.sandbox.keyProxy;
-      if (proxy) {
-        proxied = true;
-        await proxy.setKey(openrouterKey);
-      }
+      if (!proxy) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the key proxy is off; refusing to put the real key in the container");}
+      proxied = true;
+      await proxy.setKey(openrouterKey);
       const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
       let agentError: string | null = null;
       let ended = false;
       try {
-        agentError = await this.agent(prompt, routed, proxy ? PROXIED_KEY : openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+        agentError = await this.agent(prompt, routed, PROXIED_KEY, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
         ended = agentError === null;
       } finally {
         // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.

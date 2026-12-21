@@ -58,6 +58,23 @@ test("plain http is refused even for a listed host", async () => {
   assert.deepEqual(reported, ["github.com"]);
 });
 
+test("metadata, private and loopback hosts are refused with exactly one report, and listed https hosts pass", async () => {
+  for (const url of ["https://169.254.169.254/", "https://10.0.0.1/", "https://[::1]/", "http://openrouter.ai/"]) {
+    const { reported, fetched, deps } = gate();
+    const res = await gateRequest(new Request(url), deps);
+    assert.equal(res.status, 403, url);
+    assert.equal(reported.length, 1, url);
+    assert.equal(fetched.length, 0, url);
+  }
+  for (const url of ["https://github.com/x", "https://openrouter.ai/api/v1/chat/completions"]) {
+    const { reported, fetched, deps } = gate();
+    const res = await gateRequest(new Request(url), deps);
+    assert.equal(res.status, 201, url);
+    assert.equal(fetched.length, 1, url);
+    assert.deepEqual(reported, [], url);
+  }
+});
+
 test("a redirect is not followed by the gate: the tool asks again and the next host is checked", async () => {
   const { fetched, deps } = gate();
   await gateRequest(new Request("https://github.com/a/b/archive.tar.gz"), deps);
@@ -114,13 +131,14 @@ test("ready() without the gate is as before: internet on, no catch-all", async (
   assert.equal(sandbox.allowlist, false);
 });
 
-test("gateOf: off by default, needs the key proxy and the export, props carry the session id", () => {
+test("gateOf: on by default, needs the key proxy and the export, props carry the session id", () => {
   const props: Array<string> = [];
   const state = { waitUntil: () => undefined, exports: { EgressGate: (options: { props: { sessionId: string } }) => { props.push(options.props.sessionId); return stub; } } };
-  assert.equal(gateOf(state, {}, "s-1"), undefined);
-  assert.equal(gateOf(state, { CODE_EGRESS_ALLOWLIST: "0", CODE_KEY_PROXY: "1" }, "s-1"), undefined);
-  assert.throws(() => gateOf(state, { CODE_EGRESS_ALLOWLIST: "1" }, "s-1"), /needs CODE_KEY_PROXY=1/);
-  assert.throws(() => gateOf({ waitUntil: () => undefined }, { CODE_EGRESS_ALLOWLIST: "1", CODE_KEY_PROXY: "1" }, "s-1"), /EgressGate export is missing/);
+  assert.ok(gateOf(state, {}, "s-1"));
+  assert.equal(gateOf(state, { CODE_EGRESS_ALLOWLIST: "0" }, "s-1"), undefined);
+  assert.equal(gateOf(state, { CODE_EGRESS_ALLOWLIST: "0", CODE_KEY_PROXY: "0" }, "s-1"), undefined);
+  assert.throws(() => gateOf(state, { CODE_KEY_PROXY: "0" }, "s-1"), /needs CODE_KEY_PROXY=1/);
+  assert.throws(() => gateOf({ waitUntil: () => undefined }, {}, "s-1"), /EgressGate export is missing/);
   assert.ok(gateOf(state, { CODE_EGRESS_ALLOWLIST: "1", CODE_KEY_PROXY: "1" }, "s-1"));
-  assert.deepEqual(props, ["s-1"]);
+  assert.deepEqual(props, ["s-1", "s-1"]);
 });

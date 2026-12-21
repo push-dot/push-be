@@ -55,12 +55,12 @@ test("the upstream response is returned as is, a stream stays a stream", async (
   assert.equal(res.body, body);
 });
 
-test("egressOf: only CODE_KEY_PROXY=1 builds a factory, with the key in props", () => {
+test("egressOf: on unless CODE_KEY_PROXY=0, with the key in props", () => {
   const calls: Array<string> = [];
   const state = { waitUntil: () => undefined, exports: { OpenRouterEgress: (options: { props: { key: string } }) => { calls.push(options.props.key); return { fetch: async () => new Response() }; } } };
-  assert.equal(egressOf(state, {}), undefined);
+  assert.ok(egressOf(state, {}));
   assert.equal(egressOf(state, { CODE_KEY_PROXY: "0" }), undefined);
   egressOf(state, { CODE_KEY_PROXY: "1" })?.(KEY);
   assert.deepEqual(calls, [KEY]);
-  assert.throws(() => egressOf({ waitUntil: () => undefined }, { CODE_KEY_PROXY: "1" }));
+  assert.throws(() => egressOf({ waitUntil: () => undefined }, {}));
 });

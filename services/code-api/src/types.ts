@@ -179,9 +179,9 @@ export interface CodeEnv {
   CODE_INSTANCE?: string;
   /** Milliseconds a session's container sleeps after its last request (sandbox.ts idleMsOf): 300000 to 600000, clamped. Default 600000. */
   CODE_IDLE_MS?: string;
-  /** "1": the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). Otherwise the key is in the agent's env. */
+  /** On by default: the container's openrouter.ai requests go through the Worker, which adds the run's key (egress.ts). "0" turns it off (local dev only). */
   CODE_KEY_PROXY?: string;
-  /** "1": the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. Needs CODE_KEY_PROXY=1. */
+  /** On by default: the container has no internet. Its HTTPS goes through the EgressGate, which lets only the hosts in egress.ts EGRESS_ALLOWLIST out. "0" turns it off (local dev only). Needs the key proxy. */
   CODE_EGRESS_ALLOWLIST?: string;
   /** R2 bucket holding Code attachment bytes. */
   ATTACHMENTS?: BlobBucket;
