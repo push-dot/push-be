@@ -17423,6 +17423,17 @@ export interface operations {
             };
         };
         responses: {
+            /** @description the live link with the same address */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ProfileLink"];
+                    };
+                };
+            };
             /** @description Created */
             201: {
                 headers: {

@@ -205,6 +205,17 @@ async def test_job_url_inserts_once():
     assert fetch.urls == []
 
 
+async def test_job_url_insert_carries_the_conversation():
+    query = Query()
+    await _run(query, Fetch(query), "apply " + JOB_URL, {}, False)
+    insert_sql, insert_args = next(
+        (sql, args) for sql, args in query.executes
+        if "INSERT INTO user_links" in sql
+    )
+    assert "conversation_id" in insert_sql
+    assert insert_args[3] == CONV_ID
+
+
 async def test_github_url_is_not_a_job_link():
     query = Query()
     fetch = Fetch(query)

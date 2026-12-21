@@ -249,7 +249,10 @@ export const routes: Array<Route> = [
       title: nullable(text(0, 300)),
       aiRead: nullable(bool),
     }, ["url"])),
-    responses: { 201: ok(ref("ProfileLink"), "Created") },
+    responses: {
+      200: ok(ref("ProfileLink"), "the live link with the same address"),
+      201: ok(ref("ProfileLink"), "Created"),
+    },
   }),
   patch("core", "/api/v1/me/links/{id}", {
     tag,

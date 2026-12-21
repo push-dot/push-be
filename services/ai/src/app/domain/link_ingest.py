@@ -9,8 +9,8 @@ _URL_RE = re.compile(r"https://[^\s<>\"'\)\]]+")
 _REPO_RE = re.compile(r"^https://github\.com/([^/\s?#]+)/([^/\s?#]+)$")
 _INSERT = (
     "INSERT INTO user_links "
-    "(id, user_id, kind, url, title, status, fit_count, ai_read) "
-    "VALUES ($1, $2, 'job', $3, '', 'READING', 0, false)"
+    "(id, user_id, kind, url, title, status, fit_count, ai_read, conversation_id) "
+    "VALUES ($1, $2, 'job', $3, '', 'READING', 0, false, $4)"
 )
 _READING = (
     "UPDATE user_links SET status = 'READING' WHERE id = $1 AND user_id = $2"
@@ -166,7 +166,7 @@ async def ingest_chat_links(
             if key in by_url:
                 continue
             link_id = uuid4()
-            await query.execute(_INSERT, link_id, user_id, url)
+            await query.execute(_INSERT, link_id, user_id, url, conversation_id)
             created = {
                 "id": link_id,
                 "user_id": user_id,
