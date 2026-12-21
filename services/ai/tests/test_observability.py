@@ -294,3 +294,43 @@ def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
     assert requests["/v1/traces"]["compute_stats"] == "true"
     assert requests["/v1/logs"]["dd-api-key"] == "test-key"
     assert all(body for _path, _headers, body in server.requests)
+
+
+@pytest.mark.asyncio
+async def test_audit_event_is_exported_as_one_otlp_log_record() -> None:
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
+
+    from app.audit import AuditActor, record_audit_event
+    from tests.cov_fakes import USER, fake_db
+
+    exporter = InMemoryLogExporter()
+    provider = LoggerProvider()
+    provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+    handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    logger = logging.getLogger("app.events")
+    previous_level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        db, _ = fake_db()
+        await record_audit_event(
+            db,
+            event_code="memory.cross_bot_read",
+            trigger="bot_turn",
+            step="tool.execute",
+            actor=AuditActor("bot_turn", user_id=USER),
+            target_id="bot-2",
+            args={"query": "비밀"},
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        provider.shutdown()
+
+    logs = exporter.get_finished_logs()
+    assert len(logs) == 1
+    record = logs[0].log_record
+    assert "audit.recorded" in str(record.body) or any(
+        "audit.recorded" in str(value) for value in record.attributes.values()
+    )

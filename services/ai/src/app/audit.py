@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
 from app.db import DB
+from app.framework.log_event import AUDIT_RECORDED, log_event
 
 AuditActorKind = Literal["user", "bot_turn", "check"]
 
@@ -68,4 +71,18 @@ async def record_audit_event(
         refusal_reason,
         created_at,
     )
+    # The audit row is already committed; a logging failure must not fail the write.
+    with suppress(Exception):
+        log_event(
+            AUDIT_RECORDED,
+            level=logging.WARNING if refusal_reason else logging.INFO,
+            event_code=event_code,
+            trigger=trigger,
+            step=step,
+            actor_kind=actor.kind,
+            target_id=target_id,
+            arg_names=",".join(argument_keys(args)),
+            refusal_reason=refusal_reason,
+            audit_id=str(event_id),
+        )
     return event_id
