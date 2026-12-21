@@ -139,6 +139,8 @@ function isCore(method: string, path: string): boolean {
   // The Email Worker posts here with its own shared secret.
   if (path === "/api/v1/internal/email/inbound") {return method === "POST";}
   if (path === "/api/v1/integrations/drive/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/notion/connect") {return method === "GET";}
+  if (path === "/api/v1/integrations/notion/callback") {return method === "GET";}
   if (path === "/api/v1/integrations/notion/import") {return method === "POST";}
   if (path === "/api/v1/integrations/notion") {return method === "DELETE";}
   if (path === "/api/v1/integrations/github/contents") {return method === "GET";}

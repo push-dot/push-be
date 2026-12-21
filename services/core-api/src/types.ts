@@ -45,7 +45,8 @@ export interface CoreEnv {
   GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
   NOTION_ENABLED?: string;
-  NOTION_API_TOKEN?: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
   GITHUB_READ_ENABLED?: string;
   /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
   INBOUND_EMAIL_DOMAIN?: string;

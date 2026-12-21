@@ -2932,8 +2932,51 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Disconnect Notion and delete its imported sources */
+        /**
+         * Disconnect Notion and delete its imported sources
+         * @description Deletes imported Notion sources, page selections and the stored per-user connection.
+         */
         delete: operations["deleteIntegrationsNotion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notion OAuth callback
+         * @description Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>.
+         */
+        get: operations["getIntegrationsNotionCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/notion/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start a per-user Notion OAuth connection
+         * @description Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
+         */
+        get: operations["getIntegrationsNotionConnect"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2950,7 +2993,7 @@ export interface paths {
         put?: never;
         /**
          * Import a user-picked Notion page into RAG
-         * @description K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.
+         * @description K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.
          */
         post: operations["postIntegrationsNotionImport"];
         delete?: never;
@@ -14380,6 +14423,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsNotionCallback: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the app with the connection status */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsNotionConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            authorizationUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            state: string;
+                        };
+                    };
+                };
             };
             default: components["responses"]["Error"];
         };

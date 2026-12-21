@@ -651,16 +651,31 @@ export const routes: Array<Route> = [
     body: body(closed({ fileId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
+  get("core", "/api/v1/integrations/notion/connect", {
+    tag: "integrations",
+    summary: "Start a per-user Notion OAuth connection",
+    description: "Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
+    responses: { 200: ok(obj({ authorizationUrl: str, state: str, expiresAt: dateTime })) },
+  }),
+  get("core", "/api/v1/integrations/notion/callback", {
+    tag: "integrations",
+    summary: "Notion OAuth callback",
+    description: "Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>.",
+    auth: "public",
+    params: [query("state"), query("code")],
+    responses: { 302: redirect("Redirect to the app with the connection status") },
+  }),
   post("core", "/api/v1/integrations/notion/import", {
     tag: "integrations",
     summary: "Import a user-picked Notion page into RAG",
-    description: "K-07: reads the page blocks only. 403 FEATURE_DISABLED unless Notion is enabled.",
+    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
     body: body(closed({ pageId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
   del("core", "/api/v1/integrations/notion", {
     tag: "integrations",
     summary: "Disconnect Notion and delete its imported sources",
+    description: "Deletes imported Notion sources, page selections and the stored per-user connection.",
     responses: { 204: noContent },
   }),
   get("core", "/api/v1/integrations/github/contents", {

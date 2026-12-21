@@ -1,11 +1,12 @@
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
-import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verifyPkce } from "../crypto.ts";
+import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import type { QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
+import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
 
 const PURPOSE = "google";
@@ -64,21 +65,6 @@ const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx
 const routerCheck = (ctx: Ctx): void => {
   if (!configured(ctx)) {throw notConfigured("google integration is not configured");}
 };
-
-/** `GoogleService._check`: client credentials and the token cipher. */
-const cipher = async (ctx: Ctx): Promise<CryptoKey> => {
-  if (!configured(ctx)) {throw notConfigured("google integration is not configured");}
-  if (!ctx.env.TOKEN_ENCRYPTION_KEY) {throw notConfigured("token encryption is not configured");}
-  return masterKey(ctx.env.TOKEN_ENCRYPTION_KEY);
-};
-
-const seal = async (key: CryptoKey, text: string, userId: string): Promise<{ ct: string; nonce: string }> => {
-  const out = await encryptAes(key, text, userId, PURPOSE);
-  return { ct: bytesToBase64(out.ciphertext), nonce: bytesToBase64(out.nonce) };
-};
-
-const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Promise<string> =>
-  decryptAes(key, base64ToBytes(String(ct).replaceAll(/\s+/g, "")), base64ToBytes(String(nonce).replaceAll(/\s+/g, "")), userId, PURPOSE);
 
 const loadIntegration = async (ctx: Ctx): Promise<Integration | null> => {
   const row = await one(ctx.deps.query, `SELECT ${GI_COLS} FROM google_integrations WHERE user_id = $1`, [ctx.user.id]);
@@ -195,10 +181,10 @@ const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tok
 
 const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
-  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
+  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE);
   const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
   if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
-  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
+  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id, PURPOSE);
   let fresh: Tokens;
   try {
     fresh = await tokenRequest(ctx, {
@@ -212,7 +198,7 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
     throw new HttpError(409, "NEEDS_REAUTH", "google authorization expired");
   }
   gi.needs_reauth = false;
-  const sealed = await seal(key, fresh.accessToken, ctx.user.id);
+  const sealed = await seal(key, fresh.accessToken, ctx.user.id, PURPOSE);
   gi.access_ciphertext = sealed.ct;
   gi.access_nonce = sealed.nonce;
   if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
@@ -396,7 +382,7 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
     throw providerError("provider token exchange failed");
   }
   const payload = pyJson({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, scope: tokens.scope, expiresIn: tokens.expiresIn });
-  const sealed = await seal(key, payload, userId);
+  const sealed = await seal(key, payload, userId, PURPOSE);
   const integrationCode = randomToken();
   await query(ctx.deps.query,
     "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at, used_at, created_at) VALUES ($1,$2,$3,$4::jsonb,$5,NULL,$6)",
@@ -423,12 +409,12 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   let payload: Row;
   try {
     const bundle = objectOf(rec.payload);
-    payload = objectOf(JSON.parse(await open(key, bundle.ciphertext, bundle.nonce, ctx.user.id)));
+    payload = objectOf(JSON.parse(await open(key, bundle.ciphertext, bundle.nonce, ctx.user.id, PURPOSE)));
   } catch {
     throw new HttpError(500, "INTERNAL", "internal error");
   }
   const now = ts(ctx.now);
-  const access = await seal(key, String(payload.accessToken), ctx.user.id);
+  const access = await seal(key, String(payload.accessToken), ctx.user.id, PURPOSE);
   const gi: NewIntegration = {
     access_ciphertext: access.ct, access_nonce: access.nonce, refresh_ciphertext: null, refresh_nonce: null,
     scopes: String(payload.scope ?? "").split(/\s+/).filter(Boolean), token_expires_at: null,
@@ -436,7 +422,7 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   };
   if (payload.expiresIn) {gi.token_expires_at = addMs(ctx, Number(payload.expiresIn) * 1000);}
   if (payload.refreshToken) {
-    const refresh = await seal(key, String(payload.refreshToken), ctx.user.id);
+    const refresh = await seal(key, String(payload.refreshToken), ctx.user.id, PURPOSE);
     gi.refresh_ciphertext = refresh.ct;
     gi.refresh_nonce = refresh.nonce;
   }
@@ -453,10 +439,10 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   try { key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null; } catch { key = null; }
   try {
     if (!key) {throw new Error("no cipher");}
-    await revoke(ctx, await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id));
+    await revoke(ctx, await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE));
   } catch {
     if (key && gi.refresh_ciphertext) {
-      try { await revoke(ctx, await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id)); } catch { /* best effort, as in Python */ }
+      try { await revoke(ctx, await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id, PURPOSE)); } catch { /* best effort, as in Python */ }
     }
   }
   await query(ctx.deps.query,

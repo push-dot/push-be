@@ -39,7 +39,7 @@ import { dispatchMemoryJobs } from "./routes/memory-jobs.ts";
 import { dispatchEmailAliases, receiveInboundEmail } from "./routes/inbound-email.ts";
 import { dispatchCalendarWebhook, isCalendarWebhook } from "./routes/calendar-webhook.ts";
 import { dispatchDrive } from "./routes/drive.ts";
-import { dispatchNotion } from "./routes/notion.ts";
+import { dispatchNotion, isNotionCallback } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
 import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
@@ -289,6 +289,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
+  if (isNotionCallback(method, path)) {return true;}
   if (isGithubCallback(method, path) || isGithubWebhook(method, path)) {return true;}
   if (isCalendarWebhook(method, path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
