@@ -113,6 +113,8 @@ BEGIN
         END AS parent
     ) owner
     WHERE NOT a.attisdropped AND owner.parent IS NOT NULL
+      -- A saved link belongs to the user, not the thread: deleting the thread only forgets where it was saved (0151).
+      AND format('%s.%s', a.attrelid::regclass, a.attname) <> 'user_links.conversation_id'
       AND NOT EXISTS (
           SELECT 1 FROM pg_constraint c
           WHERE c.contype = 'f' AND c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
