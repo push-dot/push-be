@@ -12,7 +12,7 @@ import type { LivePg } from './parity/pg.ts';
 
 const URL_ = process.env.BILLING_PG_URL;
 const env: CoreEnv = { APP_ENV: "production" };
-type ConsentBody = { data: { terms: { version: string | null; age14At: string | null; marketing: boolean } } };
+type ConsentBody = { data: { terms: { version: string | null; age14At: string | null; marketing: boolean; marketingAt: string | null } } };
 
 const parseAs = <T>(text: string): T => {
   const parsed: T = JSON.parse(text);
@@ -47,6 +47,26 @@ const putTerms = async (userId: string, body: unknown) => {
     method: "PUT",
     headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
     body: JSON.stringify(body),
+  }), env, { query: dbFor(userId), now: () => new Date(NOW) });
+  const text = await res.text();
+  return { status: res.status, body: text ? parseAs<ConsentBody>(text) : null };
+};
+
+const putConsents = async (userId: string, body: unknown) => {
+  resetLimits();
+  const res = await handle(new Request("https://core.example/api/v1/me/consents", {
+    method: "PUT",
+    headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }), env, { query: dbFor(userId), now: () => new Date(NOW) });
+  const text = await res.text();
+  return { status: res.status, body: text ? parseAs<ConsentBody>(text) : null };
+};
+
+const getConsents = async (userId: string) => {
+  resetLimits();
+  const res = await handle(new Request("https://core.example/api/v1/me/consents", {
+    headers: { authorization: "Bearer consent-test" },
   }), env, { query: dbFor(userId), now: () => new Date(NOW) });
   const text = await res.text();
   return { status: res.status, body: text ? parseAs<ConsentBody>(text) : null };
@@ -123,4 +143,41 @@ test("a stored placeholder version is archived when the user agrees to 1.0", asy
   );
   assert.deepEqual(history.rows.map((row) => row.terms_version), ["2026-10-29"]);
   await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);
+});
+
+test("every marketing choice from either consent endpoint is recorded with its time", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'marketing fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER],
+  );
+
+  const on = await putConsents(user, { marketing: true });
+  assert.equal(on.status, 200, JSON.stringify(on.body));
+  const off = await putConsents(user, { marketing: false });
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+
+  const stored = await getConsents(user);
+  assert.equal(stored.status, 200, JSON.stringify(stored.body));
+  assert.equal(stored.body?.data.terms.marketing, false);
+  assert.equal(stored.body?.data.terms.marketingAt, "2026-11-10T00:00:00Z");
+
+  const events = await pg.query(
+    "SELECT marketing, source FROM marketing_consent_events WHERE user_id = $1::uuid ORDER BY created_at, ctid",
+    [user],
+  );
+  assert.deepEqual(events.rows.map((row) => [row.marketing, row.source]), [[true, "consents"], [false, "consents"]]);
+
+  const terms = await putTerms(user, { marketing: true });
+  assert.equal(terms.status, 200, JSON.stringify(terms.body));
+  const all = await pg.query(
+    "SELECT marketing, source FROM marketing_consent_events WHERE user_id = $1::uuid ORDER BY created_at, ctid",
+    [user],
+  );
+  assert.deepEqual(all.rows.map((row) => [row.marketing, row.source]), [[true, "consents"], [false, "consents"], [true, "terms"]]);
+
+  await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);
+  const gone = await pg.query("SELECT count(*)::int AS n FROM marketing_consent_events WHERE user_id = $1::uuid", [user]);
+  assert.equal(gone.rows[0].n, 0);
 });

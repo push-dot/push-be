@@ -33,6 +33,11 @@ const AI_TRANSFER_GRANT = "INSERT INTO user_consents (user_id, ai_transfer_versi
   + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at";
 const AI_TRANSFER_CLEAR = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,NULL,NULL) "
   + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = NULL, ai_transfer_at = NULL";
+const MARKETING_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, marketing, marketing_at) "
+  + "VALUES ($1::uuid, false, $2::timestamptz, $3::boolean, $2::timestamptz) "
+  + "ON CONFLICT (user_id) DO UPDATE SET marketing = $3::boolean, marketing_at = $2::timestamptz";
+const MARKETING_EVENT = "INSERT INTO marketing_consent_events (id, user_id, marketing, source, created_at) "
+  + "VALUES ($1::uuid, $2::uuid, $3::boolean, $4::text, $5::timestamptz)";
 // Every parameter is cast: $2 is both a VALUES column and a CASE branch, and without
 // casts Postgres reports "inconsistent types deduced for parameter $2".
 const TERMS_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at) "
@@ -104,10 +109,12 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   const referenceSet = "referenceData" in body;
   const aiSet = "aiTransfer" in body;
   const memorySet = "conversationMemory" in body;
-  if (!referenceSet && !aiSet && !memorySet) {throw fieldError("referenceData", "must be a boolean");}
+  const marketingSet = "marketing" in body;
+  if (!referenceSet && !aiSet && !memorySet && !marketingSet) {throw fieldError("referenceData", "must be a boolean");}
   if (referenceSet && typeof body.referenceData !== "boolean") {throw fieldError("referenceData", "must be a boolean");}
   if (aiSet && typeof body.aiTransfer !== "boolean") {throw fieldError("aiTransfer", "must be a boolean");}
   if (memorySet && typeof body.conversationMemory !== "boolean") {throw fieldError("conversationMemory", "must be a boolean");}
+  if (marketingSet && typeof body.marketing !== "boolean") {throw fieldError("marketing", "must be a boolean");}
   const aiVersion = body.aiTransferVersion;
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
@@ -135,6 +142,10 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (memorySet) {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
+  }
+  if (marketingSet) {
+    await query(ctx.deps.query, MARKETING_UPSERT, [ctx.user.id, now, body.marketing]);
+    await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "consents", now]);
   }
   const row = await load(ctx);
   if (referenceSet) {return data(200, view(body.referenceData === true, ts(now), row, ctx.now), ctx.rid);}
@@ -182,6 +193,9 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
   }
   if (!replaced) {
     await query(ctx.deps.query, TERMS_UPSERT, [ctx.user.id, now, agree, version, marketingSet, marketing]);
+  }
+  if (marketingSet) {
+    await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "terms", now]);
   }
   return getConsents(ctx);
 };

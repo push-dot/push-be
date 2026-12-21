@@ -239,6 +239,31 @@ test("a non-boolean referenceData is a validation error", async () => {
   assert.equal(consentSql(seen, "DELETE").length, 0);
 });
 
+test("marketing alone stores the choice and records the event", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(put({ marketing: true }), env(), deps(authed(seen, async () => empty)));
+  assert.equal(res.status, 200);
+  const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
+  assert.equal(upserts.length, 1);
+  assert.deepEqual(upserts[0].params, [USER, NOW, true]);
+  const event = seen.find((call) => call.sql.includes("marketing_consent_events"));
+  assert.ok(event);
+  assert.match(event.sql, /INSERT INTO marketing_consent_events/);
+  assert.deepEqual(event.params.slice(1), [USER, true, "consents", NOW]);
+});
+
+test("a non-boolean marketing is a validation error", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const res = await handle(put({ marketing: "yes" }), env(), deps(authed(seen, async () => empty)));
+  assert.equal(res.status, 400);
+  const body = parseJson<Err>(await res.text());
+  assert.equal(body.error.code, "VALIDATION_ERROR");
+  assert.equal(body.error.details?.field, "marketing");
+  assert.equal(seen.some((call) => call.sql.includes("marketing_consent")), false);
+});
+
 const termsPut = (body: unknown): Request => new Request("https://core.example" + PATH + "/terms", {
   method: "PUT",
   headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
