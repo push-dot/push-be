@@ -3,7 +3,7 @@ import { one, query } from "../db.ts";
 import { data, fieldError } from "../http.ts";
 import { isJsonObject } from "../json.ts";
 import { pageOf, ts } from "../page.ts";
-import { encodeCursor } from "../time.ts";
+import { decodeCursor, encodeCursor } from "../time.ts";
 import type { Ctx } from "../types.ts";
 import { VAULT_KINDS } from "../vault/guards.ts";
 import { vaultFrame } from "./vault.ts";
@@ -37,19 +37,42 @@ const OPERATION_ROWS = `SELECT id, type, application_id, status, progress, resul
 const VAULT_ROWS = `SELECT id, kind, expires_at, tool_args, created_at
   FROM approvals WHERE user_id = $1 AND id = ANY($2::uuid[])`;
 
+const APPLICATION_ROWS = `SELECT id, company FROM applications WHERE user_id = $1 AND id = ANY($2::uuid[])`;
+
+const CHECK_TITLES = new Map([
+  ["evidence", "경력 자료 모으기"],
+  ["analysis", "갭 분석하기"],
+  ["document_finalized", "지원 문서 확정하기"],
+  ["applied", "지원하기"],
+  ["interview_prep", "면접 준비하기"],
+]);
+
+const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
+  FROM applications a
+  CROSS JOIN LATERAL (VALUES
+    ('evidence', EXISTS (SELECT 1 FROM career_evidence e WHERE e.user_id = a.user_id AND NOT e.archived)),
+    ('analysis', EXISTS (SELECT 1 FROM gap_analyses g WHERE g.user_id = a.user_id AND g.application_id = a.id)),
+    ('document_finalized', EXISTS (SELECT 1 FROM documents d WHERE d.user_id = a.user_id AND d.application_id = a.id AND d.status = 'FINALIZED')),
+    ('applied', a.applied_at IS NOT NULL OR a.stage IN ('APPLIED','SCREENING','INTERVIEW','OFFER')),
+    ('interview_prep', EXISTS (SELECT 1 FROM interviews i WHERE i.user_id = a.user_id AND i.application_id = a.id))
+  ) AS k(key, done)
+  WHERE a.user_id = $1 AND a.stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN') AND NOT k.done`;
+
 const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
-    SELECT 'task' AS source, id, updated_at AS at FROM bot_tasks
+    SELECT 'task' AS source, id::text AS id, updated_at AS at FROM bot_tasks
       WHERE user_id = $1 AND status IN ('open', 'waiting')
     UNION ALL
-    SELECT 'operation', id, updated_at FROM operations
+    SELECT 'operation', id::text, updated_at FROM operations
       WHERE user_id = $1 AND status = 'NEEDS_INPUT'
     UNION ALL
-    SELECT 'vault_request', id, created_at FROM approvals
+    SELECT 'vault_request', id::text, created_at FROM approvals
       WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
         AND (expires_at IS NULL OR expires_at > $3::timestamptz)
+    UNION ALL
+    SELECT 'application_check', id::text || ':' || key, updated_at FROM (${UNCHECKED_CHECKS}) AS checks
   ) AS items
-  WHERE $4::timestamptz IS NULL OR (at, id) < ($4::timestamptz, $5::uuid)
-  ORDER BY at DESC, id DESC LIMIT $6`;
+  WHERE $4::timestamptz IS NULL OR (at, id COLLATE "C") < ($4::timestamptz, $5::text COLLATE "C")
+  ORDER BY at DESC, id COLLATE "C" DESC LIMIT $6`;
 
 const IN_PROGRESS_PAGE = `SELECT source, id, at FROM (
     SELECT 'operation' AS source, id, updated_at AS at FROM operations
@@ -72,7 +95,8 @@ const COUNTS = `SELECT
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status IN ('open', 'waiting'))
      + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'NEEDS_INPUT')
      + (SELECT count(*) FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
-        AND (expires_at IS NULL OR expires_at > $3::timestamptz)))::int AS needs_me,
+        AND (expires_at IS NULL OR expires_at > $3::timestamptz))
+     + (SELECT count(*) FROM (${UNCHECKED_CHECKS}) AS checks))::int AS needs_me,
     (SELECT count(*) FROM operations WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING'))::int AS in_progress,
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status = 'done'
         AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz)
@@ -91,6 +115,31 @@ const tabOf = (raw: string): Tab => {
   if (raw === "all") {return "all";}
   if (isSection(raw)) {return raw;}
   throw fieldError("tab", `must be all or one of ${SECTIONS.join(", ")}`);
+};
+
+const CHECK_CURSOR_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::([a-z_]+))?$/i;
+
+const pageOfSection = (url: URL, section: Tab): ReturnType<typeof pageOf> => {
+  if (section !== "needs_me") {return pageOf(url);}
+  const raw = url.searchParams.get("limit");
+  let limit = 50;
+  if (raw) {
+    if (!/^[1-9]\d*$/.test(raw)) {throw fieldError("limit", "must be a positive integer");}
+    limit = Math.min(Number(raw), 100);
+  }
+  const encoded = url.searchParams.get("cursor");
+  if (!encoded) {return { limit, cursor: null };}
+  let cursor: { createdAt: string; id: string };
+  try {
+    cursor = decodeCursor(encoded);
+  } catch {
+    throw fieldError("cursor", "invalid cursor");
+  }
+  const match = CHECK_CURSOR_ID.exec(cursor.id);
+  if (!match || (match[2] !== undefined && !CHECK_TITLES.has(match[2].toLowerCase()))) {
+    throw fieldError("cursor", "invalid cursor");
+  }
+  return { limit, cursor: { createdAt: cursor.createdAt, id: cursor.id.toLowerCase() } };
 };
 
 const textOrNull = (value: unknown): string | null =>
@@ -151,14 +200,22 @@ const byId = (rows: Array<Row>): Map<string, Row> => new Map(rows.map((row) => [
 const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<Array<object>> => {
   const idsOf = (source: string): Array<string> =>
     keys.flatMap((key) => (key.source === source ? [String(key.id)] : []));
-  const [tasks, operations, approvals] = await Promise.all([
+  const applicationIds = keys.flatMap((key) => {
+    if (key.source !== "application_check") {return [];}
+    const id = String(key.id);
+    const cut = id.indexOf(":");
+    return cut < 0 ? [] : [id.slice(0, cut)];
+  });
+  const [tasks, operations, approvals, applications] = await Promise.all([
     rowsFor(ctx, TASK_ROWS, idsOf("task")),
     rowsFor(ctx, OPERATION_ROWS, idsOf("operation")),
     rowsFor(ctx, VAULT_ROWS, idsOf("vault_request")),
+    rowsFor(ctx, APPLICATION_ROWS, [...new Set(applicationIds)]),
   ]);
   const taskRows = byId(tasks);
   const operationRows = byId(operations);
   const approvalRows = byId(approvals);
+  const applicationRows = byId(applications);
   return keys.flatMap((key): Array<object> => {
     const id = String(key.id);
     const at = ts(key.at);
@@ -169,6 +226,16 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<
     if (key.source === "operation") {
       const row = operationRows.get(id);
       return row ? [{ source: "operation", id, title: operationTitle(row), section, at, operation: operationDto(row) }] : [];
+    }
+    if (key.source === "application_check") {
+      const cut = id.indexOf(":");
+      const applicationId = cut < 0 ? "" : id.slice(0, cut);
+      const checkKey = cut < 0 ? "" : id.slice(cut + 1);
+      const row = applicationRows.get(applicationId);
+      const title = CHECK_TITLES.get(checkKey);
+      return row && title !== undefined
+        ? [{ source: "application_check", id, title, section, at, applicationId, company: String(row.company) }]
+        : [];
     }
     const row = approvalRows.get(id);
     if (!row) {return [];}
@@ -238,7 +305,7 @@ const countsOf = async (ctx: Ctx, bounds: Bounds) => {
 const listAgenda = async (ctx: Ctx): Promise<Response> => {
   const params = ctx.url.searchParams;
   const tab = tabOf(params.get("tab") ?? "all");
-  const page = pageOf(ctx.url);
+  const page = pageOfSection(ctx.url, tab);
   const limit = params.has("limit") ? page.limit : LIMIT_DEFAULT;
   const day = kstDayBounds(ctx.now);
   const bounds: Bounds = {

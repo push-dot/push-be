@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { isJsonObject } from "../src/json.ts";
 import type { JsonObject } from "../src/json.ts";
 import { kstDayBounds } from "../src/routes/agenda.ts";
+import { encodeCursor } from "../src/time.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg } from "../test-support/bots-pg.ts";
 
@@ -133,4 +134,73 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   assert.equal(bad.status, 400);
   assert.equal(bad.error?.code, "VALIDATION_ERROR");
   assert.equal(bad.error?.details.field, "cursor");
+});
+
+test("the agenda lists the unchecked checklist items of active applications", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const pg = db.pg;
+  const user = await db.person("PRO");
+  const job = crypto.randomUUID();
+  const active = crypto.randomUUID();
+  const rejected = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) VALUES ($1, $2, 'Acme', 'Backend', 'TEXT', 's')",
+    [job, user.id]);
+  await pg.query(
+    "INSERT INTO applications (id, user_id, job_id, company, title, stage) VALUES ($1, $2, $3, 'Acme', 'Backend', 'PREPARING')",
+    [active, user.id, job]);
+  await pg.query(
+    "INSERT INTO applications (id, user_id, job_id, company, title, stage) VALUES ($1, $2, $3, 'Acme', 'Backend', 'REJECTED')",
+    [rejected, user.id, job]);
+  await pg.query(
+    "INSERT INTO documents (id, user_id, application_id, title, kind, template, status) VALUES ($1, $2, $3, 'Resume', 'RESUME', 'SIMPLE', 'FINALIZED')",
+    [crypto.randomUUID(), user.id, active]);
+
+  const res = await db.call(user, "GET", "/me/agenda?tab=needs_me&limit=100");
+  assert.equal(res.status, 200);
+  const payload = res.body.data;
+  assert.ok(isJsonObject(payload));
+  assert.equal(countsOf(payload).needsMe, 4);
+  const items = itemsOf(sectionOf(payload, "needs_me"));
+  assert.deepEqual(items.map((item) => String(item.id)).sort(), [
+    `${active}:analysis`,
+    `${active}:applied`,
+    `${active}:evidence`,
+    `${active}:interview_prep`,
+  ].sort());
+  for (const item of items) {
+    assert.equal(item.source, "application_check");
+    assert.equal(item.section, "needs_me");
+    assert.equal(item.applicationId, active);
+    assert.equal(item.company, "Acme");
+    assert.equal(typeof item.at, "string");
+  }
+  assert.equal(JSON.stringify(payload).includes(rejected), false);
+
+  const seen: Array<string> = [];
+  let cursor: string | null = null;
+  do {
+    const path = `/me/agenda?tab=needs_me&limit=2${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+    const pageRes: Awaited<ReturnType<BotsPg["call"]>> = await db.call(user, "GET", path);
+    assert.equal(pageRes.status, 200);
+    const pagePayload = pageRes.body.data;
+    assert.ok(isJsonObject(pagePayload));
+    const section = sectionOf(pagePayload, "needs_me");
+    seen.push(...itemsOf(section).map((item) => String(item.id)));
+    cursor = typeof section.nextCursor === "string" ? section.nextCursor : null;
+  } while (cursor !== null);
+  assert.equal(seen.length, new Set(seen).size);
+
+  const all = await db.call(user, "GET", "/me/agenda?tab=all&limit=100");
+  assert.equal(all.status, 200);
+  const allPayload = all.body.data;
+  assert.ok(isJsonObject(allPayload));
+  const allIds = itemsOf(sectionOf(allPayload, "needs_me")).map((item) => String(item.id));
+  assert.deepEqual([...seen].sort(), [...allIds].sort());
+
+  const bad = await db.call(user, "GET", "/me/agenda?tab=needs_me&cursor=nope");
+  assert.equal(bad.status, 400);
+  const badId = await db.call(user, "GET",
+    `/me/agenda?tab=needs_me&cursor=${encodeURIComponent(encodeCursor(new Date(), `${active}:bogus`))}`);
+  assert.equal(badId.status, 400);
 });
