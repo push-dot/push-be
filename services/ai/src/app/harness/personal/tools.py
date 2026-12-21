@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import Awaitable, Callable
@@ -1539,20 +1540,22 @@ _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
     """A-29: long procedures live in guides/.
 
-    A second read in one thread is a one-line reference.
+    A second read of the same text in one thread is a one-line reference.
     """
-    if args.name in ctx.read_guides:
+    try:
+        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "NOT_FOUND"}
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    if (args.name, digest) in ctx.read_guides:
         return {
             "name": args.name,
             "reference": (
                 f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
             ),
+            "hash": digest,
         }
-    try:
-        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
-    except OSError:
-        return {"error": "NOT_FOUND"}
-    return {"name": args.name, "text": text}
+    return {"name": args.name, "text": text, "hash": digest}
 
 
 async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:

@@ -372,19 +372,46 @@ def _placeholders(args: Any) -> list[str]:
     return list(dict.fromkeys(_PLACEHOLDER.findall(text)))
 
 
-def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[str]:
-    """A-29: guide calls earlier in this thread, excluding the call being answered now."""
-    names: set[str] = set()
+_DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
+
+
+def _tool_result_json(text: str) -> Any:
+    """Tool results are stored as as_data blocks; read the JSON inside."""
+    match = _DATA_RESULT.match(text.strip())
+    return json.loads(match.group(1) if match else text)
+
+
+def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[tuple[str, str]]:
+    """A-29: (name, hash) of guide results earlier in this thread, excluding the call now."""
+    call_ids = {
+        str(call.get("id"))
+        for message in messages
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide" and call.get("id") != current_call_id
+    }
+    originals = _original_results(messages)
+    found: set[tuple[str, str]] = set()
     for message in messages:
-        if not isinstance(message, AIMessage):
+        if not isinstance(message, ToolMessage):
             continue
-        for call in message.tool_calls or []:
-            if call.get("name") != "read_guide" or call.get("id") == current_call_id:
-                continue
-            name = (call.get("args") or {}).get("name")
-            if isinstance(name, str):
-                names.add(name)
-    return frozenset(names)
+        call_id = str(message.tool_call_id)
+        if call_id not in call_ids:
+            continue
+        raw = originals.get(call_id)
+        if raw is None:
+            raw = _content(message)
+        try:
+            result = _tool_result_json(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        name = result.get("name")
+        digest = result.get("hash")
+        if isinstance(name, str) and isinstance(digest, str):
+            found.add((name, digest))
+    return frozenset(found)
 
 
 def _original_results(messages: list[Any]) -> dict[str, str]:

@@ -44,8 +44,9 @@ class ToolContext:
     # public memory.
     bot_id: str | None = None
     bot_kind: str | None = None
-    # Guides this thread already read, and full tool results replaced by shorten_tool_results.
-    read_guides: frozenset[str] = frozenset()
+    # (name, hash) of guides this thread already read, and full tool results replaced by
+    # shorten_tool_results.
+    read_guides: frozenset[tuple[str, str]] = frozenset()
     original_results: dict[str, str] = field(default_factory=dict)
     # user_turn / check / briefing / routine. Added last so positional callers keep their slots.
     origin: str = "user_turn"
