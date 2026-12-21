@@ -297,8 +297,8 @@ jobs:
         run: |
           set -euo pipefail
           register="$GITHUB_WORKSPACE/scripts/sql-check/register.mjs"
-          (cd services/core-api && node --expose-gc --experimental-strip-types --import "$register" --test 'test/**/*.ts')
-          (cd services/gateway && node --experimental-strip-types --import "$register" --test 'test/**/*.ts')
+          (cd services/core-api && node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
+          (cd services/gateway && node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
           (cd services/ai && PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture)
       # The retention purge and the thread erase on the migrated schema (skipped elsewhere); -rs prints a skip if
       # the URL is lost. The erase runs the real LangGraph Postgres checkpointer, which is in the local extra.
