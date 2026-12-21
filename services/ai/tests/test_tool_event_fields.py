@@ -98,11 +98,17 @@ class _SlowArgs(BaseModel):
 
 
 class _Db:
+    def q(self):
+        return self
+
     async def execute(self, sql, *args):
         return "INSERT 1"
 
     async def fetchrow(self, sql, *args):
         return None
+
+    async def fetchval(self, sql, *args):
+        return args[0]
 
 
 async def test_sequential_run_and_ok_share_real_start_time():
@@ -127,7 +133,7 @@ async def test_sequential_run_and_ok_share_real_start_time():
     graph = build_harness_graph(spec, MemorySaver(), model=model, db=_Db(), core=object())
     payload = {
         "messages": [HumanMessage(content="hi")],
-        "user_id": "user-1",
+        "user_id": "00000000-0000-4000-8000-000000000001",
         "company_id": None,
         "conversation_id": "conv-1",
         "job_id": "job-1",

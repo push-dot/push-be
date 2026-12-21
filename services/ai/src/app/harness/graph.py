@@ -275,6 +275,29 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
         return
 
 
+async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any) -> None:
+    """Write the audit row a write tool needs before it runs. The caller refuses the write
+    when this raises, so no exception is swallowed here. Arg values never leave this function."""
+    from app.audit import AuditActor, record_audit_event
+    origin = _origin(state)
+    background = origin is not Origin.USER_TURN
+    payload: dict[str, Any] = (
+        args if isinstance(args, dict) else args.model_dump(mode="json"))
+    await record_audit_event(
+        db,
+        event_code="tool.executing",
+        trigger="check" if background else "bot_turn",
+        step="tool.execute",
+        actor=AuditActor(
+            kind="check" if background else "bot_turn",
+            user_id=state.get("user_id"),
+        ),
+        target_id=tool_name,
+        args={"argKeys": sorted(payload.keys())},
+        refusal_reason=None,
+    )
+
+
 def _exposure(state: dict, tools_by_name: dict) -> Exposure:
     """Where untrusted text sits in what the model sees: a result of a read that is not in
     TRUSTED_READS, the thread summary, which folds such results, or other users' templates in the
@@ -1377,6 +1400,17 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         working(tool_status(tool.name))
         started = _utc_now()
         emit(_tool_event(tool.name, "run", summary, tier, started_at=started))
+        if tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE) and db is not None:
+            try:
+                await _audit_intent(db, state, tool.name, args)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "tool.executing audit failed: %s", type(exc).__name__)
+                blocked = {
+                    "error": "AUDIT_UNAVAILABLE",
+                    "message": "기록을 남기지 못해서 실행하지 않았어요.",
+                }
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}

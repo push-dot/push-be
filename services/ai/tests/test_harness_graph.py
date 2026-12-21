@@ -22,9 +22,14 @@ class IdArgs(BaseModel):
 class MemApprovals:
     def __init__(self):
         self.rows = []
+        self.audit_calls = []
 
     def q(self):
         return self
+
+    async def fetchval(self, sql, *args):
+        self.audit_calls.append((sql, args))
+        return args[0]
 
     async def fetchrow(self, sql, *args):
         wanted = str(args[0])
@@ -85,7 +90,7 @@ def _config():
 def _input(mode: str, text: str = "hi") -> dict:
     return {
         "messages": [HumanMessage(content=text)],
-        "user_id": "user-1",
+        "user_id": "00000000-0000-4000-8000-000000000001",
         "company_id": None,
         "conversation_id": "conv-1",
         "job_id": "job-1",
@@ -324,7 +329,8 @@ async def test_after_cap_the_model_answers_without_tool_calls():
 def _state_input():
     from app.harness.runtime import _state
     return _state(
-        {"text": "again", "user_id": "user-1", "conversation_id": "conv-1",
+        {"text": "again", "user_id": "00000000-0000-4000-8000-000000000001",
+         "conversation_id": "conv-1",
          "job_id": "job-2", "access_mode": "BYPASS"},
         {},
     )
@@ -1049,3 +1055,72 @@ async def test_sensitive_numbers_never_reach_a_write_tool():
     tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
     assert tool_messages and "SENSITIVE_VALUE_BLOCKED" in tool_messages[-1].content
     assert "900101-1234567" not in tool_messages[-1].content
+
+
+class _AuditDown(MemApprovals):
+    async def fetchval(self, sql, *args):
+        raise RuntimeError("audit insert failed")
+
+
+class _OrderedAudit(MemApprovals):
+    def __init__(self, order):
+        super().__init__()
+        self.order = order
+
+    async def fetchval(self, sql, *args):
+        self.order.append("audit")
+        return await super().fetchval(sql, *args)
+
+
+async def test_write_does_not_run_when_the_audit_row_cannot_be_written():
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1")]},
+        {"content": "done"},
+    ])
+    graph = build_harness_graph(
+        _spec(runs), MemorySaver(), model=model, db=_AuditDown(), core=object())
+    await _events(graph, _input("AUTO"))
+    assert runs == []
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and "AUDIT_UNAVAILABLE" in tool_messages[-1].content
+
+
+async def test_write_audit_row_is_written_before_the_tool_runs():
+    order = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("bookmark_posting", "c1", "s3cr3t-value")]},
+        {"content": "done"},
+    ])
+    db = _OrderedAudit(order)
+    graph = build_harness_graph(
+        _spec(order), MemorySaver(), model=model, db=db, core=object())
+    await _events(graph, _input("AUTO"))
+    assert order == ["audit", ("bookmark", "s3cr3t-value")]
+    assert len(db.audit_calls) == 1
+    params = db.audit_calls[0][1]
+    assert params[1] == "tool.executing"
+    assert params[8] == ["argKeys"]
+    assert "s3cr3t-value" not in repr(db.audit_calls)
+
+
+async def test_read_tool_still_runs_when_the_audit_row_cannot_be_written():
+    runs = []
+
+    async def read(ctx: ToolContext, args: IdArgs) -> dict:
+        runs.append(("read", args.id))
+        return {"ok": True}
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_posting", Tier.READ, IdArgs, read, lambda args: args.id)],
+    )
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_posting", "c1")]},
+        {"content": "done"},
+    ])
+    graph = build_harness_graph(
+        spec, MemorySaver(), model=model, db=_AuditDown(), core=object())
+    await _events(graph, _input("AUTO"))
+    assert runs == [("read", "p1")]

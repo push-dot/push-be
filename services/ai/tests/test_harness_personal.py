@@ -428,6 +428,9 @@ class _Approvals:
         self.calls.append((sql, args))
         return self.rows.get(str(args[0]))
 
+    async def fetchval(self, sql, *args):
+        return args[0]
+
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
         self.rows[str(args[0])] = {"id": args[0]}
@@ -629,6 +632,9 @@ class _ResumeDB:
     async def fetchrow(self, sql, *args):
         return None
 
+    async def fetchval(self, sql, *args):
+        return args[0]
+
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
         return "UPDATE 1"
@@ -679,7 +685,7 @@ def _flow_graph(saver, model, db):
 def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
     payload = {
         "messages": [{"role": "user", "content": "서류 써줘"}],
-        "user_id": "user-1",
+        "user_id": "88888888-8888-4888-8888-888888888888",
         "conversation_id": conversation_id,
         "job_id": _JOB,
         "access_mode": "AUTO",
@@ -689,7 +695,7 @@ def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
             "status": "active",
             "phase": phase,
             "conversation_id": conversation_id,
-            "user_id": "user-1",
+            "user_id": "88888888-8888-4888-8888-888888888888",
             "job_id": _JOB,
             "access_mode": "ALWAYS_ASK",
         }
