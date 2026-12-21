@@ -1372,13 +1372,16 @@ async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
 async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import read_topic
     topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
-    return topic if topic is not None else {"error": "NOT_FOUND"}
+    if topic is None:
+        return {"error": "NOT_FOUND"}
+    return {**topic, "body": as_data(topic["body"], "memory_topic")}
 
 
 async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import upsert_topic
     return await upsert_topic(
-        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx))
+        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx),
+        conversation_id=ctx.conversation_id, tool="write_memory_topic")
 
 
 async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:

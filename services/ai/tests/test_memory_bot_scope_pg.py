@@ -276,6 +276,59 @@ async def test_topic_titles_omit_the_body_and_are_scoped_like_memory(db):
     }
 
 
+async def test_topics_merge_particle_only_titles_keep_source_and_refuse_forgotten_facts(db):
+    from app.harness.personal import memory_topics
+
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    conversation = uuid4()
+
+    first = await memory_topics.upsert_topic(
+        db, user, "career", "이직 준비", "첫 본문", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert first["saved"] is True
+    second = await memory_topics.upsert_topic(
+        db, user, "career-2", "이직 준비는", "둘째 본문", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert second["saved"] is True
+    assert second["slug"] == "career"
+
+    rows = await db.q().fetch(
+        "SELECT slug, title, body, norm_key, source_conversation_id, source_tool "
+        "FROM user_memory_topics WHERE user_id = $1",
+        user,
+    )
+    assert len(rows) == 1
+    assert rows[0]["slug"] == "career"
+    assert rows[0]["title"] == "이직 준비는"
+    assert rows[0]["body"] == "둘째 본문"
+    assert rows[0]["norm_key"] == "이직준비"
+    assert rows[0]["source_conversation_id"] == conversation
+    assert rows[0]["source_tool"] == "write_memory_topic"
+
+    saved = await memories.remember(db, user, "토스에서 일하고 싶어요.", bot_id=bot)
+    assert saved["status"] == "added"
+    gone = await memories.forget(db, user, saved["memory_id"], bot_id=bot)
+    assert gone["forgotten"] is True
+    blocked = await memory_topics.upsert_topic(
+        db, user, "career", "이직 준비", "- 토스에서 일하고 싶어\n* 다른 사실", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert blocked == {
+        "saved": False,
+        "reason": "TOMBSTONE",
+        "lines": ["토스에서 일하고 싶어"],
+    }
+    after = await db.q().fetch(
+        "SELECT slug, title, body FROM user_memory_topics WHERE user_id = $1", user
+    )
+    assert len(after) == 1
+    assert after[0]["body"] == "둘째 본문"
+
+
 async def test_recent_outcomes_reads_the_application_timeline_directly(db):
     from app.harness.personal.memory_topics import recent_outcomes
 
