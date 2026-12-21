@@ -1,0 +1,34 @@
+# Operator legal notice (README "운영 공지"). The admin token and Resend key live only in GitHub, so the send runs here.
+# A push that changes infra/vps/notices/run.json runs the action it names once:
+#   {"notice": "terms-1.3.json", "action": "dry-run" | "send" | "test-mail", "to": "<address, test-mail only>"}
+# dry-run: wording and audience counts, writes nothing. send: in-app notice and push through /admin/notices
+# (409 ALREADY_SENT if the key went out before), then the same mail to every live account with an email address.
+# test-mail: one mail to "to".
+name: Notice
+
+on:
+  push:
+    branches: [push-backend/be49]
+    paths: [infra/vps/notices/run.json]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notice
+  cancel-in-progress: false
+
+jobs:
+  notice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DISPATCH_HOST: ${{ vars.DISPATCH_HOST }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
+        run: python3 infra/vps/notices/send.py infra/vps/notices/run.json
