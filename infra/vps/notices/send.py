@@ -12,7 +12,9 @@ RESEND_ONE = "https://api.resend.com/emails"
 BATCH = 100
 # Same audience as the notice tool (_NOTICE_USERS): every live account, here every one with an address.
 EMAILS = ("SELECT DISTINCT lower(btrim(email)) FROM users "
-          "WHERE deletion_requested_at IS NULL AND email IS NOT NULL AND btrim(email) LIKE '%_@_%' ORDER BY 1")
+          "WHERE deletion_requested_at IS NULL AND email IS NOT NULL AND btrim(email) LIKE '%_@_%' "
+          # Resend rejects a whole batch over one reserved test address.
+          "AND lower(btrim(email)) !~ '@(.+\\.)?(example\\.(com|org|net)|test|invalid|localhost)$' ORDER BY 1")
 
 
 def post(url: str, body: object, token: str, idem: str | None = None) -> tuple[int, dict]:
@@ -47,7 +49,7 @@ def mail_all(key: str, mail: dict, emails: list[str]) -> int:
     sent = 0
     for start in range(0, len(emails), BATCH):
         batch = [{"from": os.environ["MAIL_FROM"], "to": [to], **mail} for to in emails[start:start + BATCH]]
-        status, body = post(RESEND_BATCH, batch, os.environ["RESEND_API_KEY"], f"{key}-mail-{start}")
+        status, body = post(RESEND_BATCH, batch, os.environ["RESEND_API_KEY"], f"{key}-mail2-{start}")
         if status >= 300:
             sys.exit(f"resend batch {start}: {status} {body}")
         sent += len(body.get("data", []))
@@ -70,6 +72,12 @@ def main(run_path: str) -> None:
         print(json.dumps({"status": status, **body}, ensure_ascii=False, indent=2))
         print(json.dumps({"mailAddresses": len(addresses())}))
         sys.exit(0 if status < 300 else 1)
+    if action == "mail-only":
+        # The in-app part went out before (409 ALREADY_SENT now); the effective day is the one it answered.
+        emails = addresses()
+        sent = mail_all(notice["key"], filled(notice["mail"], korean_day(run["effectiveOn"])), emails)
+        print(json.dumps({"mailAddresses": len(emails), "mailed": sent}))
+        return
     if action != "send":
         sys.exit(f"unknown action {action}")
     # The tool mails only employer accounts, so the mail goes out here to every account with an address instead.
