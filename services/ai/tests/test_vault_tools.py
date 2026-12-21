@@ -72,7 +72,7 @@ async def test_secure_input_result_has_only_status_ref_and_note(monkeypatch, fra
     assert pending == {
         "type": "request_secure_input", "requestId": RID, "kind": "login", "label": "사람인 로그인",
         "site": {"domain": "saramin.co.kr", "name": "사람인"}, "mode": "persistent",
-        "identity": False, "status": "pending", "expiresAt": "2026-12-16T12:10:00Z"}
+        "status": "pending", "expiresAt": "2026-12-16T12:10:00Z"}
     assert done == {**pending, "status": "done"}
     method, path, kwargs = core.calls[0]
     assert (method, path) == ("POST", "/api/v1/internal/vault/requests")
@@ -206,11 +206,18 @@ async def test_login_needs_a_site(monkeypatch, frames):
     assert result["status"] == "refused" and frames == []
 
 
-async def test_identity_label_sets_flag(monkeypatch, frames):
-    answers(monkeypatch, option_id="canceled")
-    await vault.request_secure_input(
-        ctx_of(FakeCore()), vault.SecureInputArgs(kind="secret", label="여권번호"))
-    assert frames[0]["identity"] is True
+@pytest.mark.parametrize("label", [
+    "여권번호", "여권 번호", "운전면허 번호", "운전 면허", "외국인등록번호", "외국인 등록 번호",
+    "passport number", "Driver's License", "alien registration"])
+async def test_identity_labels_refused_without_core_or_frame(monkeypatch, frames, label):
+    answers(monkeypatch, option_id="done", secret_ref=REF)
+    core = FakeCore()
+    result = await vault.request_secure_input(
+        ctx_of(core), vault.SecureInputArgs(kind="secret", label=label))
+    assert result == {
+        "status": "refused", "error": "IDENTITY_NOT_ACCEPTED",
+        "note": "여권, 운전면허, 외국인등록번호는 받지 않아요. 필요한 곳에 직접 입력해 주세요."}
+    assert core.calls == [] and frames == []
 
 
 async def test_resumed_run_does_not_show_the_card_again(monkeypatch, frames):

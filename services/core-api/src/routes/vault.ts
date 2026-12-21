@@ -178,8 +178,9 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
   const bound = site ?? cardSite;
   if (kind === "login" && !bound) {throw fieldError("site.domain", "is required for a login");}
   if (Object.values(fields).some(refusedValue)) {throw refused();}
-  if (identityOf(asked) && body.identityConsent !== true) {
-    throw new HttpError(403, "IDENTITY_CONSENT_REQUIRED", "consent is required for an identity document");
+  // An old card opened before D2 may still ask for an identity document; it is never saved.
+  if (identityOf(asked)) {
+    throw new HttpError(422, "IDENTITY_NOT_ACCEPTED", "identity documents are not accepted");
   }
   const domain = bound ? bound.domain : null;
   const label = typeof asked.label === "string" ? asked.label : "";
@@ -193,7 +194,7 @@ export const saveSecret = async (ctx: Ctx): Promise<Response> => {
     if (kind === "login") {await query(q, "DELETE FROM vault_secrets WHERE user_id = $1 AND kind = 'login' AND site_domain = $2", [ctx.user.id, domain]);}
     await query(q,
       "INSERT INTO vault_secrets (id, user_id, kind, label, site_domain, mode, ciphertext, nonce, key_version, identity, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, decode($7, 'base64'), decode($8, 'base64'), $9, $10, $11::timestamptz, $12::timestamptz)",
-      [secretRef, ctx.user.id, kind, label, domain, mode, sealed.ciphertext, sealed.nonce, sealed.keyVersion, identityOf(asked), ctx.now.toISOString(), expiresAt]);
+      [secretRef, ctx.user.id, kind, label, domain, mode, sealed.ciphertext, sealed.nonce, sealed.keyVersion, false, ctx.now.toISOString(), expiresAt]);
     if (kind === "login") {
       const loginSite = cardSite ?? bound;
       if (loginSite) {
@@ -449,6 +450,7 @@ const requestPayload = async (ctx: Ctx, kind: (typeof AI_KINDS)[number], raw: Js
     if (secretKind === "login" && !site) {throw fieldError("payload.site", "is required for a login");}
     const identity = raw.identity === undefined ? false : raw.identity;
     if (typeof identity !== "boolean") {throw fieldError("payload.identity", "must be true or false");}
+    if (identity) {throw fieldError("payload.identity", "identity documents are not accepted");}
     return { kind: secretKind, label: textOf(raw.label, "payload.label", 1, 100), site: siteJson(site), mode: oneOf(MODES, raw.mode ?? "persistent", "payload.mode"), identity };
   }
   forbidExtra(raw, ["secretRef"]);
