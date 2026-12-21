@@ -76,6 +76,44 @@ MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
     "openai/text-embedding-3-small": (20_000, 0),
 }
 
+# Model -> (checked on, smoke result, fallback model or None).
+# Update the row whenever a model is re-checked.
+MODEL_CHECKS: dict[str, tuple[str, str, str | None]] = {
+    "deepseek/deepseek-v4.1-flash": (
+        "2026-12-14", "price and US endpoint read", "anthropic/claude-haiku-5-5"
+    ),
+    "deepseek/deepseek-v4.1-flash-1017": (
+        "2026-12-16", "price and US endpoint read", "anthropic/claude-haiku-5-5"
+    ),
+    "deepseek/deepseek-v4.1-flash-1214": (
+        "2026-12-18", "price and US endpoint read", "anthropic/claude-haiku-5-5"
+    ),
+    "anthropic/claude-haiku-5-5": (
+        "2026-12-14", "price and US endpoint read", "openai/gpt-6-luna"
+    ),
+    "anthropic/claude-sonnet-5-5": (
+        "2026-12-14", "price and US endpoint read", "openai/gpt-6.1-terra"
+    ),
+    "anthropic/claude-opus-5-5": (
+        "2026-12-14", "price and US endpoint read", "anthropic/claude-sonnet-5-5"
+    ),
+    "anthropic/claude-fable-5-1": (
+        "2026-12-14", "price and US endpoint read", "anthropic/claude-opus-5-5"
+    ),
+    "openai/gpt-6-luna": (
+        "2026-12-14", "price and US endpoint read", "anthropic/claude-haiku-5-5"
+    ),
+    "openai/gpt-6.1-terra": (
+        "2026-12-14", "price and US endpoint read", "anthropic/claude-sonnet-5-5"
+    ),
+    "openai/text-embedding-3-small": (
+        "2026-12-14", "price read", None
+    ),
+}
+# Model -> why it must not be used.
+# A used model listed here fails test_model_prices with the reason.
+DENIED_MODELS: dict[str, str] = {}
+
 
 # Credits charged per micro-USD of model cost.
 # core-api credit-multiplier.ts CREDIT_MULTIPLIER is the same value.
