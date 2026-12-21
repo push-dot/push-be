@@ -8,10 +8,13 @@ fill_form names fields by label and submit_form names the button by label.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
 import re
 from typing import Any
 from urllib.parse import urlsplit
@@ -24,8 +27,11 @@ from app.browser.site_session import (
     SiteBrowser,
     SiteSession,
 )
+from app.clock import utcnow
 from app.harness.personal.fill_secret import canonical_host
-from app.ingest.web_page import _html_to_text
+from app.ingest.web_page import _html_to_text, _resolve_public, is_public_ip
+
+_log = logging.getLogger(__name__)
 
 _SUBMIT_WORDS = (
     "지원",
@@ -254,6 +260,7 @@ class BrowserGateway:
             session = await self.browser.open(ctx.user_id, host, ctx.core)
         except BrowserBusy:
             return {"status": "busy"}
+        await session.page.route("**/*", guard_private_navigation)
         blocked = await self.guard(session)
         if blocked is not None:
             return blocked
@@ -275,9 +282,12 @@ class BrowserGateway:
     async def guard(
         self, session: SiteSession | None, snapshot_id: str | None = None
     ) -> dict[str, Any] | None:
-        """The one gate every action passes: site, blocker, then snapshot generation."""
+        """The one gate every action passes: handover, site, blocker, then snapshot generation."""
         if session is None:
             return {"status": "no_session"}
+        in_handover = getattr(session, "in_handover", None)
+        if callable(in_handover) and in_handover(utcnow()):
+            return {"status": "refused", "reason": "HANDOVER"}
         if not session.on_site():
             return {"status": "left_site"}
         if _forbidden_path(str(session.page.url)):
@@ -307,6 +317,21 @@ class BrowserGateway:
             if sensitive_label(name):
                 return {"status": "refused", "reason": "SECRET_FIELD", "label": name}
             clean[name] = value
+        try:
+            await record_intent(
+                ctx,
+                action="fill",
+                session=session,
+                url=str(session.page.url),
+                outcome="attempted",
+                snapshot_id=snapshot_id,
+                field_labels=list(clean),
+            )
+        except Exception as err:
+            _log.warning(
+                "browser fill refused: intent audit unavailable (%s)", type(err).__name__
+            )
+            return {"status": "refused", "reason": "AUDIT_UNAVAILABLE"}
         for label, value in clean.items():
             result = await session.fill_label(label, value)
             if not result.get("ok"):
@@ -381,6 +406,23 @@ class BrowserGateway:
         if locator is None:
             return {"status": "bad_element"}
         try:
+            await record_intent(
+                ctx,
+                action="submit",
+                session=session,
+                url=str(session.page.url),
+                element_label=label,
+                outcome="attempted",
+                approval_id=approval_id,
+                snapshot_id=snapshot_id,
+                form_hash=current_hash,
+            )
+        except Exception as err:
+            _log.warning(
+                "browser submit refused: intent audit unavailable (%s)", type(err).__name__
+            )
+            return {"status": "refused", "reason": "AUDIT_UNAVAILABLE"}
+        try:
             await locator.click(timeout=10000)
         except Exception:
             return {"status": "click_failed"}
@@ -449,6 +491,34 @@ def _is_google(host_or_url: str) -> bool:
     return bool(re.search(r"(^|\.)google\.[a-z.]+$", host))
 
 
+async def guard_private_navigation(route: Any) -> None:
+    """Abort a navigation (each redirect hop included) to a non-public address."""
+    request = route.request
+    if not request.is_navigation_request():
+        await route.continue_()
+        return
+    try:
+        host = urlsplit(request.url).hostname or ""
+    except ValueError:
+        host = ""
+    if not host:
+        await route.continue_()
+        return
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            await asyncio.to_thread(_resolve_public, host)
+        except Exception:
+            await route.abort("blockedbyclient")
+            return
+    else:
+        if not is_public_ip(ip):
+            await route.abort("blockedbyclient")
+            return
+    await route.continue_()
+
+
 async def record_action(
     ctx: Any,
     *,
@@ -510,6 +580,66 @@ async def record_action(
         )
     except Exception:
         return
+
+
+async def record_intent(
+    ctx: Any,
+    *,
+    action: str,
+    session: SiteSession | None = None,
+    url: str | None = None,
+    element_label: str | None = None,
+    outcome: str = "attempted",
+    refusal_reason: str | None = None,
+    approval_id: str | None = None,
+    snapshot_id: str | None = None,
+    form_hash: str | None = None,
+    field_labels: list[str] | None = None,
+) -> None:
+    """Fail-closed: append the attempted row and its audit event before acting.
+
+    Unlike record_action this never swallows a DB error, so the caller can refuse to act.
+    """
+    from app.audit import AuditActor, record_audit_event
+
+    db = getattr(ctx, "db", None)
+    if db is None:
+        return
+    target = url or (str(session.page.url) if session is not None else "")
+    host = canonical_host(target) or ""
+    path = ""
+    try:
+        path = urlsplit(target).path[:300]
+    except ValueError:
+        path = ""
+    await db.q().execute(
+        "INSERT INTO browser_actions (user_id, conversation_id, job_id, action, origin, path, "
+        "element_label, outcome, refusal_reason, approval_id, snapshot_id, form_hash, "
+        "field_labels) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+        _uuid(ctx.user_id),
+        _uuid(getattr(ctx, "conversation_id", None)),
+        str(getattr(ctx, "job_id", "") or "")[:80] or None,
+        action[:40],
+        (normalize_origin(target) or f"https://{host}")[:300],
+        path,
+        (element_label or "")[:_MAX_LABEL] or None,
+        outcome[:40],
+        refusal_reason,
+        _uuid(approval_id),
+        (snapshot_id or "")[:80] or None,
+        form_hash if form_hash and re.fullmatch(r"[0-9a-f]{64}", form_hash) else None,
+        [str(label)[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
+    )
+    await record_audit_event(
+        db,
+        event_code=f"browser.{action}"[:120],
+        trigger="bot_turn",
+        step="tool.execute",
+        actor=AuditActor("bot_turn", user_id=ctx.user_id),
+        target_id=host[:200] or None,
+        args={"action": action, "fields": field_labels or []},
+        refusal_reason=refusal_reason,
+    )
 
 
 def _uuid(value: object) -> object | None:

@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -230,6 +231,8 @@ class SiteSession:
         self._snapshot_elements: list[dict[str, Any]] = []
         # Gateway snapshot generation: a submit must name the latest one.
         self._snapshot_id: str | None = None
+        # While the user holds the tab (live view), agent actions are refused.
+        self.handover_until: datetime | None = None
         # Ids of forms site_fill_secret filled, so their login submit stays a free click.
         self._login_forms: set[str] = set()
         # What site_type/site_select/site_upload/site_fill_secret put into this page's form.
@@ -244,6 +247,21 @@ class SiteSession:
 
     def _touch(self) -> None:
         self.last_used = time.monotonic()
+
+    def in_handover(self, now: datetime) -> bool:
+        """True while the user holds the tab. Expiry only ends the lock."""
+        until = self.handover_until
+        if until is None:
+            return False
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        return now < until
+
+    def end_handover(self) -> None:
+        """The user tapped done: agent actions may resume."""
+        self.handover_until = None
 
     async def save(self) -> None:
         """Store this site's cookies and https origins. Values are never logged."""

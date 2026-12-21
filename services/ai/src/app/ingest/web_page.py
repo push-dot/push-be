@@ -95,6 +95,9 @@ def _is_public(ip: IPAddress) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
+is_public_ip = _is_public
+
+
 def _url_host(url: str) -> str:
     """The IDNA-encoded host httpx and httpcore connect to."""
     try:

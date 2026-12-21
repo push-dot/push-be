@@ -12,6 +12,7 @@ import json
 import mimetypes
 import re
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -37,6 +38,7 @@ from app.browser.site_session import (
     _is_site_host,
 )
 from app.browser.worker_client import gateway_for
+from app.clock import utcnow
 from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.personal.fill_secret import _PROPS, _field_ok, canonical_host, fill_secret
 from app.harness.personal.vault import SiteArg, _site, is_google
@@ -45,6 +47,8 @@ from app.harness.tools import ToolContext, ToolSpec
 from app.infrastructure.files import stored_bytes
 
 BROWSER = SiteBrowser()
+
+HANDOVER_MINUTES = 10
 
 _MARK_FORM = """el => {
   const f = el.form;
@@ -788,11 +792,25 @@ async def view_page(ctx: ToolContext, _args: ViewPageArgs) -> dict[str, Any]:
     return await gateway.view(ctx)
 
 
+def _start_handover(session: SiteSession | None, result: dict[str, Any]) -> None:
+    if session is None:
+        return
+    expires_in = result.get("expires_in")
+    try:
+        seconds = float(expires_in) if expires_in else HANDOVER_MINUTES * 60
+    except (TypeError, ValueError):
+        seconds = HANDOVER_MINUTES * 60
+    session.handover_until = utcnow() + timedelta(seconds=seconds)
+
+
 async def request_live_view(ctx: ToolContext, _args: LiveViewArgs) -> dict[str, Any]:
     gateway = gateway_for(BROWSER)
     if isinstance(gateway, BrowserGateway):
         return {"status": "unsupported", "reason": "CLOUDFLARE_NOT_CONFIGURED"}
-    return await gateway.live_view(ctx)
+    result = await gateway.live_view(ctx)
+    if result.get("status") == "live_view":
+        _start_handover(BROWSER.session_of(ctx.user_id), result)
+    return result
 
 
 _AUDIT_OUTCOMES = {
