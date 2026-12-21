@@ -154,6 +154,12 @@ def _evidence_added_note(args: dict) -> str:
     )
 
 
+LOOP_RETRY_NOTE = (
+    "같은 도구를 같은 값으로 여러 번 불러서 멈췄어요. "
+    "이번에는 다른 도구나 다른 값으로 방법을 바꿔서 다시 해 주세요."
+)
+
+
 def _saved_resume(raw) -> dict:
     if isinstance(raw, str):
         try:
@@ -584,6 +590,12 @@ class HarnessRuntime:
             text = _evidence_added_note(card_args)
             payload = {**payload, "text": text, "resume": {}, "system_note": True}
             resume = {}
+        if kind == "LOOP_GUARD":
+            if resume.get("optionId") != "retry_other":
+                return
+            text = LOOP_RETRY_NOTE
+            payload = {**payload, "text": text, "resume": {}, "system_note": True}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -827,6 +839,8 @@ class HarnessRuntime:
                 raw = json.loads(raw)
             except json.JSONDecodeError:
                 return "", {}
+        if raw is None:
+            return str(kind or ""), {}
         if not isinstance(raw, dict):
             return "", {}
         return str(kind or ""), raw

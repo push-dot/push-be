@@ -234,6 +234,33 @@ test("a card is answered by bot, and the answer names no job", async (t) => {
   assert.deepEqual([again.status, again.error?.code], [409, "APPROVAL_ALREADY_RESOLVED"]);
 });
 
+test("a loop guard answer enqueues a resume job with the picked option", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "Loop");
+  await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "지원해 줘" });
+  const [thread] = await threadsOf(bot.id);
+  const card = crypto.randomUUID();
+  await db.pg.query(
+    `INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, conversation_id, title, options)
+     VALUES ($1::uuid, $2::uuid, 'LOOP_GUARD', $1::uuid, 'h', 'PENDING', $3::uuid, '같은 작업을 반복하고 있어서 멈췄어요', $4::jsonb)`,
+    [card, user.id, thread.id, JSON.stringify([
+      { id: "retry_other", label: "다른 방법으로 다시 해 줘" },
+      { id: "stop", label: "여기서 멈춰" },
+    ])]);
+
+  const answer = await call(user, "POST", `/bots/${bot.id}/approvals/${card}`, { optionId: "retry_other" });
+
+  assert.equal(answer.status, 202);
+  assert.equal(answer.data.id, card);
+  assert.equal(answer.data.status, "APPROVED");
+  assert.equal(answer.data.optionId, "retry_other");
+  const resumed = await rows(
+    "SELECT payload->'resume' AS resume FROM ai_jobs WHERE conversation_id = $1::uuid AND payload ? 'resume'",
+    [thread.id]);
+  assert.deepEqual(resumed, [{ resume: { approvalId: card, optionId: "retry_other" } }]);
+});
+
 // The bot is deleted from another session just before the named statement of the send runs.
 const CUTS: Array<[name: string, before: RegExp]> = [
   ["before its thread is made", /^INSERT INTO conversations/],

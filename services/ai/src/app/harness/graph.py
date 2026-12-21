@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
@@ -37,6 +37,7 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
+from app.harness.approvals import insert_chat_approval
 from app.harness.memory import (
     memory_update,
     merge_memory,
@@ -262,6 +263,7 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
             event_code="tool.refused",
             trigger="check" if background else "bot_turn",
             step=("policy.outbound_guard" if reason == "SENSITIVE_VALUE_BLOCKED"
+                  else "policy.loop_guard" if reason == "REPEATED_CALL"
                   else "policy.read_only"),
             actor=AuditActor(
                 kind="check" if background else "bot_turn",
@@ -273,6 +275,32 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
         )
     except Exception:
         return
+
+
+def loop_guard_card_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:loop-guard:" + conversation_id + ":" + job_id))
+
+
+async def _loop_guard_card(db: Any, state: HarnessState) -> None:
+    if db is None or not state.get("conversation_id") or not state.get("job_id"):
+        return
+    card = {
+        "type": "choice",
+        "id": loop_guard_card_id(state["conversation_id"], state["job_id"]),
+        "kind": "LOOP_GUARD",
+        "title": "같은 작업을 반복하고 있어서 멈췄어요",
+        "options": [
+            {"id": "retry_other", "label": "다른 방법으로 다시 해 줘"},
+            {"id": "stop", "label": "여기서 멈춰"},
+        ],
+    }
+    try:
+        await insert_chat_approval(
+            db, state["user_id"], state["conversation_id"], card, None)
+    except Exception:
+        return
+    waiting(card["id"], "answer")
+    emit(card)
 
 
 async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any) -> None:
@@ -1307,6 +1335,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 seen[read_key] = count + 1
                 answer = {"notice": _REPEAT_NOTE}
                 emit(_tool_event(tool.name, "err", summary, tier, answer))
+                if count == 2:
+                    await _audit_refusal(db, state, tool.name, args, "REPEATED_CALL")
+                    await _loop_guard_card(db, state)
                 return _tool_command(
                     state,
                     [

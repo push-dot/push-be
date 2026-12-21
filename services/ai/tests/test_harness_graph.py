@@ -1124,3 +1124,75 @@ async def test_read_tool_still_runs_when_the_audit_row_cannot_be_written():
         spec, MemorySaver(), model=model, db=_AuditDown(), core=object())
     await _events(graph, _input("AUTO"))
     assert runs == [("read", "p1")]
+
+
+def _read_spec(runs: list) -> HarnessSpec:
+    async def read(ctx: ToolContext, args: IdArgs) -> dict:
+        runs.append(args.id)
+        return {"text": "결과"}
+
+    return HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("read_same", Tier.READ, IdArgs, read, lambda args: args.id)],
+    )
+
+
+async def test_third_identical_read_audits_loop_guard_and_asks_once(monkeypatch):
+    inserted = []
+
+    async def fake_insert(db, user_id, conversation_id, event, document_id, tool_args=None):
+        inserted.append(event)
+
+    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_same", "c1")]},
+        {"tool_calls": [_call("read_same", "c2")]},
+        {"tool_calls": [_call("read_same", "c3")]},
+        {"tool_calls": [_call("read_same", "c4")]},
+        {"content": "끝"},
+    ])
+    db = MemApprovals()
+    graph = build_harness_graph(
+        _read_spec(runs), MemorySaver(), model=model, db=db, core=object())
+    events = await _events(graph, _input("AUTO"))
+
+    assert runs == ["p1"], "only the first identical read executes"
+    audits = [call for call in db.audit_calls if "record_bot_audit_event" in call[0]]
+    assert len(audits) == 1
+    params = audits[0][1]
+    assert params[3] == "policy.loop_guard"
+    assert params[9] == "REPEATED_CALL"
+    assert len(inserted) == 1
+    card = inserted[0]
+    assert card["kind"] == "LOOP_GUARD"
+    assert [option["id"] for option in card["options"]] == ["retry_other", "stop"]
+    choices = [event for event in events if event.get("type") == "choice"]
+    assert len(choices) == 1
+    assert choices[0]["id"] == card["id"]
+
+
+async def test_third_identical_read_without_db_refuses_without_a_card(monkeypatch):
+    inserted = []
+
+    async def fake_insert(*args, **kwargs):
+        inserted.append(args)
+
+    monkeypatch.setattr("app.harness.graph.insert_chat_approval", fake_insert)
+    runs = []
+    model = ScriptedChat([
+        {"tool_calls": [_call("read_same", "c1")]},
+        {"tool_calls": [_call("read_same", "c2")]},
+        {"tool_calls": [_call("read_same", "c3")]},
+        {"content": "끝"},
+    ])
+    graph = build_harness_graph(
+        _read_spec(runs), MemorySaver(), model=model, db=None, core=object())
+    events = await _events(graph, _input("AUTO"))
+
+    assert runs == ["p1"]
+    assert inserted == []
+    assert not [event for event in events if event.get("type") == "choice"]
+    tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert tool_messages and "같은 읽기 도구를 세 번" in tool_messages[-1].content
