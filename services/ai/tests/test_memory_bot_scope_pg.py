@@ -214,6 +214,27 @@ async def test_pinned_and_rule_memories_are_never_archived_by_the_keep_limit(db)
     assert active == memories.KEEP_LIMIT
 
 
+async def test_decision_kind_is_accepted_and_never_archived_by_the_keep_limit(db):
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    decision = await memories.remember(
+        db, user, "퇴사 시기는 내가 정해", bot_id=bot, kind="decision"
+    )
+    assert decision["saved"] is True
+    row = await db.q().fetchrow(
+        "SELECT kind, archived_at FROM user_memories WHERE id = $1", decision["memory_id"]
+    )
+    assert row["kind"] == "decision" and row["archived_at"] is None
+
+    for i in range(memories.KEEP_LIMIT + 5):
+        await memories.remember(db, user, f"결정과 무관한 사실 {i}번", bot_id=bot)
+    row = await db.q().fetchrow(
+        "SELECT archived_at FROM user_memories WHERE id = $1", decision["memory_id"]
+    )
+    assert row["archived_at"] is None
+
+
 async def test_remember_reports_added_refreshed_too_long_and_schedule_status(db):
     db, made = db
     user = await person(db, made)

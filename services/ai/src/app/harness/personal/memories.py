@@ -38,6 +38,10 @@ def too_long(kind: str, text: str) -> dict | None:
 PROMPT_TOKENS = SUMMARY_MAX
 # pg_trgm similarity from which a new fact rewrites an active memory instead of adding one.
 SIMILAR = 0.8
+# Kinds the user alone may change: a background run or a turn with untrusted text in view cannot
+# rewrite, restore or forget them. New ones are still allowed (a new line, not a change).
+PROTECTED_KINDS = frozenset({"rule", "preference", "decision"})
+PROTECTED_HINT = "이 내용은 사용자가 직접 바꾸라고 할 때만 바꿀 수 있어요."
 # A Korean resident registration number (6 digits, dash optional, 7th digit 1-8).
 _RRN = re.compile(r"(?<!\d)\d{6}\s*-?\s*[1-8]\d{6}(?!\d)")
 # One-off schedule/status statements belong in calendar_events/applications, not long-term
@@ -75,11 +79,11 @@ _LIST_SCOPED = (
     "AND (bot_id IS NULL OR bot_id = $2) ORDER BY updated_at DESC, id LIMIT $3"
 )
 _SAME = (
-    "SELECT id, archived_at FROM user_memories "
+    "SELECT id, archived_at, kind FROM user_memories "
     "WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $2 AND text = $3"
 )
 _ACTIVE = (
-    "SELECT id, text, similarity(text, $3) AS sim FROM user_memories "
+    "SELECT id, text, kind, similarity(text, $3) AS sim FROM user_memories "
     "WHERE user_id = $1 AND archived_at IS NULL AND bot_id IS NOT DISTINCT FROM $2"
 )
 _TOUCH = "UPDATE user_memories SET archived_at = NULL, updated_at = now() WHERE id = $1"
@@ -90,10 +94,12 @@ _INSERT = (
     "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, "
     "(SELECT id FROM messages WHERE id = $12))"
 )
-# Pinned facts and rules are never archived, and they stay inside the KEEP_LIMIT window.
+# Pinned facts, rules and decisions are never archived, and they stay inside the KEEP_LIMIT
+# window.
 _ARCHIVE = (
     "UPDATE user_memories SET archived_at = now() "
-    "WHERE user_id = $1 AND archived_at IS NULL AND NOT pinned AND kind <> 'rule' "
+    "WHERE user_id = $1 AND archived_at IS NULL AND NOT pinned "
+    "AND kind NOT IN ('rule', 'decision') "
     "AND id NOT IN ("
     "SELECT id FROM user_memories WHERE user_id = $1 AND archived_at IS NULL "
     "ORDER BY (pinned OR kind = 'rule') DESC, updated_at DESC, id LIMIT $2) "
@@ -103,6 +109,10 @@ _EVENT = "INSERT INTO user_memory_events (user_id, memory_id, kind, text) VALUES
 _TOMBSTONES = (
     "SELECT text, norm_key, similarity(text, $3) AS sim FROM user_memory_tombstones "
     "WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $2"
+)
+_FORGET_KIND = (
+    "SELECT kind FROM user_memories WHERE id = $1 AND user_id = $2 "
+    "AND (bot_id IS NULL{bot})"
 )
 _FORGET = (
     "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 "
@@ -169,6 +179,13 @@ async def memory_lines(db, user_id, bot_id=None) -> list[str]:
     return kept
 
 
+def _kind_of(row) -> str | None:
+    try:
+        return row["kind"]
+    except (KeyError, IndexError):
+        return None
+
+
 async def _blocked_tombstone(q, uid: UUID, bot_id: UUID | None, fact: str) -> bool:
     key = _key(fact)
     for row in await q.fetch(_TOMBSTONES, uid, bot_id, fact) or []:
@@ -193,12 +210,15 @@ async def _save(
     source_message_id: UUID | None,
     source_exposure: str | None,
     model: str | None,
+    user_request: bool,
 ) -> tuple[str, UUID, str]:
     q = db.q()
     if await _blocked_tombstone(q, uid, bot_id, fact):
         return "blocked_tombstone", uuid4(), fact
     same = await q.fetchrow(_SAME, uid, bot_id, fact)
     if same is not None:
+        if not user_request and _kind_of(same) in PROTECTED_KINDS:
+            return "protected", same["id"], fact
         await q.execute(_TOUCH, same["id"])
         if same["archived_at"] is not None:
             await q.execute(_EVENT, uid, same["id"], "restored", fact)
@@ -210,6 +230,8 @@ async def _save(
         close = [r for r in rows if float(r["sim"] or 0) >= SIMILAR]
         match = max(close, key=lambda r: float(r["sim"]), default=None)
     if match is not None:
+        if not user_request and _kind_of(match) in PROTECTED_KINDS:
+            return "protected", match["id"], fact
         await q.execute(_REWRITE, match["id"], fact)
         await q.execute(_EVENT, uid, match["id"], "updated", fact)
         return "refreshed", match["id"], fact
@@ -249,11 +271,14 @@ async def remember(
     source_message_id=None,
     source_exposure: str | None = None,
     model: str | None = None,
+    user_request: bool = True,
 ) -> dict:
     """Store one user-stated fact in the caller's Bot scope.
 
     Returns a status the tool can show: added, refreshed, blocked_tombstone,
     rejected_schedule, or too_long. Invalid/secret input keeps the historical shape.
+    ``user_request`` False means the call is not the user's own explicit ask, so an existing
+    protected memory (rule, preference, decision) is left untouched.
     """
     uid = _uid(user_id)
     bid = _uid(bot_id)
@@ -273,7 +298,7 @@ async def remember(
             "reason": "SCHEDULE",
             "hint": "일정이나 전형 상태는 캘린더·지원 도구에 저장해요.",
         }
-    if kind not in {"fact", "preference", "rule"}:
+    if kind not in {"fact", "preference", "rule", "decision"}:
         kind = "fact"
     if origin not in {"user", "bot", "tidy"}:
         origin = "bot"
@@ -293,8 +318,17 @@ async def remember(
                 source_exposure if source_exposure in {"NONE", "THREAD", "RUN"} else None
             ),
             model=(str(model)[:200] if model else None),
+            user_request=bool(user_request),
         )
     )
+    if status == "protected":
+        return {
+            "saved": False,
+            "status": "protected",
+            "reason": "USER_ONLY",
+            "memory_id": str(memory_id),
+            "hint": PROTECTED_HINT,
+        }
     if status == "blocked_tombstone":
         return {"saved": False, "status": "blocked_tombstone", "reason": "TOMBSTONE"}
     log_event(MEMORY_SAVED, user_id=str(uid), count=1)
@@ -363,8 +397,11 @@ async def recall(
     return [_row(row) for row in await db.q().fetch(sql, *params) or []]
 
 
-async def forget(db, user_id, memory_id, *, bot_id=None) -> dict:
-    """Delete one memory by id inside the current Bot scope and leave a tombstone."""
+async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = True) -> dict:
+    """Delete one memory by id inside the current Bot scope and leave a tombstone.
+
+    ``user_request`` False leaves a protected memory (rule, preference, decision) in place.
+    """
     uid = _uid(user_id)
     mid = _uid(memory_id)
     bid = _uid(bot_id)
@@ -374,6 +411,9 @@ async def forget(db, user_id, memory_id, *, bot_id=None) -> dict:
     params: list = [mid, uid] if bid is None else [mid, uid, bid]
 
     async def work():
+        kind = await db.q().fetchval(_FORGET_KIND.format(bot=bot_clause), *params)
+        if not user_request and kind in PROTECTED_KINDS:
+            return "protected"
         row = await db.q().fetchrow(_FORGET.format(bot=bot_clause), *params)
         if row is not None:
             await db.q().execute(
@@ -382,6 +422,8 @@ async def forget(db, user_id, memory_id, *, bot_id=None) -> dict:
         return row
 
     row = await db.do(work)
+    if row == "protected":
+        return {"forgotten": False, "reason": "USER_ONLY", "hint": PROTECTED_HINT}
     if row is None:
         return {"forgotten": False}
     return {"forgotten": True, "memory_id": str(row["id"])}

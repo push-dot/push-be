@@ -41,7 +41,7 @@ from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_ses
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -313,7 +313,10 @@ class RememberArgs(BaseModel):
     text: str = Field(min_length=1, max_length=LIMITS["fact"] * 4, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
-    kind: Literal["fact", "preference", "rule"] = "fact"
+    kind: Literal["fact", "preference", "rule", "decision"] = Field(
+        default="fact",
+        description="사실·선호·규칙·결정 중 하나. 결정은 사용자가 정한 선택",
+    )
     pinned: bool = False
 
 
@@ -1308,6 +1311,7 @@ async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
         source_conversation_id=ctx.conversation_id,
         source_message_id=user_message_id(ctx.job_id),
         source_exposure=ctx.exposure.value, model=turn_model.get(),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
     )
     if result.get("saved") and result.get("memory_id"):
         memory_id = result["memory_id"]
@@ -1367,7 +1371,10 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
 
 async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     from app.harness.personal.memories import forget
-    return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
+    return await forget(
+        ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
+    )
 
 
 async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
