@@ -7,3 +7,5 @@ ALTER TABLE document_shares ADD COLUMN IF NOT EXISTS expires_at timestamptz;
 UPDATE document_shares SET expires_at = created_at + interval '30 days' WHERE expires_at IS NULL;
 
 ALTER TABLE document_shares ALTER COLUMN expires_at SET NOT NULL;
+-- Rows inserted without an expiry (tests, older code) still get the 30-day default.
+ALTER TABLE document_shares ALTER COLUMN expires_at SET DEFAULT (now() + interval '30 days');
