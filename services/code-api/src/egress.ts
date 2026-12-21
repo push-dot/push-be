@@ -4,6 +4,9 @@
  * Nothing is logged: not the key, headers or bodies.
  */
 
+import { isJsonObject } from "./http.ts";
+import type { JsonObject } from "./http.ts";
+import { providerFor } from "./providers.ts";
 import { PROXIED_HOST } from "./sandbox.ts";
 import type { SessionNamespace } from "./types.ts";
 
@@ -12,16 +15,44 @@ const json = (status: number, body: unknown): Response => new Response(JSON.stri
   headers: { "content-type": "application/json" },
 });
 
-/** The request.url comes from the Host header the container controls, so protocol and host are checked before the key is added. */
-export function forwardToOpenRouter(request: Request, key: string, fetchImpl: (request: Request) => Promise<Response> = fetch): Promise<Response> {
+/** The model calls OpenCode makes through @openrouter/ai-sdk-provider. Other paths, like GET /models, pass through. */
+const PINNED_PATHS: ReadonlySet<string> = new Set([
+  "/api/v1/chat/completions",
+  "/api/v1/completions",
+  "/api/v1/responses",
+]);
+
+/**
+ * The request.url comes from the Host header the container controls, so protocol and host are checked before the key is added.
+ * Model calls are pinned to the approved US providers (D4): the container's provider choice is replaced, and a model
+ * with no pin is refused. Other requests pass through untouched.
+ */
+export async function forwardToOpenRouter(request: Request, key: string, fetchImpl: (request: Request) => Promise<Response> = fetch): Promise<Response> {
   const url = new URL(request.url);
   if (url.protocol !== "https:" || url.hostname !== PROXIED_HOST) {
-    return Promise.resolve(json(403, { error: { code: "EGRESS_FORBIDDEN" } }));
+    return json(403, { error: { code: "EGRESS_FORBIDDEN" } });
   }
-  if (!key) {return Promise.resolve(json(503, { error: { code: "RUN_KEY_UNAVAILABLE" } }));}
+  if (!key) {return json(503, { error: { code: "RUN_KEY_UNAVAILABLE" } });}
   const headers = new Headers(request.headers);
   headers.delete("authorization");
   headers.set("authorization", `Bearer ${key}`);
+  const contentType = headers.get("content-type") ?? "";
+  if (request.method === "POST" && PINNED_PATHS.has(url.pathname) && /^application\/json\b/i.test(contentType)) {
+    let body: JsonObject = {};
+    try {
+      const parsed: unknown = JSON.parse(await request.text());
+      if (isJsonObject(parsed)) {body = parsed;}
+    } catch {
+      return json(400, { error: { code: "BAD_REQUEST" } });
+    }
+    const pin = providerFor(String(body.model ?? ""));
+    if (!pin) {return json(400, { error: { code: "MODEL_NOT_ALLOWED" } });}
+    body.provider = { ...pin };
+    delete body.models;
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    return fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
+  }
   // The upstream Response is returned as is, so an SSE stream is not buffered.
   return fetchImpl(new Request(request, { headers }));
 }

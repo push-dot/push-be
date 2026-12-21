@@ -93,7 +93,13 @@ export class CodeSession {
 
 /** The key proxy's entrypoint factory, or undefined when CODE_KEY_PROXY is "0". */
 export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefined {
-  if (env.CODE_KEY_PROXY === "0") {return undefined;}
+  if (env.CODE_KEY_PROXY === "0") {
+    if ((env.APP_ENV || "production") !== "development") {
+      throw new Error("CODE_KEY_PROXY=0 is not allowed in production: the key proxy pins Code model calls to approved US providers (D4)");
+    }
+    // D4: the provider pin lives in the key proxy; CODE_KEY_PROXY=0 is for local tests only.
+    return undefined;
+  }
   const make = state.exports?.OpenRouterEgress;
   if (!make) {throw new Error("CODE_KEY_PROXY is on but the OpenRouterEgress export is missing");}
   return (key) => make({ props: { key } });
