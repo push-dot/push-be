@@ -62,7 +62,7 @@ test("the same idempotency key records one row: 201 then 200", async (t) => {
   assert.equal(first.status, 201);
   assert.deepEqual(await readJson(first), { data: { itemKey: "suggestion:remote-work", outcome: "accepted" } });
 
-  const second = await post(user.id, "suggestion:remote-work", "accepted", key);
+  const second = await post(user.id, "suggestion:remote-work", "dismissed", key);
   assert.equal(second.status, 200);
   assert.deepEqual(await readJson(second), { data: { itemKey: "suggestion:remote-work", outcome: "accepted" } });
 

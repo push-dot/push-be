@@ -58,6 +58,8 @@ test("an outcome is validated like check feedback, and a missing key names idemp
   assert.deepEqual(await failure({ itemKey: "k", outcome: "accepted", extra: true }, "k"),
     [400, "VALIDATION_ERROR", null]);
   assert.deepEqual(await failure({ itemKey: "k", outcome: "accepted" }), [400, "VALIDATION_ERROR", "idempotencyKey"]);
+  assert.deepEqual(await failure({ itemKey: "k", outcome: "accepted" }, "k".repeat(201)),
+    [400, "VALIDATION_ERROR", "idempotencyKey"]);
 });
 
 test("a new outcome is inserted once per idempotency key and answers 201", async () => {
@@ -71,10 +73,11 @@ test("a new outcome is inserted once per idempotency key and answers 201", async
   assert.deepEqual(insert.params, [USER, "suggestion:remote-work", "accepted", "key-1"]);
 });
 
-test("a repeated key answers 200 with the same body and writes nothing", async () => {
-  const { res, calls } = await post({ itemKey: "suggestion:remote-work", outcome: "started" }, "key-1");
+test("a repeated key answers 200 with the first stored outcome and writes nothing", async () => {
+  const { res, calls } = await post({ itemKey: "suggestion:remote-work", outcome: "started" }, "key-1", (sql) =>
+    (sql.startsWith("SELECT item_key, outcome FROM suggestion_outcomes") ? [{ item_key: "suggestion:remote-work", outcome: "accepted" }] : null));
   assert.equal(res.status, 200);
-  assert.deepEqual(await readJson(res), { data: { itemKey: "suggestion:remote-work", outcome: "started" } });
+  assert.deepEqual(await readJson(res), { data: { itemKey: "suggestion:remote-work", outcome: "accepted" } });
   const insert = calls.find((call) => call.sql.startsWith("INSERT INTO suggestion_outcomes"));
   assert.ok(insert);
   assert.match(insert.sql, /ON CONFLICT \(user_id, idempotency_key\) DO NOTHING/);

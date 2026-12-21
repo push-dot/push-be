@@ -118,13 +118,18 @@ const recordSuggestionOutcome = async (ctx: Ctx): Promise<Response> => {
   const itemKey = textOf(body.itemKey, "itemKey", 1, 200);
   const outcome = outcomeOf(body.outcome);
   const key = (ctx.request.headers.get("idempotency-key") ?? "").trim();
-  if (!key) {throw fieldError("idempotencyKey", "is required");}
+  if (!key || key.length > 200) {throw fieldError("idempotencyKey", "is required, at most 200 characters");}
   const inserted = await one(ctx.deps.query,
     `INSERT INTO suggestion_outcomes (user_id, item_key, outcome, idempotency_key)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT (user_id, idempotency_key) DO NOTHING
      RETURNING item_key, outcome`, [ctx.user.id, itemKey, outcome, key]);
-  return data(inserted ? 201 : 200, { itemKey, outcome }, ctx.rid);
+  if (inserted) {return data(201, { itemKey, outcome }, ctx.rid);}
+  // A retry answers with what the first call stored, even if its body differs.
+  const first = await one(ctx.deps.query,
+    "SELECT item_key, outcome FROM suggestion_outcomes WHERE user_id = $1 AND idempotency_key = $2",
+    [ctx.user.id, key]);
+  return data(200, { itemKey: String(first?.item_key ?? itemKey), outcome: String(first?.outcome ?? outcome) }, ctx.rid);
 };
 
 const countsOf = (row: Row): OutcomeCounts => ({
