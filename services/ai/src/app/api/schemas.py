@@ -5,7 +5,7 @@ CRUD bodies moved to push-be-core with their routes.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
@@ -45,6 +45,11 @@ class ImportEvidenceReq(Req):
 
 
 class ExpectedRevisionReq(Req):
+    expected_revision: int
+
+
+class TaskStatusReq(Req):
+    status: Literal["open", "done", "canceled"]
     expected_revision: int
 
 

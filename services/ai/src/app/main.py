@@ -39,6 +39,7 @@ from app.api.routers import (
     me,
     operations,
     projects,
+    tasks,
 )
 from app.api.routers.evidence import MAX_SOURCE_BYTES
 from app.config import Config, load_config, require_core_notify
@@ -280,7 +281,7 @@ async def _shutdown(app: FastAPI) -> None:
 API_ROUTERS = (
     evidence.router, jobs.router, applications.router, documents.router, projects.router,
     interviews.router, conversations.router, bots.router, approvals.router, operations.router,
-    ai.router, me.router,
+    ai.router, me.router, tasks.router,
 )
 
 

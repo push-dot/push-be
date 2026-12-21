@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.harness.personal.tasks import list_tasks, upsert_task
+from app.harness.personal.tasks import list_tasks, set_task_status, upsert_task
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")
@@ -255,3 +255,129 @@ async def test_done_is_blocked_by_running_job_and_future_event(db):
         now=NOW + timedelta(hours=2),
     )
     assert closed["task"]["status"] == "canceled"
+
+
+async def test_user_reopens_done_task_and_logs_user_event(db):
+    user = await person(db)
+    made = await upsert_task(db, user, None, title="다시 열기", now=NOW)
+    task_id = made["task"]["id"]
+    done = await upsert_task(
+        db, user, None, task_id=task_id, status="done", expected_revision=1,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert done["task"]["revision"] == 2
+    reopened = await set_task_status(
+        db, user, task_id, "open", 2, now=NOW + timedelta(minutes=2)
+    )
+    assert reopened["task"]["status"] == "open"
+    assert reopened["task"]["revision"] == 3
+    assert reopened["task"]["waiting_since"] is None
+    assert reopened["unchanged"] is False
+    events = await db.q().fetch(
+        "SELECT from_status, to_status, actor FROM bot_task_events "
+        "WHERE task_id = $1 ORDER BY id",
+        task_id,
+    )
+    rows = [(e["from_status"], e["to_status"], e["actor"]) for e in events]
+    assert rows[-1] == ("done", "open", "user")
+    assert len([row for row in rows if row[2] == "user"]) == 1
+
+
+async def test_canceled_reopens_but_done_cannot_become_canceled(db):
+    user = await person(db)
+    made = await upsert_task(db, user, None, title="취소 후 복구", now=NOW)
+    task_id = made["task"]["id"]
+    canceled = await upsert_task(
+        db, user, None, task_id=task_id, status="canceled", expected_revision=1,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert canceled["task"]["status"] == "canceled"
+    reopened = await set_task_status(
+        db, user, task_id, "open", 2, now=NOW + timedelta(minutes=2)
+    )
+    assert reopened["task"]["status"] == "open"
+    done = await upsert_task(
+        db, user, None, task_id=task_id, status="done", expected_revision=3,
+        now=NOW + timedelta(minutes=3),
+    )
+    assert done["task"]["status"] == "done"
+    refused = await set_task_status(
+        db, user, task_id, "canceled", 4, now=NOW + timedelta(minutes=4)
+    )
+    assert refused == {
+        "error": "INVALID_TRANSITION",
+        "status": 409,
+        "from": "done",
+        "to": "canceled",
+    }
+
+
+async def test_same_status_answers_unchanged_without_revision_check(db):
+    user = await person(db)
+    made = await upsert_task(db, user, None, title="그대로", now=NOW)
+    task_id = made["task"]["id"]
+    before = await db.q().fetchval(
+        "SELECT count(*)::int FROM bot_task_events WHERE task_id = $1", task_id
+    )
+    same = await set_task_status(db, user, task_id, "open", 999, now=NOW)
+    assert same["unchanged"] is True
+    assert same["task"]["status"] == "open"
+    assert same["task"]["revision"] == 1
+    after = await db.q().fetchval(
+        "SELECT count(*)::int FROM bot_task_events WHERE task_id = $1", task_id
+    )
+    assert after == before
+
+
+async def test_status_change_with_stale_revision_conflicts(db):
+    user = await person(db)
+    made = await upsert_task(db, user, None, title="충돌", now=NOW)
+    task_id = made["task"]["id"]
+    await upsert_task(
+        db, user, None, task_id=task_id, status="waiting", expected_revision=1,
+        now=NOW + timedelta(minutes=1),
+    )
+    stale = await set_task_status(
+        db, user, task_id, "done", 1, now=NOW + timedelta(minutes=2)
+    )
+    assert stale["error"] == "REVISION_CONFLICT"
+    assert stale["status"] == 409
+    assert stale["current"]["revision"] == 2
+
+
+async def test_other_users_task_is_not_found(db):
+    owner = await person(db)
+    stranger = await person(db)
+    made = await upsert_task(db, owner, None, title="남의 일", now=NOW)
+    missing = await set_task_status(
+        db, stranger, made["task"]["id"], "open", 1, now=NOW
+    )
+    assert missing == {"error": "NOT_FOUND", "status": 404}
+
+
+async def test_ai_upsert_reopens_done_task_but_title_stays_closed(db):
+    user = await person(db)
+    made = await upsert_task(db, user, None, title="도구 경로", now=NOW)
+    task_id = made["task"]["id"]
+    done = await upsert_task(
+        db, user, None, task_id=task_id, status="done", expected_revision=1,
+        now=NOW + timedelta(minutes=1),
+    )
+    assert done["task"]["status"] == "done"
+    reopened = await upsert_task(
+        db, user, None, task_id=task_id, status="open", expected_revision=2,
+        now=NOW + timedelta(minutes=2),
+    )
+    assert reopened["task"]["status"] == "open"
+    assert reopened["task"]["revision"] == 3
+    done_again = await upsert_task(
+        db, user, None, task_id=task_id, status="done", expected_revision=3,
+        now=NOW + timedelta(minutes=3),
+    )
+    assert done_again["task"]["status"] == "done"
+    closed = await upsert_task(
+        db, user, None, task_id=task_id, title="바꾼 제목", expected_revision=4,
+        now=NOW + timedelta(minutes=4),
+    )
+    assert closed["error"] == "TASK_CLOSED"
+    assert closed["status"] == 409
