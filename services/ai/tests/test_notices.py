@@ -74,6 +74,24 @@ def test_effective_day_is_the_seoul_send_day_plus_30():
     assert effective_on(datetime(2026, 12, 6, 14, 59, tzinfo=UTC)) == date(2027, 1, 5)
 
 
+def test_publish_at_must_be_in_the_future_and_at_most_60_days_ahead():
+    with pytest.raises(NoticeError) as past:
+        parse_notice({**BODY, "publishAt": "2026-12-06T16:29:59Z"}, NOW)
+    assert past.value.field == "publishAt"
+    with pytest.raises(NoticeError) as far:
+        parse_notice({**BODY, "publishAt": "2027-02-05T00:00:00Z"}, NOW)
+    assert far.value.field == "publishAt"
+    assert parse_notice({**BODY, "publishAt": "2027-02-04T16:30:00Z"}, NOW).publish_at == datetime(
+        2027, 2, 4, 16, 30, tzinfo=UTC)
+
+
+def test_effective_day_is_the_publish_day_plus_30_not_the_send_day():
+    notice = dated(parse_notice({**BODY, "publishAt": "2026-12-20T00:00:00Z"}, NOW), NOW)
+    assert notice.effective_on == date(2027, 1, 19)
+    assert notice.target["effectiveOn"] == "2027-01-19"
+    assert notice.body == "2027년 1월 19일부터 바뀐 약관이 적용돼요."
+
+
 def test_dated_fills_every_effective_on_placeholder():
     notice = dated(parse_notice(BODY), NOW)
     assert notice.body == "2027년 1월 6일부터 바뀐 약관이 적용돼요."

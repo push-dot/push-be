@@ -18,6 +18,7 @@ from app.queue.credits import close_each
 from app.ratelimit import sweep
 from app.queue.alerts import db_conditions, redis_conditions
 from app.queue.config import ALERT_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
 logger = logging.getLogger(__name__)
@@ -85,6 +86,9 @@ class PgJobs(AdminJobs):
             "VALUES ($1, $2, $3, $4, $5)",
             operator, method, path, status, detail)
 
+    async def send_due_notices(self, now, push, mail):
+        return await send_due_notice_rows(self, now, push, mail)
+
     async def reconcile_credits(self, now) -> int:
         """Close reservations left RESERVED when a worker died between finish and settle."""
         before = now - timedelta(seconds=RECONCILE_AFTER_S)
@@ -130,6 +134,19 @@ class Dispatcher:
         async with self._pass:
             return await self._run_once(now, maintain)
 
+    async def send_due_notices(self, now) -> list[dict]:
+        db = await self.open_db()
+        try:
+            return await self._send_due(db, now)
+        finally:
+            await db.close()
+
+    async def _send_due(self, db, now) -> list[dict]:
+        send = getattr(db, "send_due_notices", None)
+        if send is None:
+            return []
+        return await send(now, self.push, self.mail)
+
     async def tick(self, now) -> None:
         """The fast pass: Redis every time, the full Postgres pass while work is in flight,
         and otherwise the pending outbox every IDLE_OUTBOX_S, which catches a lost kick."""
@@ -147,6 +164,7 @@ class Dispatcher:
         try:
             if await self._dispatch_outbox(db, now):
                 self._busy = True
+            await self._send_due(db, now)
         finally:
             await db.close()
 
@@ -161,6 +179,7 @@ class Dispatcher:
             self._outbox_read_at = now
             pending = await db.pending_jobs(now)
             rehydrated = await self._rehydrate(pending, now)
+            await self._send_due(db, now)
             stats = DispatchStats(dispatched, promoted, requeued, rehydrated)
             self._busy = bool(running or pending or promoted or dispatched)
             if maintain:

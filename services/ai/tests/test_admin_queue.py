@@ -10,9 +10,17 @@ from fastapi.testclient import TestClient
 
 from app.queue.alerts import Alerts, redis_conditions
 from app.queue.dispatcher import Dispatcher, kick_app
+from app.queue.notices import notice_payload
 from app.queue.streams import StreamQueue
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+AUTH = {"authorization": "Bearer admin-secret"}
+NOTICE_BODY = {
+    "key": "terms-1.1",
+    "title": "약관이 바뀌어요",
+    "body": "{effectiveOn}부터 적용돼요",
+    "url": "https://push.example/terms",
+}
 
 
 class FakeAdminDb:
@@ -70,6 +78,47 @@ class FakeAdminDb:
 
     async def pending_jobs(self, now):
         return []
+
+
+class FakeNoticeAdminDb(FakeAdminDb):
+    def __init__(self):
+        super().__init__()
+        self.notices = {}
+
+    async def schedule_notice(self, parsed, notice, now):
+        if parsed.key in self.notices:
+            return None
+        self.notices[parsed.key] = {
+            "key": parsed.key, "title": notice.title, "body": notice.body, "target": notice.target,
+            "effective_on": notice.effective_on, "user_ids": parsed.user_ids,
+            "publish_at": parsed.publish_at, "revision": 1, "payload": notice_payload(parsed),
+            "finished_at": None, "withdrawn_at": None,
+        }
+        return 1
+
+    async def notice_row(self, key):
+        return self.notices.get(key)
+
+    async def patch_notice(self, key, revision, parsed, notice, now):
+        row = self.notices.get(key)
+        if row is None or row["revision"] != revision or row["finished_at"] is not None \
+                or row["publish_at"] <= now:
+            return None
+        row.update({
+            "title": notice.title, "body": notice.body, "target": notice.target,
+            "effective_on": notice.effective_on, "user_ids": parsed.user_ids,
+            "publish_at": parsed.publish_at, "payload": notice_payload(parsed),
+        })
+        row["revision"] += 1
+        return row["revision"]
+
+    async def withdraw_notice(self, key, now):
+        row = self.notices.get(key)
+        if row is None:
+            return None
+        if row["withdrawn_at"] is None:
+            row["withdrawn_at"] = now
+        return row
 
 
 def client(redis, db=None, token="admin-secret", tokens=None):
@@ -208,6 +257,51 @@ def test_retry_while_the_owner_row_is_locked_is_503():
     http, _ = client(FakeRedis(decode_responses=True), db=Locked())
     res = http.post(f"/admin/jobs/{uuid4()}/retry", headers={"authorization": "Bearer admin-secret"})
     assert (res.status_code, res.json()["detail"]) == (503, "BILLING_BUSY")
+
+
+def test_a_scheduled_notice_answers_202_and_is_audited():
+    http, db = client(FakeRedis(decode_responses=True), db=FakeNoticeAdminDb())
+    res = http.post("/admin/notices", headers=AUTH,
+                    json={**NOTICE_BODY, "publishAt": "2026-10-22T13:00:00Z"})
+    assert res.status_code == 202
+    assert res.json()["data"] == {
+        "key": "terms-1.1", "publishAt": "2026-10-22T13:00:00Z",
+        "effectiveOn": "2026-11-21", "revision": 1,
+    }
+    assert db.access[-1]["detail"] == {"key": "terms-1.1", "action": "schedule", "revision": 1}
+
+
+def test_patch_checks_the_revision_and_withdraw_is_idempotent():
+    http, db = client(FakeRedis(decode_responses=True), db=FakeNoticeAdminDb())
+    assert http.post("/admin/notices", headers=AUTH,
+                     json={**NOTICE_BODY, "publishAt": "2026-10-22T13:00:00Z"}).status_code == 202
+
+    stale = http.patch("/admin/notices/terms-1.1", headers=AUTH,
+                       json={"revision": 7, "title": "새 제목"})
+    assert stale.status_code == 409 and stale.json()["detail"] == "REVISION_CONFLICT"
+
+    patched = http.patch("/admin/notices/terms-1.1", headers=AUTH,
+                         json={"revision": 1, "title": "새 제목"})
+    assert patched.status_code == 200
+    assert patched.json()["data"]["revision"] == 2
+    assert db.access[-1]["detail"] == {"key": "terms-1.1", "action": "patch", "revision": 2}
+
+    first = http.post("/admin/notices/terms-1.1/withdraw", headers=AUTH)
+    assert first.status_code == 200
+    withdrawn_at = first.json()["data"]["withdrawnAt"]
+    again = http.post("/admin/notices/terms-1.1/withdraw", headers=AUTH)
+    assert again.status_code == 200 and again.json()["data"]["withdrawnAt"] == withdrawn_at
+    assert db.access[-1]["detail"] == {"key": "terms-1.1", "action": "withdraw", "revision": 2}
+
+    db.notices["terms-1.1"]["finished_at"] = NOW
+    sent = http.patch("/admin/notices/terms-1.1", headers=AUTH, json={"revision": 2, "title": "또"})
+    assert sent.status_code == 409 and sent.json()["detail"] == "ALREADY_SENT"
+
+
+def test_schedule_patch_and_withdraw_need_the_admin_token():
+    http, _ = client(FakeRedis(decode_responses=True), db=FakeNoticeAdminDb())
+    assert http.patch("/admin/notices/terms-1.1", json={"revision": 1}).status_code == 401
+    assert http.post("/admin/notices/terms-1.1/withdraw").status_code == 401
 
 
 class Sent:

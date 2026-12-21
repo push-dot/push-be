@@ -215,6 +215,7 @@ async function listNotifications(ctx: Ctx): Promise<Response> {
 
 const CURRENT_NOTICE = `SELECT key, title, body, target->>'url' AS url, effective_on::text AS effective_on FROM notice_broadcasts
   WHERE effective_on > ($2::timestamptz AT TIME ZONE 'Asia/Seoul')::date AND (user_ids IS NULL OR $1::uuid = ANY(user_ids))
+    AND publish_at <= $2::timestamptz AND withdrawn_at IS NULL
   ORDER BY created_at DESC LIMIT 1`;
 
 const currentNotice = async (ctx: Ctx): Promise<Response> => {

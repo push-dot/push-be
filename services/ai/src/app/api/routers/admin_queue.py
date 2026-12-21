@@ -10,7 +10,16 @@ from fastapi.routing import APIRoute
 from app.queue.config import QUEUE_GROUPS
 from app.queue.credits import ShortBalance, lock_busy
 from app.queue.doctor import run_doctor
-from app.queue.notices import NoticeError, broadcast, dated, in_quiet_hours, parse_notice, preview
+from app.queue.notices import (
+    NoticeError,
+    broadcast,
+    dated,
+    edited_notice,
+    in_quiet_hours,
+    iso_instant,
+    parse_notice,
+    preview,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +84,16 @@ def admin_router(dispatcher) -> APIRouter:
     def ok(data, status: int = 200):
         return JSONResponse(status_code=status, content={"data": data})
 
+    def invalid(field: str, message: str):
+        return JSONResponse(status_code=400, content={
+            "error": {"code": "VALIDATION_ERROR", "field": field, "message": message}})
+
+    def quiet_hours():
+        return JSONResponse(status_code=422, content={"error": {
+            "code": "QUIET_HOURS",
+            "message": "ads cannot be sent between 21:00 and 08:00 KST",
+        }})
+
     def job_id(raw: str) -> UUID:
         try:
             return UUID(raw)
@@ -136,27 +155,80 @@ def admin_router(dispatcher) -> APIRouter:
     async def notices(request: Request):
         now = dispatcher.now()
         try:
-            parsed = parse_notice(await request.json())
-            request.state.admin_detail = {"key": parsed.key}
+            parsed = parse_notice(await request.json(), now)
             notice = dated(parsed, now)
         except ValueError as err:
             field = err.field if isinstance(err, NoticeError) else "body"
-            return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR", "field": field,
-                                                                    "message": str(err)}})
-        if notice.kind == "ad" and not notice.dry_run and in_quiet_hours(now):
-            return JSONResponse(status_code=422, content={"error": {
-                "code": "QUIET_HOURS",
-                "message": "ads cannot be sent between 21:00 and 08:00 KST",
-            }})
+            return invalid(field, str(err))
+        scheduled = parsed.publish_at is not None
+        request.state.admin_detail = {"key": parsed.key} if parsed.dry_run else {
+            "key": parsed.key, "action": "schedule" if scheduled else "send", "revision": 1}
+        if notice.kind == "ad" and not notice.dry_run and in_quiet_hours(parsed.publish_at or now):
+            return quiet_hours()
         if notice.mail is not None and dispatcher.mail is None:
             raise HTTPException(status_code=503, detail="MAIL_NOT_CONFIGURED")
         if notice.dry_run:
             audience = await with_db(lambda db: db.notice_audience(notice.user_ids, notice.kind))
             return ok(preview(notice, audience))
+        if scheduled:
+            revision = await with_db(lambda db: db.schedule_notice(parsed, notice, now))
+            if revision is None:
+                raise HTTPException(status_code=409, detail="ALREADY_SENT")
+            return ok({"key": parsed.key, "publishAt": iso_instant(parsed.publish_at),
+                       "effectiveOn": notice.target["effectiveOn"], "revision": revision}, 202)
         sent = await with_db(lambda db: broadcast(db, notice, dispatcher.now(), dispatcher.push, dispatcher.mail))
         if sent is None:
             raise HTTPException(status_code=409, detail="ALREADY_SENT")
         return ok(sent, 201)
+
+    @router.patch("/notices/{key}")
+    async def patch_notice(key: str, request: Request):
+        now = dispatcher.now()
+        try:
+            changes = await request.json()
+        except ValueError:
+            changes = None
+        if not isinstance(changes, dict):
+            return invalid("body", "body: must be a JSON object")
+        revision = changes.get("revision")
+        if not isinstance(revision, int) or isinstance(revision, bool):
+            return invalid("revision", "revision: must be an integer")
+        row = await with_db(lambda db: db.notice_row(key))
+        if row is None:
+            raise HTTPException(status_code=404)
+        if row["finished_at"] is not None or row["publish_at"] <= now:
+            raise HTTPException(status_code=409, detail="ALREADY_SENT")
+        if row["revision"] != revision:
+            raise HTTPException(status_code=409, detail="REVISION_CONFLICT")
+        try:
+            parsed, notice = edited_notice(row, changes, now)
+        except NoticeError as err:
+            return invalid(err.field, str(err))
+        if parsed.publish_at is None:
+            return invalid("publishAt", "publishAt: must be an ISO timestamp")
+        if notice.kind == "ad" and in_quiet_hours(parsed.publish_at):
+            return quiet_hours()
+        updated = await with_db(lambda db: db.patch_notice(key, revision, parsed, notice, now))
+        if updated is None:
+            await patch_conflict(key, now)
+        request.state.admin_detail = {"key": key, "action": "patch", "revision": updated}
+        return ok({"key": key, "publishAt": iso_instant(parsed.publish_at),
+                   "effectiveOn": notice.target["effectiveOn"], "revision": updated})
+
+    @router.post("/notices/{key}/withdraw")
+    async def withdraw_notice(key: str, request: Request):
+        row = await with_db(lambda db: db.withdraw_notice(key, dispatcher.now()))
+        if row is None:
+            raise HTTPException(status_code=404)
+        request.state.admin_detail = {"key": key, "action": "withdraw", "revision": row["revision"]}
+        return ok({"key": key, "revision": row["revision"],
+                   "withdrawnAt": iso_instant(row["withdrawn_at"])})
+
+    async def patch_conflict(key: str, now) -> None:
+        row = await with_db(lambda db: db.notice_row(key))
+        if row is not None and (row["finished_at"] is not None or row["publish_at"] <= now):
+            raise HTTPException(status_code=409, detail="ALREADY_SENT")
+        raise HTTPException(status_code=409, detail="REVISION_CONFLICT")
 
     @router.post("/queues/{name}/pause")
     async def pause(name: str):
