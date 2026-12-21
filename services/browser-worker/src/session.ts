@@ -22,8 +22,9 @@ import {
 import type { ActionResult, BrowserEnv, Snapshot, StorageState } from "./types.ts";
 
 export interface DoStorage {
-  get(key: string): Promise<object | null>;
+  get(key: string): Promise<StoredValue>;
   put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
   setAlarm(time: number): Promise<void>;
   getAlarm(): Promise<number | null>;
 }
@@ -38,6 +39,8 @@ type StoredSession = {
   sessionId: string | null;
   snapshotId: string | null;
 };
+
+export type StoredValue = StoredSession | number | null;
 
 export interface CoreLike {
   loadStorage(domain: string): Promise<StorageState>;
@@ -55,6 +58,7 @@ const DEFAULT_KEEP_ALIVE_MS = 600_000;
 const DEFAULT_IDLE_MS = 300_000;
 const ALARM_MS = 60_000;
 const MAX_FIELD_VALUE = 2000;
+const HANDOVER_MS = 10 * 60_000;
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
@@ -163,26 +167,40 @@ export class BrowserSession {
     return this.coreFactory(this.env, this.userId);
   }
 
+  private actionTarget(url: string) {
+    try {
+      const parsed = new URL(url);
+      // The query can carry form values; only the path is recorded.
+      return { origin: parsed.origin, path: parsed.pathname };
+    } catch {
+      return { origin: `https://${this.domain}`, path: "" };
+    }
+  }
+
   private async record(input: Omit<BrowserActionInput, "origin" | "path"> & { url?: string }): Promise<void> {
     if (!this.domain) {return;}
     const url = input.url || `https://${this.domain}/`;
-    let origin: string;
-    let path: string;
-    try {
-      const parsed = new URL(url);
-      origin = parsed.origin;
-      // The query can carry form values; only the path is recorded.
-      path = parsed.pathname;
-    } catch {
-      origin = `https://${this.domain}`;
-      path = "";
-    }
     const { url: _url, ...rest } = input;
     try {
-      await this.core().recordAction({ ...rest, origin, path });
+      await this.core().recordAction({ ...rest, ...this.actionTarget(url) });
     } catch (error) {
       console.error("browser action record failed", error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** Fail-closed: append the attempted row before acting. Unlike record() this never swallows. */
+  private async recordIntent(
+    input: Omit<BrowserActionInput, "origin" | "path"> & { url?: string },
+  ): Promise<void> {
+    if (!this.domain) {return;}
+    const url = input.url || `https://${this.domain}/`;
+    const { url: _url, ...rest } = input;
+    await this.core().recordAction({ ...rest, ...this.actionTarget(url), outcome: "attempted" });
+  }
+
+  private async inHandover(): Promise<boolean> {
+    const until = await this.state.storage.get("handoverUntil");
+    return typeof until === "number" && until > this.now();
   }
 
   private async snapshot(): Promise<Snapshot> {
@@ -246,6 +264,9 @@ export class BrowserSession {
           return await this.view();
         case "/session/live-view":
           return await this.liveView();
+        case "/session/handover-end":
+          await this.state.storage.delete("handoverUntil");
+          return json({ status: "ok" });
         case "/session/close":
           return await this.close();
         default:
@@ -298,6 +319,9 @@ export class BrowserSession {
 
   private async fill(body: unknown): Promise<Response> {
     const driver = await this.ensureDriver();
+    if (await this.inHandover()) {
+      return json({ status: "refused", reason: "HANDOVER" } satisfies ActionResult);
+    }
     if (field(body, "snapshotId") !== this.snapshotId) {
       return json({ status: "changed", snapshot: await this.snapshot(), snapshotId: this.snapshotId });
     }
@@ -321,6 +345,18 @@ export class BrowserSession {
     if (forbiddenAction("", before.url)) {
       return json({ status: "refused", reason: "FORBIDDEN_ACTION" } satisfies ActionResult);}
     try {
+      await this.recordIntent({
+        action: "fill",
+        url: before.url,
+        outcome: "attempted",
+        snapshotId: this.snapshotId ?? undefined,
+        fieldLabels: fields.map((item) => item.label),
+      });
+    } catch (error) {
+      console.warn(`browser fill refused: intent audit unavailable (${error instanceof Error ? error.name : "Error"})`);
+      return json({ status: "refused", reason: "AUDIT_UNAVAILABLE" } satisfies ActionResult);
+    }
+    try {
       await driver.fillFields(fields);
     } catch (error) {
       const code = error instanceof DriverError ? error.code : "FILL_FAILED";
@@ -341,6 +377,9 @@ export class BrowserSession {
 
   private async submit(body: unknown): Promise<Response> {
     const driver = await this.ensureDriver();
+    if (await this.inHandover()) {
+      return json({ status: "refused", reason: "HANDOVER" } satisfies ActionResult);
+    }
     const rawLabel = field(body, "label");
     const rawApproval = field(body, "approvalId");
     const rawSnapshotId = field(body, "snapshotId");
@@ -371,6 +410,19 @@ export class BrowserSession {
         approvalId,
       });
       return json({ status: "refused", reason: "FORBIDDEN_ACTION" } satisfies ActionResult);
+    }
+    try {
+      await this.recordIntent({
+        action: "submit",
+        url: current.url,
+        elementLabel: label,
+        outcome: "attempted",
+        approvalId,
+        formHash: expected,
+      });
+    } catch (error) {
+      console.warn(`browser submit refused: intent audit unavailable (${error instanceof Error ? error.name : "Error"})`);
+      return json({ status: "refused", reason: "AUDIT_UNAVAILABLE" } satisfies ActionResult);
     }
     try {
       await driver.clickSubmit(label);
@@ -424,6 +476,7 @@ export class BrowserSession {
   private async liveView(): Promise<Response> {
     const driver = await this.ensureDriver();
     const url = await driver.liveView("tab", 60_000);
+    await this.state.storage.put("handoverUntil", this.now() + HANDOVER_MS);
     await this.record({ action: "live_view", outcome: "ok" });
     return json({ status: "live_view", url, expiresInMs: 60_000 } satisfies ActionResult);
   }
@@ -434,6 +487,7 @@ export class BrowserSession {
     this.driver = null;
     this.domain = null;
     this.snapshotId = null;
+    await this.state.storage.delete("handoverUntil");
     if (!driver) {return;}
     try {
       if (domain) {

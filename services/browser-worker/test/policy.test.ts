@@ -8,6 +8,7 @@ import {
   forbiddenAction,
   forbiddenPath,
   formHash,
+  isPrivateHost,
   normalizeDomain,
   sanitizeForm,
 } from "../src/policy.ts";
@@ -91,6 +92,27 @@ test("secret values are replaced by presence and length before they leave the pa
   ]);
   assert.ok(!JSON.stringify(form).includes("hunter2"));
   assert.ok(!JSON.stringify(form).includes("900101"));
+});
+
+test("private, loopback, link-local and metadata hosts are blocked", () => {
+  for (const host of [
+    "169.254.169.254",
+    "10.0.0.1",
+    "127.0.0.1",
+    "192.168.1.1",
+    "172.20.0.1",
+    "::1",
+    "fd00::1",
+    "fe80::1",
+    "::ffff:10.0.0.1",
+    "localhost",
+    "a.internal",
+  ]) {
+    assert.equal(isPrivateHost(host), true, host);
+  }
+  for (const host of ["example.com", "8.8.8.8", "2606:4700::1111"]) {
+    assert.equal(isPrivateHost(host), false, host);
+  }
 });
 
 test("the same form keeps its hash and a changed value changes it", async () => {
