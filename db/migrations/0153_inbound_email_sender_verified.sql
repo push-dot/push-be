@@ -5,4 +5,4 @@
 -- Revert:
 --   ALTER TABLE inbound_emails DROP COLUMN IF EXISTS sender_verified;
 
-ALTER TABLE inbound_emails ADD COLUMN sender_verified boolean NOT NULL DEFAULT false;
+ALTER TABLE inbound_emails ADD COLUMN IF NOT EXISTS sender_verified boolean NOT NULL DEFAULT false;
