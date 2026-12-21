@@ -9,11 +9,52 @@ from push_agent.harness.spec import register
 register()
 
 
+import ipaddress  # noqa: E402
+import socket  # noqa: E402
+
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
 from app.infrastructure import files  # noqa: E402
 from tests.r2_fake import STORE  # noqa: E402
+
+
+def _is_local(address) -> bool:
+    if not isinstance(address, tuple):
+        return True  # AF_UNIX
+    host = address[0]
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _loopback_only(request, monkeypatch):
+    """Tests must never reach a remote host, even when the code under test regresses."""
+    if request.node.get_closest_marker("network"):
+        return
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def connect(self, address):
+        if not _is_local(address):
+            raise AssertionError(
+                f"test tried to reach {address!r}; fake it or mark the test network"
+            )
+        return real_connect(self, address)
+
+    def connect_ex(self, address):
+        if not _is_local(address):
+            raise AssertionError(
+                f"test tried to reach {address!r}; fake it or mark the test network"
+            )
+        return real_connect_ex(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
 
 
 @pytest.fixture(autouse=True)
