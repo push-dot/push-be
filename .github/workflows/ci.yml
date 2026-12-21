@@ -199,6 +199,7 @@ jobs:
         run: |
           node .github/scripts/check-pins.mjs
           node --test .github/scripts/check-pins.test.mjs
+          node --test .github/scripts/check-config.test.mjs
       - name: contracts are generated
         run: |
           npm run contracts
@@ -627,6 +628,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check deploy config formats
+        env:
+          AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
+          DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+        run: node .github/scripts/check-config.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
