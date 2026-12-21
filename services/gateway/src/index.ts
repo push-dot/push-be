@@ -40,7 +40,7 @@ const worker = {
         : async () => {
           throw new Error("DATABASE_URL is not configured");
         };
-      const slots = env.DATABASE_URL ? neonSlots(env.DATABASE_URL) : undefined;
+      const slots = env.DATABASE_URL ? neonSlots(query) : undefined;
       response = await handle(request, env, { query, slots, waitUntil: later });
     } catch (error) {
       reportError(error, config, request, rid, { waitUntil: later });
@@ -64,33 +64,22 @@ function neonQuery(databaseUrl: string): Query {
   });
 }
 
-function neonSlots(databaseUrl: string): NonNullable<Deps["slots"]> {
-  const sql = neon(databaseUrl);
+const SLOT_ACQUIRE = "SELECT concurrency_slot_acquire($1, $2, $3::int, $4::int) AS ok";
+const SLOT_RENEW = "UPDATE concurrency_slots SET expires_at = now() + ($3::int * interval '1 millisecond') WHERE scope = $1 AND holder = $2";
+const SLOT_RELEASE = "DELETE FROM concurrency_slots WHERE scope = $1 AND holder = $2";
+
+// The lock, expiry and insert run in one database function (migration 0158), so every call is one checked statement.
+function neonSlots(query: Query): NonNullable<Deps["slots"]> {
   return {
     async acquire(scope, holder, cap, ttlMs) {
-      const results = await sql.transaction([
-        sql.query("SELECT pg_advisory_xact_lock(hashtext($1))", [scope]),
-        sql.query("DELETE FROM concurrency_slots WHERE scope = $1 AND expires_at <= now()", [scope]),
-        sql.query(
-          "INSERT INTO concurrency_slots (scope, holder, expires_at) "
-          + "SELECT $1, $2, now() + ($4::int * interval '1 millisecond') "
-          + "WHERE (SELECT count(*) FROM concurrency_slots WHERE scope = $1) < $3 "
-          + "ON CONFLICT (scope, holder) DO UPDATE SET expires_at = EXCLUDED.expires_at "
-          + "RETURNING holder",
-          [scope, holder, cap, ttlMs],
-        ),
-      ]);
-      return results[2].length > 0;
+      const rows = await query(SLOT_ACQUIRE, [scope, holder, cap, ttlMs]);
+      return rows[0]?.ok === true;
     },
     async renew(scope, holder, ttlMs) {
-      await sql.query(
-        "UPDATE concurrency_slots SET expires_at = now() + ($3::int * interval '1 millisecond') "
-        + "WHERE scope = $1 AND holder = $2",
-        [scope, holder, ttlMs],
-      );
+      await query(SLOT_RENEW, [scope, holder, ttlMs]);
     },
     async release(scope, holder) {
-      await sql.query("DELETE FROM concurrency_slots WHERE scope = $1 AND holder = $2", [scope, holder]);
+      await query(SLOT_RELEASE, [scope, holder]);
     },
   };
 }
