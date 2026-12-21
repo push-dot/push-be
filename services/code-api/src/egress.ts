@@ -36,8 +36,8 @@ export async function forwardToOpenRouter(request: Request, key: string, fetchIm
   const headers = new Headers(request.headers);
   headers.delete("authorization");
   headers.set("authorization", `Bearer ${key}`);
-  const contentType = headers.get("content-type") ?? "";
-  if (request.method === "POST" && PINNED_PATHS.has(url.pathname) && /^application\/json\b/i.test(contentType)) {
+  // Any content type: OpenRouter reads the body as JSON either way, so a missing header must not skip the pin.
+  if (request.method === "POST" && PINNED_PATHS.has(url.pathname)) {
     let body: JsonObject = {};
     try {
       const parsed: unknown = JSON.parse(await request.text());

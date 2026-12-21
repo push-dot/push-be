@@ -114,6 +114,18 @@ test("a model with no approved provider is refused and nothing is sent", async (
   assert.equal(seen.length, 0);
 });
 
+test("a model call without a JSON content type is still pinned", async () => {
+  const { seen, fetchImpl } = capture();
+  const request = new Request("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "text/plain" },
+    body: JSON.stringify({ model: "meta/llama", messages: [] }),
+  });
+  const res = await forwardToOpenRouter(request, KEY, fetchImpl);
+  assert.equal(res.status, 400);
+  assert.equal(seen.length, 0);
+});
+
 test("a model call with bad JSON is refused and nothing is sent", async () => {
   const { seen, fetchImpl } = capture();
   const request = new Request("https://openrouter.ai/api/v1/chat/completions", {
