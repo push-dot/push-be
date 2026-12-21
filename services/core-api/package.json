@@ -9,12 +9,12 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.2",
-    "@sentry/cloudflare": "11.27.0",
+    "@sentry/cloudflare": "11.28.0",
     "es-hangul": "2.4.0"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
-    "typescript": "7.0.2",
-    "wrangler": "4.173.1"
+    "typescript": "7.1.2",
+    "wrangler": "4.176.0"
   }
 }
