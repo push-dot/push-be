@@ -183,6 +183,8 @@ function isCore(method: string, path: string): boolean {
   }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
   if (/^\/api\/v1\/routines\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
+  if (path === "/api/v1/me/suggestion-outcomes") {return method === "POST";}
+  if (path === "/api/v1/me/suggestion-outcomes/summary") {return method === "GET";}
   if (isRecruiting(path)) {return true;}
   return false;
 }

@@ -35919,7 +35919,7 @@
     },
     "/api/v1/me/suggestion-outcomes": {
       "post": {
-        "description": "The Idempotency-Key is the dedupe key: the same key is stored once (recorded false on a repeat). Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.",
+        "description": "The Idempotency-Key is the dedupe key: the first write answers 201, a repeat of the same key answers 200 and stores nothing. Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.",
         "operationId": "postMeSuggestionOutcomes",
         "parameters": [
           {
@@ -35975,15 +35975,154 @@
                             "dismissed"
                           ],
                           "type": "string"
-                        },
-                        "recorded": {
-                          "type": "boolean"
                         }
                       },
                       "required": [
                         "itemKey",
-                        "outcome",
-                        "recorded"
+                        "outcome"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Already recorded"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "itemKey": {
+                          "type": "string"
+                        },
+                        "outcome": {
+                          "enum": [
+                            "accepted",
+                            "started",
+                            "dismissed"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "itemKey",
+                        "outcome"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Recorded"
+          },
+          "400": {
+            "description": "VALIDATION_ERROR"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Record what the user did with a suggestion",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/suggestion-outcomes/summary": {
+      "get": {
+        "description": "Only the caller's rows with createdAt in [from, to], at most 366 days. totals counts every outcome; items lists the top 100 item keys by total.",
+        "operationId": "getMeSuggestionOutcomesSummary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "items": {
+                          "items": {
+                            "properties": {
+                              "accepted": {
+                                "type": "integer"
+                              },
+                              "dismissed": {
+                                "type": "integer"
+                              },
+                              "itemKey": {
+                                "type": "string"
+                              },
+                              "started": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "itemKey",
+                              "accepted",
+                              "started",
+                              "dismissed"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "totals": {
+                          "properties": {
+                            "accepted": {
+                              "type": "integer"
+                            },
+                            "dismissed": {
+                              "type": "integer"
+                            },
+                            "started": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "accepted",
+                            "started",
+                            "dismissed"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "totals",
+                        "items"
                       ],
                       "type": "object"
                     }
@@ -36004,12 +36143,11 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Record what the user did with a suggestion",
+        "summary": "Count suggestion outcomes per outcome and per item key",
         "tags": [
           "me"
         ],
-        "x-owner": "core",
-        "x-planned": true
+        "x-owner": "core"
       }
     },
     "/api/v1/me/suggestions/{id}/dismiss": {

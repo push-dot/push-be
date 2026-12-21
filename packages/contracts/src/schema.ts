@@ -4661,9 +4661,29 @@ export interface paths {
         put?: never;
         /**
          * Record what the user did with a suggestion
-         * @description The Idempotency-Key is the dedupe key: the same key is stored once (recorded false on a repeat). Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.
+         * @description The Idempotency-Key is the dedupe key: the first write answers 201, a repeat of the same key answers 200 and stores nothing. Does not hide the suggestion; use POST /me/check-feedback or /me/suggestions/{id}/dismiss for that.
          */
         post: operations["postMeSuggestionOutcomes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/suggestion-outcomes/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count suggestion outcomes per outcome and per item key
+         * @description Only the caller's rows with createdAt in [from, to], at most 366 days. totals counts every outcome; items lists the top 100 item keys by total.
+         */
+        get: operations["getMeSuggestionOutcomesSummary"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -18482,7 +18502,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description OK */
+            /** @description Already recorded */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -18493,7 +18513,66 @@ export interface operations {
                             itemKey: string;
                             /** @enum {string} */
                             outcome: "accepted" | "started" | "dismissed";
-                            recorded: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description Recorded */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            itemKey: string;
+                            /** @enum {string} */
+                            outcome: "accepted" | "started" | "dismissed";
+                        };
+                    };
+                };
+            };
+            /** @description VALIDATION_ERROR */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeSuggestionOutcomesSummary: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            items: {
+                                accepted: number;
+                                dismissed: number;
+                                itemKey: string;
+                                started: number;
+                            }[];
+                            totals: {
+                                accepted: number;
+                                dismissed: number;
+                                started: number;
+                            };
                         };
                     };
                 };

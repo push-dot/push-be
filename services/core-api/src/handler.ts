@@ -42,7 +42,7 @@ import { dispatchDrive } from "./routes/drive.ts";
 import { dispatchNotion, isNotionCallback } from "./routes/notion.ts";
 import { dispatchMe } from "./routes/me.ts";
 import { dispatchMemories } from "./routes/memories.ts";
-import { dispatchCheckFeedback } from "./routes/check-feedback.ts";
+import { dispatchCheckFeedback, dispatchSuggestionOutcomes } from "./routes/check-feedback.ts";
 import { dispatchBlocks } from "./routes/blocks.ts";
 import { dispatchCrashReports } from "./routes/crash-reports.ts";
 import { dispatchMessageReports } from "./routes/message-reports.ts";
@@ -419,6 +419,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (memories) {return memories;}
   const feedback = await dispatchCheckFeedback(ctx, path);
   if (feedback) {return feedback;}
+  const suggestionOutcomes = await dispatchSuggestionOutcomes(ctx, path);
+  if (suggestionOutcomes) {return suggestionOutcomes;}
   const mine = await dispatchMe(ctx, path);
   if (mine) {return mine;}
   const companies = await dispatchCompanies(ctx, path);
