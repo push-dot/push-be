@@ -52,7 +52,7 @@ export const botsPg = async (url: string) => {
     await pg.query(
       "INSERT INTO users (id, provider, provider_subject, display_name, plan, phone, contact_email, contact_email_verified_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'bot test', $2, '+' || translate($1::uuid::text, '-abcdef', ''), 'bot@test.example', now())",
       [id, plan]);
-    if (consent) {await pg.query("INSERT INTO user_consents (user_id, reference_data) VALUES ($1::uuid, true)", [id]);}
+    if (consent) {await pg.query("INSERT INTO user_consents (user_id, reference_data, ai_transfer_at) VALUES ($1::uuid, true, now())", [id]);}
     return { id, plan };
   };
 

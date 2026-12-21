@@ -9,6 +9,7 @@ import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
+import { TERMS_VERSION } from "./consents.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -18,10 +19,12 @@ const STATE_MS = 10 * 60 * 1000;
 const EXCHANGE_MS = 60 * 1000;
 const REAUTH_MS = 10 * 60 * 1000;
 const LOCAL_CALLBACK = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d{1,5})\/auth\/callback$/;
-const USER_BY_ID_BASE = "SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider FROM users WHERE id = $1";
-const USER_BY_ID = "SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role FROM users WHERE id = $1";
-const USER_BY_TOKEN_BASE = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
-const USER_BY_TOKEN = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
+const CONSENTED_TERMS_USER = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = users.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
+const CONSENTED_TERMS_U = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = u.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
+const USER_BY_ID_BASE = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+const USER_BY_TOKEN_BASE = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
+const USER_BY_TOKEN = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
 const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
 const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
@@ -50,6 +53,9 @@ const toDate = (value: unknown): Date => (value instanceof Date ? value : new Da
 
 const textOrNull = (value: unknown): string | null =>
   (value === null || value === undefined) || value === "" ? null : String(value);
+
+// A row selected without the consent column (the base fallback, or a test double) has no gate to fail.
+const termsVersionOf = (value: unknown): string | null => value === undefined ? TERMS_VERSION : textOrNull(value);
 
 export const emailTaken = (row: Row): HttpError => {
   const employer = asBool(row.is_employer);
@@ -153,6 +159,7 @@ function userFrom(row: Row): UserRow {
     accountType: asBool(row.is_employer) ? "EMPLOYER" : "PERSONAL",
     companyId: textOrNull(row.company_id),
     companyRole: textOrNull(row.company_role),
+    termsVersion: termsVersionOf(row.consented_terms_version),
   };
 }
 

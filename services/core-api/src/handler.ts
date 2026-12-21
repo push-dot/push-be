@@ -31,7 +31,7 @@ import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/gith
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
-import { dispatchConsents } from "./routes/consents.ts";
+import { dispatchConsents, termsValid } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
@@ -111,6 +111,18 @@ const isGuestRead = (method: string, path: string): boolean => {
     || POSTING_UUID.test(path)
     || APPLICANT_COUNTS.test(path);
 };
+
+const TERMS_OPEN = new Set([
+  "GET /api/v1/me",
+  "DELETE /api/v1/me",
+  "GET /api/v1/me/consents",
+  "PUT /api/v1/me/consents",
+  "PUT /api/v1/me/consents/terms",
+]);
+
+// The terms screen, account deletion, and sign-out must work before the terms are accepted.
+const termsOpen = (method: string, path: string): boolean =>
+  TERMS_OPEN.has(`${method} ${path}`) || path.startsWith("/api/v1/auth/");
 
 const guestUser = (): UserRow => ({ ...anonymous(), id: GUEST_ID });
 
@@ -253,6 +265,9 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       return errorResponse(401, "UNAUTHENTICATED", "missing bearer token", rid);
     }
     const user = await resolveUser(base(request, env, deps, rid, url, now, anonymous()), authz.slice(7));
+    if (!termsValid(user.termsVersion ?? null, now) && !termsOpen(request.method, path)) {
+      return errorResponse(403, "TERMS_REQUIRED", "terms and age confirmation are required", rid);
+    }
     if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
       return errorOf(rateLimited(now.getTime()), rid);
     }
@@ -272,7 +287,7 @@ function anonymous(): UserRow {
   return {
     id: "", displayName: "", locale: "ko", email: "", provider: "", plan: "FREE", subscriptionStatus: "NONE",
     stripeCustomerId: null, periodEndsAt: null, createdAt: "",
-    accountType: "PERSONAL", companyId: null, companyRole: null,
+    accountType: "PERSONAL", companyId: null, companyRole: null, termsVersion: null,
   };
 }
 

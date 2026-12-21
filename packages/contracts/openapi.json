@@ -6200,6 +6200,10 @@
                   }
                 ]
               },
+              "termsValid": {
+                "description": "False when the user must accept the current terms (1.3) again. 1.1 stays valid until 2027-01-20T00:00:00+09:00.",
+                "type": "boolean"
+              },
               "version": {
                 "anyOf": [
                   {
@@ -6217,7 +6221,8 @@
               "serviceTermsAt",
               "privacyAt",
               "marketing",
-              "marketingAt"
+              "marketingAt",
+              "termsValid"
             ],
             "type": "object"
           },
@@ -8055,7 +8060,7 @@
           "error": {
             "properties": {
               "code": {
-                "description": "Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TOKEN_EXPIRED, TOO_MANY_FAILURES, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR",
+                "description": "Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR",
                 "type": "string"
               },
               "details": {
@@ -16703,7 +16708,7 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "One bot per company: the company is the posting's company name, compared without case and outer spaces. 201 when created. 200 with the existing bot when the caller already has one for that company; displayName and color are ignored then. Any other body key is 400. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off. 403 BOT_LIMIT, on the create path only, when the personal plan cap is reached (FREE 3, PRO 20, ULTRA unlimited). Push bot does not count. 404 when the posting does not exist, is a draft, or has a blank company name.",
+        "description": "One bot per company: the company is the posting's company name, compared without case and outer spaces. 201 when created. 200 with the existing bot when the caller already has one for that company; displayName and color are ignored then. Any other body key is 400. 403 CONSENT_REQUIRED without AI overseas-transfer acknowledgment or with allowAiReadMyFiles off. 403 BOT_LIMIT, on the create path only, when the personal plan cap is reached (FREE 3, PRO 20, ULTRA unlimited). Push bot does not count. 404 when the posting does not exist, is a draft, or has a blank company name.",
         "operationId": "postBots",
         "parameters": [
           {
@@ -17024,7 +17029,7 @@
     },
     "/api/v1/bots/{id}/approvals/{approvalId}": {
       "post": {
-        "description": "The answer rules of POST /conversations/{id}/approvals/{approvalId}. 202 when the answer resumes the run; follow GET /bots/{id}/stream. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, because an answer starts a run. 404 for a bot with no thread or a card of another thread. 409 APPROVAL_ALREADY_RESOLVED, 410 APPROVAL_EXPIRED, 402 INSUFFICIENT_CREDITS.",
+        "description": "The answer rules of POST /conversations/{id}/approvals/{approvalId}. 202 when the answer resumes the run; follow GET /bots/{id}/stream. 403 CONSENT_REQUIRED without AI overseas-transfer acknowledgment or with allowAiReadMyFiles off, because an answer starts a run. 404 for a bot with no thread or a card of another thread. 409 APPROVAL_ALREADY_RESOLVED, 410 APPROVAL_EXPIRED, 402 INSUFFICIENT_CREDITS.",
         "operationId": "postBotsByIdApprovalsByApprovalId",
         "parameters": [
           {
@@ -17383,7 +17388,7 @@
     },
     "/api/v1/bots/{id}/messages/stream": {
       "post": {
-        "description": "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. The frames of the conversation stream (POST /conversations/{id}/messages/stream), addressed by bot. No frame holds the id of the conversation that stores the thread. turn equals the id of the turn in GET /bots/{id}/transcript. Every status has a phase: a stored status row without one, from before phases or from a run of the AI service that does not write them yet, is not sent here. The conversation stream sends that row with text only. The newest status is the run's phase. done, error, and cancelled end every phase but waiting, which ends when its card is answered or expires. The stream closes after done, error, or cancelled, and every run ends with one of them. If the connection drops first, follow GET /bots/{id}/stream with ?after=<last seq>.",
+        "description": "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without AI overseas-transfer acknowledgment or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. The frames of the conversation stream (POST /conversations/{id}/messages/stream), addressed by bot. No frame holds the id of the conversation that stores the thread. turn equals the id of the turn in GET /bots/{id}/transcript. Every status has a phase: a stored status row without one, from before phases or from a run of the AI service that does not write them yet, is not sent here. The conversation stream sends that row with text only. The newest status is the run's phase. done, error, and cancelled end every phase but waiting, which ends when its card is answered or expires. The stream closes after done, error, or cancelled, and every run ends with one of them. If the connection drops first, follow GET /bots/{id}/stream with ?after=<last seq>.",
         "operationId": "postBotsByIdMessagesStream",
         "parameters": [
           {
@@ -22724,7 +22729,7 @@
         "x-owner": "gateway"
       },
       "post": {
-        "description": "audience=EMPLOYER creates a company conversation. postingId and applicationId are allowed; a missing posting or an application outside the company is 404. Unknown keys are rejected. A personal create checks reference-data consent and allowAiReadMyFiles first and is 403 CONSENT_REQUIRED until it is on, before any other check. An employer create skips that check. No company, or a company with no verified_at, is 403 BUSINESS_NOT_VERIFIED.",
+        "description": "audience=EMPLOYER creates a company conversation. postingId and applicationId are allowed; a missing posting or an application outside the company is 404. Unknown keys are rejected. A personal create checks AI overseas-transfer acknowledgment and allowAiReadMyFiles first and is 403 CONSENT_REQUIRED until it is on, before any other check. An employer create skips that check. No company, or a company with no verified_at, is 403 BUSINESS_NOT_VERIFIED.",
         "operationId": "postConversations",
         "parameters": [
           {
@@ -23494,7 +23499,7 @@
         "x-owner": "gateway"
       },
       "post": {
-        "description": "Stores the USER message, rejects pending approval cards, and queues an AI job. Follow the reply via GET .../messages/stream/active. A missing conversation is 404. context.documentId must be one of the caller's documents (404 NOT_FOUND otherwise) and not archived (409 INVALID_TRANSITION). On a personal conversation, missing reference-data consent, or allowAiReadMyFiles off, is 403 CONSENT_REQUIRED before credits, plan, or FEATURE_DISABLED, including when monthly credits are already used up. Employer conversations skip that consent check. 403 FEATURE_DISABLED when the monthly AI credit is used up or ultraResume is set without ULTRA. 503 NOT_CONFIGURED when managed AI is off. A company conversation with no verified_at is 403 BUSINESS_NOT_VERIFIED. Intent interview below PRO is 403 PLAN_REQUIRED with details.requiredPlan. When QUEUE_BACKEND is redis, a short balance is 402 INSUFFICIENT_CREDITS and a full queue is 429 QUEUE_BUSY with details.retryAfterSec and details.ahead (the caller's own queued jobs: the company's for employer chat, else the user's). Also 429 QUEUE_BUSY with details.reason BILLING_LOCKED and retryAfterSec 5 when a Stripe webhook holds the owner's billing row for more than 3 s; nothing was written, retry the same request.",
+        "description": "Stores the USER message, rejects pending approval cards, and queues an AI job. Follow the reply via GET .../messages/stream/active. A missing conversation is 404. context.documentId must be one of the caller's documents (404 NOT_FOUND otherwise) and not archived (409 INVALID_TRANSITION). On a personal conversation, missing AI overseas-transfer acknowledgment, or allowAiReadMyFiles off, is 403 CONSENT_REQUIRED before credits, plan, or FEATURE_DISABLED, including when monthly credits are already used up. Employer conversations skip that consent check. 403 FEATURE_DISABLED when the monthly AI credit is used up or ultraResume is set without ULTRA. 503 NOT_CONFIGURED when managed AI is off. A company conversation with no verified_at is 403 BUSINESS_NOT_VERIFIED. Intent interview below PRO is 403 PLAN_REQUIRED with details.requiredPlan. When QUEUE_BACKEND is redis, a short balance is 402 INSUFFICIENT_CREDITS and a full queue is 429 QUEUE_BUSY with details.retryAfterSec and details.ahead (the caller's own queued jobs: the company's for employer chat, else the user's). Also 429 QUEUE_BUSY with details.reason BILLING_LOCKED and retryAfterSec 5 when a Stripe webhook holds the owner's billing row for more than 3 s; nothing was written, retry the same request.",
         "operationId": "postConversationsByIdMessages",
         "parameters": [
           {
@@ -32796,13 +32801,16 @@
         "x-owner": "core"
       },
       "put": {
-        "description": "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+        "description": "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
         "operationId": "putMeConsents",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "properties": {
+                  "aiTransfer": {
+                    "type": "boolean"
+                  },
                   "aiTransferVersion": {
                     "maxLength": 64,
                     "minLength": 1,
@@ -32854,7 +32862,7 @@
     },
     "/api/v1/me/consents/terms": {
       "put": {
-        "description": "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.",
+        "description": "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.3.",
         "operationId": "putMeConsentsTerms",
         "requestBody": {
           "content": {

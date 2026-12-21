@@ -9,8 +9,12 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
 // The newest terms text, stored for sign-ups that send no version. A client may still send the previous one
-// (1.0, in force until 30 days after the 1.1 notice); every version is stored as sent, and the client decides when it is too old.
-export const TERMS_VERSION = "1.1";
+// (1.1, in force until the 1.3 notice takes effect); every version is stored as sent, and the client decides when it is too old.
+export const TERMS_VERSION = "1.3";
+export const PREVIOUS_TERMS_VERSION = "1.1";
+export const PREVIOUS_TERMS_UNTIL = new Date("2027-01-20T00:00:00+09:00");
+export const termsValid = (version: string | null, now: Date): boolean =>
+  version === TERMS_VERSION || (version === PREVIOUS_TERMS_VERSION && now < PREVIOUS_TERMS_UNTIL);
 // The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
 export const CONVERSATION_MEMORY_VERSION = "1.0";
 /** Matches push-bot `AI_TRANSFER_VERSION` when the client omits `aiTransferVersion`. */
@@ -23,6 +27,12 @@ const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, 
   + "conversation_memory_version = EXCLUDED.conversation_memory_version";
 // After the consent row is off: the AI's insert holds that row FOR SHARE, so a turn saved meanwhile is gone too.
 const MEMORY_CLEAR = "DELETE FROM conversation_memories WHERE user_id = $1";
+const REFERENCE_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at) VALUES ($1,$2,$3) "
+  + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at";
+const AI_TRANSFER_GRANT = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3) "
+  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at";
+const AI_TRANSFER_CLEAR = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,NULL,NULL) "
+  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = NULL, ai_transfer_at = NULL";
 // Every parameter is cast: $2 is both a VALUES column and a CASE branch, and without
 // casts Postgres reports "inconsistent types deduced for parameter $2".
 const TERMS_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at) "
@@ -48,14 +58,18 @@ const REPLACE_TERMS = "WITH previous AS ("
   + "marketing_at = CASE WHEN $4::boolean THEN $2::timestamptz ELSE user_consents.marketing_at END "
   + "WHERE user_id = $1::uuid AND user_id IN (SELECT user_id FROM archived)";
 
-const termsOf = (row: Row | null) => ({
-  version: row?.terms_version === null || row?.terms_version === undefined ? null : String(row.terms_version),
-  age14At: ts(row?.age14_at),
-  serviceTermsAt: ts(row?.service_terms_at),
-  privacyAt: ts(row?.privacy_at),
-  marketing: asBool(row?.marketing),
-  marketingAt: ts(row?.marketing_at),
-});
+const termsOf = (row: Row | null, now: Date) => {
+  const version = row?.terms_version === null || row?.terms_version === undefined ? null : String(row.terms_version);
+  return {
+    version,
+    age14At: ts(row?.age14_at),
+    serviceTermsAt: ts(row?.service_terms_at),
+    privacyAt: ts(row?.privacy_at),
+    marketing: asBool(row?.marketing),
+    marketingAt: ts(row?.marketing_at),
+    termsValid: termsValid(version, now),
+  };
+};
 
 const aiTransferOf = (row: Row | null) => ({
   version: row?.ai_transfer_version === null || row?.ai_transfer_version === undefined ? null : String(row.ai_transfer_version),
@@ -68,10 +82,10 @@ const memoryOf = (row: Row | null) => ({
   at: ts(row?.conversation_memory_at),
 });
 
-const view = (referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
+const view = (referenceData: boolean, updatedAt: string | null, row: Row | null, now: Date) => ({
   referenceData,
   updatedAt,
-  terms: termsOf(row),
+  terms: termsOf(row, now),
   aiTransfer: aiTransferOf(row),
   conversationMemory: memoryOf(row),
 });
@@ -81,44 +95,50 @@ const load = async (ctx: Ctx): Promise<Row | null> =>
 
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
-  if (!row) {return data(200, view(false, null, null), ctx.rid);}
-  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row), ctx.rid);
+  if (!row) {return data(200, view(false, null, null, ctx.now), ctx.rid);}
+  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row, ctx.now), ctx.rid);
 };
 
 const putConsents = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
+  const referenceSet = "referenceData" in body;
+  const aiSet = "aiTransfer" in body;
   const memorySet = "conversationMemory" in body;
+  if (!referenceSet && !aiSet && !memorySet) {throw fieldError("referenceData", "must be a boolean");}
+  if (referenceSet && typeof body.referenceData !== "boolean") {throw fieldError("referenceData", "must be a boolean");}
+  if (aiSet && typeof body.aiTransfer !== "boolean") {throw fieldError("aiTransfer", "must be a boolean");}
   if (memorySet && typeof body.conversationMemory !== "boolean") {throw fieldError("conversationMemory", "must be a boolean");}
-  if ((!memorySet || "referenceData" in body) && typeof body.referenceData !== "boolean") {
-    throw fieldError("referenceData", "must be a boolean");
-  }
   const aiVersion = body.aiTransferVersion;
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
   }
-  if (aiVersion !== undefined && body.referenceData !== true) {throw fieldError("aiTransferVersion", "send it only with referenceData true");}
+  if (aiVersion !== undefined && body.aiTransfer !== true && !(body.aiTransfer === undefined && body.referenceData === true)) {
+    throw fieldError("aiTransferVersion", "send it only with aiTransfer true");
+  }
   const now = ctx.now.toISOString();
-  if (typeof body.referenceData === "boolean") {
-    const grantedVersion = body.referenceData
-      ? (typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION)
-      : null;
-    await query(ctx.deps.query,
-      "INSERT INTO user_consents (user_id, reference_data, updated_at, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3,$4::text,CASE WHEN $4::text IS NULL THEN NULL ELSE $3::timestamptz END) "
-      + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at, "
-      + "ai_transfer_version = CASE WHEN $2::boolean THEN COALESCE($4::text, user_consents.ai_transfer_version) ELSE NULL END, "
-      + "ai_transfer_at = CASE WHEN $2::boolean THEN CASE WHEN $4::text IS NULL THEN user_consents.ai_transfer_at ELSE $3::timestamptz END ELSE NULL END",
-      [ctx.user.id, body.referenceData, now, grantedVersion]);
+  if (referenceSet) {
+    await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, body.referenceData, now]);
     if (!body.referenceData) {
       await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
     }
   }
-  if (typeof body.conversationMemory === "boolean") {
+  // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
+  const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
+  if (aiSet || body.referenceData === true) {
+    if (grantAi) {
+      const version = typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION;
+      await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, version, now]);
+    } else {
+      await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
+    }
+  }
+  if (memorySet) {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
   }
   const row = await load(ctx);
-  if (typeof body.referenceData === "boolean") {return data(200, view(body.referenceData, ts(now), row), ctx.rid);}
-  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
+  if (referenceSet) {return data(200, view(body.referenceData === true, ts(now), row, ctx.now), ctx.rid);}
+  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row, ctx.now), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

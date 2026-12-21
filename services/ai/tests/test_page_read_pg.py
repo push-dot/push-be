@@ -84,7 +84,11 @@ async def chat(db, people, bot: str | None = "company", site: str | None = None)
         user,
         str(user),
     )
-    await q.execute("INSERT INTO user_consents (user_id, reference_data) VALUES ($1, true)", user)
+    await q.execute(
+        "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at) "
+        "VALUES ($1, true, now())",
+        user,
+    )
     if bot is not None:
         bot_id = uuid4()
         company = bot == "company"

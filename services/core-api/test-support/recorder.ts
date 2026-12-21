@@ -1,5 +1,6 @@
 import type { QueryResult } from "../src/db.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
+import { TERMS_VERSION } from "../src/routes/consents.ts";
 import type { Ctx } from "../src/types.ts";
 
 /** A database row, as the query helpers hand it out. */
@@ -19,6 +20,7 @@ export const recorder = (answer: (sql: string, params: Array<unknown>) => Array<
         rows: [{
           id: USER, display_name: "Ada", locale: "ko", plan: "FREE", subscription_status: "NONE",
           created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
+          consented_terms_version: TERMS_VERSION,
         }],
         rowCount: 1,
       };
@@ -61,7 +63,7 @@ export const ctxFor = (deps: Deps, env: CoreEnv = { APP_ENV: "production" }, now
   url: new URL("https://core.example"),
   user: {
     id: USER, displayName: "Test", locale: "ko", email: "", provider: "test", plan: "FREE", subscriptionStatus: "NONE",
-    stripeCustomerId: null, periodEndsAt: null, createdAt: "2026-01-01T00:00:00Z", accountType: "PERSONAL", companyId: null, companyRole: null,
+    stripeCustomerId: null, periodEndsAt: null, createdAt: "2026-01-01T00:00:00Z", accountType: "PERSONAL", companyId: null, companyRole: null, termsVersion: "1.3",
   },
   now,
 });

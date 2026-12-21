@@ -171,6 +171,7 @@ export interface UserRow {
   accountType: "PERSONAL" | "EMPLOYER";
   companyId: string | null;
   companyRole: string | null;
+  termsVersion?: string | null;
 }
 
 export interface Ctx {

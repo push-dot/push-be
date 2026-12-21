@@ -60,7 +60,7 @@ export const CANONICAL_ACCESS: AccessModes = {
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
 const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE", "LOOP_GUARD"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
-const AGENT_CONSENT = "SELECT COALESCE((SELECT reference_data FROM user_consents WHERE user_id = $1), false) AND COALESCE((SELECT allow_ai_read_my_files FROM user_settings WHERE user_id = $1), true) AS reference_data";
+const AGENT_CONSENT = "SELECT COALESCE((SELECT ai_transfer_at IS NOT NULL FROM user_consents WHERE user_id = $1), false) AND COALESCE((SELECT allow_ai_read_my_files FROM user_settings WHERE user_id = $1), true) AS reference_data";
 export const SAVED_ACCESS_MODE = "SELECT to_jsonb(s)->>'ai_access_mode' AS ai_access_mode FROM user_settings s WHERE s.user_id = $1";
 const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, revision = e.revision + 1, updated_at = $3"
   + " WHERE e.user_id = $1 AND e.archived = false"
@@ -70,7 +70,7 @@ const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, r
 export async function requireAgentConsent(ctx: Ctx): Promise<void> {
   const row = await one(ctx.deps.query, AGENT_CONSENT, [ctx.user.id]);
   if (!asBool(row?.reference_data)) {
-    throw new HttpError(403, "CONSENT_REQUIRED", "reference data consent is required");
+    throw new HttpError(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required");
   }
 }
 

@@ -68,7 +68,9 @@ async def person(db) -> UUID:
         str(user),
     )
     await db.q().execute(
-        "INSERT INTO user_consents (user_id, reference_data) VALUES ($1, true)", user
+        "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at) "
+        "VALUES ($1, true, now())",
+        user,
     )
     return user
 

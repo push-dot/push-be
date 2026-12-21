@@ -188,13 +188,23 @@ test("without consent a send creates no thread and a card answer starts no run",
   await call(user, "POST", "/bots/push/messages/stream", { text: "지원해 줘" });
   const [thread] = await rows("SELECT id FROM conversations WHERE user_id = $1::uuid", [user.id]);
   const card = await seedCard(user, String(thread.id));
-  await db.pg.query("UPDATE user_consents SET reference_data = false WHERE user_id = $1::uuid", [user.id]);
+  await db.pg.query("UPDATE user_consents SET ai_transfer_at = NULL WHERE user_id = $1::uuid", [user.id]);
 
   const answer = await call(user, "POST", `/bots/push/approvals/${card}`, { optionId: "approve" });
 
   assert.deepEqual([answer.status, answer.error?.code], [403, "CONSENT_REQUIRED"]);
   assert.deepEqual(await rows("SELECT status FROM approvals WHERE id = $1::uuid", [card]), [{ status: "PENDING" }]);
   assert.equal((await rows("SELECT id FROM ai_jobs WHERE user_id = $1::uuid", [user.id])).length, 1, "only the send's job");
+});
+
+test("a send with the AI transfer but reference data off is allowed", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  await db.pg.query("UPDATE user_consents SET reference_data = false WHERE user_id = $1::uuid", [user.id]);
+
+  const sent = await call(user, "POST", "/bots/push/messages/stream", { text: "안녕" });
+
+  assert.equal(sent.status, 202);
 });
 
 test("a send with the read switch off is refused like a send without consent, and nothing starts", async (t) => {

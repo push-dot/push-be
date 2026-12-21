@@ -670,14 +670,14 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Update data consents",
-    description: "Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
-    body: body(obj({ referenceData: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 }, conversationMemory: bool }, [])),
+    description: "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+    body: body(obj({ referenceData: bool, aiTransfer: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 }, conversationMemory: bool }, [])),
     responses: { 200: ok(ref("Consents")) },
   }),
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.3.",
     body: body({
       ...obj({
         age14: bool,
@@ -873,6 +873,7 @@ export const schemas = {
       privacyAt: nullable(dateTime),
       marketing: bool,
       marketingAt: nullable(dateTime),
+      termsValid: { ...bool, description: "False when the user must accept the current terms (1.3) again. 1.1 stays valid until 2027-01-20T00:00:00+09:00." },
     }),
     aiTransfer: obj({ version: nullable(str), at: nullable(dateTime) }),
     conversationMemory: obj({
