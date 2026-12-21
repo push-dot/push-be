@@ -49,8 +49,8 @@ async def queued_turn(db, attachments: list, *, bot: bool = True) -> SimpleNames
         str(user),
     )
     await q.execute(
-        "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at) "
-        "VALUES ($1, true, now())",
+        "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at, ai_transfer_version) "
+        "VALUES ($1, true, now(), '1.0')",
         user,
     )
     if bot:
@@ -168,7 +168,7 @@ async def test_no_event_and_no_operation_of_the_turn_names_its_thread(db):
 async def test_a_run_without_consent_fails_with_consent_required_after_the_fallback_reply(db):
     turn = await queued_turn(db, [])
     try:
-        await db.q().execute("UPDATE user_consents SET ai_transfer_at = NULL WHERE user_id = $1", turn.user)
+        await db.q().execute("UPDATE user_consents SET ai_transfer_at = NULL, ai_transfer_version = NULL WHERE user_id = $1", turn.user)
 
         with pytest.raises(JobFailed):
             await run_turn(db, turn)

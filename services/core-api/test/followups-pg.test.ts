@@ -27,12 +27,20 @@ const pushBot = async (userId: string): Promise<string> => {
   return id;
 };
 
-const propose = async (user: Person, botId: string, at: Date, note: string) => db!.call(
-  user, "POST", `/internal/bots/${botId}/followups`, { at: at.toISOString(), note }, {},
-  {
-    env: { INTERNAL_API_SECRET: SECRET },
-    headers: { "x-push-internal-secret": SECRET, "x-push-act-as": user.id },
-  });
+// propose_followup is an always-ask tool, so each call carries an approved card for exactly these arguments.
+const propose = async (user: Person, botId: string, at: Date, note: string) => {
+  const approval = crypto.randomUUID();
+  await db!.pg.query(
+    "INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, option_id, tool_name, tool_args) "
+    + "VALUES ($1::uuid, $2::uuid, 'TOOL_ACTION', gen_random_uuid(), 'h', 'APPROVED', 'approve', 'propose_followup', $3::jsonb)",
+    [approval, user.id, JSON.stringify({ at: at.toISOString(), note })]);
+  return db!.call(
+    user, "POST", `/internal/bots/${botId}/followups`, { at: at.toISOString(), note }, {},
+    {
+      env: { INTERNAL_API_SECRET: SECRET },
+      headers: { "x-push-internal-secret": SECRET, "x-push-act-as": user.id, "x-push-approval": approval },
+    });
+};
 
 const cancel = async (user: Person, id: string) =>
   db!.call(user, "POST", `/me/followups/${id}/cancel`);

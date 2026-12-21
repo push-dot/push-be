@@ -37,8 +37,9 @@ async def person(db, *, consent: bool | None, switch: bool | None, reference_dat
     )
     if consent is not None:
         await q.execute(
-            "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at) "
-            "VALUES ($1, $2, CASE WHEN $3::boolean THEN now() ELSE NULL END)",
+            "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at, ai_transfer_version) "
+            "VALUES ($1, $2, CASE WHEN $3::boolean THEN now() ELSE NULL END, "
+            "CASE WHEN $3::boolean THEN '1.0' ELSE NULL END)",
             user,
             reference_data,
             consent,
