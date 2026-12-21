@@ -93,11 +93,12 @@ class OperationService:
             await self._end_handover(user_id)
         return out
 
-    async def cancel(self, user_id: UUID, id_: UUID) -> ent.Operation:
+    async def cancel(self, user_id: UUID, id_: UUID) -> tuple[ent.Operation, bool]:
         out = None
+        changed = False
 
         async def work():
-            nonlocal out
+            nonlocal out, changed
             await self.locks.lock_user(user_id)
             try:
                 op = await self.ops.get(user_id, id_)
@@ -110,6 +111,7 @@ class OperationService:
             op.updated_at = utcnow()
             await self.ops.update(op)
             out = op
+            changed = True
 
         await self.db.run(work)
-        return out
+        return out, changed

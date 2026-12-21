@@ -107,13 +107,15 @@ async def test_submit_input_rejects_ops_not_waiting_for_input():
 async def test_cancel_running_op_and_idempotent_on_terminal():
     s = _svc()
     op = s.ops.put(_op(A, ent.OP_RUNNING))
-    out = await s.cancel(A, op.id)
-    assert out.status == ent.OP_CANCELLED
+    out, changed = await s.cancel(A, op.id)
+    assert out.status == ent.OP_CANCELLED and changed is True
     assert (await s.ops.get(A, op.id)).status == ent.OP_CANCELLED
-    again = await s.cancel(A, op.id)
-    assert again.status == ent.OP_CANCELLED and s.ops.updates == 1
+    again, changed = await s.cancel(A, op.id)
+    assert again.status == ent.OP_CANCELLED and changed is False
+    assert s.ops.updates == 1
     done = s.ops.put(_op(A, ent.OP_SUCCEEDED))
-    assert (await s.cancel(A, done.id)).status == ent.OP_SUCCEEDED
+    ended, changed = await s.cancel(A, done.id)
+    assert ended.status == ent.OP_SUCCEEDED and changed is False
     await _raises("NOT_FOUND", s.cancel(B, done.id))
 
 
@@ -156,7 +158,10 @@ def test_routes_get_input_cancel():
                  json={"fields": {"kind": "CAREER", "title": "T"}})
     assert res.status_code == 200 and res.json()["data"]["status"] == "SUCCEEDED"
     run = s.ops.put(_op(A, ent.OP_RUNNING))
-    assert c.post(f"/api/v1/operations/{run.id}/cancel").json()["data"]["status"] == "CANCELLED"
+    first = c.post(f"/api/v1/operations/{run.id}/cancel")
+    assert first.status_code == 202 and first.json()["data"]["status"] == "CANCELLED"
+    again = c.post(f"/api/v1/operations/{run.id}/cancel")
+    assert again.status_code == 200 and again.json()["data"]["status"] == "CANCELLED"
     assert _client(s, B).get(f"/api/v1/operations/{op.id}").status_code == 404
 
 
@@ -213,4 +218,4 @@ async def test_cancel_takes_the_user_lock_before_reading():
         return await get(user_id, id_)
 
     s.ops.get = guarded_get
-    assert (await s.cancel(A, op.id)).status == ent.OP_CANCELLED
+    assert (await s.cancel(A, op.id))[0].status == ent.OP_CANCELLED

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from app.domain.entities.base import Model
 
@@ -118,3 +118,18 @@ class Operation(Model):
     pending_payload: Any = Field(default=None, exclude=True)
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def outcome(self) -> Optional[str]:
+        return {
+            OP_SUCCEEDED: "succeeded",
+            OP_NEEDS_INPUT: "interrupted",
+            OP_CANCELLED: "cancelled",
+            OP_FAILED: "failed",
+        }.get(self.status)
+
+    @computed_field
+    @property
+    def ended_at(self) -> Optional[datetime]:
+        return self.updated_at if self.outcome is not None else None

@@ -29,6 +29,15 @@ const progressOf = (payload: DbValue): Json =>
     ? payload.progress ?? null
     : null;
 
+export const jobOutcome = (status: string, result: unknown): "succeeded" | "interrupted" | "cancelled" | "failed" | null => {
+  if (status === "DONE") {
+    return isJsonObject(result) && result.awaiting ? "interrupted" : "succeeded";
+  }
+  if (status === "FAILED" || status === "DEAD") {return "failed";}
+  if (status === "CANCELLED") {return "cancelled";}
+  return null;
+};
+
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
 const acceptJob = async (ctx: Ctx, type: JobType, payload: JsonObject): Promise<Response> => {
@@ -67,10 +76,13 @@ export const getQueueJob = async (ctx: Ctx, idRaw: string): Promise<Response> =>
     [id, ctx.user.id],
   );
   if (!row) {throw notFound();}
+  const outcome = jobOutcome(String(row.status), row.result);
   return data(200, {
     id: String(row.id),
     type: String(row.type),
     status: String(row.status),
+    outcome,
+    endedAt: outcome === null ? null : ts(row.updated_at),
     progress: progressOf(row.payload),
     result: row.result ?? null,
     error: row.error ?? null,
