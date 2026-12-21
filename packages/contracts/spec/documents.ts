@@ -308,7 +308,6 @@ export const routes: Array<Route> = [
     tag: "documents",
     summary: "Line diff between two versions",
     description: "One line per block text. from is against, to is versionId. unified is a unified diff without file headers.",
-    planned: true,
     params: [id, versionId, { ...query("against", uuid, "The older version id"), required: true }],
     responses: {
       200: ok(obj({ from: uuid, to: uuid, fromNumber: int, toNumber: int, unified: str, added: int, removed: int })),
@@ -320,7 +319,6 @@ export const routes: Array<Route> = [
     tag: "documents",
     summary: "Restore a version as a new version",
     description: "Copies the version into a new latest version (changeNote restored from v<N>); no version is deleted. Saving clears the finalized version, as POST /versions does.",
-    planned: true,
     params: [id, versionId],
     body: body(strictRevision),
     responses: {

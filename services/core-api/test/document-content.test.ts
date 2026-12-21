@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { HttpError } from "../src/http.ts";
-import { codePointSlice, computeQuality, hunkEdits, replaced, validateDocumentContent } from "../src/document-content.ts";
+import { codePointSlice, computeQuality, hunkEdits, lineDiff, replaced, validateDocumentContent } from "../src/document-content.ts";
+
+test("line diff keeps context and pairs a replacement as remove then add", () => {
+  assert.deepEqual(lineDiff(["a", "b", "c"], ["a", "x", "c"]), { unified: " a\n-b\n+x\n c", added: 1, removed: 1 });
+  assert.deepEqual(lineDiff(["a"], ["a", "b"]), { unified: " a\n+b", added: 1, removed: 0 });
+  assert.deepEqual(lineDiff([], []), { unified: "", added: 0, removed: 0 });
+});
 
 test("hunk edits pair removed and added lines like the python helper", () => {
   assert.deepEqual(hunkEdits([{ line: 1, sign: "-", text: "3년" }, { line: 1, sign: "+", text: "4년" }]), [["3년", "4년"]]);

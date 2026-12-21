@@ -3,7 +3,7 @@ import { objectKeyOf, readFile } from "../files.ts";
 import type { DbValue, QueryResult } from "../db.ts";
 import { isMissingRelation, isUnique, one, query } from "../db.ts";
 import { searchFields } from "../hangul.ts";
-import { blocksOf, codePointSlice, computeQuality, hunkEdits, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
+import { blocksOf, codePointSlice, computeQuality, hunkEdits, lineDiff, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
 import type { Block, Quality } from '../document-content.ts';
 import { HttpError, data, fieldError, hashJson, pageBody, parseUuid, randomToken, requireUuid, sha256Hex } from "../http.ts";
 import type { JsonObject } from "../json.ts";
@@ -68,6 +68,8 @@ interface FreshVersion {
   id: string; document_id: string; application_id: DbValue; number: number;
   content: unknown; blocks: Array<Block>; change_note: string; quality: Quality; created_at: string | null;
 }
+
+const blockLines = (row: Row): Array<string> => blocksOf(row.blocks).map((b) => String(b.text ?? ""));
 
 const versionDto = (row: Row | FreshVersion) => ({
   id: String(row.id),
@@ -362,6 +364,33 @@ export const getVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): P
   const versionId = requireUuid(versionRaw, "versionId");
   await loadDocument(ctx, id);
   return data(200, versionDto(await loadVersion(ctx, id, versionId)), ctx.rid);
+};
+
+export const diffVersions = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const versionId = requireUuid(versionRaw, "versionId");
+  const against = requireUuid(ctx.url.searchParams.get("against") ?? "", "against");
+  await loadDocument(ctx, id);
+  const to = await loadVersion(ctx, id, versionId);
+  const from = await loadVersion(ctx, id, against);
+  const diff = lineDiff(blockLines(from), blockLines(to));
+  return data(200, {
+    from: String(from.id), to: String(to.id), fromNumber: Number(from.number), toNumber: Number(to.number),
+    unified: diff.unified, added: diff.added, removed: diff.removed,
+  }, ctx.rid);
+};
+
+export const restoreVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const versionId = requireUuid(versionRaw, "versionId");
+  const { values } = await strictBody(ctx.request, {
+    expectedRevision: { kind: "int", required: true },
+  });
+  const expected = Number(values.expectedRevision);
+  const doc = await loadMutable(ctx, id);
+  if (Number(doc.revision) !== expected) {throw conflict(doc.revision);}
+  const version = await loadVersion(ctx, id, versionId);
+  return data(201, await saveVersion(ctx, doc, expected, version.content, blocksOf(version.blocks), "restored from v" + version.number), ctx.rid);
 };
 
 export const createVersion = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -1077,6 +1106,10 @@ export const dispatchDocuments = async (ctx: Ctx, path: string): Promise<Respons
     if (method === "POST") {return createDocument(ctx);}
     return null;
   }
+  const versionDiff = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions\/([^/]+)\/diff$/);
+  if (versionDiff && method === "GET") {return diffVersions(ctx, versionDiff[1], versionDiff[2]);}
+  const versionRestore = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions\/([^/]+)\/restore$/);
+  if (versionRestore && method === "POST") {return restoreVersion(ctx, versionRestore[1], versionRestore[2]);}
   const versions = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions(?:\/([^/]+))?$/);
   if (versions) {
     if (!versions[2] && method === "GET") {return listVersions(ctx, versions[1]);}

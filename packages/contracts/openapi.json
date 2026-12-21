@@ -28167,8 +28167,7 @@
         "tags": [
           "documents"
         ],
-        "x-owner": "core",
-        "x-planned": true
+        "x-owner": "core"
       }
     },
     "/api/v1/documents/{id}/versions/{versionId}/export": {
@@ -28355,8 +28354,7 @@
         "tags": [
           "documents"
         ],
-        "x-owner": "core",
-        "x-planned": true
+        "x-owner": "core"
       }
     },
     "/api/v1/experiments/{key}/assignment": {
