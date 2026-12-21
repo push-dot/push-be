@@ -11,7 +11,7 @@ async def main() -> None:
     import httpx
     from redis.asyncio import Redis
 
-    from app.config import load_config
+    from app.config import check_config, load_config
     from app.db import DB, create_pool
     from app.embedding.factory import get_embedder
     from app.infrastructure.store_chat_jobs import ChatJobStore, QueueJobs
@@ -26,6 +26,7 @@ async def main() -> None:
 
     init_observability("ingest-worker", fastapi=False)
     config = load_config()
+    check_config(config)
     pool = await create_pool(os.environ["DATABASE_URL"])
     db = DB(pool)
     redis = Redis.from_url(
