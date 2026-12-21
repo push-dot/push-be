@@ -9,5 +9,5 @@ const sql = readFileSync(
 );
 
 test("migration 0153 adds sender_verified boolean NOT NULL DEFAULT false", () => {
-  assert.match(sql, /ALTER TABLE inbound_emails ADD COLUMN sender_verified boolean NOT NULL DEFAULT false/);
+  assert.match(sql, /ALTER TABLE inbound_emails ADD COLUMN IF NOT EXISTS sender_verified boolean NOT NULL DEFAULT false/);
 });
