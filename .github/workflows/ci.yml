@@ -194,6 +194,10 @@ jobs:
           npm run lint
       - name: contracts tests
         run: node --experimental-strip-types --test packages/contracts/test/*.test.ts
+      - name: dependency pins
+        run: |
+          node .github/scripts/check-pins.mjs
+          node --test .github/scripts/check-pins.test.mjs
 
   test-gateway:
     needs: changes

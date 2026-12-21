@@ -1,0 +1,44 @@
+[
+  {
+    "ecosystem": "uv",
+    "name": "opentelemetry-api",
+    "reason": "1.46 removes LoggingHandler from opentelemetry.sdk._logs, which the AI service still imports; stay on 1.45 until that call is migrated.",
+    "expires": "2027-03-31"
+  },
+  {
+    "ecosystem": "uv",
+    "name": "opentelemetry-sdk",
+    "reason": "1.46 removes LoggingHandler from opentelemetry.sdk._logs, which the AI service still imports; stay on 1.45 until that call is migrated.",
+    "expires": "2027-03-31"
+  },
+  {
+    "ecosystem": "uv",
+    "name": "opentelemetry-exporter-otlp-proto-http",
+    "reason": "1.46 removes LoggingHandler from opentelemetry.sdk._logs, which the AI service still imports; stay on 1.45 until that call is migrated.",
+    "expires": "2027-03-31"
+  },
+  {
+    "ecosystem": "uv",
+    "name": "opentelemetry-instrumentation-fastapi",
+    "reason": "1.46 removes LoggingHandler from opentelemetry.sdk._logs, which the AI service still imports; stay on 1.45 until that call is migrated.",
+    "expires": "2027-03-31"
+  },
+  {
+    "ecosystem": "uv",
+    "name": "opentelemetry-instrumentation-httpx",
+    "reason": "1.46 removes LoggingHandler from opentelemetry.sdk._logs, which the AI service still imports; stay on 1.45 until that call is migrated.",
+    "expires": "2027-03-31"
+  },
+  {
+    "ecosystem": "npm",
+    "name": "@types/node",
+    "reason": "@types/node follows the Node major CI runs (22); bump both together.",
+    "expires": "2027-06-30"
+  },
+  {
+    "ecosystem": "npm",
+    "name": "@cloudflare/oxlint-config",
+    "reason": "0.2.0 peer-requires tsrs >=7.1.0-beta.tsrs2, but the repo uses tsrs ^0.25.0-ts7.1.0-beta and npm ci then fails with ERESOLVE.",
+    "expires": "2027-06-30"
+  }
+]
