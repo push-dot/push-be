@@ -77,3 +77,14 @@ export const purgeExpiredAuditPartitions = async (
   const row = await one(q, "SELECT drop_expired_bot_audit_partitions($1) AS dropped", [retentionMonths]);
   return Number(row?.dropped ?? 0);
 };
+
+// D13: raw access records are kept 1 year (browser_actions) and 2 years (admin_access_log).
+export const purgeOldBrowserActions = async (q: Query): Promise<number> => {
+  const result = await q("DELETE FROM browser_actions WHERE id IN (SELECT id FROM browser_actions WHERE created_at < now() - interval '1 year' LIMIT 5000)");
+  return result.rowCount ?? 0;
+};
+
+export const purgeOldAdminAccessLog = async (q: Query): Promise<number> => {
+  const result = await q("DELETE FROM admin_access_log WHERE id IN (SELECT id FROM admin_access_log WHERE created_at < now() - interval '2 years' LIMIT 5000)");
+  return result.rowCount ?? 0;
+};

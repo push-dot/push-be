@@ -78,6 +78,12 @@ class PgJobs(AdminJobs):
             now, BATCH)
         return [_row(row, "id", "queue", "updated_at") for row in rows]
 
+    async def log_admin_access(self, operator, method, path, status, detail) -> None:
+        await self.conn.execute(
+            "INSERT INTO admin_access_log (operator, method, path, status, detail) "
+            "VALUES ($1, $2, $3, $4, $5)",
+            operator, method, path, status, detail)
+
     async def reconcile_credits(self, now) -> int:
         """Close reservations left RESERVED when a worker died between finish and settle."""
         before = now - timedelta(seconds=RECONCILE_AFTER_S)
@@ -95,13 +101,17 @@ def _row(row, *keys):
 
 class Dispatcher:
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
-                 admin_token: str = "", now=utcnow, alerts=None, push=None, mail=None):
+                 admin_token: str = "", admin_tokens: dict | None = None,
+                 now=utcnow, alerts=None, push=None, mail=None):
         self.queue = queue
         self.push = push
         self.mail = mail
         self.open_db = open_db
         self.secret = secret
         self.admin_token = admin_token
+        self.admin_tokens = dict(admin_tokens or {})
+        if admin_token:
+            self.admin_tokens.setdefault(admin_token, "owner")
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}

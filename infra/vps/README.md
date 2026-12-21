@@ -60,7 +60,8 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be`. AI 서비스가 act-as 요청에 HMAC 서명을 붙이는 키다. AI는 값을 보내지 않고 게이트웨이가 서명을 확인한 뒤 서비스 바인딩으로 core에 넘긴다 |
 | `INTERNAL_JOB_TOKEN` | VPS, `push-be-core`. AI 서비스가 core `/api/v1/internal/notifications/*`를 부를 때 쓰는 Bearer 토큰 |
 | `DISPATCH_SECRET` | VPS, `push-be-core`. `sms-api`도 이 값(`SMS_API_SECRET`)으로 core 요청을 확인한다 |
-| `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` |
+| `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` (`owner` 운영자) |
+| `ADMIN_TOKENS` | VPS 디스패처 `/admin/*` 운영자별 토큰(선택). `이름:토큰`의 쉼표 목록 |
 | `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
 | `OPENROUTER_API_KEY` | VPS |
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
@@ -242,6 +243,10 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 ## 관리 엔드포인트
 
 디스패처 호스트에서 `Authorization: Bearer <ADMIN_TOKEN>`으로 부른다.
+
+운영자마다 다른 토큰을 줘요. `ADMIN_TOKENS`에 `이름:토큰`을 쉼표로 이어서 넣어요. 이름은 소문자·숫자·하이픈 1~32자, 토큰은 32자 이상이에요. 예: `ADMIN_TOKENS=minji:<32자 이상>,hyunsoo:<32자 이상>`. 기존의 `ADMIN_TOKEN`은 `owner` 운영자 토큰으로 그대로 동작해요. 잘못된 항목은 건너뛰고 경고를 남겨요.
+
+모든 `/admin/*` 호출은 `admin_access_log`에 운영자, 메서드, 경로, 응답 상태, 시각으로 2년 동안 남아요. 토큰과 요청 본문은 기록하지 않아요. core-api 크론이 1년 지난 `browser_actions`와 `bot_audit_events`를 지워요.
 
 | 요청 | 결과 |
 | --- | --- |

@@ -10,7 +10,7 @@ import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { handleInboundEmail } from "./email-handler.ts";
 import type { InboundEmailMessage } from "./email-handler.ts";
-import { purgeExpiredAuditPartitions } from "./audit.ts";
+import { purgeExpiredAuditPartitions, purgeOldAdminAccessLog, purgeOldBrowserActions } from "./audit.ts";
 import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
@@ -114,12 +114,31 @@ const worker = {
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));
-    ctx.waitUntil(purgeExpiredAuditPartitions(deps.query).then(
+    // D13: audit access records stay 12 months, browser_actions 1 year, admin_access_log 2 years.
+    ctx.waitUntil(purgeExpiredAuditPartitions(deps.query, 12).then(
       (dropped) => {
         if (dropped > 0) {console.info(`scheduled audit retention dropped ${dropped} partitions`);}
       },
       (error: unknown) => {
         console.error(`scheduled audit retention threw: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    ));
+    // D13
+    ctx.waitUntil(purgeOldBrowserActions(deps.query).then(
+      (deleted) => {
+        if (deleted > 0) {console.info(`scheduled browser action retention deleted ${deleted} rows`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled browser action retention threw: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    ));
+    // D13
+    ctx.waitUntil(purgeOldAdminAccessLog(deps.query).then(
+      (deleted) => {
+        if (deleted > 0) {console.info(`scheduled admin access retention deleted ${deleted} rows`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled admin access retention threw: ${error instanceof Error ? error.message : String(error)}`);
       },
     ));
     ctx.waitUntil(sweepPaymentRecords(deps.query).catch((error: unknown) => {

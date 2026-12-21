@@ -19,7 +19,12 @@ class FakeAdminDb:
     def __init__(self):
         self.retried = []
         self.cancelled = []
+        self.access = []
         self.closed = 0
+
+    async def log_admin_access(self, operator, method, path, status, detail):
+        self.access.append({"operator": operator, "method": method, "path": path,
+                            "status": status, "detail": detail})
 
     async def close(self):
         self.closed += 1
@@ -67,13 +72,14 @@ class FakeAdminDb:
         return []
 
 
-def client(redis, db=None, token="admin-secret"):
+def client(redis, db=None, token="admin-secret", tokens=None):
     db = db or FakeAdminDb()
 
     async def open_db():
         return db
 
-    dispatcher = Dispatcher(StreamQueue(redis), open_db, "kick", admin_token=token, now=lambda: NOW)
+    dispatcher = Dispatcher(StreamQueue(redis), open_db, "kick", admin_token=token,
+                            admin_tokens=tokens, now=lambda: NOW)
     return TestClient(kick_app(dispatcher)), db
 
 
@@ -86,6 +92,64 @@ def test_admin_requires_token():
     ok = http.get("/admin/jobs?status=DEAD", headers={"authorization": "Bearer admin-secret"})
     assert ok.status_code == 200
     assert ok.json()["data"][0]["status"] == "DEAD"
+
+
+def test_each_operator_authorizes_and_is_logged_under_their_own_name():
+    alice, bob = "a" * 32, "b" * 32
+    http, db = client(FakeRedis(decode_responses=True), token="",
+                      tokens={alice: "alice", bob: "bob"})
+    job_id = str(uuid4())
+    first = http.get("/admin/jobs?status=DEAD", headers={"authorization": f"Bearer {alice}"})
+    second = http.post(f"/admin/jobs/{job_id}/cancel", headers={"authorization": f"Bearer {bob}"})
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert [(row["operator"], row["method"], row["path"], row["status"]) for row in db.access] == [
+        ("alice", "GET", "/admin/jobs", 200),
+        ("bob", "POST", f"/admin/jobs/{job_id}/cancel", 200),
+    ]
+    assert db.access[1]["detail"] == {"jobId": job_id}
+
+
+def test_admin_token_alone_is_the_owner_operator():
+    http, db = client(FakeRedis(decode_responses=True))
+    res = http.get("/admin/jobs?status=DEAD", headers={"authorization": "Bearer admin-secret"})
+    assert res.status_code == 200
+    assert db.access[-1]["operator"] == "owner"
+
+
+def test_wrong_token_is_401_and_writes_no_access_row():
+    http, db = client(FakeRedis(decode_responses=True))
+    res = http.get("/admin/jobs?status=DEAD", headers={"authorization": "Bearer wrong"})
+    assert res.status_code == 401
+    assert db.access == []
+
+
+def test_access_log_write_failure_does_not_change_the_response():
+    class BrokenLog(FakeAdminDb):
+        async def log_admin_access(self, operator, method, path, status, detail):
+            raise RuntimeError("log store down")
+
+    http, _ = client(FakeRedis(decode_responses=True), db=BrokenLog())
+    res = http.get("/admin/jobs?status=DEAD", headers={"authorization": "Bearer admin-secret"})
+    assert res.status_code == 200
+    assert res.json()["data"][0]["status"] == "DEAD"
+
+
+def test_bad_admin_tokens_entries_are_skipped():
+    from app.workers.dispatcher_main import parse_admin_tokens
+
+    good = "a" * 32
+    also_good = "b" * 40
+    raw = ",".join([
+        f"alice:{good}",
+        f"Bad:{'c' * 32}",
+        "short:abc",
+        "no-colon",
+        f":{'d' * 32}",
+        f"{'e' * 33}:{'e' * 32}",
+        f"bob-1:{also_good}",
+        "",
+    ])
+    assert parse_admin_tokens(raw) == {good: "alice", also_good: "bob-1"}
 
 
 def test_stats_reports_oldest_age():

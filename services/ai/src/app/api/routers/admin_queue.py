@@ -1,23 +1,68 @@
 import hmac
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
 from app.queue.config import QUEUE_GROUPS
 from app.queue.credits import ShortBalance, lock_busy
 from app.queue.notices import NoticeError, broadcast, dated, in_quiet_hours, parse_notice, preview
 
+logger = logging.getLogger(__name__)
+
 
 def admin_router(dispatcher) -> APIRouter:
+    async def log_access(request: Request, status: int) -> None:
+        operator = getattr(request.state, "operator", None)
+        if operator is None:
+            return
+        detail = getattr(request.state, "admin_detail", None)
+        try:
+            db = await dispatcher.open_db()
+            try:
+                await db.log_admin_access(
+                    operator, request.method, request.url.path, status, detail)
+            finally:
+                await db.close()
+        except Exception:
+            logger.exception("admin access log write failed")
+
+    class AdminRoute(APIRoute):
+        def get_route_handler(self):
+            original = super().get_route_handler()
+
+            async def handler(request: Request):
+                try:
+                    response = await original(request)
+                except Exception as err:
+                    status = getattr(err, "status_code", 500)
+                    if isinstance(err, RequestValidationError):
+                        status = 422
+                    elif not isinstance(status, int):
+                        status = 500
+                    await log_access(request, status)
+                    raise
+                await log_access(request, response.status_code)
+                return response
+
+            return handler
+
     def authorized(request: Request) -> None:
-        token = dispatcher.admin_token
+        tokens = dispatcher.admin_tokens
         header = request.headers.get("authorization") or ""
         got = header[7:] if header.startswith("Bearer ") else ""
-        if not token or len(got) != len(token) or not hmac.compare_digest(got, token):
+        operator = None
+        for token, name in tokens.items():
+            if hmac.compare_digest(got.encode(), token.encode()):
+                operator = name
+        if operator is None:
             raise HTTPException(status_code=401)
+        request.state.operator = operator
 
-    router = APIRouter(prefix="/admin", dependencies=[Depends(authorized)])
+    router = APIRouter(prefix="/admin", dependencies=[Depends(authorized)], route_class=AdminRoute)
 
     async def with_db(fn):
         db = await dispatcher.open_db()
@@ -57,7 +102,8 @@ def admin_router(dispatcher) -> APIRouter:
         return ok(await with_db(lambda db: db.dead_jobs(status, min(max(limit, 1), 200))))
 
     @router.post("/jobs/{id}/retry")
-    async def retry(id: str):
+    async def retry(id: str, request: Request):
+        request.state.admin_detail = {"jobId": id}
         target = job_id(id)
         try:
             done = await with_db(lambda db: db.retry(target, dispatcher.now()))
@@ -73,7 +119,8 @@ def admin_router(dispatcher) -> APIRouter:
         return ok({"id": id, "status": "QUEUED"})
 
     @router.post("/jobs/{id}/cancel")
-    async def cancel(id: str):
+    async def cancel(id: str, request: Request):
+        request.state.admin_detail = {"jobId": id}
         target = job_id(id)
         done = await with_db(lambda db: db.cancel(target, dispatcher.now()))
         if not done:
@@ -84,7 +131,9 @@ def admin_router(dispatcher) -> APIRouter:
     async def notices(request: Request):
         now = dispatcher.now()
         try:
-            notice = dated(parse_notice(await request.json()), now)
+            parsed = parse_notice(await request.json())
+            request.state.admin_detail = {"key": parsed.key}
+            notice = dated(parsed, now)
         except ValueError as err:
             field = err.field if isinstance(err, NoticeError) else "body"
             return JSONResponse(status_code=400, content={"error": {"code": "VALIDATION_ERROR", "field": field,
