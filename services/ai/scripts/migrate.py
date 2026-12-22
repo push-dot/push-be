@@ -41,6 +41,11 @@ async def main() -> None:
         action="store_true",
         help="Exit 1 when migrations on disk are missing from schema_migrations (no writes)",
     )
+    parser.add_argument(
+        "--out-of-order",
+        action="store_true",
+        help="Also apply files numbered below the newest applied migration",
+    )
     args = parser.parse_args()
 
     cfg = load_config()
@@ -57,7 +62,7 @@ async def main() -> None:
                 raise SystemExit(1)
             print("no pending migrations")
             return
-        await run_migrations(pool, str(migrations))
+        await run_migrations(pool, str(migrations), out_of_order=args.out_of_order)
         print("migrations applied")
     finally:
         await pool.close()
