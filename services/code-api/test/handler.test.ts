@@ -5,7 +5,7 @@ import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
 import { toolEnv } from "../src/durable.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
-import type { TransferState } from "../src/postgres.ts";
+import type { TransferState } from "../src/transfer.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";

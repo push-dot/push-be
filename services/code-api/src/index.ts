@@ -6,10 +6,11 @@ import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
 import { data, errorForLog, errorResponse, requestIdOf } from "./http.ts";
 import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
-import { postgresStore, rowsOf, transferState } from "./postgres.ts";
+import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import { SessionRuntime, capsOf, localHost } from "./session.ts";
+import { transferState } from "./transfer.ts";
 import type { CodeEnv } from "./types.ts";
 
 export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress };
@@ -58,7 +59,7 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     const plan = rows[0]?.plan;
     return typeof plan === "string" ? plan : null;
   };
-  const transferOf = (userId: string) => transferState(sql, userId);
+  const transferOf = (userId: string) => transferState((text, params) => sql.query(text, params), userId);
   const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)

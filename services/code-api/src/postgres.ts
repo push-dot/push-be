@@ -25,18 +25,6 @@ export interface Sql {
   transaction(statements: Array<SqlStatement>): Promise<Array<Array<JsonObject>>>;
 }
 
-export interface TransferState {
-  agreed: boolean;
-  /** The notice version the user still has to confirm; null when theirs is current. */
-  needs: string | null;
-}
-
-export async function transferState(sql: Pick<Sql, "query">, userId: string): Promise<TransferState> {
-  const rows = await sql.query("SELECT ai_transfer_at IS NOT NULL AS agreed, ai_transfer_needs(ai_transfer_version) AS needs FROM user_consents WHERE user_id = $1", [userId]);
-  const needs = rows[0]?.needs;
-  return { agreed: rows[0]?.agreed === true, needs: typeof needs === "string" ? needs : null };
-}
-
 export function rowsOf(value: unknown): Array<JsonObject> {
   if (!Array.isArray(value)) {return [];}
   const rows: Array<JsonObject> = [];

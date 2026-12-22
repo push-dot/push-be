@@ -15,12 +15,12 @@ import { HttpError, data, errorForLog, errorOf, errorResponse, fieldError, isJso
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";
-import type { TransferState } from "./postgres.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
+import type { TransferState } from "./transfer.ts";
 import type { CodeEnv, Session, SessionStore } from "./types.ts";
 
 export interface CodeDeps {

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { Row } from "../src/db.ts";
-import { rowsOf, transferState } from "../../code-api/src/postgres.ts";
+import { transferState } from "../../code-api/src/transfer.ts";
 import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
@@ -253,7 +253,7 @@ test("a new message does not auto-reject the EVIDENCE_DRAFT card", async (t) => 
 test("Code reads the stored AI transfer agreement", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
-  const state = async () => transferState({ query: async (sql, params) => rowsOf(await rows(sql, params ?? [])) }, user.id);
+  const state = async () => transferState(rows, user.id);
   await rows("DELETE FROM user_consents WHERE user_id = $1::uuid", [user.id]);
   assert.deepEqual(await state(), { agreed: false, needs: null });
   await rows("INSERT INTO user_consents (user_id, ai_transfer_at, ai_transfer_version) VALUES ($1::uuid, now(), '1.0')", [user.id]);
