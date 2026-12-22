@@ -34173,8 +34173,53 @@
         "x-owner": "core"
       }
     },
+    "/api/v1/me/devices/unregister": {
+      "post": {
+        "description": "Deletes the caller's device with this push token. 204 also when there is none. Use this instead of DELETE /me/devices/{id}: the token stays out of the URL.",
+        "operationId": "postMeDevicesUnregister",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "token": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Unregister a push device",
+        "tags": [
+          "social"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/me/devices/{id}": {
       "delete": {
+        "description": "Kept for apps released before POST /me/devices/unregister. Do not use it in new code: the push token is in the URL.",
         "operationId": "deleteMeDevicesById",
         "parameters": [
           {
@@ -34195,7 +34240,7 @@
             "$ref": "#/components/responses/Error"
           }
         },
-        "summary": "Unregister a push device",
+        "summary": "Unregister a push device (old apps)",
         "tags": [
           "social"
         ],

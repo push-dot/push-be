@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 _URL_USERINFO: Final = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:]+:[^@\s/]+@", re.I)
 _SECRET_ASSIGN: Final = re.compile(
     r"(?i)(password|secret|token|api_key|database_url)=([^\s,;]+)")
+# Routes whose path carries a push, invite, reset or share token.
+_SECRET_PATH: Final = re.compile(
+    r"(/me/devices/(?!unregister\b)|/auth/email/password-reset/|/companies/invites/"
+    r"|/(?:conversations|documents)/shared/)[^/?#\s\"']+")
 _AUTH_HEADER: Final = re.compile(
     r"(?i)\b(authorization|proxy-authorization|x-api-key|x-goog-api-key)(\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")
 _BEARER: Final = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
@@ -34,8 +38,8 @@ _REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def redact(text: str) -> str:
-    """Strip URL credentials, Authorization headers, bearer/API tokens and ``key=value`` secrets."""
-    out = _URL_USERINFO.sub(r"\1", text)
+    """Strip URL credentials, tokens in a path, Authorization headers, bearer/API tokens and ``key=value`` secrets."""
+    out = _SECRET_PATH.sub(r"\1***", _URL_USERINFO.sub(r"\1", text))
     out = _AUTH_HEADER.sub(r"\1\2***", out)
     out = _BEARER.sub("Bearer ***", out)
     out = _SECRET_ASSIGN.sub(r"\1=***", out)
@@ -128,7 +132,7 @@ async def http_error_handler(request: Request, exc: HTTPException):
 async def unhandled_error_handler(request: Request, exc: Exception):
     # The traceback is formatted here so its text goes through redact().
     logger.error("unhandled error rid=%s %s %s\n%s",
-                 request_id_of(request), request.method, request.url.path,
+                 request_id_of(request), request.method, redact(request.url.path),
                  redact("".join(traceback.format_exception(exc))))
     return JSONResponse(
         status_code=500,
@@ -165,7 +169,7 @@ class RequestIDMiddleware:
                 logger.info(json.dumps({
                     "event": "http_request", "requestId": rid,
                     "method": scope.get("method", ""),
-                    "path": scope.get("path", ""), "statusCode": status,
+                    "path": redact(scope.get("path", "")), "statusCode": status,
                     "durationMs": round(
                         (time.perf_counter() - started) * 1000, 2),
                     **get_datadog_trace_context()}))
