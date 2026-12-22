@@ -6,6 +6,11 @@
 --   DROP FUNCTION IF EXISTS record_agreement_events();
 --   DROP TABLE IF EXISTS user_agreement_events;
 
+-- 0167 adds these too; a database that does not have it yet needs them for the function below.
+ALTER TABLE user_consents
+    ADD COLUMN IF NOT EXISTS reference_version text,
+    ADD COLUMN IF NOT EXISTS reference_at timestamptz;
+
 CREATE TABLE IF NOT EXISTS user_agreement_events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
