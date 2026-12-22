@@ -15,6 +15,7 @@ import type { Ctx } from "../types.ts";
 import { stageEnteredAt } from "./applications.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
+  applicationFlags,
   JOB_CATEGORIES,
   GUEST_ID,
   unprocessable,
@@ -150,7 +151,7 @@ function appendPostingFilters(
 
 function postingFlags(userParam: string): string {
   return `EXISTS (SELECT 1 FROM bookmarks b WHERE b.user_id = ${userParam} AND b.posting_id = p.id) AS bookmarked,
-    EXISTS (SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = ${userParam} WHERE j.source_posting_id = p.id) AS applied`;
+    ${applicationFlags(userParam)}`;
 }
 
 const applicantCountSql = (): string =>
@@ -590,14 +591,22 @@ const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
     ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", details);
 };
 
+/** An application that was withdrawn is final: applying again stores nothing. */
+const notWithdrawn = (application: Row, language: string): Row => {
+  if (application.stage !== "WITHDRAWN") {return application;}
+  throw new HttpError(409, "APPLICATION_WITHDRAWN", language === "en"
+    ? "You withdrew your application, so you can't apply to this posting again." : "지원을 취소한 공고라서 다시 지원할 수 없어요.");
+};
+
 async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
+  const language = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
     `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
     [id]));
   if (!posting) {throw notFound();}
   if (asBool(posting.is_sample)) {
-    throw new HttpError(409, "SAMPLE_POSTING", langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en"
+    throw new HttpError(409, "SAMPLE_POSTING", language === "en"
       ? "This is a sample posting, so you can't apply." : "예시 공고라서 지원할 수 없어요.");
   }
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "employer account required");}
@@ -623,9 +632,9 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   if (documentIds.some((docId) => !owned.has(docId))) {throw notFound();}
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
-  if (existing) {return data(201, applicationDto(existing), ctx.rid);}
-  refuseUncheckedFiles(sources?.rows ?? [], langOf(ctx.request.headers.get("accept-language"), ctx.user.locale));
-  const consent = applyConsentOf(body.companyConsent, ctx.env, id, langOf(ctx.request.headers.get("accept-language"), ctx.user.locale));
+  if (existing) {return data(201, applicationDto(notWithdrawn(existing, language)), ctx.rid);}
+  refuseUncheckedFiles(sources?.rows ?? [], language);
+  const consent = applyConsentOf(body.companyConsent, ctx.env, id, language);
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
   const now = ctx.now.toISOString();
   const jobId = crypto.randomUUID();
@@ -667,7 +676,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     // A concurrent apply for the same posting won; answer with its application.
     const winner = await existingApplication(ctx, id);
     if (!winner) {throw new HttpError(500, "INTERNAL", "internal error");}
-    return data(201, applicationDto(winner), ctx.rid);
+    return data(201, applicationDto(notWithdrawn(winner, language)), ctx.rid);
   }
   await enqueueIngest(ctx, { jobId });
   return data(201, applicationDto({
