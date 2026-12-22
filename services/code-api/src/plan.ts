@@ -9,3 +9,9 @@ export function codePlan(value: unknown): CodePlan | null {
   if (raw === "PRO" || raw === "ULTRA") {return raw;}
   return null;
 }
+
+/** Code is off on production until CODE_ENABLED=true: the privacy policy in force does not name its AI providers. */
+export const codeOff = (env: { APP_ENV?: string; CODE_ENABLED?: string }): boolean =>
+  (env.APP_ENV || "production") !== "development" && env.CODE_ENABLED !== "true";
+
+export const CODE_OFF_MESSAGE = "Code is not available yet";

@@ -12,11 +12,12 @@
 
 import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
-import { codePlan } from "../../../code-api/src/plan.ts";
+import { CODE_OFF_MESSAGE, codeOff, codePlan } from "../../../code-api/src/plan.ts";
 import { HttpError } from "../http.ts";
 import type { Ctx } from "../types.ts";
 
 export async function openCodeSession(ctx: Ctx, conversationId: string, approvalId: string): Promise<{ id: string; path: string }> {
+  if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
   const secret = (ctx.env.CODE_HMAC_SECRET || "").trim();
   const origin = (ctx.env.CODE_ORIGIN || "").trim().replace(/\/$/, "");
   if (!secret || (!ctx.env.CODE && !origin)) {

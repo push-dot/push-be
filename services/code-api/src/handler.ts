@@ -16,7 +16,7 @@ import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";
 import { presentPublish } from "./publish.ts";
-import { CODE_PLAN_MESSAGE, codePlan } from "./plan.ts";
+import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
@@ -137,6 +137,7 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const secret = (env.CODE_HMAC_SECRET || "").trim();
     let verified = await verifyCodeRequest(request, secret, deps.nowMs());
     if (verified instanceof Response) {return verified;}
+    if (request.method !== "GET" && codeOff(env)) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
     if (tracksNonce(request.method, path, verified.idempotencyKey)) {
       if (!parseUuid(verified.nonce)) {
         return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);

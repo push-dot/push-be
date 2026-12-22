@@ -1449,6 +1449,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             so the plan is rebuilt with one; a reply with no body gets no card."""
             from app.harness.personal.code_session import (
                 ask_open_code,
+                code_off,
                 plan_fallback_title,
                 plan_reply,
             )
@@ -1463,7 +1464,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 emit({"token": "기획서를 만들지 못했어요. 한 번 더 보내 주세요."})
                 return {}
             emit({"token": plan})
-            await ask_open_code(db, state, plan)
+            if not code_off():
+                await ask_open_code(db, state, plan)
             if reply is None:
                 return {"messages": [AIMessage(content=plan)]}
             reply.id = reply.id or uuid4().hex

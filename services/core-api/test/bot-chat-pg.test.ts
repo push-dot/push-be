@@ -188,7 +188,7 @@ test("without consent a send creates no thread and a card answer starts no run",
   await call(user, "POST", "/bots/push/messages/stream", { text: "지원해 줘" });
   const [thread] = await rows("SELECT id FROM conversations WHERE user_id = $1::uuid", [user.id]);
   const card = await seedCard(user, String(thread.id));
-  await db.pg.query("UPDATE user_consents SET reference_data = false WHERE user_id = $1::uuid", [user.id]);
+  await db.pg.query("UPDATE user_consents SET ai_transfer_at = NULL, ai_transfer_version = NULL WHERE user_id = $1::uuid", [user.id]);
 
   const answer = await call(user, "POST", `/bots/push/approvals/${card}`, { optionId: "approve" });
 

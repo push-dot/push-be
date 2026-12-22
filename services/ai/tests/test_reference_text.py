@@ -239,7 +239,7 @@ def _inserts(query):
 
 
 def _consent_reads(query):
-    return [sql for sql, _ in query.calls if "user_consents" in sql]
+    return [sql for sql, _ in query.calls if "reference_data" in sql]
 
 
 def _consented(plan="PRO", category="dev", tenure=5, consent=True):

@@ -21,7 +21,6 @@ export interface CoreEnv {
   APP_ENV?: string;
   // Optional observability. Empty leaves Sentry and Datadog off.
   SENTRY_DSN?: string;
-  SENTRY_TRACES_SAMPLE_RATE?: string;
   SENTRY_ENVIRONMENT?: string;
   SENTRY_RELEASE?: string;
   DD_API_KEY?: string;
@@ -85,6 +84,7 @@ export interface CoreEnv {
   CODE_ORIGIN?: string;
   /** Shared HMAC secret for POST /internal/code/sessions. */
   CODE_HMAC_SECRET?: string;
+  CODE_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
   BROWSER_WORKER_ORIGIN?: string;
@@ -115,7 +115,6 @@ export interface CoreEnv {
   IAP_PRODUCT_PRO?: string;
   IAP_PRODUCT_ULTRA?: string;
   IAP_PRODUCT_TOPUP?: string;
-  IAP_TOPUP_CREDITS?: string;
   IAP_BOT_PRODUCT_PRO?: string;
   IAP_BOT_PRODUCT_ULTRA?: string;
   IAP_BOT_PRODUCT_TOPUP?: string;

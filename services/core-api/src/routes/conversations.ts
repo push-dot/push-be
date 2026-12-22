@@ -8,6 +8,7 @@ import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requir
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { nextMonthlyReset } from "../jobs/credits.ts";
+import { CODE_OFF_MESSAGE, codeOff } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
@@ -60,7 +61,7 @@ export const CANONICAL_ACCESS: AccessModes = {
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
 const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
-const AGENT_CONSENT = "SELECT COALESCE((SELECT reference_data FROM user_consents WHERE user_id = $1), false) AND COALESCE((SELECT allow_ai_read_my_files FROM user_settings WHERE user_id = $1), true) AS reference_data";
+const AGENT_CONSENT = "SELECT COALESCE((SELECT ai_transfer_at IS NOT NULL FROM user_consents WHERE user_id = $1), false) AND COALESCE((SELECT allow_ai_read_my_files FROM user_settings WHERE user_id = $1), true) AS reference_data";
 export const SAVED_ACCESS_MODE = "SELECT to_jsonb(s)->>'ai_access_mode' AS ai_access_mode FROM user_settings s WHERE s.user_id = $1";
 const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, revision = e.revision + 1, updated_at = $3"
   + " WHERE e.user_id = $1 AND e.archived = false"
@@ -70,7 +71,7 @@ const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, r
 export async function requireAgentConsent(ctx: Ctx): Promise<void> {
   const row = await one(ctx.deps.query, AGENT_CONSENT, [ctx.user.id]);
   if (!asBool(row?.reference_data)) {
-    throw new HttpError(403, "CONSENT_REQUIRED", "reference data consent is required");
+    throw new HttpError(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required");
   }
 }
 
@@ -605,7 +606,10 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   }
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   // Checked before the card is spent so a FREE user can still answer it later.
-  if (optionId === "start_code") {assertPlanAllows(ctx.user.plan, "code_session");}
+  if (optionId === "start_code") {
+    if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+    assertPlanAllows(ctx.user.plan, "code_session");
+  }
   const kind = String(row.kind ?? "");
   // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.
   if (VAULT_KINDS.includes(kind)) {throw new HttpError(400, "VALIDATION_ERROR", "answer this card through the vault", { field: "optionId" });}

@@ -20,11 +20,17 @@ export const grantMicro = (audience: "PERSONAL" | "EMPLOYER", plan: string): num
   return table.get(plan) ?? 0;
 };
 
-export const iapTopupMicro = (raw: string | undefined): number => {
-  const text = raw?.trim() ?? "";
-  if (text === "") {return 300 * DISPLAY_MICRO;}
-  if (!/^[1-9]\d*$/.test(text)) {return 300 * DISPLAY_MICRO;}
-  return Number(text) * DISPLAY_MICRO;
+/** Credits per store credit pack, by product id. The apps, the store pages and the privacy policy show these amounts: change them together. */
+export const TOPUP_CREDITS: ReadonlyMap<string, number> = new Map([
+  ["push.credits.topup", 1500],
+  ["push.bot.credits.topup", 1500],
+]);
+
+/** Throws for a product without an amount, so a purchase never grants a guessed one. */
+export const topupMicro = (productId: string): number => {
+  const credits = TOPUP_CREDITS.get(productId);
+  if (credits === undefined) {throw new Error(`no credit amount for the store product "${productId}"`);}
+  return credits * DISPLAY_MICRO;
 };
 
 // Every ledger write runs in a transaction that takes its owner's row lock first: writes of one owner commit one at a time, so
@@ -183,9 +189,6 @@ const levelOf = (rows: Array<NonNullable<Awaited<ReturnType<typeof one>>>>, key:
 /** The highest plan amount `key` has granted (its top tier row, or a legacy whole-month row). */
 export const keyLevel = async (q: Query, companyId: string, key: string): Promise<number> =>
   levelOf((await q(COMPANY_GRANTS, [companyId, key, key + ":%"])).rows, key);
-
-/** push-bot's App Store credit top-up (IAP_BOT_PRODUCT_TOPUP, $9.99): 1,500 credits. */
-export const BOT_TOPUP_MICRO = 1500 * DISPLAY_MICRO;
 
 // Bot top-ups this user bought (PURCHASE rows whose reference is the store transaction), newest first, and whether a REFUND row
 // has already closed them. Purchased credits never expire.

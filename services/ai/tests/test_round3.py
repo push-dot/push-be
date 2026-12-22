@@ -107,7 +107,7 @@ async def test_finalize_with_application_records_event():
 class _ConsentingDB(FakeDB):
     def q(self):
         async def fetchrow(sql, *_args):
-            if "reference_data" not in sql:
+            if "ai_transfer_at" not in sql:
                 raise NotImplementedError
             return {"given": True}
 

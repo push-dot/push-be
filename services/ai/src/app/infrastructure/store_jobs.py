@@ -110,13 +110,14 @@ class GapAnalysisStore(Store):
 
 
 class ReferenceSampleStore(Store):
+    # Every reference data consent so far came from an app that required it, so none counts as given:
+    # no sample is written or read until the app asks for it on its own.
     async def context(self, user_id: UUID):
         return await self.q().fetchrow(
             "SELECT u.plan AS plan, p.job_category AS job_category, "
-            "p.tenure_years AS tenure_years, c.reference_data AS reference_data "
+            "p.tenure_years AS tenure_years, false AS reference_data "
             "FROM users u "
             "LEFT JOIN profiles p ON p.user_id = u.id "
-            "LEFT JOIN user_consents c ON c.user_id = u.id "
             "WHERE u.id = $1",
             user_id)
 

@@ -129,7 +129,8 @@ test("turning reference data on upserts and keeps samples", async () => {
   });
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upsert?.sql.includes("ON CONFLICT (user_id)"), true);
-  assert.deepEqual(upsert?.params, [USER, true, NOW, "1.0"]);
+  assert.deepEqual(upsert?.params, [USER, true, NOW]);
+  assert.deepEqual(seen.find((call) => call.sql.includes("INSERT INTO user_consents (user_id, ai_transfer_version"))?.params, [USER, "1.0", NOW]);
   assert.equal(seen.some((call) => call.sql.includes("reference_samples")), false);
 });
 
@@ -144,7 +145,8 @@ test("agreeing to the AI transfer stores the disclosure version and the time", a
   const body = await read(res);
   assert.deepEqual(body.data.aiTransfer, { version: "1.0", at: "2026-10-21T00:00:00Z" });
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
-  assert.deepEqual(upsert?.params, [USER, true, NOW, "1.0"]);
+  assert.deepEqual(upsert?.params, [USER, true, NOW]);
+  assert.deepEqual(seen.find((call) => call.sql.includes("INSERT INTO user_consents (user_id, ai_transfer_version"))?.params, [USER, "1.0", NOW]);
 });
 
 test("an AI transfer version without referenceData true is a validation error", async () => {
@@ -155,6 +157,19 @@ test("an AI transfer version without referenceData true is a validation error", 
   const body = parseJson<Err>(await res.text());
   assert.equal(body.error.details?.field, "aiTransferVersion");
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO user_consents")), false);
+});
+
+test("the AI transfer is agreed to and withdrawn without reference data", async () => {
+  for (const [aiTransfer, version] of [[true, "1.0"], [false, null]] as const) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(put({ aiTransfer }), env(), deps(authed(seen, async () => empty)));
+    assert.equal(res.status, 200);
+    const writes = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
+    assert.equal(writes.length, 1);
+    assert.match(writes[0].sql, /ai_transfer_version/);
+    assert.deepEqual(writes[0].params, version ? [USER, version, NOW] : [USER]);
+  }
 });
 
 test("turning reference data off deletes samples and stores false", async () => {
@@ -168,7 +183,8 @@ test("turning reference data off deletes samples and stores false", async () => 
   assert.equal(deleted?.sql, "DELETE FROM reference_samples WHERE source_user_id = $1");
   assert.deepEqual(deleted?.params, [USER]);
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
-  assert.deepEqual(upsert?.params, [USER, false, NOW, null]);
+  assert.deepEqual(upsert?.params, [USER, false, NOW]);
+  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO user_consents (user_id, ai_transfer_version")), false, "the AI transfer agreement stays");
   const deleteAt = seen.findIndex((call) => call.sql.includes("reference_samples"));
   const upsertAt = seen.findIndex((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upsertAt < deleteAt, true);

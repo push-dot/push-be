@@ -13,7 +13,7 @@ from app.harness.approval import CARDS
 from app.harness.core_client import CoreClient
 from app.harness.graph import bot_prompt
 from app.harness.personal.resume.graph import build_resume_graph
-from app.harness.personal.tools import CARD_LABEL, PERSONAL_TOOLS
+from app.harness.personal.tools import _SITE_WRITE_TOOLS, CARD_LABEL, PERSONAL_TOOLS
 from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
@@ -228,6 +228,8 @@ async def test_a_document_edit_card_waits_for_a_confirm():
 
 def test_every_tool_of_both_harnesses_says_what_it_does_while_it_runs():
     names = {tool.name for harness in REGISTRY.values() for tool in harness.tools}
+    # Production offers no tool that writes to outside sites, but develop does.
+    names |= _SITE_WRITE_TOOLS
 
     assert names <= set(TOOL_STATUS)
     assert set(TOOL_STATUS) <= names

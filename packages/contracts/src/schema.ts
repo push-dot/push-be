@@ -3433,7 +3433,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Send referenceData, conversationMemory, or both. Setting referenceData false deletes the user's reference samples and clears the AI transfer agreement. aiTransferVersion (1-64 characters) is accepted only with referenceData true and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
+         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -5349,7 +5349,7 @@ export interface paths {
         put?: never;
         /**
          * Save what the user typed into a secure card
-         * @description requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). 400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). 403 IDENTITY_CONSENT_REQUIRED when the card asks for an identity document and identityConsent is not true. A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.
+         * @description requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. 404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). 400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). 422 IDENTITY_NOT_ACCEPTED when the card asks for a passport, driver's license or foreign registration number. identityConsent is ignored. A login needs site.domain and is bound to it; a new login for the same site replaces the old one. kind, mode and site must equal what the card asked for. An ephemeral secret is deleted after one use or after 10 minutes.
          */
         post: operations["postVaultSecrets"];
         delete?: never;
@@ -5523,6 +5523,7 @@ export interface components {
         };
         Applicant: {
             applicant: {
+                /** @description Always null: a company gets no applicant photo */
                 avatarUrl: string | null;
                 displayName: string;
                 headline: string | null;
@@ -5585,7 +5586,7 @@ export interface components {
                 /** @description The applicant's user id when their hub profile is public (GET /profiles/{id} works), else null */
                 hubProfileId: string | null;
                 jobCategory: string | null;
-                /** @description The applicant's verified phone (E.164), or null */
+                /** @description Always null: a company gets no applicant phone number */
                 phone: string | null;
                 /**
                  * @description SUBMITTED is the profile captured at apply time. CURRENT is the live profile, for an application with no snapshot.
@@ -7986,6 +7987,7 @@ export interface components {
                 username?: string;
                 value?: string;
             };
+            /** @description Ignored. Identity documents are not accepted. */
             identityConsent?: boolean;
             /** @enum {string} */
             kind: "login" | "otp" | "secret";
@@ -15432,6 +15434,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    aiTransfer?: boolean;
                     aiTransferVersion?: string;
                     conversationMemory?: boolean;
                     referenceData?: boolean;

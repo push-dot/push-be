@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from uuid import UUID, uuid5, NAMESPACE_URL
 
@@ -82,6 +83,7 @@ PLAN_NOTE = (
 
 _TAP_FAILED = {
     "PLAN_REQUIRED": "Code 세션은 PRO 또는 ULTRA 플랜에서 쓸 수 있어요.",
+    "CODE_UNAVAILABLE": "지금은 Code를 쓸 수 없어요.",
     "ALREADY_OPENED": "이 대화에서 이미 Code 세션을 열었어요.",
     "": "Code 세션을 열지 못했어요. 잠시 뒤에 다시 눌러 주세요.",
 }
@@ -260,6 +262,12 @@ async def _already_emitted(db, job_id: str) -> bool:
     return row is not None
 
 
+def code_off() -> bool:
+    """Off on production until CODE_ENABLED=true, as in code-api plan.ts codeOff."""
+    env = os.environ
+    return env.get("APP_ENV", "production") != "development" and env.get("CODE_ENABLED") != "true"
+
+
 async def open_code_session(
     ctx: ToolContext,
     args: OpenCodeSessionArgs,
@@ -267,6 +275,11 @@ async def open_code_session(
     client: CodeClient | None = None,
 ) -> dict:
     """Opens a Code session from a bot run and streams a codeSession event to the client."""
+    if code_off():
+        return {
+            "error": "CODE_UNAVAILABLE",
+            "message": "Code is not available yet on any plan. Say that in your reply; suggest no upgrade.",
+        }
     if await _already_emitted(ctx.db, ctx.job_id):
         return {"error": "ALREADY_OPENED", "message": "this turn already opened a code session"}
     bot_id = await _bot_id(ctx.db, ctx.conversation_id)
