@@ -115,6 +115,17 @@ test("one user's identical uploads share one content-hash object", async () => {
   assert.deepEqual([...bucket.objects.keys()], [key]);
 });
 
+test("a text file and its name are stored without a registration number", async () => {
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  resetLimits();
+  const res = await handle(upload(new File(["생년 900101-1234567"], "이력서 900101-1234567.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+  assert.equal(res.status, 201);
+  const [key] = insertedKeys(seen);
+  assert.equal(key, `sources/${USER}/sha256/${createHash("sha256").update("생년 900101-1******").digest("hex")}`);
+  assert.doesNotMatch(JSON.stringify(seen), /900101-1234567/);
+});
+
 test("another user's identical upload gets a different object key", async () => {
   const seen: Array<Call> = [];
   const bytes = new TextEncoder().encode("same resume");

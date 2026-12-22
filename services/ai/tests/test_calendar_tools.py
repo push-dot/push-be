@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
 from app.harness.core_client import CoreClient
-from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools, free_slots
+from app.harness.personal.tools import (
+    OUTSIDE_GOOGLE_DAYS, PERSONAL_TOOLS, enabled_personal_tools, free_slots, google_window,
+)
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import ToolContext
 
@@ -59,6 +61,7 @@ def test_free_slots_skips_busy_time_and_weekends():
 
 
 async def test_find_free_slots_syncs_stale_calendar_first(monkeypatch):
+    monkeypatch.setattr("app.harness.personal.tools.GOOGLE_DAYS_BACK", 36_500)  # fixed dates below
     monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
     seen: list[tuple[str, str]] = []
 
@@ -193,3 +196,32 @@ def test_create_google_event_is_absent_without_the_calendar_flag(monkeypatch):
     assert "create_google_event" not in {tool.name for tool in enabled_personal_tools()}
     monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
     assert "create_google_event" in {tool.name for tool in enabled_personal_tools()}
+
+
+def test_the_asked_range_is_cut_to_the_kept_days_and_says_so():
+    now = datetime(2026, 12, 21, tzinfo=UTC)
+    start, end, note = google_window("2026-12-22T00:00:00+09:00", "2026-12-23T00:00:00+09:00", now)
+    assert (end - start, note) == (timedelta(days=1), {})
+    start, end, note = google_window("2026-10-01T00:00:00+09:00", "2026-12-23T00:00:00+09:00", now)
+    assert start == now - timedelta(days=30) and note == {"note": OUTSIDE_GOOGLE_DAYS}
+    start, end, note = google_window("2027-08-01T00:00:00+09:00", None, now)
+    assert start == end and note == {"note": OUTSIDE_GOOGLE_DAYS}
+
+
+async def test_a_date_past_the_kept_days_is_not_called_free(monkeypatch):
+    monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(200, json={"data": {
+            "connected": True, "calendarStatus": "CONNECTED",
+            "lastSyncedAt": datetime.now(UTC).isoformat(),
+        }})
+
+    far = (datetime.now(UTC) + timedelta(days=300)).isoformat()
+    for name in ("find_free_slots", "search_calendar_events"):
+        tool = _tool(name)
+        result = await tool.run(_ctx(handler), tool.args_model.model_validate({"start": far}))
+        assert (result["count"], result["note"]) == (0, OUTSIDE_GOOGLE_DAYS)
+    assert set(paths) == {"/api/v1/integrations/google"}

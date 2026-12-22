@@ -34,6 +34,7 @@ test("the internal memory-tidy route wakes push-bot with the gateway secret", as
     {
       env: {
         INTERNAL_JOB_TOKEN: "job-secret",
+        MEMORY_TIDY_ENABLED: "true",
         AI_ORIGIN: "https://ai.test/",
         AI_SHARED_SECRET: "gateway-secret",
       },
@@ -60,4 +61,24 @@ test("the internal memory-tidy route refuses a wrong job token", async (t) => {
     { env: { INTERNAL_JOB_TOKEN: "job-secret", AI_ORIGIN: "https://ai.test" } },
   );
   assert.equal(res.status, 401);
+});
+
+test("the nightly memory tidy sends nothing while it is switched off", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  let calls = 0;
+  const res = await db.call(
+    user,
+    "POST",
+    "/internal/memory-tidy/run",
+    undefined,
+    { fetch: async () => { calls += 1; return new Response("{}", { status: 200 }); } },
+    {
+      env: { INTERNAL_JOB_TOKEN: "job-secret", AI_ORIGIN: "https://ai.test" },
+      headers: { authorization: "Bearer job-secret" },
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data, { status: "off", users: 0 });
+  assert.equal(calls, 0);
 });

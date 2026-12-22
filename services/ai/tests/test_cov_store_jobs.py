@@ -93,9 +93,9 @@ async def test_reference_sample_store():
     s = ReferenceSampleStore(db)
     assert await s.context(USER) == {"plan": "PRO"}
     assert conn.last[2] == (USER,) and "WHERE u.id = $1" in conn.last[1]
-    await s.insert(sid, USER, "be", 2, 70, "A", "PRO", {"f": 1}, ["t"], {"p": NOW})
+    await s.insert(sid, USER, "be", 2, 70, "A", "PRO", {"f": 1}, {"p": NOW})
     assert conn.last[2] == (sid, USER, "be", 2, 70, "A", {"p": "2026-01-02T03:04:05Z"},
-                            "PRO", {"f": 1}, ["t"])
+                            "PRO", {"f": 1})
     company = uuid4()
     assert await s.application_owner(app_id, company) == USER
     assert conn.last[2] == (app_id, company)

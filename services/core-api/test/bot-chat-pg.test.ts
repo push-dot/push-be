@@ -552,6 +552,21 @@ test("two retries at once give one 202, one 200, one outbox row and one reservat
   assert.equal((await rows("SELECT job_id FROM credit_reservations WHERE job_id = $1::uuid", [jobId])).length, 1);
 });
 
+test("a turn refused only because other turns hold the credits says so", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "RunningTurns");
+  const jobId = await sendTurn(user, bot.id);
+  const [{ left }] = await rows(
+    "SELECT balance_after AS left FROM billing_ledger WHERE user_id = $1::uuid ORDER BY seq DESC LIMIT 1", [user.id]);
+  await db.pg.query("UPDATE credit_reservations SET amount_micro = $2::bigint WHERE job_id = $1::uuid", [jobId, String(left)]);
+
+  const refused = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "질문" });
+
+  assert.deepEqual([refused.status, refused.error?.code], [402, "INSUFFICIENT_CREDITS"]);
+  assert.match(JSON.stringify(refused.error), /"reason":"RUNNING_TURNS"/);
+});
+
 test("a short balance refuses the retry and changes nothing", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");

@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 
+import { refuseAgentApply } from "./apply-consent.ts";
 import { one, query as run } from './db.ts';
 import type { Query } from './db.ts';
 import { HttpError, parseUuid } from "./http.ts";
@@ -301,6 +302,7 @@ export const actAs = async (request: Request, env: CoreEnv, query: Query): Promi
   if (!actAsAllowed(request.method, path)) {
     throw new HttpError(403, "FORBIDDEN", "not available to the ai worker");
   }
+  await refuseAgentApply(request, new URL(request.url).pathname, env);
   const userId = parseUuid(request.headers.get("x-push-act-as") || "");
   if (!userId) {throw new HttpError(401, "UNAUTHORIZED", "unauthorized");}
   const companyRaw = hasCompany ? request.headers.get("x-push-company") || "" : "";

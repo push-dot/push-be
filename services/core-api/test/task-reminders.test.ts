@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { QueryResult } from "../src/db.ts";
-import { runTaskReminders } from "../src/routes/notification-jobs.ts";
+import { dispatchNotificationJobs, runTaskReminders } from "../src/routes/notification-jobs.ts";
 import type { Ctx, UserRow } from "../src/types.ts";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -70,4 +70,18 @@ test("a task waiting three days is pushed exactly once", async () => {
   assert.deepEqual(JSON.parse(String(w.inserts[0][5])), { kind: "bot_task", id: TASK });
   const key = [...w.claimed][0];
   assert.equal(key, `task-waiting:${TASK}:${Date.parse(WAITING_SINCE)}`);
+});
+test("the hourly run leaves tasks, routines and event checks alone while they are switched off", async () => {
+  const seen: Array<string> = [];
+  const query: Ctx["deps"]["query"] = async (sql) => { seen.push(sql); return result([]); };
+  const run = async (extra: Partial<Ctx["env"]>): Promise<number> => {
+    seen.length = 0;
+    const base = ctx(query);
+    const request = new Request(base.url, { method: "POST", headers: { authorization: "Bearer job" } });
+    const res = await dispatchNotificationJobs({ ...base, request, env: { ...base.env, INTERNAL_JOB_TOKEN: "job", ...extra } }, base.url.pathname);
+    assert.equal(res?.status, 200);
+    return seen.filter((sql) => /bot_tasks|bot_routines|bot_event_triggers/.test(sql)).length;
+  };
+  assert.equal(await run({}), 0);
+  assert.ok((await run({ BOT_CHECKS_ENABLED: "true" })) >= 3);
 });

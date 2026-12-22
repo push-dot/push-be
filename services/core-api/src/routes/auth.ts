@@ -14,6 +14,7 @@ import { revokeAppleGrant } from "./apple-auth.ts";
 import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 
 const ACCESS_TTL = 900;
@@ -552,13 +553,15 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
   if ((membership !== null && membership !== undefined) && String(membership.role) === "ADMIN" && Number(membership.others ?? 0) > 0) {
     throw new HttpError(409, "ADMIN_TRANSFER_REQUIRED", "transfer admin before deleting the account");
   }
-  await query(ctx.deps.query, "UPDATE users SET deletion_requested_at = $2 WHERE id = $1", [ctx.user.id, ctx.now.toISOString()]);
-  if (soleAdmin) {
-    await query(ctx.deps.query, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [String(membership?.company_id), ctx.now.toISOString()]);
-  }
+  const leaving = soleAdmin ? String(membership?.company_id) : null;
   // A restored account must not push to a phone someone else may own by then; the apps register again on the next sign-in.
   // One transaction, so a failure leaves neither half done.
   await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    await query(q, "UPDATE users SET deletion_requested_at = $2 WHERE id = $1", [ctx.user.id, ctx.now.toISOString()]);
+    if (leaving) {
+      await query(q, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [leaving, ctx.now.toISOString()]);
+      await stopTossRenewal(q, leaving, ctx.now);
+    }
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
@@ -567,6 +570,8 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     }
     await endAllConnections(q, ctx.user.id, ctx.now);
   });
+  // Best effort: the hourly job deletes a key that is still there.
+  if (leaving) {await endBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}
 }
 
 export async function deleteAccount(ctx: Ctx): Promise<Response> {

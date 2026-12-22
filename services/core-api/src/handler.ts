@@ -6,6 +6,7 @@ import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, re
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
+import { refuseSwitchedOff } from "./switches.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
@@ -27,6 +28,7 @@ import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
 import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
 import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
 import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
+import { dispatchCodeSessions } from "./routes/code-sessions.ts";
 import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
@@ -322,6 +324,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
 export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const method = ctx.request.method;
   if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now), ctx.rid);}
+  refuseSwitchedOff(ctx.env, method, path);
   const authProvider = path.match(/^\/api\/v1\/auth\/([^/]+)\/(start|callback)$/);
   if (method === "GET" && authProvider?.[2] === "start") {return oauthStart(ctx);}
   if (method === "GET" && authProvider?.[2] === "callback") {
@@ -423,6 +426,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (posts) {return posts;}
   const memories = await dispatchMemories(ctx, path);
   if (memories) {return memories;}
+  const codeSession = await dispatchCodeSessions(ctx, path);
+  if (codeSession) {return codeSession;}
   const feedback = await dispatchCheckFeedback(ctx, path);
   if (feedback) {return feedback;}
   const suggestionOutcomes = await dispatchSuggestionOutcomes(ctx, path);

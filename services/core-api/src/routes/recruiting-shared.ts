@@ -162,6 +162,7 @@ export function postingDto(row: Row, detail: boolean, member = false): JsonObjec
     createdAt: ts(row.created_at),
     revision: Number(row.revision ?? 1),
     closedAt: ts(row.closed_at),
+    isSample: asBool(row.is_sample),
   };
   if (detail) {
     dto.description = String(row.description ?? "");
@@ -183,7 +184,7 @@ export function postingDto(row: Row, detail: boolean, member = false): JsonObjec
   return dto;
 }
 
-export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_key, p.skills, p.career_min, p.career_max, p.location, p.employment_type, p.deadline, p.source_url, p.created_at, p.revision, p.preferred, p.closed_at";
+export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_key, p.skills, p.career_min, p.career_max, p.location, p.employment_type, p.deadline, p.source_url, p.created_at, p.revision, p.preferred, p.closed_at, p.is_sample";
 
 export const openClause = (withStatus: boolean): string =>
   withStatus ? "p.status = 'OPEN' AND p.closed_at IS NULL" : "p.closed_at IS NULL";

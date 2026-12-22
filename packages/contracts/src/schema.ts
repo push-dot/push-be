@@ -1549,7 +1549,11 @@ export interface paths {
         get: operations["getCodeSessionsById"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Code session
+         * @description Deletes the session with its messages, events, attached files and proposals. Nothing on GitHub changes. Works on every plan and while Code is off. 409 SESSION_BUSY while a run is active: stop it first.
+         */
+        delete: operations["deleteCodeSessionsById"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3219,7 +3223,7 @@ export interface paths {
         };
         /**
          * List synced Google Calendar events
-         * @description 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
+         * @description Only events from 30 days back to 180 days ahead are kept, and none once no sync has worked for 30 days. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         get: operations["getIntegrationsGoogleEvents"];
         put?: never;
@@ -3993,7 +3997,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. referenceData true turns the reference data on only with referenceDataVersion 2.0 and only while referenceConsent.available is true; otherwise it stays off. referenceData false needs no version, but only with the version it counts as an answer to the current question. Any other referenceDataVersion is 400 VALIDATION_ERROR. aiTransfer true without a version is stored as 1.0 and never replaces an agreement to the current notice. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true. marketing is the optional 제품 업데이트·광고 consent (same value as marketing on /me/consents/terms): it stores the choice and its time, and every choice from either endpoint is recorded in marketing_consent_events.
+         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. referenceData true turns the reference data on only with referenceDataVersion 2.0 and only while referenceConsent.available is true; otherwise it stays off. referenceData false needs no version, but only with the version it counts as an answer to the current question. Any other referenceDataVersion is 400 VALIDATION_ERROR. aiTransfer true without a version is stored as 1.0 and never replaces an agreement to the current notice. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them. marketing is the optional 제품 업데이트·광고 consent (same value as marketing on /me/consents/terms): it stores the choice and its time, and every choice from either endpoint is recorded in marketing_consent_events.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -4376,7 +4380,10 @@ export interface paths {
         get: operations["getMeMemories"];
         put?: never;
         post?: never;
-        /** Forget everything */
+        /**
+         * Forget everything
+         * @description Deletes every memory and every topic note of the user.
+         */
         delete: operations["deleteMeMemories"];
         options?: never;
         head?: never;
@@ -4399,6 +4406,43 @@ export interface paths {
         head?: never;
         /** Correct a memory */
         patch: operations["patchMeMemoriesById"];
+        trace?: never;
+    };
+    "/api/v1/me/memory-topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the topic notes the bots keep about the user
+         * @description Longer notes the bots group memories into, newest change first, at most 200. botId is null for a note every bot reads. Listing and deleting work while the memory agreement is off.
+         */
+        get: operations["getMeMemoryTopics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/memory-topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one topic note */
+        delete: operations["deleteMeMemoryTopicsById"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/message-reports": {
@@ -5215,7 +5259,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to a posting
-         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null.
+         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 SAMPLE_POSTING on an example posting (isSample). 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
          */
         post: operations["postPostingsByIdApply"];
         delete?: never;
@@ -6454,6 +6498,12 @@ export interface components {
         Application: {
             appliedAt: string | null;
             company: string;
+            /** @description POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere. */
+            companyConsent?: {
+                /** Format: date-time */
+                agreedAt: string;
+                version: string;
+            } | null;
             /** Format: date-time */
             createdAt: string;
             /** @description Stored posting fit for GET /api/v1/applications/{id} only. Omitted when no cache row. fitScore here is the cached decimal. The integer fitScore beside it stays the gap score. reachable is the stored score if the weakest part were 10. Employer applicant payloads do not include fit. */
@@ -7757,6 +7807,11 @@ export interface components {
             conversationMemory: {
                 /** @description Last time the user turned it on or off */
                 at: string | null;
+                /** @description The wording to show now */
+                consentVersion: string;
+                /** @description Whether that wording also covers saved memories */
+                coversSavedMemories: boolean;
+                /** @description False for an agreement to an older wording once coversSavedMemories is true */
                 enabled: boolean;
                 version: string | null;
             };
@@ -8279,7 +8334,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, AI_TRANSFER_UPDATE_REQUIRED, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, AI_TRANSFER_UPDATE_REQUIRED, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -8539,6 +8594,17 @@ export interface components {
                 section: "doc" | "bookmark" | "link";
             }[];
         };
+        MemoryTopic: {
+            body: string;
+            botId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         Message: {
             attachments: components["schemas"]["ConversationsMessageAttachment"][];
             /** Format: uuid */
@@ -8733,6 +8799,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             imageUrl: string | null;
+            /** @description True for a labelled example posting. It takes no applications: apply answers 409 SAMPLE_POSTING. */
+            isSample: boolean;
             /** @enum {string} */
             jobCategory: "dev" | "data" | "design" | "plan" | "marketing" | "sales" | "hr" | "ops";
             location: string;
@@ -12627,6 +12695,41 @@ export interface operations {
                         data: components["schemas"]["CodeSessionDetail"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCodeSessionsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SESSION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -17569,6 +17672,8 @@ export interface operations {
                     aiTransfer?: boolean;
                     aiTransferVersion?: string;
                     conversationMemory?: boolean;
+                    /** @enum {string} */
+                    conversationMemoryVersion?: "1.0" | "1.1" | "2.0";
                     marketing?: boolean;
                     referenceData?: boolean;
                     /** @enum {string} */
@@ -18367,6 +18472,57 @@ export interface operations {
                         data: components["schemas"]["UserMemory"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeMemoryTopics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MemoryTopic"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeMemoryTopicsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -20004,6 +20160,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    companyConsent?: {
+                        agreed: boolean;
+                        version: string;
+                    };
                     documentIds?: string[];
                     sourceIds?: string[];
                 };

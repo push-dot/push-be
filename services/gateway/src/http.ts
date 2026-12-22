@@ -8,8 +8,13 @@ import { pyJson } from "./time.ts";
 import { weakEtag } from "./middleware/cache.ts";
 import type { FrontEnv, Query } from "./types.ts";
 
-const CODES: Record<string, { ko: string; en: string }> = errorCodes;
-export const userMessageOf = (code: string): string => (CODES[code] ?? CODES.INTERNAL).ko;
+type Sentence = { ko: string; en: string };
+const CODES: Record<string, Sentence & { reasons?: Record<string, Sentence> }> = errorCodes;
+/** The sentence of details.reason when the code has one of its own for it. */
+const reasonOf = (code: string, details: unknown): Sentence | undefined =>
+  typeof details === "object" && details !== null && "reason" in details && typeof details.reason === "string"
+    ? CODES[code]?.reasons?.[details.reason] : undefined;
+export const userMessageOf = (code: string, details?: unknown): string => (reasonOf(code, details) ?? CODES[code] ?? CODES.INTERNAL).ko;
 
 export type Lang = "ko" | "en";
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
@@ -22,16 +27,18 @@ const localeOfRequest = new WeakMap<Request, string>();
 export const rememberLocale = (request: Request, locale: string): void => { localeOfRequest.set(request, locale); };
 export const requestLang = (request: Request): Lang =>
   langOf(request.headers.get("accept-language"), localeOfRequest.get(request));
-/** English requests get the en sentence; every other error body is returned unchanged. */
+/** English requests get the en sentence, and a reason with its own sentence gets it in both languages; every other body is returned unchanged. */
 export async function localizeError(response: Response, lang: Lang): Promise<Response> {
-  if (lang === "ko" || response.status < 400) {return response;}
+  if (response.status < 400 || (lang === "ko" && response.status !== 402)) {return response;}
   if (!(response.headers.get("content-type") || "").includes("application/json")) {return response;}
   const body: unknown = await response.clone().json().catch(() => null);
   if (typeof body !== "object" || body === null || !("error" in body)) {return response;}
   const err: unknown = body.error;
   if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {return response;}
-  const entry = CODES[err.code] ?? CODES.INTERNAL;
-  const text = JSON.stringify({ ...body, error: { ...err, userMessage: entry.en } });
+  const reason = reasonOf(err.code, "details" in err ? err.details : null);
+  if (lang === "ko" && !reason) {return response;}
+  const entry = reason ?? CODES[err.code] ?? CODES.INTERNAL;
+  const text = JSON.stringify({ ...body, error: { ...err, userMessage: entry[lang] } });
   const headers = new Headers(response.headers);
   headers.set("content-length", String(new TextEncoder().encode(text).byteLength));
   return new Response(text, { status: response.status, headers });
@@ -136,7 +143,7 @@ export function jsonResponse(status: number, body: unknown, rid: string, content
 
 export function errorResponse(status: number, code: string, message: string, rid: string, details: unknown = null): Response {
   const res = jsonResponse(status, {
-    error: { code, message, userMessage: userMessageOf(code), requestId: rid, details },
+    error: { code, message, userMessage: userMessageOf(code, details), requestId: rid, details },
   }, rid, "application/json; charset=utf-8");
   const wait = details && typeof details === "object" && "retryAfterSec" in details ? Number(details.retryAfterSec) : Number.NaN;
   if ((status === 429 || status === 503) && Number.isFinite(wait)) {

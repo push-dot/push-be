@@ -570,7 +570,7 @@
   "body": [
    {
     "gmail_history_id": "777",
-    "calendar_sync_token": "sync-2",
+    "calendar_sync_token": null,
     "last_synced_at": "2026-10-22 12:00:00+00"
    }
   ]

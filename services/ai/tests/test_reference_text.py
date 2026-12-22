@@ -8,7 +8,7 @@ import pytest
 
 from app.domain import entities as ent
 from app.domain.reference_text import (
-    eligible, features_of, prompt_lines, score_band, templates_of,
+    eligible, features_of, prompt_lines, score_band,
 )
 from app.domain.services.job import JobService
 from app.pgproto import PgError
@@ -28,8 +28,9 @@ def _now():
 
 
 def _sample(category="dev", tenure=5, band=80, metric=True,
-            depth="concrete", linked=True, secret="인용문장"):
+            depth="concrete", linked=True, person=None):
     return {
+        "source_user_id": person or uuid4(),
         "job_category": category,
         "tenure_years": tenure,
         "score_band": band,
@@ -39,29 +40,7 @@ def _sample(category="dev", tenure=5, band=80, metric=True,
             "tech_depth": depth,
             "links_experience": linked,
         },
-        "sentence_templates": [secret],
-        "source_text": secret,
     }
-
-
-def test_template_masks_company_number_email_and_phone():
-    samples = [
-        _SENTENCE,
-        "문의는 홍길동@kakao.com, user@회사.kr, a@b.c 입니다",
-        "Samsung Co., Ltd에서 매출을 12% 올렸다. H2O Corporation에서 일했다",
-    ]
-    for text in samples:
-        templates = templates_of(text)
-        assert templates
-        assert text not in templates
-        blob = " ".join(templates)
-        assert not any(ch.isdigit() for ch in blob)
-        assert "@" not in blob
-        for leaked in (
-            "H2O", "Corp", "Corporation", "Ltd", "민수", "결제",
-            "ada", "example.com", "kakao", "010",
-        ):
-            assert leaked not in blob, leaked
 
 
 def test_features_are_counts_not_the_sentence():
@@ -97,20 +76,23 @@ def test_score_band_floors_to_tens(score, band):
 
 
 def test_bucket_of_29_samples_produces_an_empty_prompt_list():
-    rows = [_sample(secret="raw@secret.com") for _ in range(29)]
+    rows = [_sample() for _ in range(29)]
     assert eligible(rows) == []
     assert prompt_lines(rows) == []
 
 
-def test_prompt_lines_count_features_and_omit_templates():
-    rows = []
-    for i in range(30):
-        rows.append(_sample(
-            metric=i < 10,
-            depth="concrete" if i < 20 else "shallow",
-            linked=i < 5,
-            secret="인용문장 raw@secret.com",
-        ))
+def test_thirty_samples_of_one_person_are_not_thirty_people():
+    one = uuid4()
+    rows = [_sample(person=one) for _ in range(30)] + [_sample() for _ in range(28)]
+    assert eligible(rows) == []
+    assert len(eligible([*rows, _sample()])) == 59
+
+
+def test_prompt_lines_count_features():
+    rows = [
+        _sample(metric=i < 10, depth="concrete" if i < 20 else "shallow", linked=i < 5)
+        for i in range(30)
+    ]
     assert prompt_lines(rows) == ["dev 5년 80점대 30건 수치 10 구체 20 연결 5"]
 
 
@@ -119,7 +101,7 @@ def test_eligible_groups_category_tenure_and_score_band():
         [_sample(category="dev", tenure=5, band=80) for _ in range(30)]
         + [_sample(category="dev", tenure=6, band=80) for _ in range(30)]
         + [_sample(category="design", tenure=5, band=80) for _ in range(30)]
-        + [_sample(category="dev", tenure=5, band=70, secret="비밀문장") for _ in range(29)]
+        + [_sample(category="dev", tenure=5, band=70) for _ in range(29)]
         + [{"job_category": "dev", "tenure_years": 5} for _ in range(40)]
     )
     kept = eligible(rows)
@@ -242,8 +224,9 @@ def _consent_reads(query):
     return [sql for sql, _ in query.calls if "reference_data" in sql]
 
 
-def _consented(plan="PRO", category="dev", tenure=5, consent=True):
+def _consented(plan="PRO", category="dev", tenure=5, consent=True, connected=False):
     return {
+        "connected": connected,
         "reference_data": consent,
         "job_category": category,
         "tenure_years": tenure,
@@ -251,7 +234,7 @@ def _consented(plan="PRO", category="dev", tenure=5, consent=True):
     }
 
 
-async def test_analyze_inserts_generalized_sample_without_raw_body():
+async def test_an_analysis_stores_one_sample_of_fixed_fields():
     user_id = uuid4()
     evidences = [
         _evidence(user_id, _SENTENCE, ["python"]),
@@ -264,39 +247,24 @@ async def test_analyze_inserts_generalized_sample_without_raw_body():
     assert op is not None
     assert len(svc.analyses.created) == 1
     assert len(svc.ops.created) == 1
-    assert op.result.value["partScores"] == {
-        "techStack": 0, "experienceLink": 100, "keyword": 16,
-    }
-    inserts = _inserts(query)
-    assert len(inserts) == 2
-    seen = set()
-    for sql, args in inserts:
-        assert "source_text" not in sql
-        blob = json.dumps(args, default=str, ensure_ascii=False)
-        assert _SENTENCE not in blob
-        assert _OTHER not in blob
-        assert "@" not in blob
-        assert "H2O" not in blob
-        assert "99" not in " ".join(args[9])
-        assert args[1] == user_id
-        assert args[2] == "dev"
-        assert args[3] == 5
-        assert "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)" in sql
-        assert "part_scores, plan, features, sentence_templates" in sql
-        assert args[6] in (
-            {"techStack": 0, "experienceLink": 100, "keyword": 16},
-            {"techStack": 0, "experienceLink": 0, "keyword": 0},
-        )
-        assert args[7] == "PRO"
-        assert set(args[8]) == {
-            "metric_count", "has_metric", "tech_depth", "links_experience",
-        }
-        assert isinstance(args[9], list)
-        templates = " ".join(args[9])
-        assert "@" not in templates
-        assert not any(ch.isdigit() for ch in templates)
-        seen.add((args[4], args[5]))
-    assert seen == {(33, 30), (0, 0)}
+    parts = {"techStack": 0, "experienceLink": 100, "keyword": 16}
+    assert op.result.value["partScores"] == parts
+    ((_, args),) = _inserts(query)
+    # Every stored value is listed here, so a new free-text field fails this test.
+    assert args[1:] == (user_id, "dev", 5, 33, 30, parts, "PRO", {
+        "metric_count": 1, "has_metric": True, "tech_depth": "shallow", "links_experience": True,
+    })
+
+
+@pytest.mark.parametrize("connected", [True, None])
+async def test_a_user_who_ever_connected_a_service_gives_no_sample(connected):
+    user_id = uuid4()
+    query = _Query(_consented(connected=connected))
+    svc, user_id, job_id, app_id, ids = _service(
+        query, ["python backend"], [_evidence(user_id, _SENTENCE, ["python"])])
+    assert await svc.analyze(user_id, job_id, app_id, 1, ids, None) is not None
+    assert len(svc.analyses.created) == 1
+    assert _inserts(query) == []
 
 
 @pytest.mark.parametrize("consent", [False, None])
@@ -363,7 +331,6 @@ async def test_analyze_skips_documents_when_job_has_no_requirements():
     assert op is not None
     assert len(svc.analyses.created) == 1
     assert svc.analyses.created[0].fit_score is None
-    assert _consent_reads(query)
     assert _inserts(query) == []
 
 
@@ -497,57 +464,8 @@ def test_part_scores_are_integer_percents():
 ], ids=["latin", "hangul", "open-quotes", "at-signs", "phone-like"])
 def test_long_single_tokens_scan_in_linear_time(text):
     import time
-    from app.domain.reference_text import features_of, templates_of
+    from app.domain.reference_text import features_of
     started = time.perf_counter()
     features_of(text)
-    templates_of(text)
     # Unbounded repeats took ~25s here; bounded ones take well under a second.
     assert time.perf_counter() - started < 2.0
-
-
-def test_templates_mask_links_but_keep_tech_names():
-    lines = templates_of(
-        "https://blog.ada.dev/post/1 에 정리했고 github.com/ada/push 와 "
-        "www.ada.kr, ada@naver.com 도 있다. ASP.NET 과 Node.js 로 만들었다"
-    )
-    text = " ".join(lines)
-    for leaked in ("blog.ada.dev", "github.com", "ada/push", "www.ada.kr", "naver.com"):
-        assert leaked not in text
-    assert text.count("{링크}") == 3
-    assert "{연락처}" in text
-    assert "ASP.NET" in text and "Node.js" in text
-
-
-def test_templates_mask_links_on_common_new_tlds():
-    lines = templates_of(
-        "포트폴리오는 ada.vercel.app 와 notion.so/ada 에 있고 ada.ai, ada.xyz, ada.tech 도 운영했다. "
-        "README.md 와 Vue.js 는 그대로 둔다"
-    )
-    text = " ".join(lines)
-    for leaked in ("vercel.app", "notion.so", "ada.ai", "ada.xyz", "ada.tech"):
-        assert leaked not in text
-    assert text.count("{링크}") == 5
-    assert "README.md" in text and "Vue.js" in text
-
-
-def test_templates_mask_links_followed_by_korean_particles():
-    lines = templates_of(
-        "정리는 notion.so에 했고 코드는 github.com에서 받았다. "
-        "ada.vercel.app으로 배포하고 blog.ada.dev/post 로 옮겼다"
-    )
-    text = " ".join(lines)
-    for leaked in ("notion.so", "github.com", "vercel.app", "ada.dev"):
-        assert leaked not in text
-    assert text.count("{링크}") == 4
-    assert "에 했고" in text and "에서 받았다" in text
-
-
-def test_templates_keep_snake_case_and_versioned_names():
-    text = " ".join(templates_of("config.app_id 와 libc.so.6 은 링크가 아니다"))
-    assert "{링크}" not in text
-
-
-def test_templates_mask_file_names_shaped_like_domains():
-    # A file name and a host of the same shape cannot be told apart; masking both is the safe side.
-    text = " ".join(templates_of("libc.so 와 Express.app, package.info 를 썼다"))
-    assert text.count("{링크}") == 3

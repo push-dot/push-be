@@ -6,11 +6,6 @@ import re
 # unbounded `X+` before a suffix rescans the whole run from each start (O(n^2)).
 _W = r"[0-9A-Za-z가-힣.&+-]{1,64}"
 _EMAIL = re.compile(r"\S{1,64}@\S{1,255}")
-_URL = re.compile(
-    r"(?:https?://|www\.)\S{1,2048}"
-    # Lower-case only, so tech names like ASP.NET stay. ASCII-only lookahead: `notion.so에` still ends the host.
-    r"|[\w.-]{1,253}\.(?:com|io|dev|net|org|kr|me|co|ai|app|so|xyz|tech|site|page|link|blog|ly|gg|info)(?![A-Za-z0-9_.-])(?:/\S{0,2048})?"
-)
 _PHONE = re.compile(r"(?<!\d)(?:\+?\d[\d\-\s().]{7,24}\d)(?!\d)")
 _QUOTED = re.compile(r"[\"“「『][^\"”」』]{1,500}[\"”」』]")
 _COMPANY = re.compile(
@@ -21,7 +16,6 @@ _COMPANY = re.compile(
     rf"|프로젝트\s*{_W}",
     re.IGNORECASE,
 )
-_NUMBER = re.compile(r"\d+(?:\.\d+)?")
 _METRIC = re.compile(
     r"\d{1,32}(?:\.\d{1,32})?\s*(?:%|퍼센트|배|건|명|원|만|억|개|시간|초|ms|회)")
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9+#.]{3,}")
@@ -32,7 +26,6 @@ _LINK = re.compile(
     r"|올렸|줄였|맡아|led|built|implemented|using",
     re.IGNORECASE,
 )
-_SENTENCE_SPLIT = re.compile(r"[\n]+|(?<=[.!?。])\s+")
 
 
 def _scrub(text: str) -> str:
@@ -53,22 +46,6 @@ def features_of(text: str) -> dict:
         "tech_depth": depth,
         "links_experience": _LINK.search(text or "") is not None,
     }
-
-
-def templates_of(text: str) -> list[str]:
-    masked = _URL.sub("{링크}", text or "")
-    masked = _PHONE.sub("{연락처}", _EMAIL.sub("{연락처}", masked))
-    out = []
-    for part in _SENTENCE_SPLIT.split(masked):
-        line = part.strip()
-        if not line:
-            continue
-        line = _QUOTED.sub("{대상}", line)
-        line = _COMPANY.sub("{대상}", line)
-        line = _NUMBER.sub("{수치}", line).strip()
-        if line:
-            out.append(line)
-    return out
 
 
 def score_band(score: int) -> int:
@@ -141,18 +118,13 @@ def _bucket(sample: dict):
 
 
 def eligible(samples: list[dict], minimum: int = 30) -> list[dict]:
-    counts = {}
+    """The samples of every bucket that at least `minimum` different people are in."""
+    people = {}
     for sample in samples:
         key = _bucket(sample)
-        if key is None:
-            continue
-        counts[key] = counts.get(key, 0) + 1
-    kept = []
-    for sample in samples:
-        key = _bucket(sample)
-        if key is not None and counts[key] >= minimum:
-            kept.append(sample)
-    return kept
+        if key is not None:
+            people.setdefault(key, set()).add(sample.get("source_user_id"))
+    return [sample for sample in samples if len(people.get(_bucket(sample), ())) >= minimum]
 
 
 def prompt_lines(samples: list[dict]) -> list[str]:
@@ -176,25 +148,4 @@ def prompt_lines(samples: list[dict]) -> list[str]:
             f"{category} {tenure}년 {band}점대 {len(group)}건 "
             f"수치 {metrics} 구체 {concrete} 연결 {linked}"
         )
-    return lines
-
-
-def template_lines(samples: list[dict]) -> list[str]:
-    seen = set()
-    lines = []
-    for sample in samples:
-        key = (
-            sample.get("job_category"),
-            sample.get("tenure_years"),
-            sample.get("score_band"),
-        )
-        if key in seen:
-            continue
-        for item in sample.get("sentence_templates") or []:
-            text = str(item).strip()
-            if "{" not in text:
-                continue
-            seen.add(key)
-            lines.append(text)
-            break
     return lines

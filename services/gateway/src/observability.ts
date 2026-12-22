@@ -131,6 +131,21 @@ export function logRequest(
   shipLogs(config, fields, waitUntil);
 }
 
+/** Tells the dispatcher about one 5xx answer; it alerts the operators when they pile up (services/ai queue/alerts.py). */
+export const reportServerError = (
+  env: { DISPATCH_ORIGIN?: string; DISPATCH_SECRET?: string },
+  status: number,
+  waitUntil?: (promise: Promise<unknown>) => void,
+): void => {
+  const origin = (env.DISPATCH_ORIGIN ?? "").trim().replace(/\/+$/, "");
+  if (status < 500 || !origin || !env.DISPATCH_SECRET || !waitUntil) {return;}
+  waitUntil(fetch(`${origin}/internal/server-error`, {
+    method: "POST",
+    headers: { "x-push-dispatch-secret": env.DISPATCH_SECRET },
+    signal: AbortSignal.timeout(5000),
+  }).catch((error: unknown) => { console.warn("server error report failed", error instanceof Error ? error.name : ""); }));
+};
+
 export function captureToSentry(error: unknown, tags: Record<string, string>): void {
   withScope((scope) => {
     for (const [key, value] of Object.entries(tags)) {scope.setTag(key, value);}

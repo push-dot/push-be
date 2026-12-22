@@ -136,6 +136,8 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/runs\/[^/]+\/(start|launch|recover|result)$/.test(path)) {return method === "POST";}
+  // Deleting stays in core, so it works on every plan and while Code is off. The other Code routes go to code-api.
+  if (/^\/api\/v1\/code\/sessions\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/integrations/email/alias") {
     return method === "GET" || method === "POST" || method === "DELETE";
   }

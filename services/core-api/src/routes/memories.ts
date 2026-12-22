@@ -1,3 +1,4 @@
+import { hmacSha256Hex } from "../crypto.ts";
 import { errorInfo, isUnique, one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, data, fieldError, noContent, requireUuid } from "../http.ts";
@@ -35,6 +36,9 @@ const CURRENT = `SELECT ${COLS} FROM user_memories WHERE id = $1 AND user_id = $
 const DELETE = "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 RETURNING id, bot_id, text";
 const CLEAR = "DELETE FROM user_memories WHERE user_id = $1 RETURNING bot_id, text";
 const CLEAR_CONVERSATIONS = "DELETE FROM conversation_memories WHERE user_id = $1";
+const LIST_TOPICS = `SELECT id, title, body, bot_id, created_at, updated_at FROM user_memory_topics WHERE user_id = $1 ORDER BY updated_at DESC, id LIMIT ${LIST_LIMIT}`;
+const DELETE_TOPIC = "DELETE FROM user_memory_topics WHERE id = $1 AND user_id = $2 RETURNING id";
+const CLEAR_TOPICS = "DELETE FROM user_memory_topics WHERE user_id = $1";
 const INSERT_EVENT = "INSERT INTO user_memory_events (user_id, memory_id, kind, text) VALUES ($1, $2, 'updated', $3)";
 
 const memoryDto = (row: Row): JsonObject => ({
@@ -54,7 +58,7 @@ const conflict = (current: JsonObject): HttpError =>
 const inTransaction = (ctx: Ctx) => ctx.deps.transaction ?? (<T,>(work: (q: Query) => Promise<T>): Promise<T> => work(ctx.deps.query));
 
 // Same normalization as the AI's _key: width/case/space/punctuation and a trailing particle do not
-// count. The tombstone also keeps the text, so pg_trgm catches a variant this key misses.
+// count.
 const PARTICLES = ["에서는", "에서", "으로", "에게", "한테", "은", "는", "이", "가", "을", "를", "에", "도", "로", "요"];
 export const memoryKey = (text: string): string => {
   const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -68,11 +72,16 @@ export const memoryKey = (text: string): string => {
   }).join("");
 };
 
-const rememberTombstones = async (q: Query, userId: string, rows: Array<Row>): Promise<void> => {
+// What stays of a deleted memory: a keyed hash, the same as the AI's tombstone_hash. Without the key (local runs) nothing stays.
+export const tombstoneHash = async (secret: string, userId: string, text: string): Promise<string> =>
+  hmacSha256Hex(secret, new TextEncoder().encode(`memory:${userId}:${memoryKey(text)}`));
+
+const rememberTombstones = async (ctx: Ctx, q: Query, rows: Array<Row>): Promise<void> => {
+  const secret = (ctx.env.AI_SHARED_SECRET ?? "").trim();
+  if (!secret) {return;}
   for (const row of rows) {
-    const text = String(row.text);
-    await query(q, "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key, text) VALUES ($1, $2, $3, $4)",
-      [userId, row.bot_id ?? null, memoryKey(text), text]);
+    await query(q, "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key) VALUES ($1, $2, $3)",
+      [ctx.user.id, row.bot_id ?? null, await tombstoneHash(secret, ctx.user.id, String(row.text))]);
   }
 };
 
@@ -121,7 +130,7 @@ const deleteMemory = async (ctx: Ctx, idRaw: string): Promise<Response> => {
     const deleted = await query(q, DELETE, [id, ctx.user.id]);
     const row = deleted.rows[0];
     if (!row) {return false;}
-    await rememberTombstones(q, ctx.user.id, [row]);
+    await rememberTombstones(ctx, q, [row]);
     return true;
   });
   if (!gone) {throw notFound();}
@@ -131,8 +140,26 @@ const deleteMemory = async (ctx: Ctx, idRaw: string): Promise<Response> => {
 const clearMemories = async (ctx: Ctx): Promise<Response> => {
   await inTransaction(ctx)(async (q) => {
     const deleted = await query(q, CLEAR, [ctx.user.id]);
-    await rememberTombstones(q, ctx.user.id, deleted.rows);
+    await rememberTombstones(ctx, q, deleted.rows);
+    await query(q, CLEAR_TOPICS, [ctx.user.id]);
   });
+  return noContent(ctx.rid);
+};
+
+const listTopics = async (ctx: Ctx): Promise<Response> => {
+  const rows = await query(ctx.deps.query, LIST_TOPICS, [ctx.user.id]);
+  return data(200, rows.rows.map((row) => ({
+    id: String(row.id),
+    title: String(row.title),
+    body: String(row.body),
+    botId: row.bot_id ? String(row.bot_id) : null,
+    createdAt: ts(row.created_at),
+    updatedAt: ts(row.updated_at),
+  })), ctx.rid);
+};
+
+const deleteTopic = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  if (!(await one(ctx.deps.query, DELETE_TOPIC, [requireUuid(idRaw, "id"), ctx.user.id]))) {throw notFound();}
   return noContent(ctx.rid);
 };
 
@@ -146,6 +173,9 @@ export const dispatchMemories = async (ctx: Ctx, path: string): Promise<Response
   if (path === "/api/v1/me/memories" && method === "GET") {return listMemories(ctx);}
   if (path === "/api/v1/me/memories" && method === "DELETE") {return clearMemories(ctx);}
   if (path === "/api/v1/me/conversation-memories" && method === "DELETE") {return clearConversationMemories(ctx);}
+  if (path === "/api/v1/me/memory-topics" && method === "GET") {return listTopics(ctx);}
+  const topic = path.match(/^\/api\/v1\/me\/memory-topics\/([^/]+)$/);
+  if (topic && method === "DELETE") {return deleteTopic(ctx, topic[1]);}
   const item = path.match(/^\/api\/v1\/me\/memories\/([^/]+)$/);
   if (item && method === "PATCH") {return patchMemory(ctx, item[1]);}
   if (item && method === "DELETE") {return deleteMemory(ctx, item[1]);}

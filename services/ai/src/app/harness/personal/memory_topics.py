@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
-from app.harness.personal.memories import _blocked_tombstone, _key, _uid, too_long
+from app.harness.personal.memories import MEMORY_OFF, _blocked_tombstone, _key, _uid, too_long
+from app.harness.personal.memory_consent import is_on, switch_on
 
 # Only titles are cheap enough for every turn; the body is read on demand (O-29).
 TITLE_LIMIT = 20
@@ -24,7 +25,7 @@ async def topic_titles(db, user_id, bot_id=None, limit: int = TITLE_LIMIT) -> li
     scope = _scope(_uid(bot_id), params)
     params.append(max(1, min(int(limit), 50)))
     rows = await db.q().fetch(
-        f"SELECT slug, title FROM user_memory_topics WHERE user_id = $1 AND {scope} "
+        f"SELECT slug, title FROM user_memory_topics WHERE user_id = $1 AND {scope} AND {switch_on()} "
         f"ORDER BY updated_at DESC, slug LIMIT ${len(params)}",
         *params,
     )
@@ -40,7 +41,7 @@ async def read_topic(db, user_id, slug: str, bot_id=None) -> dict | None:
     params.append(slug)
     row = await db.q().fetchrow(
         f"SELECT slug, title, body FROM user_memory_topics "
-        f"WHERE user_id = $1 AND {scope} AND slug = ${len(params)}",
+        f"WHERE user_id = $1 AND {scope} AND {switch_on()} AND slug = ${len(params)}",
         *params,
     )
     if row is None:
@@ -66,6 +67,8 @@ async def upsert_topic(
     refused = too_long("topic_title", title) or too_long("topic_body", body)
     if refused:
         return refused
+    if not await is_on(db.q(), uid):
+        return MEMORY_OFF
     key = _key(title)
     blocked = []
     for raw in body.splitlines():

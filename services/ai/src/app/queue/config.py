@@ -1,12 +1,16 @@
 import os
+from datetime import timedelta
 
 STREAM_MAXLEN = 100_000
+# Job numbers are kept this long after a message was queued.
+STREAM_KEEP = timedelta(days=30)
 DELAYED_KEY = "q:delayed"
 DEAD_QUEUE = "q:dead"
 # Also the Postgres safety net while idle. Neon stays awake ~5 minutes after each pass,
 # so this must stay well above that.
 SWEEP_S = 60 * 60
 ALERT_S = 60
+BALANCE_S = 10 * 60
 # The fast tick between the maintenance sweeps: it promotes due retries (Redis) every time,
 # and runs the Postgres pass (requeue stale jobs, dispatch the outbox, rehydrate) only while
 # jobs are in flight.
@@ -17,6 +21,8 @@ PROMOTE_S = 15
 IDLE_OUTBOX_S = 1800
 PAUSE_PREFIX = "pause:"
 ALERT_PREFIX = "alert:"
+# One member per 5xx the gateway answered (POST /internal/server-error on the dispatcher).
+SERVER_ERRORS_KEY = "signal:server_errors"
 
 # push-bot's worker is group "ai" (q:chat*, q:document); push-agent's is "agent" (q:agent*).
 QUEUE_GROUPS = {

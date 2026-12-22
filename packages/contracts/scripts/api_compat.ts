@@ -52,6 +52,12 @@ const collect = (
   if (node.items !== undefined) {collect(spec, node.items, `${at}/0`, new Set(chain), properties, required);}
 };
 
+// Every property pointer above this one. An array step ("/0") is not a property.
+const ancestors = (at: string): Array<string> => {
+  const parts = at.split("/").slice(1, -1);
+  return parts.flatMap((part, i) => (part === "0" ? [] : ["/" + parts.slice(0, i + 1).join("/")]));
+};
+
 const jsonSchema = (holder: Spec): Spec | undefined => {
   const schema = obj(obj(holder.content)["application/json"]).schema;
   return schema === undefined ? undefined : obj(schema);
@@ -91,11 +97,14 @@ export function breaks(before: Spec, after: Spec): Array<string> {
       const beforeBody = requestSchema(beforeOp);
       const afterBody = requestSchema(afterOp);
       const beforeRequired = new Set<string>();
+      const beforeFields = new Set<string>();
       const afterRequired = new Set<string>();
-      if (beforeBody !== undefined) {collect(before, beforeBody, "", new Set(), new Set(), beforeRequired);}
+      if (beforeBody !== undefined) {collect(before, beforeBody, "", new Set(), beforeFields, beforeRequired);}
       if (afterBody !== undefined) {collect(after, afterBody, "", new Set(), new Set(), afterRequired);}
       for (const at of afterRequired) {
-        if (!beforeRequired.has(at)) {found.push(`${label} request ${at} now required`);}
+        // A field inside a new optional object is asked only of a client that sends that object.
+        const newOptionalParent = ancestors(at).some((parent) => !beforeFields.has(parent) && !afterRequired.has(parent));
+        if (!beforeRequired.has(at) && !newOptionalParent) {found.push(`${label} request ${at} now required`);}
       }
     }
   }

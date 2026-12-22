@@ -26,11 +26,11 @@ type Terms = {
   termsValid: boolean;
 };
 type AiTransfer = { version: string | null; at: string | null; aiTransferValid: boolean };
-type Memory = { enabled: boolean; version: string | null; at: string | null };
+type Memory = { enabled: boolean; consentVersion: string; coversSavedMemories: boolean; version: string | null; at: string | null };
 type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; aiTransfer: AiTransfer; conversationMemory: Memory } };
 const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false };
-const NO_REFERENCE = { available: false, version: null, at: null, askAgain: false };
-const NO_MEMORY: Memory = { enabled: false, version: null, at: null };
+const NO_REFERENCE = { available: true, version: null, at: null, askAgain: false };
+const NO_MEMORY: Memory = { enabled: false, consentVersion: "1.1", coversSavedMemories: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
   version: null,
   age14At: null,
@@ -445,7 +445,7 @@ test("conversation memory on stores the time and wording version and leaves refe
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data.conversationMemory, { enabled: true, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
+  assert.deepEqual(body.data.conversationMemory, { enabled: true, consentVersion: "1.1", coversSavedMemories: false, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
   assert.equal(body.data.referenceData, true);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upsert = seen.find((call) => call.sql.includes("conversation_memory_version"));
@@ -464,6 +464,28 @@ test("conversation memory off deletes every stored turn after the consent row is
   assert.equal(upsertAt >= 0 && upsertAt < deleteAt, true);
   assert.deepEqual(seen[deleteAt]?.params, [USER]);
   assert.deepEqual(seen[upsertAt]?.params, [USER, false, NOW, CONVERSATION_MEMORY_VERSION]);
+});
+
+test("the memory agreement stores the version the app showed, and only 2.0 counts once it is required", async () => {
+  const stored = async (version: string, required: boolean): Promise<Memory> => {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const settings = required ? { ...env(), MEMORY_CONSENT_2_REQUIRED: "true" } : env();
+    const res = await handle(put({ conversationMemory: true, conversationMemoryVersion: version }), settings, deps(authed(seen, async (sql) =>
+      sql.startsWith("SELECT reference_data") ? { rows: [{ conversation_memory: true, conversation_memory_at: NOW, conversation_memory_version: version }], rowCount: 1 } : empty)));
+    assert.equal(res.status, 200);
+    assert.equal(seen.find((call) => call.sql.startsWith("INSERT") && call.sql.includes("conversation_memory_version"))?.params[3], version);
+    return (await read(res)).data.conversationMemory;
+  };
+  const at = "2026-10-21T00:00:00Z";
+  assert.deepEqual(await stored("1.1", false), { enabled: true, consentVersion: "1.1", coversSavedMemories: false, version: "1.1", at });
+  assert.deepEqual(await stored("1.1", true), { enabled: false, consentVersion: "2.0", coversSavedMemories: true, version: "1.1", at });
+  assert.deepEqual(await stored("2.0", true), { enabled: true, consentVersion: "2.0", coversSavedMemories: true, version: "2.0", at });
+
+  resetLimits();
+  const refused = await handle(put({ conversationMemory: true, conversationMemoryVersion: "3.0" }), env(), deps(authed([], async () => empty)));
+  assert.equal(refused.status, 400);
+  assert.equal(parseJson<Err>(await refused.text()).error.details?.field, "conversationMemoryVersion");
 });
 
 test("a non-boolean conversationMemory or an empty body is a validation error", async () => {

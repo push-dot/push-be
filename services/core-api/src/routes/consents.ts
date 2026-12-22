@@ -10,14 +10,17 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
 const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
-// The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
+// The wordings of the optional Bot memory consent; a new wording is a new version. 2.0 also covers saved memories.
+const MEMORY_VERSIONS = ["1.0", "1.1", "2.0"];
 export const CONVERSATION_MEMORY_VERSION = "1.0";
+/** On once the app with the 2.0 wording is out: an agreement to older wording then counts as off (AI: memory_consent.py). */
+const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUIRED === "true";
 /** Stored when a client names no version: it did not say that it showed the current notice. The current one is ai_transfer_needs() in SQL. */
 export const AI_TRANSFER_VERSION = "1.0";
 /** The reference data text a client must have shown. */
 export const REFERENCE_VERSION = "2.0";
-/** True only on a server that neither stores nor uses sentences of a document. Until then nobody is asked and nothing is turned on. */
-export const REFERENCE_AVAILABLE = false;
+/** False means nobody is asked and nothing is turned on. The 2.0 text promises that no sentence of a document is stored or used. */
+export const REFERENCE_AVAILABLE = true;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
@@ -101,8 +104,11 @@ const referenceOf = (row: Row | null) => ({
   askAgain: ts(row?.reference_cancelled_at) !== null && textOrNull(row?.reference_version) === null,
 });
 
-const memoryOf = (row: Row | null) => ({
-  enabled: asBool(row?.conversation_memory),
+const memoryOf = (env: Ctx["env"], row: Row | null) => ({
+  enabled: asBool(row?.conversation_memory) && (!memory2Required(env) || row?.conversation_memory_version === "2.0"),
+  // The wording to show now, and whether it covers saved memories.
+  consentVersion: memory2Required(env) ? "2.0" : "1.1",
+  coversSavedMemories: memory2Required(env),
   version: row?.conversation_memory_version === null || row?.conversation_memory_version === undefined ? null : String(row.conversation_memory_version),
   at: ts(row?.conversation_memory_at),
 });
@@ -113,7 +119,7 @@ const view = (row: Row | null, ctx: Ctx) => ({
   referenceConsent: referenceOf(row),
   terms: termsOf(row, ctx),
   aiTransfer: aiTransferOf(row),
-  conversationMemory: memoryOf(row),
+  conversationMemory: memoryOf(ctx.env, row),
 });
 
 const load = async (ctx: Ctx): Promise<Row | null> =>
@@ -151,6 +157,10 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (referenceVersion !== undefined && (!referenceSet || referenceVersion !== REFERENCE_VERSION)) {
     throw fieldError("referenceDataVersion", `must be ${REFERENCE_VERSION}, together with referenceData`);
   }
+  const memoryVersion = body.conversationMemoryVersion;
+  if (memoryVersion !== undefined && (typeof memoryVersion !== "string" || !MEMORY_VERSIONS.includes(memoryVersion))) {
+    throw fieldError("conversationMemoryVersion", `must be one of ${MEMORY_VERSIONS.join(", ")}`);
+  }
   // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
   const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
   if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
@@ -170,7 +180,7 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
   }
   if (typeof body.conversationMemory === "boolean") {
-    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
+    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, typeof memoryVersion === "string" ? memoryVersion : CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
   }
   if (marketingSet) {

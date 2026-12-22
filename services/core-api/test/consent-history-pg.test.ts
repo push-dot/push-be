@@ -259,7 +259,7 @@ test("AI transfer versions: which are current, and an older app never lowers one
   assert.deepEqual(await state({ aiTransfer: false }), [null, false]);
 });
 
-test("reference data: cancelled agreements are asked again until answered, and nothing turns it on yet", async (t) => {
+test("reference data: cancelled agreements are asked again until answered, and only the current wording turns it on", async (t) => {
   if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
   const user = crypto.randomUUID();
   await pg.query(
@@ -270,10 +270,12 @@ test("reference data: cancelled agreements are asked again until answered, and n
   assert.equal((await send()).body.data.referenceConsent.askAgain, true);
   const wrong = await send({ referenceData: true, referenceDataVersion: "1.0" });
   assert.deepEqual([wrong.status, wrong.body.error.details.field], [400, "referenceDataVersion"]);
-  const on = (await send({ referenceData: true, referenceDataVersion: "2.0" })).body.data;
-  assert.deepEqual([on.referenceData, on.referenceConsent.available, on.referenceConsent.askAgain], [false, false, true]);
+  const older = (await send({ referenceData: true })).body.data;
+  assert.deepEqual([older.referenceData, older.referenceConsent.askAgain], [false, true], "an older app names no version");
   const off = (await send({ referenceData: false })).body.data;
   assert.deepEqual([off.referenceData, off.referenceConsent.askAgain], [false, true], "no version is not an answer");
   const answered = (await send({ referenceData: false, referenceDataVersion: "2.0" })).body.data;
   assert.deepEqual([answered.referenceConsent.version, answered.referenceConsent.askAgain], ["2.0", false]);
+  const on = (await send({ referenceData: true, referenceDataVersion: "2.0" })).body.data;
+  assert.deepEqual([on.referenceData, on.referenceConsent.available, on.referenceConsent.version], [true, true, "2.0"]);
 });

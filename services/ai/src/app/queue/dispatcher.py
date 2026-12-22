@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import hmac
+import json
 import logging
 import os
 from dataclasses import dataclass, replace
@@ -16,14 +17,18 @@ from app.framework.tasks import spawn
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
 from app.ratelimit import sweep
-from app.queue.alerts import db_conditions, redis_conditions
-from app.queue.config import ALERT_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
+from app.queue.alerts import db_conditions, provider_conditions, record_server_error, redis_conditions
+from app.queue.config import ALERT_S, BALANCE_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.notices import send_due_notices as send_due_notice_rows
 from app.queue.streams import StreamQueue
 
 logger = logging.getLogger(__name__)
 
 BATCH = 500
+# The hourly pass is due when this key is gone. It lives in Redis, so a restart does not start the hour again,
+# and only the process that sets it runs the pass.
+SWEEP_KEY = "dispatcher:sweep"
+SWEEP_CHECK_S = 60
 # A finished job whose reservation is still RESERVED this long after is reconciled.
 RECONCILE_AFTER_S = 300
 
@@ -121,6 +126,7 @@ class Dispatcher:
         self.now = now
         self.alerts = alerts
         self.db_conditions: dict = {}
+        self.provider_conditions: dict = {}
         # Requeues since the last maintenance pass: the light pass does most of them, and the alert reads the sum.
         self._requeued = 0
         # The kick endpoint and the periodic sweep must not dispatch concurrently.
@@ -133,6 +139,12 @@ class Dispatcher:
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
+
+    async def sweep_if_due(self, now) -> bool:
+        if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
+            return False
+        await self.run_once(now, maintain=True)
+        return True
 
     async def send_due_notices(self, now) -> list[dict]:
         db = await self.open_db()
@@ -190,6 +202,9 @@ class Dispatcher:
                 await db.expire_handovers(now)
                 pool = getattr(db, "conn", None)
                 storage = os.environ.get("STORAGE_DIR") or None
+                delete = os.environ.get("STREAM_EXPIRY") == "delete"
+                expired = await self.queue.expire(now, delete)
+                logger.info(json.dumps({"event": "stream_expiry", "deleted": delete, "streams": expired}))
                 await sweep(pool)
                 await purge_deleted(pool, storage)
                 since_sweep = replace(stats, requeued=self._requeued)
@@ -206,7 +221,15 @@ class Dispatcher:
         if self.alerts is None:
             return
         await self.alerts.evaluate(
-            {**await redis_conditions(self.queue, now), **self.db_conditions}, now, redis=self.queue.redis)
+            {**await redis_conditions(self.queue, now), **self.db_conditions, **self.provider_conditions},
+            now, redis=self.queue.redis)
+
+    async def check_provider(self, _now) -> None:
+        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        if self.alerts is None or self.client is None or not key:
+            return
+        base = os.environ.get("AI_BASE_URL", "").strip() or "https://openrouter.ai/api/v1"
+        self.provider_conditions |= await provider_conditions(self.client, key, base)
 
     async def run_forever(self) -> None:
         import uvicorn
@@ -237,9 +260,9 @@ class Dispatcher:
                         logger.exception("dispatcher periodic task failed")
 
         return [
-            spawn(every(SWEEP_S, lambda now: self.run_once(now, maintain=True)),
-                  name="dispatcher.sweep"),
+            spawn(every(SWEEP_CHECK_S, self.sweep_if_due), name="dispatcher.sweep"),
             spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
+            spawn(every(BALANCE_S, self.check_provider), name="dispatcher.provider"),
             spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
         ]
 
@@ -322,6 +345,14 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
         await dispatcher.run_once(dispatcher.now())
+        return JSONResponse(status_code=200, content={"data": {"ok": True}})
+
+    @app.post("/internal/server-error")
+    async def server_error(request: Request):
+        header = request.headers.get("x-push-dispatch-secret") or ""
+        if not _secret_ok(header, dispatcher.secret):
+            return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
+        await record_server_error(dispatcher.queue.redis, dispatcher.now())
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     return app

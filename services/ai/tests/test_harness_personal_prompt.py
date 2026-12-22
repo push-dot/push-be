@@ -10,13 +10,10 @@ from app.harness.registry import REGISTRY
 from app.harness.tools import HarnessSpec
 from tests.fakes import ScriptedChat
 
-_TEMPLATE = "{대상}의 {문제}를 {기술}로 해결해 {지표}를 {수치}% 개선했다"
-_NEAR = "{기간}에 {조치}했습니다"
-_RAW = "시크릿 원문 문장"
 
-
-def _row(tenure, band, template, category="dev"):
+def _row(tenure, band, category="dev"):
     return {
+        "source_user_id": uuid4(),
         "job_category": category,
         "tenure_years": tenure,
         "score_band": band,
@@ -25,19 +22,17 @@ def _row(tenure, band, template, category="dev"):
             "tech_depth": "concrete",
             "links_experience": True,
         },
-        "sentence_templates": [template],
     }
 
 
 def _pool():
     rows = (
-        [_row(5, 80, _TEMPLATE) for _ in range(30)]
-        + [_row(6, 80, _NEAR) for _ in range(30)]
-        + [_row(5, 90, _NEAR) for _ in range(30)]
-        + [_row(8, 80, "OUT_OF_TENURE") for _ in range(30)]
-        + [_row(5, 50, "OUT_OF_SCORE") for _ in range(30)]
+        [_row(5, 80) for _ in range(30)]
+        + [_row(6, 80) for _ in range(30)]
+        + [_row(5, 90) for _ in range(30)]
+        + [_row(8, 80) for _ in range(30)]
+        + [_row(5, 50) for _ in range(30)]
     )
-    rows[0]["sentence_templates"] = [_RAW, _TEMPLATE]
     return rows
 
 
@@ -122,16 +117,10 @@ async def test_reference_lines_stay_inside_the_free_window():
     lines = await reference_lines(db, user_id, uuid4())
     text = "\n".join(lines)
     assert "dev 5년 80점대 30건" in text
-    assert _TEMPLATE in text
     assert "dev 6년" not in text
     assert "90점대" not in text
     assert "8년" not in text
     assert "50점대" not in text
-    assert "OUT_OF_TENURE" not in text
-    assert "OUT_OF_SCORE" not in text
-    assert _NEAR not in text
-    assert _RAW not in text
-    assert "sentence_templates" in db.sample_sql
 
 
 async def test_reference_lines_use_the_pro_window():
@@ -141,7 +130,6 @@ async def test_reference_lines_use_the_pro_window():
     assert "dev 5년 80점대 30건" in text
     assert "dev 6년 80점대 30건" in text
     assert "dev 5년 90점대 30건" in text
-    assert _NEAR in text
     assert "8년" not in text
     assert "50점대" not in text
 
@@ -156,7 +144,7 @@ async def test_reference_lines_need_consent():
 
 async def test_reference_lines_skip_a_bucket_under_30():
     user_id = uuid4()
-    thin = [_row(5, 80, _TEMPLATE) for _ in range(29)]
+    thin = [_row(5, 80) for _ in range(29)]
     db = _RefDB(_ctx(True), thin, 82)
     assert await reference_lines(db, user_id, uuid4()) == []
 
@@ -189,5 +177,3 @@ async def test_personal_agent_adds_reference_lines_to_the_system_message():
     content = "\n".join(str(message.content) for message in chat.seen[0])
     assert chat.seen[0][0].content == "help"
     assert "dev 5년 80점대 30건" in content
-    assert _TEMPLATE in content
-    assert _RAW not in content

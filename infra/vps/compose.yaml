@@ -24,6 +24,9 @@ x-hardened: &hardened
     - no-new-privileges:true
   cap_drop:
     - ALL
+  # journald drops lines after 14 days (harden.sh). Docker's own log files have a size limit only.
+  logging:
+    driver: journald
 
 # push-bot's image also runs the dispatcher and the ingest and notify workers: they need only the
 # shared package, and ingest fetches links with the same Chromium.
@@ -183,6 +186,9 @@ services:
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
+      # Read only: the credit left on the account and on this key (queue/alerts.py). Empty skips the check.
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
       # POST /admin/notices pushes every device and mails every employer. Empty skips that channel.
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
       MAIL_FROM: ${MAIL_FROM:-}

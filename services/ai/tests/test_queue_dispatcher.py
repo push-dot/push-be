@@ -594,3 +594,44 @@ async def test_fast_ticks_keep_reading_the_db_while_a_job_runs():
     for _ in range(3):
         await box.tick(NOW)
     assert holder["opened"] == 4
+
+
+async def test_messages_older_than_30_days_are_listed_first_and_deleted_only_when_asked():
+    redis = FakeRedis(decode_responses=True)
+    queue = StreamQueue(redis)
+    for days in (45, 31, 29):
+        at = int((NOW - timedelta(days=days)).timestamp() * 1000)
+        for stream in ("q:chat", "q:dead"):
+            await redis.xadd(stream, {"jobId": str(CHAT)}, id=f"{at}-0")
+
+    old = {"count": 2, "oldest": "2026-09-07"}
+    assert await queue.expire(NOW, False) == {"q:chat": old, "q:dead": old}
+    assert await redis.xlen("q:chat") == 3
+    assert await queue.expire(NOW, True) == {"q:chat": old, "q:dead": old}
+    assert (await redis.xlen("q:chat"), await redis.xlen("q:dead")) == (1, 1)
+    assert await queue.expire(NOW, True) == {}
+
+
+async def test_restarts_every_half_period_do_not_put_off_the_hourly_pass(monkeypatch):
+    monkeypatch.setattr("app.queue.dispatcher.SWEEP_S", 0.4)
+    redis = FakeRedis(decode_responses=True)
+    ran = []
+
+    async def boot() -> bool:
+        box, _ = dispatcher(redis)
+
+        async def run_once(now, *, maintain=False):
+            ran.append(maintain)
+
+        monkeypatch.setattr(box, "run_once", run_once)
+        # Two processes at once, as during a deploy: one of them runs the pass.
+        other, _ = dispatcher(redis)
+        monkeypatch.setattr(other, "run_once", run_once)
+        return sum(await asyncio.gather(box.sweep_if_due(NOW), other.sweep_if_due(NOW)))
+
+    started = []
+    for _ in range(6):
+        started.append(await boot())
+        await asyncio.sleep(0.21)
+    assert started == [1, 0, 1, 0, 1, 0]
+    assert ran == [True] * 3

@@ -195,6 +195,7 @@ async def ensure_ocr_text(
     CONSENT_REQUIRED (never agreed) or AI_TRANSFER_UPDATE_REQUIRED (an older notice).
     """
     from app.domain.errors import DomainError
+    from app.domain.resident_number import mask_resident_numbers
     from app.harness.consent import transfer_error
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
@@ -227,7 +228,7 @@ async def ensure_ocr_text(
         text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:
         return ""
-    text = text[:VISION_MAX_CHARS]
+    text = mask_resident_numbers(text[:VISION_MAX_CHARS])
     store = SourceStore(db)
     if assess_text_quality(text) == UNREADABLE:
         await store.set_ocr_text(user_id, source_id, "")

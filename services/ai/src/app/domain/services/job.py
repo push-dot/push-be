@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.errors import internal, not_found, revision_conflict, validation_field
-from app.domain.reference_text import features_of, link_count, score_band, templates_of
+from app.domain.reference_text import features_of, link_count, score_band
 from app.domain.services.ai import AIGate
 from app.domain.services.approval import ApprovalService
 from app.domain.validators import validate_https_url
@@ -42,14 +42,6 @@ def match_evidence(requirement: str, pool: list[ent.CareerEvidence]) -> list[str
         if hit:
             ids.append(str(e.id))
     return ids
-
-
-def document_fit_score(requirements: list[str],
-                       evidence: ent.CareerEvidence) -> int | None:
-    if not requirements:
-        return None
-    matched = sum(1 for req in requirements if match_evidence(req, [evidence]))
-    return matched * 100 // len(requirements)
 
 
 def _tech_hit(keyword: str, evidence: ent.CareerEvidence) -> bool:
@@ -234,7 +226,7 @@ class JobService:
             analysis = run_gap_analysis(j, app.id, pool, method)
             await self.analyses.mark_stale_for_job(user_id, job_id, UUID(int=0))
             await self.analyses.create(analysis)
-            await self._save_reference_samples(user_id, j, pool)
+            await self._save_reference_sample(user_id, analysis, pool)
             now = utcnow()
             op = ent.Operation(
                 id=uuid4(), user_id=user_id, type=ent.OP_JOB_ANALYSIS,
@@ -247,15 +239,15 @@ class JobService:
         await self.db.run(work)
         return op
 
-    async def _save_reference_samples(self, user_id: UUID, job: ent.JobPosting,
-                                      pool: list[ent.CareerEvidence]) -> None:
+    async def _save_reference_sample(self, user_id: UUID, analysis: ent.GapAnalysis,
+                                     pool: list[ent.CareerEvidence]) -> None:
         q = self.db.q()
         try:
             await q.execute("SAVEPOINT reference_samples")
         except Exception:
             return
         try:
-            await self._write_reference_samples(user_id, job, pool)
+            await self._write_reference_sample(user_id, analysis, pool)
         except Exception:
             try:
                 await q.execute("ROLLBACK TO SAVEPOINT reference_samples")
@@ -267,13 +259,17 @@ class JobService:
         except Exception:
             return
 
-    async def _write_reference_samples(self, user_id: UUID, job: ent.JobPosting,
-                                       pool: list[ent.CareerEvidence]) -> None:
+    async def _write_reference_sample(self, user_id: UUID, analysis: ent.GapAnalysis,
+                                      pool: list[ent.CareerEvidence]) -> None:
+        if not pool or analysis.fit_score is None:
+            return
         row = await self.samples.context(user_id)
         if row is None:
             return
         ctx = dict(row)
-        if not ctx.get("reference_data"):
+        # Evidence does not say that its text came from Calendar, Drive or Notion, and that content must
+        # never reach data other users' Bots use. So a user who ever connected one gives no sample.
+        if not ctx.get("reference_data") or ctx.get("connected") is not False:
             return
         category = ctx.get("job_category")
         tenure = ctx.get("tenure_years")
@@ -286,11 +282,8 @@ class JobService:
             plan = str(plan).strip()
         if plan not in _SAMPLE_PLANS:
             return
-        for evidence in pool:
-            fit = document_fit_score(job.requirements, evidence)
-            if fit is None:
-                continue
-            await self.samples.insert(
-                uuid4(), user_id, category, tenure, fit, score_band(fit), plan,
-                features_of(evidence.source_text), templates_of(evidence.source_text),
-                part_scores(job.requirements, job.keywords, [evidence]))
+        fit = analysis.fit_score
+        await self.samples.insert(
+            uuid4(), user_id, category, tenure, fit, score_band(fit), plan,
+            features_of("\n".join(evidence.source_text for evidence in pool)),
+            analysis.part_scores)

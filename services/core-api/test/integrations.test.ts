@@ -56,7 +56,7 @@ test("google sync fetches gmail in parallel batches and writes every row in one 
   const writes = calls.filter((c) => c.sql.includes("INSERT INTO google_messages"));
   assert.equal(writes.length, 1);
   assert.deepEqual(parseJson<Array<{ external_id: string }>>(String(writes[0].params[2])).map((m) => m.external_id), ids);
-  assert.deepEqual(JSON.parse(String(writes[0].params[3])), ["e2"]);
+  assert.equal(writes[0].params[3], true);
   assert.deepEqual(parseJson<Array<{ external_id: string }>>(String(writes[0].params[4])).map((e) => e.external_id), ["e1"]);
 });
 
@@ -128,7 +128,8 @@ test("google sync continuation takes the page token from the body and skips the 
   assert.equal(out.value.gmailPageToken, undefined);
   const saved = out.calls.find((c) => c.sql.includes("INSERT INTO google_integrations") || c.sql.includes("UPDATE google_integrations"));
   assert.ok(saved, "integration row written");
-  assert.ok(saved.params.includes("s1") && !saved.params.includes("s2"), "calendar sync token left as it was");
+  const write = out.calls.find((c) => c.sql.includes("INSERT INTO google_messages"));
+  assert.equal(write?.params[3], false, "the stored calendar is left as it was");
 });
 
 test("google sync on the last gmail page reports no more pages", async () => {

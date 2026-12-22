@@ -615,7 +615,7 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
     summary: "List synced Google Calendar events",
-    description: "503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
+    description: "Only events from 30 days back to 180 days ahead are kept, and none once no sync has worked for 30 days. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     params: [...pageParams, query("from", rfc3339, "startsAt lower bound"), query("to", rfc3339, "startsAt upper bound"), query("q", str, "Case-insensitive title filter")],
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
   }),
@@ -844,6 +844,7 @@ export const schemas = {
     appliedAt: nullable(dateTime),
     nextActionAt: nullable(dateTime),
     imported: bool,
+    companyConsent: { ...nullable(obj({ version: str, agreedAt: dateTime })), description: "POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere." },
     fitScore: { ...nullable(num), description: "Latest gap analysis fit score. Omitted when none on career application routes. POST /postings/{id}/apply always sends null." },
     fit: {
       ...obj({

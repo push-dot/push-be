@@ -91,6 +91,7 @@
  "일정을 추가하는 중": "Adding the event",
  "Google 캘린더에 일정을 추가하는 중": "Adding the event to Google Calendar",
  "Notion 페이지를 자료로 가져오는 중": "Importing the Notion page",
+ "공고 링크를 찾는 중": "Finding the job link",
  "일정을 고치는 중": "Updating the event",
  "서류를 고치는 중": "Editing the document",
  "서류 작성을 준비하는 중": "Preparing your document",
@@ -475,6 +476,7 @@
  "Drive 파일을 자료로 가져와요": "Import a Drive file",
  "고른 Drive 파일 목록을 봐요": "See the Drive files you picked",
  "Notion 페이지를 자료로 가져와요": "Import a Notion page",
+ "지원할 공고 링크를 찾아요": "Find the link to apply",
  "GitHub 저장소 파일을 찾아요": "Search GitHub repository files",
  "GitHub 파일을 읽어요": "Read a GitHub file",
  "줄어든 도구 결과를 다시 읽어요": "Reread an earlier result",
@@ -672,5 +674,7 @@
  "시간": "Time",
  "예": "Yes",
  "아니요": "No",
- "파일 ID": "File ID"
+ "파일 ID": "File ID",
+ "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.": "I had to stop here because credits ran short. Please send it again when your other answers are done.",
+ "크레딧이 부족해서 여기까지 확인했어요. 크레딧은 다음 달 1일에 다시 채워져요.": "I had to stop here because you're out of credits. They refill on the 1st of next month."
 }

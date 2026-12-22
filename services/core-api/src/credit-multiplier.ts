@@ -6,5 +6,12 @@ const TENTHS = BigInt(CREDIT_MULTIPLIER * 10);
 /** Micro-credits charged for a cost in micro-USD, rounded up. */
 export const creditsFor = (costMicroUsd: bigint): bigint => (costMicroUsd * TENTHS + 9n) / 10n;
 
+/**
+ * Micro-credits a chat turn holds when it starts: more than a normal turn costs on the plan's own model. The turn
+ * raises its hold before a call that needs more (services/ai queue/credits.py raise_hold). Prices are in services/ai
+ * ai_usage.py; test_model_prices.py there fails when a normal turn costs more than its hold.
+ */
+export const CHAT_HOLD_MICRO = { FREE: 100_000n, BASIC: 250_000n, PRO: 250_000n, ULTRA: 500_000n };
+
 /** The micro-USD a number of micro-credits pays for, rounded down: a run key's spend limit. */
 export const costCoveredBy = (micro: bigint): bigint => (micro * 10n) / TENTHS;

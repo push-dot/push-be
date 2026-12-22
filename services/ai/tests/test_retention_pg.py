@@ -312,6 +312,9 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             f"INSERT INTO search_queries (id, term, created_at) VALUES ($1, 't', {at})",
             uuid.uuid4(),
         )
+        await ages(
+            f"INSERT INTO user_memory_tombstones (user_id, norm_key, created_at) VALUES ($1, 'h', {at})", user
+        )
     for at in ("now() - interval '25 hours'", "now() - interval '23 hours'"):
         refresh = uuid.uuid4()
         await ages(
@@ -336,6 +339,12 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             f"INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, "
             f"sent_at, purpose) VALUES ($1, NULL, 'a@push.app', 'h', {at}, {at}, 'SIGNUP')",
             uuid.uuid4(),
+        )
+        await ages(
+            f"INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, "
+            f"sent_at, purpose) VALUES ($1, $2, 'a@push.app', 'h', {at}, {at}, 'CONTACT')",
+            uuid.uuid4(),
+            user,
         )
         await ages(
             f"INSERT INTO idempotency_keys (id, user_id, method, path, key, request_hash, "
@@ -385,6 +394,7 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             for t in (
                 "phone_codes",
                 "search_queries",
+                "user_memory_tombstones",
                 "refresh_tokens",
                 "access_tokens",
                 "oauth_states",
@@ -402,11 +412,12 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
     assert {t: start[t] - after[t] for t in start} == {
         "phone_codes": 1,
         "search_queries": 1,
+        "user_memory_tombstones": 1,
         "refresh_tokens": 1,
         "access_tokens": 1,
         "oauth_states": 1,
         "idempotency_keys": 1,
-        "contact_email_codes": 1,
+        "contact_email_codes": 2,
         "email_signups": 1,
         "billing_ledger": 1,
         "offer_reports": 1,
@@ -583,3 +594,22 @@ async def test_the_30_day_purge_keeps_a_bots_turns_and_deletes_every_other_old_j
     left = {row["id"] for row in await db.fetch("SELECT id FROM ai_jobs WHERE user_id = $1", user)}
     assert left == {ids["bot turn"]}
     assert await db.fetchval("SELECT count(*) FROM chat_events WHERE job_id = $1", ids["bot turn"]) == 1
+
+
+async def test_a_toss_key_alert_reaches_the_operator_after_a_week_and_other_alerts_at_once(db):
+    from app.queue.admin import AdminJobs
+
+    async def alert(kind, age):
+        company = await db.fetchval("INSERT INTO companies (id, name) VALUES ($1, 'Alert Co') RETURNING id", uuid.uuid4())
+        await db.execute(
+            "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) "
+            "VALUES ($1, $2, $3, $4, 'x', now() - $5::text::interval)",
+            uuid.uuid4(), company, kind, str(company), age)
+
+    jobs = AdminJobs(db)
+    before = await jobs.open_billing_alerts()
+    await alert("TOSS_KEY_DELETE", "6 days")
+    assert await jobs.open_billing_alerts() == before
+    await alert("TOSS_KEY_DELETE", "8 days")
+    await alert("TOSS_STUCK", "1 minute")
+    assert await jobs.open_billing_alerts() == before + 2
