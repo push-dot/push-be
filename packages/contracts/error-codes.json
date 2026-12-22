@@ -107,6 +107,7 @@
   "RUN_KEY_ISSUED": {"status":[409],"ko":"이미 실행 준비가 끝났어요. 이어서 진행해 주세요.","en":"The run key was already issued. Continue with the key you received."},
   "RUN_NOT_RESERVED": {"status":[409],"ko":"예약된 실행이 없어요. 먼저 예약한 뒤 다시 해 주세요.","en":"No run is reserved. Reserve one first."},
   "RUN_START_FAILED": {"status":[502],"ko":"실행을 시작하지 못했어요. 조금 뒤에 다시 해 주세요.","en":"The run couldn't start. Please try again later."},
+  "SAMPLE_POSTING": {"status":[409],"ko":"예시 공고라서 지원할 수 없어요.","en":"This is a sample posting, so you can't apply."},
   "SEAT_LIMIT": {"status":[403],"ko":"쓸 수 있는 자리가 꽉 찼어요. 자리를 늘린 뒤 다시 해 주세요.","en":"All seats are taken. Add more seats and try again."},
   "SECRET_KIND_REFUSED": {"status":[400],"ko":"이 내용은 비밀로 저장할 수 없어요. 종류를 바꿔서 다시 해 주세요.","en":"This can't be stored as a secret. Change the type and try again."},
   "SECRET_NOT_FOUND": {"status":[404],"ko":"저장한 비밀을 찾지 못했어요. 목록을 새로 고쳐 주세요.","en":"We couldn't find that secret. Refresh the list."},

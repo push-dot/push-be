@@ -578,9 +578,13 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
 async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
-    `SELECT p.company, p.title, p.description, p.requirements, p.deadline FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
+    `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
     [id]));
   if (!posting) {throw notFound();}
+  if (asBool(posting.is_sample)) {
+    throw new HttpError(409, "SAMPLE_POSTING", ctx.user.locale.toLowerCase().startsWith("en")
+      ? "This is a sample posting, so you can't apply." : "예시 공고라서 지원할 수 없어요.");
+  }
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "employer account required");}
   const missing = await missingContact(ctx);
   if (missing.length) {throw new HttpError(403, "CONTACT_REQUIRED", "a verified phone and email are required to apply", { missing });}
@@ -670,7 +674,7 @@ const revisionConflict = (currentRevision: number): HttpError =>
 const postingClosed = (): HttpError =>
   new HttpError(409, "INVALID_TRANSITION", "posting is closed", { reason: "POSTING_CLOSED" });
 
-const POSTING_RETURNING = `id, company, title, job_category, image_key, skills, career_min, career_max, location, employment_type, deadline, source_url, created_at, revision, preferred, closed_at, description, requirements, work_conditions, status`;
+const POSTING_RETURNING = `id, company, title, job_category, image_key, skills, career_min, career_max, location, employment_type, deadline, source_url, created_at, revision, preferred, closed_at, is_sample, description, requirements, work_conditions, status`;
 
 const DRAFT_SOURCE_RETURNING = "to_jsonb(job_postings) ->> 'draft_source' AS draft_source";
 

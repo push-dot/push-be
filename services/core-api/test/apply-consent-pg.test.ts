@@ -57,6 +57,20 @@ test("no application is made without the consent once it is required, or with on
   assert.equal(agreed.status, 201);
 });
 
+test("an example posting says so and takes no application", { skip }, async () => {
+  const user = await db!.person("FREE");
+  const [sample, real] = [await db!.posting("예시회사"), await db!.posting("진짜회사")];
+  await db!.pg.query("UPDATE job_postings SET is_sample = true WHERE id = $1::uuid", [sample]);
+  const refused = await db!.call(user, "POST", `/postings/${sample}/apply`, { companyConsent: AGREED });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.error?.code, "SAMPLE_POSTING");
+  assert.deepEqual(await applications(user), []);
+  assert.equal((await db!.call(user, "GET", `/postings/${sample}`)).data.isSample, true);
+  assert.equal((await db!.call(user, "GET", `/postings/${real}`)).data.isSample, false);
+  const listed = await db!.call(user, "GET", "/postings?q=" + encodeURIComponent("예시회사"));
+  assert.match(JSON.stringify(listed.data), /"isSample":true/);
+});
+
 const refusal = (locale: string): string => {
   try {
     applyConsentOf(undefined, { APPLY_CONSENT_REQUIRED: "true" }, "p1", locale);
