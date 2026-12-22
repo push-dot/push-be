@@ -24,7 +24,7 @@ EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 DEEPSEEK_US = {"only": ["together", "fireworks"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
-VISION_US = {"only": ["deepinfra", "particle-ai"], "zdr": True, **PIN}
+VISION_US = {"only": ["deepinfra"], "zdr": True, **PIN}
 
 
 def _cfg():

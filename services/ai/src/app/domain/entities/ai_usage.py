@@ -51,7 +51,7 @@ OPENAI_MODELS = [
 # Opt-in speed tiers (fast, ultrafast, spot, flex) are left out: a pinned call never asks for them.
 # Cache reads and writes are not metered, so they bill at the input rate (never below real cost).
 # Changing a model setting without adding its price here fails test_model_prices.
-# Vision OCR (fix/resume-extract-unreadable, not on develop yet) calls model_free pinned to deepinfra/particle-ai;
+# Vision OCR (fix/resume-extract-unreadable, not on develop yet) calls model_free pinned to deepinfra;
 # their standard endpoints are at most 0.098 in / 0.90 out USD (2026-12-14), under the deepseek rate below.
 # That call passes no AiUsageCallback, so it is unmetered: pass model=levers.model when it lands.
 MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {

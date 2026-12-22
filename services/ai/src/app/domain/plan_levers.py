@@ -66,10 +66,10 @@ _US_PROVIDERS = (
 
 # Vision input is not declared by the text pin's providers on OpenRouter's model page
 # (features.supports_image_urls / supports_base64_image_input are null for together and fireworks).
-# DeepInfra and Particle AI declare both, are US-headquartered and do not train on requests, so only
+# DeepInfra declares both, is US-headquartered and does not train on requests, so only
 # the vision call path may use them. Checked 2026-12-14 against the model page and
 # /api/v1/providers.
-_VISION_PROVIDERS = ("deepinfra", "particle-ai")
+_VISION_PROVIDERS = ("deepinfra",)
 
 
 def provider_for(model: str, *, vision: bool = False) -> dict:
