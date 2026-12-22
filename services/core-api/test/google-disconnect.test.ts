@@ -137,6 +137,7 @@ const queuedRow = async (attempts = 0) => {
 const retry = async (opts: {
   row: Awaited<ReturnType<typeof queuedRow>>;
   connected?: boolean;
+  driveConnected?: boolean;
   google?: ReturnType<typeof fakeGoogle>;
   now?: Date;
 }) => {
@@ -144,6 +145,7 @@ const retry = async (opts: {
   const { calls, query } = recorder((sql) => {
     if (sql.includes("FROM oauth_revocations")) {return [opts.row];}
     if (sql.includes("FROM google_integrations")) {return opts.connected ? [{ connected: 1 }] : null;}
+    if (sql.includes("FROM google_drive_connections")) {return opts.driveConnected ? [{ connected: 1 }] : null;}
     return null;
   });
   await retryRevocations(
@@ -177,13 +179,23 @@ test("a failed retry keeps the row with one more attempt", async () => {
   assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE id = $1"), false);
 });
 
-test("a retry never revokes a user who connected Google again", async () => {
+test("a retry waits while Calendar is connected, without spending an attempt", async () => {
   const { calls, google } = await retry({ row: await queuedRow(), connected: true });
   assert.equal(google.requests.filter((r) => r.url.includes("/revoke")).length, 0);
-  assert.ok(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE id = $1"));
+  assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE id = $1"), false);
+  const wait = calls.find((c) => c.sql === "UPDATE oauth_revocations SET next_attempt_at = $2 WHERE id = $1");
+  assert.ok(wait);
+  assert.deepEqual(wait.params, ["00000000-0000-4000-8000-0000000000d1", "2026-12-22T01:00:00Z"]);
 });
 
-test("googleComplete drops queued revocations after reconnecting", async () => {
+test("a retry waits while only Drive is connected", async () => {
+  const { calls, google } = await retry({ row: await queuedRow(2), driveConnected: true });
+  assert.equal(google.requests.filter((r) => r.url.includes("/revoke")).length, 0);
+  assert.equal(calls.some((c) => c.sql.includes("UPDATE oauth_revocations SET attempts")), false);
+  assert.ok(calls.some((c) => c.sql === "UPDATE oauth_revocations SET next_attempt_at = $2 WHERE id = $1"));
+});
+
+test("googleComplete leaves queued revocations waiting for the last disconnect", async () => {
   const { googleComplete } = await import("../src/routes/integrations.ts");
   const { seal } = await import("../src/token-seal.ts");
   const { ctxFor } = await import("../test-support/recorder.ts");
@@ -221,5 +233,5 @@ test("googleComplete drops queued revocations after reconnecting", async () => {
   ctx.url = new URL(ctx.request.url);
   const res = await googleComplete(ctx);
   assert.equal(res.status, 200);
-  assert.ok(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'"));
+  assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'"), false);
 });

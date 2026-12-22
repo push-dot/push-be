@@ -5,6 +5,8 @@ import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 import { revokeGoogle } from "../oauth-revocations.ts";
+import { InvalidGrant, tokenRequest } from "../google-oauth.ts";
+import type { Tokens } from "../google-oauth.ts";
 import type { Query, QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
@@ -15,7 +17,6 @@ import type { Ctx } from "../types.ts";
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
-const SCOPE_DRIVE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -41,7 +42,6 @@ type NewIntegration = {
 type MessageList = { ids: Array<string>; next: string; history: string };
 type EventList = { events: Array<GoogleEvent>; next: string; page: string; calendarName: string };
 type Integration = Row & { scopes: Array<string> };
-type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
 type GoogleEvent = { id: string; status: string; summary: string; timeZone: string; startsAt: string; endsAt: string };
 
@@ -51,8 +51,7 @@ const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.fi
 
 class SyncTokenInvalid extends Error {}
 
-/** The refresh token is revoked or expired: retrying cannot help, the user must reconnect (O-210). */
-export class InvalidGrant extends Error {}
+export { InvalidGrant };
 
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
@@ -167,23 +166,6 @@ const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   return gi;
 };
 
-const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tokens> => {
-  const res = await http(ctx)("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-  });
-  const body = objectOf(await res.json().catch(() => ({})));
-  if (body.error === "invalid_grant") {throw new InvalidGrant();}
-  if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
-  return {
-    accessToken: String(body.access_token),
-    refreshToken: String(body.refresh_token ?? ""),
-    expiresIn: Number(body.expires_in ?? 0),
-    scope: String(body.scope ?? ""),
-  };
-};
-
 const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
   const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE);
@@ -215,16 +197,6 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
 export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
   routerCheck(ctx);
   const gi = await requireConnection(ctx);
-  return (await accessTokenFor(ctx, gi)).token;
-};
-
-/** Drive imports only work after the user granted drive.file for files they picked. */
-export const googleDriveToken = async (ctx: Ctx): Promise<string> => {
-  routerCheck(ctx);
-  const gi = await requireConnection(ctx);
-  if (!gi.scopes.includes(SCOPE_DRIVE)) {
-    throw new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
-  }
   return (await accessTokenFor(ctx, gi)).token;
 };
 
@@ -436,7 +408,6 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   await putIntegration(ctx, gi);
   // The new connection may be another account; the next sync names it.
   await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = NULL WHERE user_id = $1", [ctx.user.id]);
-  await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'", [ctx.user.id]);
   return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
 };
 
@@ -452,21 +423,29 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
       "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, attempts, next_attempt_at, created_at) VALUES ($1,$2,'google',decode($3,'base64'),decode($4,'base64'),0,$5,$6)",
       [revocationId, ctx.user.id, sealed.ct, sealed.nonce, addMs(ctx, 3_600_000), ts(ctx.now)]);
     await query(q,
-      "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
+      "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE') DELETE FROM google_integrations WHERE user_id = $1",
       [ctx.user.id]);
     await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
   };
   await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
-  let token: string | null = null;
-  try {
-    const key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null;
-    if (key) {token = await open(key, sealed.ct, sealed.nonce, ctx.user.id, PURPOSE);}
-  } catch {
-    token = null;
-  }
-  if (token !== null && await revokeGoogle(http(ctx), token)) {
-    await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
+  const drive = await one(ctx.deps.query,
+    "SELECT 1 FROM google_drive_connections WHERE user_id = $1", [ctx.user.id]);
+  if (!drive) {
+    // This was the last Google connection: older waiting revocations become due now.
+    await query(ctx.deps.query,
+      "UPDATE oauth_revocations SET next_attempt_at = $3 WHERE user_id = $1 AND provider = 'google' AND id <> $2",
+      [ctx.user.id, revocationId, ts(ctx.now)]);
+    let token: string | null = null;
+    try {
+      const key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null;
+      if (key) {token = await open(key, sealed.ct, sealed.nonce, ctx.user.id, PURPOSE);}
+    } catch {
+      token = null;
+    }
+    if (token !== null && await revokeGoogle(http(ctx), token)) {
+      await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
+    }
   }
   return noContent(ctx.rid);
 };

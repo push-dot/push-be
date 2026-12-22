@@ -8199,6 +8199,77 @@
         ],
         "type": "object"
       },
+      "DriveFile": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pickedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sourceId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "IMPORTING",
+              "READY",
+              "FAILED"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mimeType",
+          "status",
+          "sourceId",
+          "pickedAt"
+        ],
+        "type": "object"
+      },
+      "DriveIntegration": {
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DriveFile"
+            },
+            "type": "array"
+          },
+          "needsReauth": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "connected",
+          "needsReauth",
+          "files"
+        ],
+        "type": "object"
+      },
       "Error": {
         "properties": {
           "error": {
@@ -29011,9 +29082,318 @@
         "x-owner": "gateway"
       }
     },
+    "/api/v1/integrations/drive": {
+      "delete": {
+        "description": "Works with the flag off and answers 204 also when nothing is connected. Deletes the Drive connection, its picked files and imported Drive sources. The token is queued for revocation and Google is called immediately only when no Calendar/Gmail connection remains, because revoking one Google token can end every grant of the user for our app.",
+        "operationId": "deleteIntegrationsDrive",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Disconnect Google Drive and delete its imported sources",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      },
+      "get": {
+        "description": "Never 403. enabled false when GOOGLE_DRIVE_ENABLED is off or the Google client credentials/token cipher are missing; then connected is false and files is []. connected means a Drive connection exists without needs_reauth. needsReauth true (with connected false) means Google refused the stored token: offer to connect again. files lists every picked file, newest pick first, whenever the feature is on, also while needsReauth. A row IMPORTING for over 10 minutes reads as FAILED. sourceId is the imported RAG source, null when not imported.",
+        "operationId": "getIntegrationsDrive",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DriveIntegration"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Get Google Drive connection status and picked files",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/drive/callback": {
+      "get": {
+        "description": "Google redirects here after the picker. Consumes the state, checks the picked ids (at most 20 per pick and 100 stored files), exchanges the code and redirects to push://integrations/drive/callback?code=<integration code>. Errors redirect with status=error and reason: authorization_denied (the user cancelled or sent no code), no_files (no usable picked_file_ids), too_many_files (more than 20 picked, or more than 100 with the stored files), exchange_failed (token request failed or the grant lacks drive.file). A used, expired, wrong-purpose or userless state is 401 UNAUTHENTICATED.",
+        "operationId": "getIntegrationsDriveCallback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "picked_file_ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "iss",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to the app with a one-time code, or status=error and a reason",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "Google Drive picker callback",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/drive/connect": {
+      "post": {
+        "description": "Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.",
+        "operationId": "postIntegrationsDriveConnect",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "codeChallenge": {
+                    "type": "string"
+                  },
+                  "redirectUri": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "redirectUri",
+                  "codeChallenge"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "authorizationUrl": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "authorizationUrl",
+                        "state",
+                        "expiresAt"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Start a Google Drive connection with Google's file picker",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/drive/exchange": {
+      "post": {
+        "description": "Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.",
+        "operationId": "postIntegrationsDriveExchange",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "codeVerifier": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "codeVerifier"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "files": {
+                          "items": {
+                            "$ref": "#/components/schemas/DriveFile"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "files"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Finish the Drive connection and import the picked files",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/integrations/drive/files/{fileId}": {
+      "delete": {
+        "description": "Works with the flag off. 400 VALIDATION_ERROR when fileId is not a Drive file id; 404 NOT_FOUND when the file is not in the user's picked list.",
+        "operationId": "deleteIntegrationsDriveFilesByFileId",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fileId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Remove one picked Drive file and its imported source",
+        "tags": [
+          "integrations"
+        ],
+        "x-owner": "core"
+      }
+    },
     "/api/v1/integrations/drive/import": {
       "post": {
-        "description": "K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.",
+        "description": "K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read.",
         "operationId": "postIntegrationsDriveImport",
         "parameters": [
           {

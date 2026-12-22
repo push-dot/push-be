@@ -13,8 +13,6 @@ import { USER, ctxFor, parseJson, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-12-19T00:00:00Z");
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
-const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
-const DRIVE = "https://www.googleapis.com/auth/drive.file";
 const NOTION_PAGE = "01234567-89ab-cdef-0123-456789abcdef";
 
 const driveFetch: typeof fetch = async (input) => {
@@ -57,7 +55,7 @@ const githubFetch: typeof fetch = async (input) => {
   return new Response("{}", { status: 404 });
 };
 
-const googleIntegration = async (master: string, scopes: Array<string>) => {
+const driveConnection = async (master: string) => {
   const sealed = await encryptAes(await masterKey(master), "access-token", USER, "google");
   return {
     user_id: USER,
@@ -66,17 +64,16 @@ const googleIntegration = async (master: string, scopes: Array<string>) => {
     refresh_ciphertext: null,
     refresh_nonce: null,
     token_expires_at: null,
-    created_at: "2026-12-01T00:00:00Z",
-    updated_at: "2026-12-01T00:00:00Z",
-    scopes,
+    needs_reauth: false,
   };
 };
 
 test("a picked Drive file is imported as a RAG source and never touches memory", async () => {
   const master = "drive-master";
-  const integration = await googleIntegration(master, [GMAIL, CALENDAR, DRIVE]);
+  const connection = await driveConnection(master);
   const { calls, query } = recorder((sql) => {
-    if (sql.includes("FROM google_integrations")) {return [integration];}
+    if (sql.includes("FROM google_drive_connections")) {return [connection];}
+    if (sql.startsWith("SELECT 1 FROM google_drive_files")) {return [{ "?column?": 1 }];}
     if (sql.includes("INSERT INTO sources")) {return [{ id: "source-drive" }];}
     if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: "job-ingest", queue: "q:ingest" }];}
     return null;

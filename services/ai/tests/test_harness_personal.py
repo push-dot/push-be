@@ -48,6 +48,7 @@ _TIERS = {
     "find_free_slots": Tier.READ,
     "watch_calendar": Tier.RISKY_WRITE,
     "propose_followup": Tier.RISKY_WRITE,
+    "drive_list_files": Tier.READ,
     "drive_import_file": Tier.RISKY_WRITE,
     "notion_import_page": Tier.RISKY_WRITE,
     "github_list_files": Tier.READ,

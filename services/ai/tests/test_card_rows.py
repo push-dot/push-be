@@ -128,7 +128,7 @@ def test_every_word_of_a_card_is_in_the_english_table():
         *cards._TOOL_LABELS.values(), *APPROVE_LABELS.values(),
         *(label for label, _sql in cards._NAMES.values()),
         *(word for rows in cards._FIXED.values() for row in rows for word in row),
-        "날짜", "시간", "시작", "끝", "예", "아니요", "파일 ID", "비어 있음",
+        "날짜", "시간", "시작", "끝", "예", "아니요", "비어 있음",
         "첨부 서류", "첨부 파일", "메모", "캘린더",
     ]
     assert sorted({word for word in words if HANGUL.search(english_text(word))}) == []
@@ -247,6 +247,8 @@ async def test_every_name_lookup_runs_on_the_real_schema(caplog):
         for field in cards._NAMES:
             with pytest.raises(cards.MissingItem):
                 await cards._named(DB(pool), uuid4(), field, uuid4())
+        with pytest.raises(cards.MissingItem):
+            await cards._named(DB(pool), uuid4(), "file_id", "1AbCdEfGhIjKlMnOp")
         assert (await cards._calendar_row(DB(pool), uuid4()))["value"] == cards.CALENDAR
         assert not caplog.records
     finally:

@@ -779,17 +779,48 @@ async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str
         }
 
 
-async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
+async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     if not _flag_on("GOOGLE_DRIVE_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
     result = await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/drive/import",
+        "GET",
+        "/api/v1/integrations/drive",
         user_id=ctx.user_id,
         company_id=ctx.company_id,
-        json={"fileId": args.file_id},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
     )
+    raw = result.get("files")
+    files = [
+        {
+            "id": str(item.get("id") or ""),
+            "name": as_data(str(item.get("name") or ""), "google_drive"),
+            "mimeType": str(item.get("mimeType") or ""),
+            "status": str(item.get("status") or ""),
+        }
+        for item in raw if isinstance(item, dict)
+    ] if isinstance(raw, list) else []
+    return {
+        "connected": result.get("connected") is True,
+        "needsReauth": result.get("needsReauth") is True,
+        "files": files,
+    }
+
+
+async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    try:
+        result = await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/drive/import",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"fileId": args.file_id},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code not in {"NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH"}:
+            raise
+        return {"error": err.code}
     return {
         "text": as_data(str(result.get("text") or ""), "google_drive"),
         "sourceId": result.get("sourceId"),
@@ -1886,6 +1917,8 @@ PERSONAL_TOOLS = [
           _search_calendar_events, "Google 캘린더 일정을 찾아요"),
     _spec("find_free_slots", Tier.READ, FreeSlotsArgs, _find_free_slots,
           "캘린더에서 빈 시간을 찾아요"),
+    _spec("drive_list_files", Tier.READ, EmptyArgs, _drive_list_files,
+          "고른 Drive 파일 목록을 봐요"),
     _spec("drive_import_file", Tier.RISKY_WRITE, DriveImportArgs, _drive_import_file,
           "Drive 파일을 자료로 가져와요"),
     _spec("notion_import_page", Tier.RISKY_WRITE, NotionImportArgs, _notion_import_page,
@@ -1988,6 +2021,7 @@ FLAG_TOOL_ENV = {
     "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
     "create_google_event": "GOOGLE_CALENDAR_ENABLED",
     "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
+    "drive_list_files": "GOOGLE_DRIVE_ENABLED",
     "drive_import_file": "GOOGLE_DRIVE_ENABLED",
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",

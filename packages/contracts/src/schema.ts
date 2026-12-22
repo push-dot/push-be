@@ -2799,6 +2799,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/integrations/drive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Google Drive connection status and picked files
+         * @description Never 403. enabled false when GOOGLE_DRIVE_ENABLED is off or the Google client credentials/token cipher are missing; then connected is false and files is []. connected means a Drive connection exists without needs_reauth. needsReauth true (with connected false) means Google refused the stored token: offer to connect again. files lists every picked file, newest pick first, whenever the feature is on, also while needsReauth. A row IMPORTING for over 10 minutes reads as FAILED. sourceId is the imported RAG source, null when not imported.
+         */
+        get: operations["getIntegrationsDrive"];
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect Google Drive and delete its imported sources
+         * @description Works with the flag off and answers 204 also when nothing is connected. Deletes the Drive connection, its picked files and imported Drive sources. The token is queued for revocation and Google is called immediately only when no Calendar/Gmail connection remains, because revoking one Google token can end every grant of the user for our app.
+         */
+        delete: operations["deleteIntegrationsDrive"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/drive/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Google Drive picker callback
+         * @description Google redirects here after the picker. Consumes the state, checks the picked ids (at most 20 per pick and 100 stored files), exchanges the code and redirects to push://integrations/drive/callback?code=<integration code>. Errors redirect with status=error and reason: authorization_denied (the user cancelled or sent no code), no_files (no usable picked_file_ids), too_many_files (more than 20 picked, or more than 100 with the stored files), exchange_failed (token request failed or the grant lacks drive.file). A used, expired, wrong-purpose or userless state is 401 UNAUTHENTICATED.
+         */
+        get: operations["getIntegrationsDriveCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/drive/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a Google Drive connection with Google's file picker
+         * @description Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.
+         */
+        post: operations["postIntegrationsDriveConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/drive/exchange": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish the Drive connection and import the picked files
+         * @description Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.
+         */
+        post: operations["postIntegrationsDriveExchange"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/drive/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove one picked Drive file and its imported source
+         * @description Works with the flag off. 400 VALIDATION_ERROR when fileId is not a Drive file id; 404 NOT_FOUND when the file is not in the user's picked list.
+         */
+        delete: operations["deleteIntegrationsDriveFilesByFileId"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/integrations/drive/import": {
         parameters: {
             query?: never;
@@ -2810,7 +2914,7 @@ export interface paths {
         put?: never;
         /**
          * Import a user-picked Drive file into RAG
-         * @description K-06: drive.file only. 403 FEATURE_DISABLED unless Drive is enabled; 415 for non-text files.
+         * @description K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read.
          */
         post: operations["postIntegrationsDriveImport"];
         delete?: never;
@@ -8059,6 +8163,22 @@ export interface components {
             status: "STORED";
             /** @enum {string} */
             textQuality: "UNKNOWN";
+        };
+        DriveFile: {
+            id: string;
+            mimeType: string;
+            name: string;
+            /** Format: date-time */
+            pickedAt: string;
+            sourceId: string | null;
+            /** @enum {string} */
+            status: "IMPORTING" | "READY" | "FAILED";
+        };
+        DriveIntegration: {
+            connected: boolean;
+            enabled: boolean;
+            files: components["schemas"]["DriveFile"][];
+            needsReauth: boolean;
         };
         Error: {
             error: {
@@ -15071,6 +15191,169 @@ export interface operations {
                         };
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsDrive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DriveIntegration"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsDrive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getIntegrationsDriveCallback: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+                scope?: string;
+                picked_file_ids?: string;
+                iss?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the app with a one-time code, or status=error and a reason */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsDriveConnect: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    codeChallenge: string;
+                    redirectUri: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            authorizationUrl: string;
+                            /** Format: date-time */
+                            expiresAt: string;
+                            state: string;
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsDriveExchange: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    codeVerifier: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            files: components["schemas"]["DriveFile"][];
+                        };
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteIntegrationsDriveFilesByFileId: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

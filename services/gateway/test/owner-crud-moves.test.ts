@@ -78,6 +78,16 @@ test("google integration routes go to core", () => {
   assert.equal(ownerOf("POST", `/api/v1/integrations/google/messages/${ID}/link`), "core");
 });
 
+test("drive integration routes go to core", () => {
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/connect"), "core");
+  assert.equal(ownerOf("GET", "/api/v1/integrations/drive/callback"), "core");
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/exchange"), "core");
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/import"), "core");
+  assert.equal(ownerOf("DELETE", `/api/v1/integrations/drive/files/${ID}`), "core");
+  assert.equal(ownerOf("GET", "/api/v1/integrations/drive"), "core");
+  assert.equal(ownerOf("DELETE", "/api/v1/integrations/drive"), "core");
+});
+
 test("document routes go to core except rendering and the AI revision proposal", () => {
   assert.equal(ownerOf("GET", "/api/v1/documents"), "core");
   assert.equal(ownerOf("POST", "/api/v1/documents"), "core");

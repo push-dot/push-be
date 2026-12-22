@@ -193,6 +193,10 @@ _NAMES = {
 }
 
 
+# A Drive id is not a UUID; only a file the user picked has a row.
+_DRIVE_FILE = "SELECT name FROM google_drive_files WHERE file_id = $1 AND user_id = $2"
+
+
 class MissingItem(Exception):
     """The call names a record that is gone or is not the user's: there is nothing to ask."""
 
@@ -273,16 +277,19 @@ def _moment(value: Any) -> str:
     return str(value) if at is None else f"{_day(at)} {_clock(at)} ({_zone(at)})"
 
 
-async def _record(db, sql: str, key: UUID, user_id):
+async def _record(db, sql: str, key: UUID | str, user_id):
     return await db.q().fetchrow(sql, key, UUID(str(user_id)))
 
 
 async def _named(db, user_id, field: str, value: Any) -> list[dict]:
     label, sql = _NAMES[field]
+    key: UUID | str
     try:
         key = UUID(str(value))
     except ValueError:
-        return [_said("파일 ID" if field == "file_id" else label, value)]
+        if field != "file_id":
+            return [_said(label, value)]
+        sql, key = _DRIVE_FILE, str(value)
     try:
         row = await _record(db, sql, key, user_id)
         name = "" if row is None else str(row["name"] or "").strip()
