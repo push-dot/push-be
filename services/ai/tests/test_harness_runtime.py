@@ -6,21 +6,29 @@ from types import SimpleNamespace
 from typing import ClassVar
 from uuid import UUID
 
+import httpx
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import MemorySaver
+from pydantic import BaseModel
 
 from app.config import Config
 from app.domain import entities as ent
-from app.domain.errors import DomainError
+from app.domain.errors import FAILED_REPLY, DomainError
 from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
+from app.harness.core_client import CoreClient
+from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, settle_turn
+from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
+from app.harness.tools import HarnessSpec, ToolSpec
 from app.infrastructure.store_chat_jobs import assistant_message_id
 from app.queue.worker import JobCancelled, JobFailed
+from tests.fakes import ScriptedChat
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 from tests.r2_fake import object_key
 
@@ -1028,7 +1036,8 @@ async def test_a_set_intent_wins_over_the_plain_request(monkeypatch):
 async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위주로 봐줘"):
     from tests.harness_fakes import Rows
 
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=tasks, next=())
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]}, tasks=tasks, next=())
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1041,7 +1050,7 @@ async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1102,7 +1111,7 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
         state=SimpleNamespace(values={}),
     )
     snapshot = SimpleNamespace(
-        values={"resume": resume, "messages": messages},
+        values={"resume": resume, "messages": [AIMessage(content="답"), *messages]},
         tasks=(task,) if waiting else (),
         next=(),
     )
@@ -1121,7 +1130,7 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1534,7 +1543,9 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
 
     resume = {"status": "active", "phase": gate}
     rows = Rows({"company_id": None, "resume_state": resume})
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card(gate),), next=("resume_flow",))
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]},
+        tasks=(_waiting_card(gate),), next=("resume_flow",))
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1547,7 +1558,7 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1593,7 +1604,9 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     from tests.harness_fakes import Rows
 
     resume = {"status": "active", "phase": "strategy"}
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card("strategy"),), next=("resume_flow",))
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]},
+        tasks=(_waiting_card("strategy"),), next=("resume_flow",))
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1607,7 +1620,7 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
         yield
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
@@ -1691,3 +1704,430 @@ def test_decline_counters_reset_each_turn():
     state = runtime_module._state(_payload(), {})
     assert state["declines"] == 0
     assert state["declined_tools"] == []
+
+
+class _ReadArgs(BaseModel):
+    id: str
+
+
+def _scripted_read_graph(model):
+    async def read(_ctx, args):
+        return {"id": args.id}
+
+    spec = HarnessSpec(id="personal", prompt="help", tools=[
+        ToolSpec("get_posting", Tier.READ, _ReadArgs, read, lambda _args: "공고"),
+    ])
+    return build_harness_graph(
+        spec, MemorySaver(), model=model,
+        db=Rows({"company_id": None, "resume_state": None}), core=object())
+
+
+class _BlankGraph:
+    """A turn whose last assistant message is blank, with optional streamed tokens/cards."""
+
+    def __init__(self, *, tokens=(), cards=(), resume=None):
+        self.tokens = tokens
+        self.cards = cards
+        self.values = {"messages": [AIMessage(content="")], "resume": resume or {}}
+
+    async def aget_state(self, config, subgraphs=False):
+        return SimpleNamespace(values=self.values, tasks=(), next=())
+
+    async def astream(self, state, config, stream_mode=None, subgraphs=False):
+        for token in self.tokens:
+            yield (), "custom", {"token": token}
+        for card in self.cards:
+            yield (), "custom", card
+        yield (), "values", self.values
+
+
+def _blank_ctx(text: str):
+    ctx = _runtime_ctx()
+    ctx.job["payload"]["text"] = text
+    ctx.job["payload"]["ai"] = None
+    return ctx
+
+
+def _blank_runtime(monkeypatch, graph, model=None):
+    svc = service(Rows({"company_id": None, "resume_state": None}))
+    runtime = HarnessRuntime(svc)
+    monkeypatch.setattr(runtime, "_graph", lambda _spec: graph)
+    if model is not None:
+        monkeypatch.setattr(runtime, "_model", lambda _payload, _ai, _turn: model)
+    return svc, runtime
+
+
+def _read_call(index: int) -> dict:
+    return {
+        "name": "get_posting", "args": {"id": f"p{index}"},
+        "id": f"r{index}", "type": "tool_call",
+    }
+
+
+async def test_blank_capped_answer_fails_the_turn_with_the_fallback(monkeypatch):
+    model = ScriptedChat([
+        {"tool_calls": [_read_call(i) for i in range(8)]},
+        {"content": ""},
+        {"content": ""},
+    ])
+    graph = _scripted_read_graph(model)
+    svc, runtime = _blank_runtime(monkeypatch, graph, model)
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["details"] == {"cause": "EMPTY_REPLY", "retryable": True}
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [FAILED_REPLY]
+    assert [kind for kind, _ in ctx.events][-1] == "error"
+    assert not [kind for kind, _ in ctx.events if kind == "done"]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("USER", "안녕"), ("ASSISTANT", FAILED_REPLY)]
+    operation = svc.ops_created[-1]
+    assert operation.status == ent.OP_FAILED
+    assert operation.result is None
+    assert operation.error == ent.OperationError(
+        code="PROVIDER_ERROR", message=FAILED_REPLY, retryable=True)
+
+
+async def test_blank_after_a_lead_in_token_streams_and_stores_the_fallback(monkeypatch):
+    graph = _BlankGraph(tokens=["확인 중"])
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [
+        "확인 중\n\n" + FAILED_REPLY]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("USER", "안녕"), ("ASSISTANT", FAILED_REPLY)]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("hello", "I couldn't write a reply. Please send it again in a moment."),
+    ("안녕", FAILED_REPLY),
+])
+async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text, expected):
+    from app.domain.errors import FAILED_REPLY_EN
+
+    assert expected in {FAILED_REPLY, FAILED_REPLY_EN}
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
+    ctx = _blank_ctx(text)
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [expected]
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [expected]
+
+
+@pytest.mark.parametrize("origin", ["check", "briefing", "routine"])
+async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, caplog, origin):
+    from app.queue.worker import _outcome
+
+    model = ScriptedChat([{"content": ""}, {"content": ""}])
+    svc, runtime = _blank_runtime(monkeypatch, _scripted_read_graph(model), model)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin=origin, system_note=True)
+
+    with caplog.at_level("INFO"):
+        result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result == {"cause": "EMPTY_REPLY"}
+    assert _outcome(result) is None  # no push
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert [kind for kind, _ in ctx.events][-1] == "done"
+    assert svc.messages == []
+    assert svc.ops_created == []
+    assert "turn.empty_reply" in caplog.text
+
+
+async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
+    ctx = _blank_ctx("")
+    ctx.job["payload"].update(
+        origin="routine", resume={"approvalId": str(UUID(int=7)), "optionId": "approve"})
+
+    async def stored_card(_approval_id):
+        return "EVIDENCE_DRAFT", {}
+
+    monkeypatch.setattr(runtime, "_stored_card", stored_card)
+    ctx.job["payload"]["resume"]["optionId"] = "add"
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [FAILED_REPLY]
+
+
+async def test_a_stopped_turn_gets_no_fallback(monkeypatch):
+    class Stopped(_BlankGraph):
+        stopped = False
+
+        async def astream(self, state, config, stream_mode=None, subgraphs=False):
+            async for item in super().astream(state, config, stream_mode, subgraphs):
+                yield item
+            self.stopped = True
+
+    graph = Stopped()
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    async def cancelled(_job_id):
+        return graph.stopped
+
+    with pytest.raises(JobCancelled):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, cancelled)
+
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert svc.messages == []
+    assert svc.ops_created == []
+
+
+async def test_a_resume_flow_that_ends_blank_fails_the_same_way(monkeypatch):
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph(resume={"status": "done"}))
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert err.value.error["details"]["cause"] == "EMPTY_REPLY"
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [FAILED_REPLY]
+
+
+async def test_a_turn_that_ends_at_a_card_without_text_is_not_a_failure(monkeypatch):
+    graph = _BlankGraph(cards=[{"type": "plan", "id": "plan-1"}])
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result.get("operationId")
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [""]
+    operation = svc.ops_created[-1]
+    assert operation.status == ent.OP_SUCCEEDED
+    assert operation.result is not None
+    assert not [payload for kind, payload in ctx.events if kind == "token"]
+class _RecordingLC(ScriptedLC):
+    seen: ClassVar[list[list]] = []
+
+    async def ainvoke(self, messages, **kwargs):
+        type(self).seen.append(list(messages))
+        return await super().ainvoke(messages, **kwargs)
+
+
+def _assert_provider_order(messages):
+    """Every tool call is answered directly after its assistant message; no orphan results."""
+    covered = set()
+    for index, message in enumerate(messages):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            for offset, call in enumerate(message.tool_calls, start=1):
+                assert index + offset < len(messages), (index, call)
+                result = messages[index + offset]
+                assert isinstance(result, ToolMessage), (index, call, result)
+                assert result.tool_call_id == call["id"]
+                covered.add(index + offset)
+    for index, message in enumerate(messages):
+        if isinstance(message, ToolMessage):
+            assert index in covered, f"orphan tool result at {index}: {message.tool_call_id}"
+
+
+def _core_recorder():
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json={"data": {}})
+
+    return requests, CoreClient(
+        "http://core.test", "secret", transport=httpx.MockTransport(handler))
+
+
+def _start_document_calls():
+    return {"tool_calls": [
+        {"name": "start_document", "args": {}, "id": "sd1", "type": "tool_call"},
+        {"name": "get_my_profile", "args": {}, "id": "gp1", "type": "tool_call"},
+        {"name": "list_documents", "args": {}, "id": "ld1", "type": "tool_call"},
+    ]}
+
+
+def _choice(items):
+    return next(
+        chunk for mode, chunk in items
+        if mode == "custom" and chunk.get("type") == "choice"
+    )
+
+
+def _approval(items):
+    return next(
+        chunk for mode, chunk in items
+        if mode == "custom" and chunk.get("type") == "approval"
+    )
+
+
+async def _start_document_card(runtime, text="서류 만들어줘"):
+    first = await run(runtime, _payload(text))
+    return first, _choice(first)
+
+
+async def test_close_card_answers_once_and_does_not_run_the_other_calls():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": "닫은 뒤 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    _first, gate = await _start_document_card(runtime)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": gate["id"], "optionId": "cancel"}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "닫은 뒤 답"
+
+
+async def test_resume_based_submit_reaches_the_next_card_without_running_the_other_calls():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": json.dumps({"message": "자료를 올려 주세요"})},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    _first, gate = await _start_document_card(runtime)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    second = await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": gate["id"], "optionId": "resume_based"}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert _choice(second)["type"] == "choice"
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "자료를 올려 주세요"
+
+
+async def test_a_typed_message_instead_of_a_tap_closes_the_card_and_answers_once():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": "FLOW"},
+        {"content": "typed 답"},
+        {"content": "닫힘 답"},
+        {"content": "extra 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    await _start_document_card(runtime)
+
+    second = await run(runtime, _payload(
+        "이력서부터 쓰기", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
+    for messages in _RecordingLC.seen:
+        _assert_provider_order(messages)
+    gate = _choice(second)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        resume={"approvalId": gate["id"], "optionId": "cancel"}))
+
+    assert len(_RecordingLC.seen) == 1
+    assert requests == []
+    for messages in _RecordingLC.seen:
+        _assert_provider_order(messages)
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "닫힘 답"
+
+
+@pytest.mark.parametrize("option_id", ["approve", "reject"])
+async def test_an_approval_card_with_other_calls_keeps_provider_order(option_id):
+    ScriptedLC.replies = [
+        {"tool_calls": [
+            {"name": "get_my_profile", "args": {}, "id": "gp1", "type": "tool_call"},
+            {"name": "list_documents", "args": {}, "id": "ld1", "type": "tool_call"},
+            {"name": "create_calendar_event", "args": {
+                "type": "INTERVIEW",
+                "title": "면접",
+                "starts_at": "2026-10-23T01:00:00Z",
+                "ends_at": "2026-10-23T02:00:00Z",
+            }, "id": "cc1", "type": "tool_call"},
+        ]},
+        {"content": "일정 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    first = await run(runtime, _payload("면접 일정 잡아줘", access_mode="ALWAYS_ASK"))
+    card = _approval(first)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": card["id"], "optionId": option_id}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert not [path for method, path in requests if method == "GET"]
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "일정 답"
+
+
+async def test_a_stored_bad_order_is_fixed_for_the_provider_not_rewritten():
+    history = [
+        HumanMessage(content="이전", id="h1"),
+        AIMessage(content="", id="a1", tool_calls=[
+            {"name": "get_my_profile", "args": {}, "id": "r1", "type": "tool_call"},
+            {"name": "list_documents", "args": {}, "id": "r2", "type": "tool_call"},
+            {"name": "list_bookmarks", "args": {}, "id": "r3", "type": "tool_call"},
+        ]),
+        ToolMessage(content='{"r": 1}', tool_call_id="r1", id="t1"),
+        AIMessage(content="중간 답", id="a2"),
+        ToolMessage(content='{"r": 2}', tool_call_id="r2", id="t2"),
+        ToolMessage(content='{"r": 3}', tool_call_id="r3", id="t3"),
+    ]
+    ScriptedLC.replies = [{"content": "새 답"}]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    graph = runtime._graph(REGISTRY["personal"])
+    config = {"configurable": {"thread_id": str(CONV)}}
+    await graph.aupdate_state(config, {"messages": history})
+
+    await run(runtime, _payload("새 질문"))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "새 답"
+    stored = await graph.aget_state(config)
+    kept = [m.id for m in stored.values["messages"] if getattr(m, "id", "") in {
+        "h1", "a1", "t1", "a2", "t2", "t3"}]
+    assert kept == ["h1", "a1", "t1", "a2", "t2", "t3"], "stored history is not rewritten"

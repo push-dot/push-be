@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
+from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
@@ -186,7 +187,8 @@ async def test_same_pasted_text_twice_inserts_one_row():
 
 
 async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(), next=())
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]}, tasks=(), next=())
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -196,7 +198,7 @@ async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)

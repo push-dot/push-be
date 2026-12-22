@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
+import logging
+
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 from pydantic import BaseModel
 
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
-from app.harness.graph import _child_resume, astream_harness, build_harness_graph
+from app.harness.graph import _EMPTY_NOTE, _child_resume, astream_harness, build_harness_graph
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
@@ -134,6 +137,38 @@ async def test_agent_messages_carry_kst_now_after_the_fixed_prompt():
         if isinstance(message, SystemMessage) and str(message.content).startswith("지금은 ")
     ]
     assert len(notes) == 1
+
+
+async def test_request_fills_a_tool_call_that_never_got_a_result():
+    runs = []
+    model = ScriptedChat([{"content": "done"}])
+    graph, _db = _graph(model, runs)
+    history = [
+        HumanMessage(content="earlier"),
+        AIMessage(
+            content="",
+            tool_calls=[_call("bookmark_posting", "c1"), _call("apply_to_posting", "c2")],
+        ),
+        ToolMessage(content="{}", tool_call_id="c1"),
+        AIMessage(content="answered"),
+        HumanMessage(content="next"),
+    ]
+    await _events(graph, {**_input("AUTO", "next"), "messages": history})
+    sent = model.seen[-1]
+    calls = [
+        call["id"] for message in sent if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
+    answered = {
+        message.tool_call_id for message in sent if isinstance(message, ToolMessage)
+    }
+    assert calls == ["c1", "c2"]
+    assert set(calls) <= answered
+    missing = [
+        message for message in sent
+        if isinstance(message, ToolMessage) and message.tool_call_id == "c2"
+    ]
+    assert [message.content for message in missing] == ['{"error": "NOT_RUN"}']
 
 
 async def test_resume_approve_executes_once():
@@ -317,7 +352,8 @@ async def test_after_cap_the_model_answers_without_tool_calls():
     await _events(graph, _input("BYPASS"))
     state = await graph.aget_state(_config())
     assert len(runs) == 8
-    assert len(model.seen) == 2
+    # The capped answer was blank (tool calls are dropped at the cap), so it is asked once more.
+    assert len(model.seen) == 3
     assert not state.values["messages"][-1].tool_calls
 
 
@@ -1049,3 +1085,75 @@ async def test_sensitive_numbers_never_reach_a_write_tool():
     tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
     assert tool_messages and "SENSITIVE_VALUE_BLOCKED" in tool_messages[-1].content
     assert "900101-1234567" not in tool_messages[-1].content
+async def test_a_capped_turn_with_a_blank_answer_asks_once_more_for_text():
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"content": ""},
+        {"content": "정리했어요"},
+    ])
+    graph = _read_graph(model, runs)
+    await _events(graph, _input("AUTO"))
+
+    state = await graph.aget_state(_config())
+    replies = [m for m in state.values["messages"] if isinstance(m, AIMessage)]
+    assert replies[-1].content == "정리했어요"
+    assert len(model.seen) == 3, "one retry after the blank capped answer"
+    assert model.seen[-1][-1].content == _EMPTY_NOTE
+
+
+async def test_a_blank_first_answer_without_tools_is_asked_once_more():
+    runs = []
+    model = ScriptedChat([{"content": ""}, {"content": "정리했어요"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+
+    state = await graph.aget_state(_config())
+    replies = [m for m in state.values["messages"] if isinstance(m, AIMessage)]
+    assert replies[-1].content == "정리했어요"
+    assert len(model.seen) == 2
+    assert model.seen[-1][-1].content == _EMPTY_NOTE
+
+
+async def test_blank_answers_log_finish_reason_and_dropped_tool_calls(caplog):
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"tool_calls": [_call("get_posting", "extra")]},
+        {"content": "정리했어요"},
+    ])
+    graph = _read_graph(model, runs)
+    with caplog.at_level(logging.INFO, logger="app.events"):
+        await _events(graph, _input("AUTO"))
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "app.events"]
+    empty = [event for event in events if event["event"] == "turn.empty_reply"]
+    assert len(empty) == 1
+    assert empty[0]["attempt"] == 1
+    assert empty[0]["capped"] is True
+    assert empty[0]["dropped_tool_call"] is True
+    assert "finish_reason" in empty[0]
+    assert not {"text", "content", "message", "reply", "answer", "args"} & set(empty[0])
+
+
+async def test_two_blank_answers_log_both_attempts(caplog):
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"content": ""},
+        {"content": ""},
+    ])
+    graph = _read_graph(model, runs)
+    with caplog.at_level(logging.INFO, logger="app.events"):
+        await _events(graph, _input("AUTO"))
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "app.events"]
+    empty = [event for event in events if event["event"] == "turn.empty_reply"]
+    assert [event["attempt"] for event in empty] == [1, 2]
+    assert [event["dropped_tool_call"] for event in empty] == [False, False]
+    assert len(model.seen) == 3, "one retry only"
