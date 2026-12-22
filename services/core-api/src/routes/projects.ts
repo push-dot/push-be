@@ -732,15 +732,16 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   }
   let token: string | null = null;
   let secretWritten = false;
-  let managedHash: string | null = null;
+  let managedHash = "";
   try {
     token = await installationToken(ctx, installationId, { repo: repoFullName });
     let secretValue: string;
     if (access === "CREDIT") {
-      const issued = await issueRunKey(ctx, runId, reserved ?? 0n, (hash) =>
-        query(ctx.deps.query, "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1", [runId, hash, now]));
+      const issued = await issueRunKey(ctx, runId, reserved ?? 0n, async (hash) => {
+        managedHash = hash;
+        await query(ctx.deps.query, "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1", [runId, hash, now]);
+      });
       secretValue = issued.key;
-      managedHash = issued.hash;
     } else {
       secretValue = key ?? "";
     }

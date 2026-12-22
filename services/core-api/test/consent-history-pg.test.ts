@@ -289,7 +289,7 @@ test("every agreement and withdrawal keeps its version and time, and access read
     "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'history fixture', 'FREE', $2::timestamptz)",
     [user, EARLIER]);
   const events = async (kind: string) => (await pg!.query(
-    "SELECT version, agreed, at FROM user_agreement_events WHERE user_id = $1::uuid AND kind = $2::text ORDER BY ctid", [user, kind])).rows;
+    "SELECT version, agreed, at FROM user_agreement_events WHERE user_id = $1::uuid AND kind = $2::text ORDER BY xmin::text::bigint", [user, kind])).rows;
   const states = async (kind: string) => (await events(kind)).map((row) => [row.version, row.agreed]);
   const steps = [
     { aiTransfer: true, aiTransferVersion: "2.0" }, { aiTransfer: false }, { aiTransfer: false },

@@ -16,8 +16,10 @@ import { CODE_OFF_MESSAGE, codeOff, codePlan } from "../../../code-api/src/plan.
 import { HttpError } from "../http.ts";
 import type { Ctx } from "../types.ts";
 
-export async function openCodeSession(ctx: Ctx, conversationId: string, approvalId: string): Promise<{ id: string; path: string }> {
-  if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+/** One HMAC-signed POST to code-api as the user of `ctx`. `publicPath` is the path behind CODE_ORIGIN. */
+const callCode = async (
+  ctx: Ctx, call: { path: string; publicPath: string; audience: "user" | "internal"; idempotencyKey: string; nonce: string; body: string },
+): Promise<Response> => {
   const secret = (ctx.env.CODE_HMAC_SECRET || "").trim();
   const origin = (ctx.env.CODE_ORIGIN || "").trim().replace(/\/$/, "");
   if (!secret || (!ctx.env.CODE && !origin)) {
@@ -28,38 +30,54 @@ export async function openCodeSession(ctx: Ctx, conversationId: string, approval
   }
   const plan = codePlan(ctx.user.plan);
   if (!plan) {throw new HttpError(403, "PLAN_REQUIRED", "code sessions require the PRO plan", { requiredPlan: "PRO" });}
-  const path = "/internal/code/sessions";
-  const body = JSON.stringify({
-    userId: ctx.user.id,
-    title: "Code",
-    conversationId,
-    approvalId,
-    prompt: "Code 세션에서 진행",
-  });
   const input: CodeSignInput = {
     ts: String(Math.floor(ctx.now.getTime() / 1000)),
     method: "POST",
-    path,
+    path: call.path,
     query: "",
-    audience: "internal",
+    audience: call.audience,
     actAs: ctx.user.id.toLowerCase(),
     plan,
-    idempotencyKey: `approval:${approvalId}`,
-    nonce: "",
-    body,
+    idempotencyKey: call.idempotencyKey,
+    nonce: call.nonce,
+    body: call.body,
   };
   const signed = await signCodeRequest(secret, input);
   const headers = new Headers({ "content-type": "application/json" });
   applyCodeHeaders(headers, input, signed);
   headers.set("x-trace-id", ctx.traceId ?? ctx.rid);
-  const workerUrl = `https://code-api.internal${path}`;
-  const request = new Request(workerUrl, { method: "POST", headers, body });
-  const res = ctx.env.CODE
-    ? await ctx.env.CODE.fetch(request)
-    : await (ctx.deps.fetch ?? fetch)(new Request(
-      origin ? `${origin}/api/v1/internal/code/sessions` : workerUrl,
-      { method: "POST", headers, body },
+  const workerUrl = `https://code-api.internal${call.path}`;
+  return ctx.env.CODE
+    ? ctx.env.CODE.fetch(new Request(workerUrl, { method: "POST", headers, body: call.body }))
+    : (ctx.deps.fetch ?? fetch)(new Request(
+      origin ? `${origin}${call.publicPath}` : workerUrl,
+      { method: "POST", headers, body: call.body },
     ));
+};
+
+/** The stop button of a Code session (code-api `stream/cancel`): the running turn ends, a session without one is left alone. */
+export const stopCodeSession = async (ctx: Ctx, sessionId: string): Promise<boolean> => {
+  const path = `/api/v1/code/sessions/${sessionId}/stream/cancel`;
+  const res = await callCode(ctx, { path, publicPath: path, audience: "user", idempotencyKey: "", nonce: crypto.randomUUID(), body: "" });
+  return res.ok;
+};
+
+export async function openCodeSession(ctx: Ctx, conversationId: string, approvalId: string): Promise<{ id: string; path: string }> {
+  if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+  const res = await callCode(ctx, {
+    path: "/internal/code/sessions",
+    publicPath: "/api/v1/internal/code/sessions",
+    audience: "internal",
+    idempotencyKey: `approval:${approvalId}`,
+    nonce: "",
+    body: JSON.stringify({
+      userId: ctx.user.id,
+      title: "Code",
+      conversationId,
+      approvalId,
+      prompt: "Code 세션에서 진행",
+    }),
+  });
   const payload: unknown = await res.json().catch(() => null);
   const session = readSession(payload);
   if (!res.ok || !session) {

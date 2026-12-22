@@ -13,7 +13,7 @@ const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_O
  * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
  * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80). `store` keeps the hash with the run.
  */
-export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<unknown>): Promise<{ key: string; hash: string }> => {
+export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>): Promise<{ key: string; hash: string }> => {
   // Every request of a run goes out with this key, so no key means nothing is sent.
   await requireAgentConsent(ctx, { ownFiles: false });
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
@@ -29,14 +29,10 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, 
   const key = String(body.key ?? "");
   const hash = String(asJsonObject(body.data).hash ?? "");
   if (!key || !hash) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
-  try {
-    await store(hash);
-    // Taken back before the hash was stored: stopRunKeys did not find this key. Taken back later: it does.
-    await requireAgentConsent(ctx, { ownFiles: false });
-  } catch (error) {
-    await revokeRunKey(ctx, hash);
-    throw error;
-  }
+  // The caller takes the key back when this or anything after it fails.
+  await store(hash);
+  // Taken back before the hash was stored: stopRunKeys did not find this key. Taken back later: it does.
+  await requireAgentConsent(ctx, { ownFiles: false });
   return { key, hash };
 };
 
