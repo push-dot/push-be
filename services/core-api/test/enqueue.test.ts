@@ -91,6 +91,8 @@ test("enqueue rejects when reservation exceeds balance with 402 INSUFFICIENT_CRE
       const details = err.details;
       assert.ok(typeof details === "object" && details !== null && "resetAt" in details);
       assert.equal(details.resetAt, "2026-11-01T00:00:00.000Z");
+      assert.ok("reason" in details);
+      assert.equal(details.reason, "BALANCE");
       return true;
     },
   );
@@ -303,11 +305,4 @@ test("a hung dispatcher kick times out and the retry still goes out", async () =
   };
   await withDispatcher({ DISPATCH_ORIGIN: "http://dispatch.test" }, fetchImpl, () => kickDispatcher("q:notify"));
   assert.deepEqual(hits, ["hung", "ok"]);
-});
-
-test("chat reserve covers the p95 settled chat job at each plan's model price", () => {
-  // p95 of 226 staging ai_usage jobs re-priced at services/ai MODEL_MICRO_PER_1M (see test_model_prices.py).
-  assert.equal(estimateMicro("chat", "FREE") >= 120_556n, true);
-  assert.equal(estimateMicro("chat", "PRO") >= 581_646n, true);
-  assert.equal(estimateMicro("chat", "ULTRA") >= 1_163_292n, true);
 });

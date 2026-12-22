@@ -213,6 +213,27 @@ class AIGate:
         await self.db.run(work)
         return out
 
+    async def raise_hold(self, job_id, usage_id, total: int) -> str | None:
+        """See queue/credits.py raise_hold. A busy owner row lets the call go: the close still writes off what the
+        balance does not cover."""
+        if queue_backend() != "redis" or not job_id:
+            return None
+        from app.queue.credits import lock_busy, raise_hold
+
+        short = None
+
+        async def work():
+            nonlocal short
+            short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow())
+
+        try:
+            await self.db.run(work)
+        except Exception as err:
+            if not lock_busy(err):
+                raise
+            logging.getLogger(__name__).warning("hold not raised, owner row busy: job %s", job_id)
+        return short
+
     async def _settle(self, usage_id: Optional[UUID], model: str,
                       input_tokens: int, output_tokens: int,
                       generation: int | None = None) -> None:

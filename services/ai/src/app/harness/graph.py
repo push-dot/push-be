@@ -22,7 +22,8 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError
+from app.domain.errors import INSUFFICIENT_CREDITS, DomainError
+from app.domain.ui_text import english_text
 from app.framework.log_event import (
     MODEL_REFUSED,
     STREAM_STALLED,
@@ -102,11 +103,27 @@ _EMPTY_NOTE = (
     "방금 답이 비어 있었어요. 도구를 부르지 말고, "
     "지금까지 확인한 내용으로 사용자에게 보낼 답을 글로 써요."
 )
+# The credits cannot cover another full call: one short answer without tools ends the turn.
+_CLOSING_NOTES = {
+    "RUNNING_TURNS": "지금 만들고 있는 다른 답변이 크레딧을 잡고 있어서 이번 답은 여기서 끝내야 해요. 도구를 부르지 말고, "
+                     "지금까지 확인한 내용으로 세 문장 안에 답해요. 다른 답변이 끝나면 다시 보내 달라고 알려요.",
+    "BALANCE": "이번 달 크레딧이 부족해서 이번 답은 여기서 끝내야 해요. 도구를 부르지 말고, 지금까지 확인한 내용으로 "
+               "세 문장 안에 답해요. 크레딧은 다음 달 1일에 다시 채워진다고 알려요.",
+}
+_CLOSING_TEXTS = {
+    "RUNNING_TURNS": "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.",
+    "BALANCE": "크레딧이 부족해서 여기까지 확인했어요. 크레딧은 다음 달 1일에 다시 채워져요.",
+}
 # A blank answer is retried once, and the retry is still a blank answer when it has no text.
 def _blank(reply) -> bool:
     return reply is None or (
         not getattr(reply, "tool_calls", None) and not _content(reply).strip()
     )
+
+
+def _short_of(err: DomainError) -> str:
+    """Why the hold could not grow, "" for any other error."""
+    return str((err.details or {}).get("reason") or "") if err.code == INSUFFICIENT_CREDITS else ""
 
 
 _REPEAT_NOTE = (
@@ -1256,21 +1273,37 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 conversation_id=str(state.get("conversation_id") or ""),
             )
 
+        short = ""
         try:
             reply = await call(messages)
         except DomainError as err:
-            if not is_context_overflow(err):
+            short = _short_of(err) if hasattr(chat, "closing") else ""
+            if not short and not is_context_overflow(err):
                 raise
             reply = None
-            async for retry_messages in recovery_messages(messages, remembered, chat):
-                try:
-                    reply = await call(retry_messages)
-                    break
-                except DomainError as again:
-                    if not is_context_overflow(again):
-                        raise
-            if reply is None:
-                raise
+            if short:
+                closing = [*messages, SystemMessage(content=_CLOSING_NOTES[short])]
+                if turn_lang.get() == "en":
+                    closing.append(SystemMessage(content=english_note()))
+                reply = await _complete(
+                    chat.closing(), closing, text_only=True, quiet=plan_only,
+                    user_id=str(state.get("user_id") or ""),
+                    conversation_id=str(state.get("conversation_id") or ""))
+                if _blank(reply):
+                    text = _CLOSING_TEXTS[short]
+                    text = english_text(text) if turn_lang.get() == "en" else text
+                    emit({"token": text})
+                    reply = AIMessage(content=text)
+            else:
+                async for retry_messages in recovery_messages(messages, remembered, chat):
+                    try:
+                        reply = await call(retry_messages)
+                        break
+                    except DomainError as again:
+                        if not is_context_overflow(again):
+                            raise
+                if reply is None:
+                    raise
 
         def log_empty(reply, attempt: int) -> None:
             meta = getattr(reply, "response_metadata", None) or {}
@@ -1295,7 +1328,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 log_empty(retry, 2)
             if retry is not None:
                 reply = retry
-        if not over and _asks_in_text(state, reply):
+        if not over and not short and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
             if getattr(retry, "tool_calls", None):

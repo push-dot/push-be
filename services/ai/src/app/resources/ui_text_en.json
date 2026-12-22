@@ -674,5 +674,7 @@
  "시간": "Time",
  "예": "Yes",
  "아니요": "No",
- "파일 ID": "File ID"
+ "파일 ID": "File ID",
+ "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.": "I had to stop here because credits ran short. Please send it again when your other answers are done.",
+ "크레딧이 부족해서 여기까지 확인했어요. 크레딧은 다음 달 1일에 다시 채워져요.": "I had to stop here because you're out of credits. They refill on the 1st of next month."
 }

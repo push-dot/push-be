@@ -52,7 +52,7 @@
   "HANDOVER_EXPIRED": {"status":[],"stream":true,"ko":"넘겨받은 작업이 만료됐어요. 다시 시작해 주세요.","en":"The handed-over task expired. Start again."},
   "IDEMPOTENCY_CONFLICT": {"status":[409],"ko":"같은 요청이 이미 처리되고 있어요. 잠시 뒤에 확인해 주세요.","en":"This request is already being processed. Check back shortly."},
   "IDENTITY_NOT_ACCEPTED": {"status":[422],"ko":"여권, 운전면허, 외국인등록번호는 받지 않아요.","en":"Passport, driver's license and foreign registration numbers are not accepted."},
-  "INSUFFICIENT_CREDITS": {"status":[402],"ko":"크레딧이 부족해요. 충전한 뒤 다시 해 주세요.","en":"Not enough credits. Top up and try again."},
+  "INSUFFICIENT_CREDITS": {"status":[402],"ko":"이번 달 크레딧이 부족해요. 다음 달 1일에 다시 채워져요.","en":"You're out of credits for this month. They refill on the 1st of next month.","reasons":{"RUNNING_TURNS":{"ko":"다른 답변이 끝나면 다시 보내 주세요.","en":"Please send it again when your other answers are done."}}},
   "INTEGRATION_REQUIRED": {"status":[409],"ko":"연결이 필요한 기능이에요. 먼저 연결한 뒤 다시 해 주세요.","en":"This needs a connection first. Connect and try again."},
   "INTERNAL": {"status":[500,503],"ko":"잠시 문제가 생겼어요. 조금 뒤에 다시 해 주세요.","en":"Something went wrong. Please try again later."},
   "INVALID_CREDENTIALS": {"status":[401],"ko":"로그인 정보가 맞지 않아요. 다시 확인해 주세요.","en":"Those sign-in details don't match. Check them and try again."},

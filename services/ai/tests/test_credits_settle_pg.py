@@ -18,7 +18,7 @@ from app.db import DB
 from app.domain.entities import AiUsage
 from app.infrastructure.store_ai import AiUsageStore
 from app.queue.admin import AdminJobs
-from app.queue.credits import ShortBalance, available_micro, release_job, settle_job
+from app.queue.credits import ShortBalance, available_micro, raise_hold, release_job, settle_job
 from app.queue.dispatcher import PgJobs
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
@@ -792,3 +792,87 @@ async def test_a_retried_blank_job_counts_once_toward_the_daily_free_limit(pg):
 
     assert await write_offs(pool, "user_id", user) == [30, 20, 30, 30]
     assert await available(pool, user) == 970
+
+
+async def raised(pool, jid, total, usage_id=None):
+    async with pool.acquire() as conn, conn.transaction():
+        return await raise_hold(conn, jid, usage_id or uuid4(), total, NOW)
+
+
+async def held(pool, jid):
+    return int(await pool.fetchval("SELECT amount_micro FROM credit_reservations WHERE job_id = $1", jid))
+
+
+@pytest.mark.asyncio
+async def test_a_hold_grows_while_the_balance_covers_it_and_never_shrinks(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 0)
+
+    assert await raised(pool, jid, 1000) is None and await held(pool, jid) == 1000
+    assert await raised(pool, jid, 300) is None and await held(pool, jid) == 1000
+    assert await raised(pool, jid, 1001) == "BALANCE" and await held(pool, jid) == 1000
+
+
+@pytest.mark.asyncio
+async def test_a_hold_that_only_other_running_turns_block_says_so(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 0)
+    await job(pool, uid, 800, 0)
+
+    assert await raised(pool, jid, 500) == "RUNNING_TURNS"
+    assert await raised(pool, jid, 1100) == "BALANCE"
+    assert await held(pool, jid) == 100
+
+
+@pytest.mark.asyncio
+async def test_two_parallel_raises_never_both_take_the_last_credits(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jobs = [await job(pool, uid, 100, 0) for _ in range(2)]
+
+    answers = await asyncio.gather(*(raised(pool, jid, 700) for jid in jobs))
+
+    assert sorted(answers, key=str) == [None, "RUNNING_TURNS"]
+    assert sorted([await held(pool, jid) for jid in jobs]) == [100, 700]
+
+
+@pytest.mark.asyncio
+async def test_usage_already_written_is_not_taken_twice_from_the_balance(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 400)
+
+    assert await raised(pool, jid, 601) == "BALANCE"
+    assert await raised(pool, jid, 600) is None
+    assert await held(pool, jid) == 1000
+
+
+@pytest.mark.asyncio
+async def test_the_turns_own_usage_row_is_not_added_to_its_total(pg):
+    pool, user, _ = pg
+    uid = await user()
+    await grant(pool, 1000, user=uid)
+    jid = await job(pool, uid, 100, 300)
+    own = await pool.fetchval("SELECT id FROM ai_usage WHERE job_id = $1", jid)
+
+    assert await raised(pool, jid, 1001, own) == "BALANCE"
+    assert await raised(pool, jid, 1000, own) is None
+    assert await held(pool, jid) == 1000
+
+
+@pytest.mark.asyncio
+async def test_a_company_hold_grows_from_the_company_balance(pg):
+    pool, user, company = pg
+    uid = await user()
+    cid = await company(uid)
+    await grant(pool, 500, company=cid)
+    jid = await job(pool, uid, 100, 0, company=cid)
+
+    assert await raised(pool, jid, 500) is None
+    assert await raised(pool, jid, 501) == "BALANCE"

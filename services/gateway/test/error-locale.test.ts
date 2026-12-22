@@ -48,6 +48,20 @@ test("localizeError gives English user messages and leaves Korean and success re
   assert.equal(await localizeError(ok, "en"), ok);
 });
 
+test("a reason with its own sentence is told in both languages, whoever wrote the body", async () => {
+  const body = { error: { code: "INSUFFICIENT_CREDITS", message: "m", userMessage: "old", requestId: "r", details: { reason: "RUNNING_TURNS" } } };
+  const said = async (lang: "ko" | "en", details: unknown) => {
+    const response = await localizeError(Response.json({ error: { ...body.error, details } }, { status: 402 }), lang);
+    const read: { error: { userMessage: string } } = await response.json();
+    return read.error.userMessage;
+  };
+
+  assert.equal(await said("ko", { reason: "RUNNING_TURNS" }), "다른 답변이 끝나면 다시 보내 주세요.");
+  assert.equal(await said("en", { reason: "RUNNING_TURNS" }), "Please send it again when your other answers are done.");
+  assert.equal(await said("ko", { reason: "BALANCE" }), "old");
+  assert.match(await said("en", { reason: "BALANCE" }), /1st of next month/);
+});
+
 test("localizeError gives the Notion reconnect message in both languages", async () => {
   const original = errorResponse(409, "NOTION_RECONNECT_REQUIRED", "notion connection was revoked or expired", "rid");
   const korean = await readJson<{ error: { userMessage: string } }>(original.clone());

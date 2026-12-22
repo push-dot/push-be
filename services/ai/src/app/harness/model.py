@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Any, Final
 
@@ -8,7 +9,7 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
 
 from app.domain import entities as ent
-from app.domain.errors import DomainError, provider_error
+from app.domain.errors import INSUFFICIENT_CREDITS, DomainError, provider_error
 from app.domain.plan_levers import PlanLevers, provider_for
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
@@ -24,6 +25,33 @@ def stub_reply(text: str) -> str:
 
 # Whole-call ceiling; long reasoning drafts can stream for minutes but never forever.
 _CALL_TIMEOUT_SECONDS: Final = 180
+
+
+# The one call that ends a turn whose credits ran out: enough for three sentences.
+CLOSING_MAX_TOKENS: Final = 400
+_TOOL_TOKENS: dict[str, int] = {}
+
+
+def _text_tokens(text: str) -> int:
+    """At least what the tokenizers of the plan models count: Hangul up to one token a character, Latin about 1/3."""
+    wide = sum(1 for char in text if ord(char) > 127)
+    return wide + (len(text) - wide) // 3 + 1
+
+
+def _message_tokens(message) -> int:
+    content = getattr(message, "content", "")
+    if isinstance(content, list):
+        content = "".join(str(part.get("text", "")) if isinstance(part, dict) else str(part) for part in content)
+    return _text_tokens(str(content)) + _text_tokens(str(getattr(message, "tool_calls", None) or ""))
+
+
+def _tool_tokens(tool) -> int:
+    name = str(getattr(tool, "name", ""))
+    if name not in _TOOL_TOKENS:
+        schema = _for_model(tool).tool_call_schema
+        schema = schema if isinstance(schema, dict) else schema.model_json_schema()
+        _TOOL_TOKENS[name] = _text_tokens(str(getattr(tool, "description", "")) + json.dumps(schema, ensure_ascii=False))
+    return _TOOL_TOKENS[name]
 
 
 def _for_model(tool):
@@ -64,6 +92,8 @@ class GateModel:
     """Tool-calling chat model behind AIGate. One credit reservation per turn."""
 
     tier: str = "main"
+    # Set only on the closing call: its output limit, and the sign that the hold is not raised for it.
+    max_tokens: int | None = None
 
     def __init__(self, gate, user_id, ai: ent.AiOptions, job_id, turn: dict,
                  tools=(), cls=None, http_async_client=None):
@@ -79,6 +109,32 @@ class GateModel:
     def bind_tools(self, tools, **kwargs):
         return GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
                          tools, self.cls, self.http_async_client)
+
+    def closing(self):
+        """The same model without tools for one short last answer; it runs on whatever balance is left."""
+        model = GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
+                          (), self.cls, self.http_async_client)
+        model.max_tokens = CLOSING_MAX_TOKENS
+        return model
+
+    async def _cover(self, messages, model: str, tools, config) -> None:
+        """Before a call, grow the turn's hold to what it used plus the most its open calls can cost."""
+        grow = getattr(self.gate, "raise_hold", None)
+        if grow is None or not self.job_id or self.max_tokens is not None:
+            return
+        tokens = sum(_message_tokens(m) for m in messages) + sum(_tool_tokens(t) for t in tools)
+        need = ent.ai_cost_micro_credits("OPENAI", model, tokens, config.chat_max_output_tokens)
+        async with self.turn.setdefault("lock", asyncio.Lock()):
+            # One entry per task: subagents call at the same time, and a retry replaces its own first try.
+            calls = self.turn.setdefault("open_calls", {})
+            calls[asyncio.current_task()] = need
+            used = ent.ai_cost_micro_credits(
+                "OPENAI", self.turn.get("model") or model,
+                self.turn.get("input_tokens", 0), self.turn.get("output_tokens", 0))
+            short = await grow(self.job_id, self.turn.get("usage_id"), used + sum(calls.values()))
+            if short:
+                calls.pop(asyncio.current_task(), None)
+                raise DomainError(402, INSUFFICIENT_CREDITS, "insufficient credits", {"reason": short})
 
     async def _hold(self, messages, ai: ent.AiOptions) -> None:
         """The turn's one plan check and one reservation, both under the turn's main model `ai`,
@@ -117,10 +173,11 @@ class GateModel:
             await self._hold(messages, self.ai)
         config = self._config()
         model = model or self.ai.model
+        await self._cover(messages, model, self.tools if tools else (), config)
         web = bool(self.ai.web_search)
         lc = chat_model_for(
             PlanLevers(model, self.ai.effort, "", "", "", 0),
-            web_search=web, streaming=True, config=config, cls=self.cls,
+            web_search=web, streaming=True, config=config, cls=self.cls, max_tokens=self.max_tokens,
             http_async_client=self.http_async_client)
         store = getattr(self.gate, "usage", None)
         callback = None
@@ -135,6 +192,7 @@ class GateModel:
         return runnable, invoke
 
     def _add_usage(self, reply) -> None:
+        self.turn.get("open_calls", {}).pop(asyncio.current_task(), None)
         usage: dict = {}
         _apply_usage(reply, usage)
         self.turn["input_tokens"] = self.turn.get("input_tokens", 0) + usage.get("input_tokens", 0)

@@ -51,7 +51,10 @@ export const reserveCredits = async (
   if (input.amount <= 0n) {return;}
   const available = await availableMicro(tx, input.userId, input.companyId);
   if (available < input.amount) {
+    // Enough once the running turns end: the user only has to wait, not to buy.
+    const running = available + await reservedMicro(tx, input.userId, input.companyId) >= input.amount;
     throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", {
+      reason: running ? "RUNNING_TURNS" : "BALANCE",
       resetAt: nextMonthlyReset(input.now ?? new Date()),
     });
   }
