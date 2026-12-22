@@ -77,12 +77,26 @@ export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Pro
     const id = String(row.id);
     const userId = String(row.user_id);
     const provider = String(row.provider);
-    const connected = provider === "notion"
-      ? await one(deps.query, "SELECT 1 AS connected FROM notion_connections WHERE user_id = $1", [userId])
-      : await one(deps.query, "SELECT 1 AS connected FROM google_integrations WHERE user_id = $1", [userId]);
-    if (connected) {
-      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
-      continue;
+    if (provider === "notion") {
+      const connected = await one(deps.query,
+        "SELECT 1 AS connected FROM notion_connections WHERE user_id = $1", [userId]);
+      if (connected) {
+        await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+        continue;
+      }
+    } else {
+      // Revoking one Google token can end every grant of the user for our app, so wait while
+      // either Google connection (Calendar/Gmail or Drive) still exists.
+      const calendar = await one(deps.query,
+        "SELECT 1 AS connected FROM google_integrations WHERE user_id = $1", [userId]);
+      const drive = calendar ? null : await one(deps.query,
+        "SELECT 1 AS connected FROM google_drive_connections WHERE user_id = $1", [userId]);
+      if (calendar || drive) {
+        await query(deps.query,
+          "UPDATE oauth_revocations SET next_attempt_at = $2 WHERE id = $1",
+          [id, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
+        continue;
+      }
     }
     let revoked: boolean;
     if (key) {
