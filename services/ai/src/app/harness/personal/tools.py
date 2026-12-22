@@ -976,7 +976,7 @@ async def _apply_rows(args, db) -> list[dict]:
 
 
 _STAGE_APPLICATION = (
-    "SELECT a.stage, coalesce(j.title, p.title, '') AS title "
+    "SELECT a.stage, coalesce(j.title, p.title, '') AS title, p.id AS posting_id "
     "FROM applications a "
     "JOIN jobs j ON j.id = a.job_id "
     "LEFT JOIN job_postings p ON p.id = j.source_posting_id "
@@ -1008,6 +1008,9 @@ async def _stage_rows(args, db) -> list[dict]:
         {"label": "지원", "value": str(_cell(row, "title") or ""), "verbatim": True},
         {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
     ]
+    # Core answers 409 APPLICATION_WITHDRAWN from then on; only a Push posting takes applications.
+    if stage == "WITHDRAWN" and _cell(row, "posting_id"):
+        rows.append({"label": "바뀌는 것", "value": "이 공고에는 다시 지원할 수 없어요"})
     if note:
         rows.append({"label": "메모", "value": str(note), "verbatim": True})
     return rows

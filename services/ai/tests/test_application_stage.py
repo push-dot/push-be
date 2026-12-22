@@ -156,6 +156,15 @@ async def test_stage_rows_include_the_note():
     }
 
 
+async def test_withdrawing_says_that_applying_again_is_not_possible():
+    row = {"stage": "APPLIED", "title": "백엔드 엔지니어"}
+    line = {"label": "바뀌는 것", "value": "이 공고에는 다시 지원할 수 없어요"}
+
+    assert (await _rows(_RowsDb(uuid4(), {**row, "posting_id": uuid4()}), stage="WITHDRAWN"))[-1] == line
+    assert line not in await _rows(_RowsDb(uuid4(), {**row, "posting_id": None}), stage="WITHDRAWN")
+    assert line not in await _rows(_RowsDb(uuid4(), {**row, "posting_id": uuid4()}), stage="REJECTED")
+
+
 async def test_stage_rows_for_an_unknown_application_are_empty():
     assert await _rows(_RowsDb(uuid4(), None)) == []
 
