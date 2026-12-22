@@ -246,10 +246,11 @@ const issueKey = async (ctx: Ctx, runId: string): Promise<Response> => {
   }
   let hash = "";
   try {
-    const issued = await issueRunKey(ctx, runId, BigInt(String(claimed.amount_micro)));
-    hash = issued.hash;
-    await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
-      [runId, hash, ctx.now.toISOString()]);
+    const issued = await issueRunKey(ctx, runId, BigInt(String(claimed.amount_micro)), async (made) => {
+      hash = made;
+      await query(ctx.deps.query, "UPDATE code_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1",
+        [runId, made, ctx.now.toISOString()]);
+    });
     return data(201, { runId, openrouterKey: issued.key, timingMs: { key: Date.now() - began } }, ctx.rid);
   } catch (error) {
     if (hash) {await revokeKey(ctx, runId, hash);}

@@ -58,7 +58,8 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
 }
 
 async function route(received: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
-  const request = await maskResidentNumbersInBody(received, path);
+  const request = await maskResidentNumbersInBody(received, path,
+    async () => await isInternalCall(received, env, rid) !== false);
   const now = deps.now ?? (() => new Date());
   const limits = deps.limits ?? { user: 600, public: 60, windowMs: 60_000 };
   if ((request.method === "GET" || request.method === "HEAD")

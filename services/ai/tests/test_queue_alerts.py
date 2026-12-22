@@ -67,6 +67,27 @@ async def test_a_failed_balance_check_says_nothing_instead_of_recovered(answer):
         assert await provider_conditions(client, "k", "https://openrouter.test/api/v1") == {}
 
 
+async def test_the_dispatcher_reads_the_balance_with_its_own_client_and_the_alert_follows(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.test/api/v1")
+    seen = []
+
+    class Told:
+        async def evaluate(self, conditions, _now, redis):
+            seen.append(conditions)
+
+    def answer(request):
+        path = request.url.path
+        data = {"total_credits": 10, "total_usage": 6} if path.endswith("/credits") else {"limit": None}
+        return httpx.Response(200, json={"data": data})
+
+    async with _client(answer) as client:
+        box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), None, SECRET, alerts=Told(), client=client)
+        await box.check_provider(NOW)
+        await box.check_alerts(NOW)
+    assert (seen[0]["ai_balance_10"][0], seen[0]["ai_balance_5"][0]) == (True, True)
+
+
 async def test_a_low_balance_is_told_once_a_day():
     sent = []
 
