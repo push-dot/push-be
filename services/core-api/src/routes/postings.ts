@@ -1182,7 +1182,7 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4,
        stage_entered_at = COALESCE(stage_entered_at, '{}'::jsonb) || CASE WHEN COALESCE(stage_entered_at, '{}'::jsonb) ? $3 THEN '{}'::jsonb ELSE jsonb_build_object($3, $4::timestamptz) END
-       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5) AND stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN')
          AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
@@ -1190,7 +1190,7 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
     if (!isUndefinedColumn(error)) {throw error;}
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4
-       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5) AND stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN')
          AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
@@ -1198,6 +1198,11 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
   if (!updated && closedGuard !== null) {
     const again = await requirePostingMember(ctx, postingId);
     if (again.closed_at !== null && again.closed_at !== undefined) {throw postingClosed();}
+  }
+  if (!updated) {
+    // The applicant may withdraw between the read above and this write; that decision stays.
+    const latest = await loadApplicant(ctx, postingId, applicationId);
+    if (TERMINAL_STAGES.has(String(latest.stage))) {throw new HttpError(409, "INVALID_TRANSITION", "terminal stage");}
   }
   if (!updated && expected !== null) {throw revisionConflict(Number((await loadApplicant(ctx, postingId, applicationId)).revision));}
   if (!updated) {throw notFound();}

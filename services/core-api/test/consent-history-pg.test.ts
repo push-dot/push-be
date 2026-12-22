@@ -253,6 +253,7 @@ test("AI transfer versions: which are current, and an older app never lowers one
   assert.deepEqual(await state({ aiTransfer: true }), ["1.0", false]);
   // An employer account agrees on the web with its own text and may do so without touching the reference data.
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "web-employer-1.0" }), ["web-employer-1.0", true]);
+  assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "web-employer-1.1" }), ["web-employer-1.1", true]);
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "2.0" }), ["2.0", true]);
   assert.deepEqual(await state({ referenceData: true }), ["2.0", true]);
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "1.0" }), ["2.0", true]);
