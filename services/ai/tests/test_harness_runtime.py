@@ -8,19 +8,25 @@ from uuid import UUID
 
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import MemorySaver
+from pydantic import BaseModel
 
 from app.config import Config
 from app.domain import entities as ent
-from app.domain.errors import DomainError
+from app.domain.errors import FAILED_REPLY, DomainError
 from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
+from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, settle_turn
+from app.harness.policy import Tier
 from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
+from app.harness.tools import HarnessSpec, ToolSpec
 from app.infrastructure.store_chat_jobs import assistant_message_id
 from app.queue.worker import JobCancelled, JobFailed
+from tests.fakes import ScriptedChat
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 from tests.r2_fake import object_key
 
@@ -1074,7 +1080,8 @@ async def test_a_set_intent_wins_over_the_plain_request(monkeypatch):
 async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위주로 봐줘"):
     from tests.harness_fakes import Rows
 
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=tasks, next=())
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]}, tasks=tasks, next=())
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1087,7 +1094,7 @@ async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1148,7 +1155,7 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
         state=SimpleNamespace(values={}),
     )
     snapshot = SimpleNamespace(
-        values={"resume": resume, "messages": messages},
+        values={"resume": resume, "messages": [AIMessage(content="답"), *messages]},
         tasks=(task,) if waiting else (),
         next=(),
     )
@@ -1167,7 +1174,7 @@ async def _gate_turn(monkeypatch, *, waiting, resume, text, answer=None, error=N
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1580,7 +1587,9 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
 
     resume = {"status": "active", "phase": gate}
     rows = Rows({"company_id": None, "resume_state": resume})
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card(gate),), next=("resume_flow",))
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]},
+        tasks=(_waiting_card(gate),), next=("resume_flow",))
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1593,7 +1602,7 @@ async def _new_message_at_card(monkeypatch, text, gate="strategy"):
         return
         yield
 
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
@@ -1639,7 +1648,9 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     from tests.harness_fakes import Rows
 
     resume = {"status": "active", "phase": "strategy"}
-    snapshot = SimpleNamespace(values={"resume": resume}, tasks=(_waiting_card("strategy"),), next=("resume_flow",))
+    snapshot = SimpleNamespace(
+        values={"resume": resume, "messages": [AIMessage(content="답")]},
+        tasks=(_waiting_card("strategy"),), next=("resume_flow",))
 
     class FakeGraph:
         async def aget_state(self, config, subgraphs=False):
@@ -1653,7 +1664,7 @@ async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
         yield
 
     monkeypatch.setattr(HarnessRuntime, "_stream_graph", stream)
-    async def persist(self, *args):
+    async def persist(self, *args, **kwargs):
         return None
 
     monkeypatch.setattr(HarnessRuntime, "_persist", persist)
@@ -1737,3 +1748,146 @@ def test_decline_counters_reset_each_turn():
     state = runtime_module._state(_payload(), {})
     assert state["declines"] == 0
     assert state["declined_tools"] == []
+
+
+class _ReadArgs(BaseModel):
+    id: str
+
+
+def _scripted_read_graph(model):
+    async def read(_ctx, args):
+        return {"id": args.id}
+
+    spec = HarnessSpec(id="personal", prompt="help", tools=[
+        ToolSpec("get_posting", Tier.READ, _ReadArgs, read, lambda _args: "공고"),
+    ])
+    return build_harness_graph(
+        spec, MemorySaver(), model=model,
+        db=Rows({"company_id": None, "resume_state": None}), core=object())
+
+
+class _BlankGraph:
+    """A turn whose last assistant message is blank, with optional streamed tokens/cards."""
+
+    def __init__(self, *, tokens=(), cards=(), resume=None):
+        self.tokens = tokens
+        self.cards = cards
+        self.values = {"messages": [AIMessage(content="")], "resume": resume or {}}
+
+    async def aget_state(self, config, subgraphs=False):
+        return SimpleNamespace(values=self.values, tasks=(), next=())
+
+    async def astream(self, state, config, stream_mode=None, subgraphs=False):
+        for token in self.tokens:
+            yield (), "custom", {"token": token}
+        for card in self.cards:
+            yield (), "custom", card
+        yield (), "values", self.values
+
+
+def _blank_ctx(text: str):
+    ctx = _runtime_ctx()
+    ctx.job["payload"]["text"] = text
+    ctx.job["payload"]["ai"] = None
+    return ctx
+
+
+def _blank_runtime(monkeypatch, graph, model=None):
+    svc = service(Rows({"company_id": None, "resume_state": None}))
+    runtime = HarnessRuntime(svc)
+    monkeypatch.setattr(runtime, "_graph", lambda _spec: graph)
+    if model is not None:
+        monkeypatch.setattr(runtime, "_model", lambda _payload, _ai, _turn: model)
+    return svc, runtime
+
+
+def _read_call(index: int) -> dict:
+    return {
+        "name": "get_posting", "args": {"id": f"p{index}"},
+        "id": f"r{index}", "type": "tool_call",
+    }
+
+
+async def test_blank_capped_answer_fails_the_turn_with_the_fallback(monkeypatch):
+    model = ScriptedChat([
+        {"tool_calls": [_read_call(i) for i in range(8)]},
+        {"content": ""},
+        {"content": ""},
+    ])
+    graph = _scripted_read_graph(model)
+    svc, runtime = _blank_runtime(monkeypatch, graph, model)
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert err.value.error["code"] == "PROVIDER_ERROR"
+    assert err.value.error["details"] == {"cause": "EMPTY_REPLY", "retryable": True}
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [FAILED_REPLY]
+    assert [kind for kind, _ in ctx.events][-1] == "error"
+    assert not [kind for kind, _ in ctx.events if kind == "done"]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("USER", "안녕"), ("ASSISTANT", FAILED_REPLY)]
+    operation = svc.ops_created[-1]
+    assert operation.status == ent.OP_FAILED
+    assert operation.result is None
+    assert operation.error == ent.OperationError(
+        code="PROVIDER_ERROR", message=FAILED_REPLY, retryable=True)
+
+
+async def test_blank_after_a_lead_in_token_streams_and_stores_the_fallback(monkeypatch):
+    graph = _BlankGraph(tokens=["확인 중"])
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [
+        "확인 중\n\n" + FAILED_REPLY]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("USER", "안녕"), ("ASSISTANT", FAILED_REPLY)]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("hello", "I couldn't write a reply. Please send it again in a moment."),
+    ("안녕", FAILED_REPLY),
+])
+async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text, expected):
+    from app.domain.errors import FAILED_REPLY_EN
+
+    assert expected in {FAILED_REPLY, FAILED_REPLY_EN}
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
+    ctx = _blank_ctx(text)
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [expected]
+    assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [expected]
+
+
+async def test_a_resume_flow_that_ends_blank_fails_the_same_way(monkeypatch):
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph(resume={"status": "done"}))
+    ctx = _blank_ctx("안녕")
+
+    with pytest.raises(JobFailed) as err:
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert err.value.error["details"]["cause"] == "EMPTY_REPLY"
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [FAILED_REPLY]
+
+
+async def test_a_turn_that_ends_at_a_card_without_text_is_not_a_failure(monkeypatch):
+    graph = _BlankGraph(cards=[{"type": "plan", "id": "plan-1"}])
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result.get("operationId")
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [""]
+    operation = svc.ops_created[-1]
+    assert operation.status == ent.OP_SUCCEEDED
+    assert operation.result is not None
+    assert not [payload for kind, payload in ctx.events if kind == "token"]

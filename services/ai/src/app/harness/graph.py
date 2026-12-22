@@ -24,7 +24,13 @@ from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
 from app.domain.errors import DomainError
-from app.framework.log_event import MODEL_REFUSED, STREAM_STALLED, TOOL_HELD, log_event
+from app.framework.log_event import (
+    MODEL_REFUSED,
+    STREAM_STALLED,
+    TOOL_HELD,
+    TURN_EMPTY_REPLY,
+    log_event,
+)
 from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
 from app.framework.untrusted import as_data, ungrounded_mentions
@@ -86,6 +92,17 @@ _OVER_NOTE = (
     "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
     "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
 )
+_EMPTY_NOTE = (
+    "방금 답이 비어 있었어요. 도구를 부르지 말고, "
+    "지금까지 확인한 내용으로 사용자에게 보낼 답을 글로 써요."
+)
+# A blank answer is retried once, and the retry is still a blank answer when it has no text.
+def _blank(reply) -> bool:
+    return reply is None or (
+        not getattr(reply, "tool_calls", None) and not _content(reply).strip()
+    )
+
+
 _REPEAT_NOTE = (
     "같은 읽기 도구를 세 번 불렀어요. 이번에는 실행하지 않았어요. "
     "도구를 더 부르지 말고 지금 가진 자료로 답해요."
@@ -907,7 +924,10 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             return AIMessage(content=combined), finish, combined, already + emitted_now
 
     reply, finish, _generated, _emitted = await run(messages)
+    dropped = False
     if text_only and reply is not None:
+        # The cap asks for text only; a tool call here is thrown away, so a blank answer can follow.
+        dropped = bool(getattr(reply, "tool_calls", None))
         reply = AIMessage(content=_content(reply))
     one_shot = stream is None or text_only
     if (
@@ -950,6 +970,10 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
         if extra is not None and getattr(extra, "tool_calls", None):
             return AIMessage(content=combined, tool_calls=extra.tool_calls)
         return AIMessage(content=combined)
+    meta = dict(getattr(reply, "response_metadata", None) or {})
+    meta["finish_reason"] = finish
+    meta["dropped_tool_call"] = dropped
+    reply.response_metadata = meta
     return reply
 
 
@@ -1186,6 +1210,27 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                         raise
             if reply is None:
                 raise
+
+        def log_empty(reply, attempt: int) -> None:
+            meta = getattr(reply, "response_metadata", None) or {}
+            log_event(
+                TURN_EMPTY_REPLY,
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(state.get("conversation_id") or ""),
+                job_id=str(state.get("job_id") or ""),
+                capped=bool(over),
+                attempt=attempt,
+                finish_reason=str(meta.get("finish_reason") or ""),
+                dropped_tool_call=bool(meta.get("dropped_tool_call")),
+            )
+
+        if not plan_only and _blank(reply):
+            log_empty(reply, 1)
+            retry = await call([*messages, SystemMessage(content=_EMPTY_NOTE)])
+            if _blank(retry):
+                log_empty(retry, 2)
+            if retry is not None:
+                reply = retry
         if not over and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])

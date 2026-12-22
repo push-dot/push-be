@@ -31,7 +31,7 @@ class Conn:
 
     async def fetchval(self, sql, *args):
         self.log.append(("fetchval", sql, args, self.in_tx))
-        return self.vals.pop(0)
+        return self.vals.pop(0) if self.vals else None
 
     async def execute(self, sql, *args):
         self.log.append(("execute", sql, args, self.in_tx))
@@ -112,7 +112,7 @@ async def test_cancel_marks_cancelled_and_releases_reserved_credits():
     conn = Conn(tags=["UPDATE 1"], row=[{"user_id": USER, "company_id": None},
                                         {"amount_micro": 500, "settled_micro": 0}])
     assert await AdminJobs(conn).cancel(JOB, NOW) is True
-    (_, cancel, cargs, _), _, _, _, _, (_, release, rargs, in_tx) = conn.log
+    (_, cancel, cargs, _), _, _, _, _, (_, release, rargs, in_tx), _ = conn.log
     assert "SET status = 'CANCELLED'" in cancel and "('QUEUED', 'RETRY', 'RUNNING')" in cancel
     assert cargs == (JOB, NOW)
     assert "credit_reservations SET status = $3" in release and "status = 'RESERVED'" in release

@@ -26,6 +26,15 @@ _UNCOMMITTED_COMPANY = _COMPANY + _UNUSED + _COMPANY_HOLDS
 _WRITE_OFFS_USER = "SELECT count(*) FROM billing_ledger WHERE user_id = $1 AND type = 'WRITE_OFF' AND reference_id LIKE $2"
 _WRITE_OFFS_COMPANY = (
     "SELECT count(*) FROM billing_ledger WHERE company_id = $1 AND type = 'WRITE_OFF' AND reference_id LIKE $2")
+_WRITTEN_OFF_USER = (
+    "SELECT COALESCE(SUM(amount_micro_credits), 0) FROM billing_ledger WHERE user_id = $1 "
+    "AND type = 'WRITE_OFF' AND (reference_id = $2 OR reference_id LIKE $3)")
+_WRITTEN_OFF_COMPANY = (
+    "SELECT COALESCE(SUM(amount_micro_credits), 0) FROM billing_ledger WHERE company_id = $1 "
+    "AND user_id IS NULL AND type = 'WRITE_OFF' AND (reference_id = $2 OR reference_id LIKE $3)")
+_EMPTY_REPLY_FAILED = (
+    "SELECT status = 'FAILED' AND error->'details'->>'cause' = 'EMPTY_REPLY' "
+    "FROM ai_jobs WHERE id = $1")
 _WRITE_OFF_USER = (
     "INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) "
     "SELECT $1, $2, 'WRITE_OFF', $3::bigint, COALESCE((SELECT balance_after FROM billing_ledger WHERE user_id = $2 "
@@ -80,7 +89,8 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
 
     The job's usage stays charged either way. Usage past the reservation and the owner's available balance is
     written off (a WRITE_OFF ledger row and a log line), so the user is never charged into a negative balance for an
-    overrun they could not see.
+    overrun they could not see. A job that FAILED with cause EMPTY_REPLY is waived instead: its whole
+    settled usage is written off, less what an earlier close of the same job already wrote off.
     """
     async with conn.transaction():
         owner = await conn.fetchrow(
@@ -101,7 +111,26 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
         if row is None:
             return None
         amount, used = int(row["amount_micro"]), int(row["settled_micro"])
-        if used > amount:
+        waived = bool(await conn.fetchval(_EMPTY_REPLY_FAILED, job_id))
+        if waived:
+            owner_id = user_id if company_id is None else company_id
+            base = f"writeoff:{job_id}"
+            already = int(await conn.fetchval(
+                _WRITTEN_OFF_USER if company_id is None else _WRITTEN_OFF_COMPANY,
+                owner_id, base, base + ":%"))
+            excess = used - already
+            if excess > 0:
+                ref = base
+                # A retried job can be closed again; its later write-offs get a numbered reference.
+                if n := await conn.fetchval(
+                        _WRITE_OFFS_USER if company_id is None else _WRITE_OFFS_COMPANY,
+                        owner_id, base + "%"):
+                    ref = f"{base}:{n}"
+                await conn.execute(_WRITE_OFF_USER if company_id is None else _WRITE_OFF_COMPANY,
+                                   uuid4(), owner_id, excess, ref, now)
+                logger.warning("%s job %s wrote off %d micro-credits of a blank answer",
+                               status.lower(), job_id, excess)
+        elif used > amount:
             excess = min(used - amount, -await available_micro(conn, user_id, company_id, unused_holds=True))
             if excess > 0:
                 owner_id = user_id if company_id is None else company_id
@@ -124,7 +153,11 @@ async def settle_job(conn, job_id, now) -> int:
 
 
 async def release_job(conn, job_id, now) -> None:
-    """Release the hold of a job that failed, died or was cancelled; usage it already ran stays charged."""
+    """Release the hold of a job that failed, died or was cancelled; usage it already ran stays charged.
+
+    A FAILED job whose error cause is EMPTY_REPLY is the exception: its settled usage is written
+    off, so the blank turn costs the user nothing.
+    """
     await _close(conn, job_id, now, "RELEASED")
 
 

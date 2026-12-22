@@ -28,6 +28,8 @@ export interface PushAppTool {
   path: string;
   /** Argument names sent as a query string instead of a JSON body. */
   query?: ReadonlyArray<string>;
+  /** Query values this tool always sends, e.g. the box a list route requires. */
+  fixedQuery?: Readonly<Record<string, string>>;
   pathParams?: ReadonlyArray<string>;
 }
 
@@ -37,7 +39,7 @@ export const PUSH_APP_TOOLS: ReadonlyArray<PushAppTool> = [
   { name: "search_postings", description: "공고를 찾아요", tier: "READ", method: "GET", path: "/api/v1/postings", query: ["q"] },
   { name: "get_posting", description: "공고 내용을 봐요", tier: "READ", method: "GET", path: "/api/v1/postings/{posting_id}", pathParams: ["posting_id"] },
   { name: "list_bookmarks", description: "저장한 공고를 봐요", tier: "READ", method: "GET", path: "/api/v1/me/bookmarks" },
-  { name: "list_offers", description: "받은 제안을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers" },
+  { name: "list_offers", description: "받은 제안을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers", fixedQuery: { box: "received" } },
   { name: "get_offer", description: "제안 내용을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers/{offer_id}", pathParams: ["offer_id"] },
   { name: "list_calendar_events", description: "일정을 봐요", tier: "READ", method: "GET", path: "/api/v1/calendar/events" },
   { name: "get_my_profile", description: "내 프로필을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/profile" },
@@ -124,6 +126,9 @@ export function buildCoreCall(toolName: string, args: JsonObject, idempotencyKey
     const value = args[name];
     if (value === undefined || value === null || value === "") {continue;}
     if (typeof value !== "string") {throw fieldError(name, "must be a string");}
+    query.set(name, value);
+  }
+  for (const [name, value] of Object.entries(tool.fixedQuery ?? {})) {
     query.set(name, value);
   }
   const bodyArgs: JsonObject = {};

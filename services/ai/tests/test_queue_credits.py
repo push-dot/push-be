@@ -270,7 +270,8 @@ async def test_pg_settle_and_release_round_trip():
             "cost_micro_credits bigint NOT NULL, status text NOT NULL, "
             "created_at timestamptz NULL, job_id uuid NULL, "
             "reservation_gen bigint NOT NULL DEFAULT 1)")
-        await conn.execute("CREATE TABLE ai_jobs (id uuid PRIMARY KEY, status text NOT NULL)")
+        await conn.execute(
+            "CREATE TABLE ai_jobs (id uuid PRIMARY KEY, status text NOT NULL, error jsonb NULL)")
         await conn.execute("INSERT INTO ai_jobs (id, status) VALUES ($1, 'RUNNING'), ($2, 'RUNNING')", JOB, AGAIN)
         await conn.execute(
             "INSERT INTO credit_reservations (job_id, user_id, amount_micro, status) "

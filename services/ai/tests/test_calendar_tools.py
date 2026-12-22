@@ -164,3 +164,15 @@ def test_calendar_tools_are_flag_gated_and_watch_always_asks():
     assert _tool("find_free_slots").tier is Tier.READ
     assert _tool("watch_calendar").tier is Tier.RISKY_WRITE
     assert "watch_calendar" in ALWAYS_ASK_TOOLS
+
+
+async def test_list_offers_reads_the_received_box():
+    seen: list[tuple[str, str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.params.get("box")))
+        return httpx.Response(200, json={"data": []})
+
+    tool = _tool("list_offers")
+    await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert seen == [("GET", "/api/v1/me/offers", "received")]

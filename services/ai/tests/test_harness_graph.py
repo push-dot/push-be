@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -12,6 +13,7 @@ from app.framework.untrusted import as_data
 from app.harness import memory, rejection
 from app.harness.core_client import CoreError
 from app.harness.graph import (
+    _EMPTY_NOTE,
     _OVER_NOTE,
     _child_resume,
     _turn_guide_tools,
@@ -495,7 +497,8 @@ async def test_after_cap_the_model_answers_without_tool_calls():
     await _events(graph, _input("BYPASS"))
     state = await graph.aget_state(_config())
     assert len(runs) == 8
-    assert len(model.seen) == 2
+    # The capped answer was blank (tool calls are dropped at the cap), so it is asked once more.
+    assert len(model.seen) == 3
     assert not state.values["messages"][-1].tool_calls
 
 
@@ -1369,3 +1372,77 @@ async def test_third_identical_read_without_db_refuses_without_a_card(monkeypatc
     assert not [event for event in events if event.get("type") == "choice"]
     tool_messages = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
     assert tool_messages and "같은 읽기 도구를 세 번" in tool_messages[-1].content
+
+
+async def test_a_capped_turn_with_a_blank_answer_asks_once_more_for_text():
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"content": ""},
+        {"content": "정리했어요"},
+    ])
+    graph = _read_graph(model, runs)
+    await _events(graph, _input("AUTO"))
+
+    state = await graph.aget_state(_config())
+    replies = [m for m in state.values["messages"] if isinstance(m, AIMessage)]
+    assert replies[-1].content == "정리했어요"
+    assert len(model.seen) == 3, "one retry after the blank capped answer"
+    assert model.seen[-1][-1].content == _EMPTY_NOTE
+
+
+async def test_a_blank_first_answer_without_tools_is_asked_once_more():
+    runs = []
+    model = ScriptedChat([{"content": ""}, {"content": "정리했어요"}])
+    graph, _db = _graph(model, runs)
+    await _events(graph, _input("AUTO"))
+
+    state = await graph.aget_state(_config())
+    replies = [m for m in state.values["messages"] if isinstance(m, AIMessage)]
+    assert replies[-1].content == "정리했어요"
+    assert len(model.seen) == 2
+    assert model.seen[-1][-1].content == _EMPTY_NOTE
+
+
+async def test_blank_answers_log_finish_reason_and_dropped_tool_calls(caplog):
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"tool_calls": [_call("get_posting", "extra")]},
+        {"content": "정리했어요"},
+    ])
+    graph = _read_graph(model, runs)
+    with caplog.at_level(logging.INFO, logger="app.events"):
+        await _events(graph, _input("AUTO"))
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "app.events"]
+    empty = [event for event in events if event["event"] == "turn.empty_reply"]
+    assert len(empty) == 1
+    assert empty[0]["attempt"] == 1
+    assert empty[0]["capped"] is True
+    assert empty[0]["dropped_tool_call"] is True
+    assert "finish_reason" in empty[0]
+    assert not {"text", "content", "message", "reply", "answer", "args"} & set(empty[0])
+
+
+async def test_two_blank_answers_log_both_attempts(caplog):
+    runs = []
+    calls = [_call("get_posting", f"r{i}", f"p{i}") for i in range(8)]
+    model = ScriptedChat([
+        {"tool_calls": calls},
+        {"content": ""},
+        {"content": ""},
+    ])
+    graph = _read_graph(model, runs)
+    with caplog.at_level(logging.INFO, logger="app.events"):
+        await _events(graph, _input("AUTO"))
+
+    events = [json.loads(record.message) for record in caplog.records
+              if record.name == "app.events"]
+    empty = [event for event in events if event["event"] == "turn.empty_reply"]
+    assert [event["attempt"] for event in empty] == [1, 2]
+    assert [event["dropped_tool_call"] for event in empty] == [False, False]
+    assert len(model.seen) == 3, "one retry only"
