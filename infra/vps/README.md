@@ -71,7 +71,7 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 
 필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `SENTRY_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `DD_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
 
 CI가 하는 일:
 

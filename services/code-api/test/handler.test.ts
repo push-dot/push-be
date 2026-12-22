@@ -24,7 +24,7 @@ function app(runner = new MockRunner()) {
     nowMs: () => NOW.getTime(),
     nonces: new MemoryNonceStore(),
   };
-  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   return {
     store,
     runner,
@@ -188,7 +188,7 @@ test("a failed start is deleted so the same idempotency key runs on retry", asyn
     now: () => NOW,
     nowMs: () => NOW.getTime(),
   };
-  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const body = JSON.stringify({
     userId: USER,
     title: "From card",
@@ -268,7 +268,7 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
     planOf: () => Promise.resolve("BASIC"),
     nonces: new MemoryNonceStore(),
   };
-  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const res = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Downgraded" })), env, deps);
   assert.equal(res.status, 403);
   const body = await read<{ error: { code: string } }>(res);
@@ -383,7 +383,7 @@ test("session files come from core as the session user, filtered and capped", as
     store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
     tools: { secret: "core-secret", origin: "https://gateway.example", fetchImpl: coreFetch, nowMs: () => NOW.getTime() },
   };
-  const call = (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET }, deps);
+  const call = (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps);
   const created = await call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "F", repoFullName: "push-dot/demo" })));
   const id = (await read<{ data: { id: string } }>(created)).data.id;
 
@@ -462,11 +462,11 @@ test("the client's abort reaches the session host on a message stream", async ()
     nowMs: () => NOW.getTime(),
     nonces: new MemoryNonceStore(),
   };
-  const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Abort" })), { CODE_HMAC_SECRET: SECRET }, deps);
+  const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Abort" })), { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps);
   const id = (await read<{ data: { id: string } }>(created)).data.id;
   const client = new AbortController();
   const signed = await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "go" }));
-  await handle(new Request(signed, { signal: client.signal }), { CODE_HMAC_SECRET: SECRET }, deps);
+  await handle(new Request(signed, { signal: client.signal }), { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps);
   const seen = signals.at(-1);
   assert.ok(seen);
   assert.equal(seen.aborted, false);
@@ -477,3 +477,18 @@ test("the client's abort reaches the session host on a message stream", async ()
 function data204(_request: Request): Response {
   return new Response(null, { status: 204 });
 }
+
+test("Code is off on production until CODE_ENABLED: nothing starts, reading still works", async () => {
+  const store = new MemoryStore();
+  const deps: CodeDeps = {
+    store, host: localHost(new SessionRuntime(store, new MockRunner(), () => NOW, tools)),
+    now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, APP_ENV: "production" };
+  const refused = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Off" }), { key: "off-1" }), env, deps);
+  assert.equal(refused.status, 403);
+  assert.equal((await read<{ error: { code: string } }>(refused)).error.code, "CODE_UNAVAILABLE");
+  const listed = await handle(await signedRequest("GET", "/api/v1/code/sessions", ""), env, deps);
+  assert.equal(listed.status, 200);
+  assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
+});

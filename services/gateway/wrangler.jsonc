@@ -37,8 +37,7 @@
     "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
     "DD_SITE": "datadoghq.com",
-    "SENTRY_ENVIRONMENT": "production",
-    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
+    "SENTRY_ENVIRONMENT": "production"
   },
   // Test server: push-be-staging.<account>.workers.dev, deployed from develop with
   // `wrangler deploy --env staging`. vars and services do not inherit, so they repeat.
@@ -64,8 +63,7 @@
         "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
     "DD_SITE": "datadoghq.com",
-    "SENTRY_ENVIRONMENT": "staging",
-    "SENTRY_TRACES_SAMPLE_RATE": "0.1"
+    "SENTRY_ENVIRONMENT": "staging"
       }
     }
   }

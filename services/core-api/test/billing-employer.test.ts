@@ -41,7 +41,7 @@ const envOf = (extra: Partial<CoreEnv> = {}): CoreEnv => ({
   APPLE_BUNDLE_ID: BUNDLE_ID,
   IAP_PRODUCT_PRO: "ios.pro",
   IAP_PRODUCT_ULTRA: "ios.ultra",
-  IAP_PRODUCT_TOPUP: "ios.topup",
+  IAP_PRODUCT_TOPUP: "push.credits.topup",
   ...extra,
 });
 
@@ -127,21 +127,21 @@ test("iap top-up is allowed during an active subscription and does not double in
   const stores: NonNullable<Deps["stores"]> = {
     verifyApple: async (signed) => {
       assert.equal(signed, "jws-top");
-      return { productId: "ios.topup", originalTransactionId: "top-1", expiresAt: null, consumable: true };
+      return { productId: "push.credits.topup", originalTransactionId: "top-1", expiresAt: null, consumable: true };
     },
     googleLinkedToken: async () => undefined,
     verifyGoogle: async () => { throw new Error("google"); },
     decodeAppleNotification: async () => { throw new Error("apple"); },
     decodeGoogleNotification: async () => { throw new Error("google"); },
   };
-  const body = { platform: "APP_STORE", productId: "ios.topup", signedTransaction: "jws-top" };
+  const body = { platform: "APP_STORE", productId: "push.credits.topup", signedTransaction: "jws-top" };
   const first = await handle(post("/api/v1/billing/iap/verify", body, "55555555-5555-4555-8555-555555555555"), envOf(), { query, now: () => NOW, stores });
   assert.equal(first.status, 200);
   assert.deepEqual(await first.json(), { data: { plan: "PRO", periodEndsAt: null } });
   const second = await handle(post("/api/v1/billing/iap/verify", body, "55555555-5555-4555-8555-555555555556"), envOf(), { query, now: () => NOW, stores });
   assert.equal(second.status, 200);
   assert.equal(ledger.length, 1);
-  assert.equal(ledger[0]?.amount, 1_800_000);
+  assert.equal(ledger[0]?.amount, 9_000_000);
   assert.equal(ledger[0]?.reference, "top-1");
   assert.equal(oneOwner(ledger[0]), true);
   assert.equal(ledger[0]?.userId, USER);
@@ -837,10 +837,10 @@ test("a consumed top-up transaction cannot be replayed from another account", as
   const query = authed(seen, false, null, async (sql, params = []) => capture(sql, params) ?? empty);
   const stores: NonNullable<Deps["stores"]> = {
     ...noStores,
-    verifyApple: async () => ({ productId: "ios.topup", originalTransactionId: "top-shared", expiresAt: null, consumable: true }),
+    verifyApple: async () => ({ productId: "push.credits.topup", originalTransactionId: "top-shared", expiresAt: null, consumable: true }),
   };
   const res = await handle(
-    post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "ios.topup", signedTransaction: "jws" }, "88888888-8888-4888-8888-888888888882"),
+    post("/api/v1/billing/iap/verify", { platform: "APP_STORE", productId: "push.credits.topup", signedTransaction: "jws" }, "88888888-8888-4888-8888-888888888882"),
     envOf(),
     { query, now: () => NOW, stores },
   );
@@ -1148,8 +1148,8 @@ test("a non-json google play key is not sent as a bearer", async () => {
     return Response.json({});
   }) as typeof fetch;
   const res = await handle(
-    post("/api/v1/billing/iap/verify", { platform: "GOOGLE_PLAY", productId: "top", purchaseToken: "tok-1" }, "99999999-9999-4999-8999-99999999997a"),
-    envOf({ GOOGLE_PLAY_KEY: "play-token", GOOGLE_PLAY_PACKAGE: "com.push.app", IAP_PRODUCT_TOPUP: "top" }),
+    post("/api/v1/billing/iap/verify", { platform: "GOOGLE_PLAY", productId: "push.credits.topup", purchaseToken: "tok-1" }, "99999999-9999-4999-8999-99999999997a"),
+    envOf({ GOOGLE_PLAY_KEY: "play-token", GOOGLE_PLAY_PACKAGE: "com.push.app", IAP_PRODUCT_TOPUP: "push.credits.topup" }),
     { query: claimQuery([]), now: () => NOW, fetch: fetchImpl },
   );
   assert.equal(res.status, 503);
@@ -1169,7 +1169,7 @@ test("google verify grants only a purchased product or a live subscription", asy
   const env = envOf({
     GOOGLE_PLAY_KEY: await serviceAccount("play-state@push.iam.gserviceaccount.com"),
     GOOGLE_PLAY_PACKAGE: "com.push.app",
-    IAP_PRODUCT_TOPUP: "top",
+    IAP_PRODUCT_TOPUP: "push.credits.topup",
     IAP_PRODUCT_PRO: "pro",
   });
   const verify = (productId: string, fetchImpl: typeof fetch, key: string) => handle(
@@ -1177,11 +1177,11 @@ test("google verify grants only a purchased product or a live subscription", asy
     env,
     { query: claimQuery([]), now: () => NOW, fetch: fetchImpl },
   );
-  const pending = await verify("top", reply({ purchaseState: 2, orderId: "GPA.1" }), "99999999-9999-4999-8999-99999999999a");
+  const pending = await verify("push.credits.topup", reply({ purchaseState: 2, orderId: "GPA.1" }), "99999999-9999-4999-8999-99999999999a");
   assert.equal(pending.status, 400);
-  const paid = await verify("top", reply({ purchaseState: 0, orderId: "GPA.1" }), "99999999-9999-4999-8999-99999999999b");
+  const paid = await verify("push.credits.topup", reply({ purchaseState: 0, orderId: "GPA.1" }), "99999999-9999-4999-8999-99999999999b");
   assert.equal(paid.status, 200);
-  assert.match(urls[1] ?? "", /\/purchases\/products\/top\/tokens\/tok-1$/);
+  assert.match(urls[1] ?? "", /\/purchases\/products\/push\.credits\.topup\/tokens\/tok-1$/);
   const lapsed = await verify("pro", reply({ subscriptionState: "SUBSCRIPTION_STATE_EXPIRED", lineItems: [{ productId: "pro" }] }), "99999999-9999-4999-8999-99999999999c");
   assert.equal(lapsed.status, 400);
   const live = await verify("pro", reply({ subscriptionState: "SUBSCRIPTION_STATE_ACTIVE", lineItems: [{ productId: "pro", expiryTime: "2026-11-21T00:00:00Z" }] }), "99999999-9999-4999-8999-99999999999d");
@@ -1533,19 +1533,19 @@ test("an expired google oidc bearer is rejected", async () => {
 
 test("a refunded credit top-up keeps the plan; a refunded subscription still ends it", async () => {
   const chain = await appleChain();
-  const env = envOf({ APPLE_ROOT_PEM: chain.rootPem, IAP_PRODUCT_PRO: "ios.pro", IAP_PRODUCT_TOPUP: "ios.topup" });
+  const env = envOf({ APPLE_ROOT_PEM: chain.rootPem, IAP_PRODUCT_PRO: "ios.pro", IAP_PRODUCT_TOPUP: "push.credits.topup" });
   const refund = async (id: string, productId: string) => {
     const inner = await jws({ originalTransactionId: id, productId, environment: "Production" }, chain.privateKey);
     return jws({ notificationType: "REFUND", data: { bundleId: BUNDLE_ID, environment: "Production", signedTransactionInfo: inner } }, chain.privateKey, { x5c: chain.x5c });
   };
-  for (const [id, productId, downgrades] of [["tx-topup", "ios.topup", false], ["tx-pro", "ios.pro", true]] as const) {
+  for (const [id, productId, downgrades] of [["tx-topup", "push.credits.topup", false], ["tx-pro", "ios.pro", true]] as const) {
     resetLimits();
     const seen: Array<Call> = [];
     const query: Deps["query"] = async (sql, params = []) => {
       seen.push({ sql, params });
       if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
       if (sql.includes("status IN ('CONSUMED', 'REFUNDED') AS topup FROM iap_subscriptions")) {
-        return { rows: [{ user_id: USER, topup: productId === "ios.topup" }], rowCount: 1 };
+        return { rows: [{ user_id: USER, topup: productId === "push.credits.topup", product_id: productId }], rowCount: 1 };
       }
       if (downgrades && sql.includes("SELECT original_transaction_id, expires_at, (expires_at IS NULL")) {
         return { rows: [{ original_transaction_id: id, live: true }], rowCount: 1 };
@@ -1562,11 +1562,11 @@ test("a refunded credit top-up keeps the plan; a refunded subscription still end
 test("google play: a voided one-time purchase is a refund; a canceled pending purchase and a voided subscription order are not", async () => {
   const oidc = await rsaOidc("oidc-voided");
   const audience = "push-google-webhook";
-  const env = envOf({ GOOGLE_OIDC_AUDIENCE: audience, GOOGLE_PLAY_PACKAGE: "app.push.mobile", IAP_PRODUCT_TOPUP: "play.topup" });
+  const env = envOf({ GOOGLE_OIDC_AUDIENCE: audience, GOOGLE_PLAY_PACKAGE: "app.push.mobile", IAP_PRODUCT_TOPUP: "push.credits.topup" });
   const jwt = await oidc.sign({ iss: "https://accounts.google.com", aud: audience, exp: NOW.getTime() / 1000 + 600 });
   const cases = [
     [{ voidedPurchaseNotification: { purchaseToken: "tok-void", orderId: "GPA.1", productType: 2, refundType: 1 } }, true],
-    [{ oneTimeProductNotification: { version: "1.0", notificationType: 2, purchaseToken: "tok-void", sku: "play.topup" } }, false],
+    [{ oneTimeProductNotification: { version: "1.0", notificationType: 2, purchaseToken: "tok-void", sku: "push.credits.topup" } }, false],
     [{ voidedPurchaseNotification: { purchaseToken: "tok-void", orderId: "GPA.2", productType: 1, refundType: 1 } }, false],
   ] as const;
   for (const [note, refunds] of cases) {
@@ -1575,7 +1575,7 @@ test("google play: a voided one-time purchase is a refund; a canceled pending pu
     const query: Deps["query"] = async (sql, params = []) => {
       seen.push({ sql, params });
       if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-      if (sql.includes("FROM iap_subscriptions")) {return { rows: [{ user_id: USER, topup: true }], rowCount: 1 };}
+      if (sql.includes("FROM iap_subscriptions")) {return { rows: [{ user_id: USER, topup: true, product_id: "push.credits.topup" }], rowCount: 1 };}
       return empty;
     };
     const body = JSON.stringify({ message: { data: btoa(JSON.stringify({ packageName: "app.push.mobile", ...note })) } });

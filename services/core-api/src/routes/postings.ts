@@ -26,7 +26,6 @@ import {
   openableUrl,
   stringList,
   imageKeyOf,
-  imageUrl,
   jsonObject,
   isJsonObject,
   splitList,
@@ -880,7 +879,7 @@ const listApplicants = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const stage = ctx.url.searchParams.get("stage");
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [postingId];
-  let sql = `SELECT a.id, a.revision, a.stage, a.applied_at, (to_jsonb(a) ->> 'company_seen_at') IS NULL AS is_new, u.display_name, pr.headline, pr.job_category, pr.tenure_years, pr.avatar_key,
+  let sql = `SELECT a.id, a.revision, a.stage, a.applied_at, (to_jsonb(a) ->> 'company_seen_at') IS NULL AS is_new, u.display_name, pr.headline, pr.job_category, pr.tenure_years,
     ${documentsSql(true)} AS documents
     FROM applications a
     JOIN jobs j ON j.id = a.job_id
@@ -913,7 +912,7 @@ const listApplicants = async (ctx: Ctx, idRaw: string): Promise<Response> => {
         headline: row.headline === null || row.headline === undefined ? null : String(row.headline),
         jobCategory: row.job_category === null || row.job_category === undefined ? null : String(row.job_category),
         tenureYears: (row.tenure_years === null || row.tenure_years === undefined) || row.tenure_years === "" ? null : Number(row.tenure_years),
-        avatarUrl: imageUrl(row.avatar_key),
+        avatarUrl: null, // the privacy policy gives a company no applicant photo or phone number
       },
       documents: documentPages(row.documents),
       documentKinds: documentKinds(row.documents),
@@ -1066,7 +1065,7 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
     snapshotDocuments(ctx, applicationId),
     applicationFiles(ctx, applicationId),
     one(ctx.deps.query,
-      `SELECT u.display_name, COALESCE(u.contact_email, u.email) AS email, u.phone, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
+      `SELECT u.display_name, COALESCE(u.contact_email, u.email) AS email, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
          (p.user_id IS NOT NULL AND COALESCE(s.profile_public, true) AND ${NOT_DELETING}) AS hub_public
        FROM users u LEFT JOIN profiles p ON p.user_id = u.id LEFT JOIN user_settings s ON s.user_id = u.id WHERE u.id = $1`,
       [String(application.user_id)]),
@@ -1082,7 +1081,7 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
     applicant: {
       displayName: String(person?.display_name ?? ""),
       email: person?.email === null || person?.email === undefined ? "" : String(person.email),
-      phone: textOrNull(person?.phone),
+      phone: null,
       headline: submitted ? (snap.headline === null || snap.headline === undefined ? "" : String(snap.headline)) : (person?.headline === null || person?.headline === undefined ? "" : String(person.headline)),
       jobCategory: submitted ? textOrNull(snap.jobCategory) : textOrNull(person?.job_category),
       tenureYears: submitted ? tenureOf(snap.tenureYears) : tenureOf(person?.tenure_years),

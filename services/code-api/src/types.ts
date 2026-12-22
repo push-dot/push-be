@@ -198,6 +198,8 @@ export interface CodeEnv {
   /** One object, named "replay", holding nonces for the signature window. */
   CODE_NONCES?: SessionNamespace;
   APP_ENV?: string;
+  /** "true" turns Code on outside development (plan.ts codeOff). */
+  CODE_ENABLED?: string;
   /** Most Code runs one user may have running at once. Default 2. */
   CODE_MAX_RUNS_PER_USER?: string;
   /** Most Code runs running at once across the account. Default 25. */

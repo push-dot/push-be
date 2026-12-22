@@ -48,7 +48,7 @@ class ObservabilitySettings:
     environment: str
     release: str
     sentry_dsn: str
-    sentry_traces_sample_rate: float
+    dd_traces_sample_rate: float
     dd_api_key: str
     dd_site: str
     otlp_endpoint: str
@@ -72,7 +72,7 @@ def _env(key: str, default: str = "") -> str:
 
 
 def settings_from_env(service_name: str) -> ObservabilitySettings:
-    raw = _env("SENTRY_TRACES_SAMPLE_RATE")
+    raw = _env("DD_TRACES_SAMPLE_RATE")
     try:
         rate = float(raw) if raw else DEFAULT_SAMPLE_RATE
     except ValueError:
@@ -82,7 +82,7 @@ def settings_from_env(service_name: str) -> ObservabilitySettings:
         environment=_env("SENTRY_ENVIRONMENT") or _env("DD_ENV") or _env("APP_ENV", "production"),
         release=_env("SENTRY_RELEASE"),
         sentry_dsn=_env("SENTRY_DSN"),
-        sentry_traces_sample_rate=min(max(rate, 0.0), 1.0),
+        dd_traces_sample_rate=min(max(rate, 0.0), 1.0),
         dd_api_key=_env("DD_API_KEY"),
         dd_site=_env("DD_SITE", DEFAULT_DD_SITE),
         otlp_endpoint=_env("OTEL_EXPORTER_OTLP_ENDPOINT"),
@@ -134,7 +134,8 @@ def _init_sentry(settings: ObservabilitySettings, *, fastapi: bool) -> None:
         dsn=settings.sentry_dsn,
         environment=settings.environment,
         release=settings.release or None,
-        traces_sample_rate=settings.sentry_traces_sample_rate,
+        # Errors only. A sampler, because no rate and a rate of 0 both still follow a caller's sampled trace header.
+        traces_sampler=lambda _context: 0,
         max_request_body_size="never",
         data_collection={
             "user_info": False,
@@ -182,7 +183,7 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         headers = {"dd-api-key": settings.dd_api_key, "compute_stats": "true"}
 
     tracer_provider = TracerProvider(
-        sampler=TraceIdRatioBased(settings.sentry_traces_sample_rate), resource=resource
+        sampler=TraceIdRatioBased(settings.dd_traces_sample_rate), resource=resource
     )
     tracer_provider.add_span_processor(
         BatchSpanProcessor(

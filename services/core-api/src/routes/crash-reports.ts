@@ -71,7 +71,6 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
       osVersion: scrubPii(osVersion),
     },
     occurredAt,
-    userId: ctx.user.id,
   };
   (ctx.deps.crash ?? captureAppCrash)(event);
   console.info(JSON.stringify({ event: "app_crash_report", platform: body.platform, appVersion: event.tags.appVersion }));
