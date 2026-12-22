@@ -42,30 +42,40 @@ const SUGGESTION_ROWS = `SELECT id, bot_id, item_key, title, body, source_kind, 
 
 const APPLICATION_ROWS = `SELECT id, company FROM applications WHERE user_id = $1 AND id = ANY($2::uuid[])`;
 
-const CHECK_TITLES = new Map([
-  ["evidence", "경력 자료 모으기"],
-  ["analysis", "갭 분석하기"],
-  ["document_finalized", "지원 문서 확정하기"],
-  ["applied", "지원하기"],
-  ["interview_prep", "면접 준비하기"],
+export type Lang = "ko" | "en";
+type Title = { ko: string; en: string };
+
+const CHECK_TITLES = new Map<string, Title>([
+  ["evidence", { ko: "경력 자료 모으기", en: "Gather career records" }],
+  ["analysis", { ko: "갭 분석하기", en: "Run a gap analysis" }],
+  ["document_finalized", { ko: "지원 문서 확정하기", en: "Finalize application documents" }],
+  ["applied", { ko: "지원하기", en: "Apply" }],
+  ["interview_prep", { ko: "면접 준비하기", en: "Prepare for the interview" }],
 ]);
 
-export const OPERATION_TITLES = new Map([
-  ["EVIDENCE_IMPORT", "경력 자료 가져오기"],
-  ["JOB_ANALYSIS", "공고 분석하기"],
-  ["DOCUMENT_GENERATE", "지원 문서 만들기"],
-  ["DOCUMENT_REVISE", "지원 문서 고치기"],
-  ["PROJECT_BLUEPRINTS", "프로젝트 설계안 만들기"],
-  ["PROJECT_VERIFY", "프로젝트 검증하기"],
-  ["INTERVIEW_PREPARE", "면접 준비하기"],
-  ["RESUME_WORKFLOW", "이력서 만들기"],
-  ["AI_GENERATE", "AI로 만들기"],
-  ["CHAT_MESSAGE", "봇과 대화하기"],
-  ["GOOGLE_SYNC", "Google 계정 동기화하기"],
-  ["APPLICATION_SUBMIT", "지원서 제출하기"],
-  ["BROWSER_HANDOVER", "브라우저에서 직접 진행하기"],
+export const OPERATION_TITLES = new Map<string, Title>([
+  ["EVIDENCE_IMPORT", { ko: "경력 자료 가져오기", en: "Import career records" }],
+  ["JOB_ANALYSIS", { ko: "공고 분석하기", en: "Analyze a job posting" }],
+  ["DOCUMENT_GENERATE", { ko: "지원 문서 만들기", en: "Write an application document" }],
+  ["DOCUMENT_REVISE", { ko: "지원 문서 고치기", en: "Revise an application document" }],
+  ["PROJECT_BLUEPRINTS", { ko: "프로젝트 설계안 만들기", en: "Draft project plans" }],
+  ["PROJECT_VERIFY", { ko: "프로젝트 검증하기", en: "Verify a project" }],
+  ["INTERVIEW_PREPARE", { ko: "면접 준비하기", en: "Prepare for an interview" }],
+  ["RESUME_WORKFLOW", { ko: "이력서 만들기", en: "Build a resume" }],
+  ["AI_GENERATE", { ko: "AI로 만들기", en: "Create with AI" }],
+  ["CHAT_MESSAGE", { ko: "봇과 대화하기", en: "Chat with the bot" }],
+  ["GOOGLE_SYNC", { ko: "Google 계정 동기화하기", en: "Sync your Google account" }],
+  ["APPLICATION_SUBMIT", { ko: "지원서 제출하기", en: "Submit an application" }],
+  ["BROWSER_HANDOVER", { ko: "브라우저에서 직접 진행하기", en: "Continue in the browser" }],
 ]);
-const OPERATION_TITLE_FALLBACK = "작업";
+const OPERATION_TITLE_FALLBACK: Title = { ko: "작업", en: "Task" };
+
+export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
+  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+  if (first.startsWith("en")) {return "en";}
+  if (first.startsWith("ko")) {return "ko";}
+  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+};
 
 const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
   FROM applications a
@@ -83,7 +93,7 @@ const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
       WHERE user_id = $1 AND status IN ('open', 'waiting')
     UNION ALL
     SELECT 'operation', id::text, updated_at FROM operations
-      WHERE user_id = $1 AND status = 'NEEDS_INPUT'
+      WHERE user_id = $1 AND status = 'NEEDS_INPUT' AND type <> 'CHAT_MESSAGE'
     UNION ALL
     SELECT 'vault_request', id::text, created_at FROM approvals
       WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
@@ -99,7 +109,7 @@ const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
 
 const IN_PROGRESS_PAGE = `SELECT source, id, at FROM (
     SELECT 'operation' AS source, id, updated_at AS at FROM operations
-      WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING')
+      WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING') AND type <> 'CHAT_MESSAGE'
   ) AS items
   WHERE $2::timestamptz IS NULL OR (at, id) < ($2::timestamptz, $3::uuid)
   ORDER BY at DESC, id DESC LIMIT $4`;
@@ -110,22 +120,23 @@ const DONE_TODAY_PAGE = `SELECT source, id, at FROM (
     UNION ALL
     SELECT 'operation', id, updated_at FROM operations
       WHERE user_id = $1 AND status = 'SUCCEEDED' AND updated_at >= $2::timestamptz AND updated_at < $3::timestamptz
+        AND type <> 'CHAT_MESSAGE'
   ) AS items
   WHERE $4::timestamptz IS NULL OR (at, id) < ($4::timestamptz, $5::uuid)
   ORDER BY at DESC, id DESC LIMIT $6`;
 
 const COUNTS = `SELECT
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status IN ('open', 'waiting'))
-     + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'NEEDS_INPUT')
+     + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'NEEDS_INPUT' AND type <> 'CHAT_MESSAGE')
      + (SELECT count(*) FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
         AND (expires_at IS NULL OR expires_at > $3::timestamptz))
      + (SELECT count(*) FROM (${UNCHECKED_CHECKS}) AS checks)
      + (SELECT count(*) FROM bot_suggestions WHERE user_id = $1 AND status = 'active'))::int AS needs_me,
-    (SELECT count(*) FROM operations WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING'))::int AS in_progress,
+    (SELECT count(*) FROM operations WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING') AND type <> 'CHAT_MESSAGE')::int AS in_progress,
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status = 'done'
         AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz)
      + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'SUCCEEDED'
-        AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz))::int AS done_today`;
+        AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz AND type <> 'CHAT_MESSAGE'))::int AS done_today`;
 
 export const kstDayBounds = (now: Date) => {
   const kst = new Date(now.getTime() + KST_OFFSET_MS);
@@ -207,10 +218,10 @@ const inputMessage = (row: Row): string | null => {
   return isJsonObject(raw) && typeof raw.message === "string" ? raw.message : null;
 };
 
-export const operationTitle = (row: Row): string => {
-  const typeTitle = OPERATION_TITLES.get(String(row.type)) ?? OPERATION_TITLE_FALLBACK;
-  if (String(row.status) !== "NEEDS_INPUT") {return typeTitle;}
-  return inputMessage(row) ?? typeTitle;
+export const operationTitle = (row: Row, lang: Lang): string => {
+  const entry = OPERATION_TITLES.get(String(row.type)) ?? OPERATION_TITLE_FALLBACK;
+  if (String(row.status) !== "NEEDS_INPUT") {return entry[lang];}
+  return inputMessage(row) ?? entry[lang];
 };
 
 const operationDto = (row: Row) => {
@@ -240,7 +251,7 @@ const rowsFor = async (ctx: Ctx, sql: string, ids: Array<string>): Promise<Array
 
 const byId = (rows: Array<Row>): Map<string, Row> => new Map(rows.map((row) => [String(row.id), row]));
 
-const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<Array<object>> => {
+const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>, lang: Lang): Promise<Array<object>> => {
   const idsOf = (source: string): Array<string> =>
     keys.flatMap((key) => (key.source === source ? [String(key.id)] : []));
   const applicationIds = keys.flatMap((key) => {
@@ -270,7 +281,7 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<
     }
     if (key.source === "operation") {
       const row = operationRows.get(id);
-      return row ? [{ source: "operation", id, title: operationTitle(row), section, at, operation: operationDto(row) }] : [];
+      return row ? [{ source: "operation", id, title: operationTitle(row, lang), section, at, operation: operationDto(row) }] : [];
     }
     if (key.source === "suggestion") {
       const row = suggestionRows.get(id);
@@ -281,7 +292,7 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<
       const applicationId = cut < 0 ? "" : id.slice(0, cut);
       const checkKey = cut < 0 ? "" : id.slice(cut + 1);
       const row = applicationRows.get(applicationId);
-      const title = CHECK_TITLES.get(checkKey);
+      const title = CHECK_TITLES.get(checkKey)?.[lang];
       return row && title !== undefined
         ? [{ source: "application_check", id, title, section, at, applicationId, company: String(row.company) }]
         : [];
@@ -331,13 +342,14 @@ const sectionPage = async (
   bounds: Bounds,
   cursor: Cursor,
   limit: number,
+  lang: Lang,
 ): Promise<{ items: Array<object>; nextCursor: string | null }> => {
   const { sql, params } = pageQuery(ctx, section, bounds, cursor, limit);
   const keys = (await query(ctx.deps.query, sql, params)).rows;
   const shown = keys.slice(0, limit);
   const last = shown.at(-1);
   return {
-    items: await loadItems(ctx, section, shown),
+    items: await loadItems(ctx, section, shown, lang),
     nextCursor: keys.length > limit && last ? encodeCursor(last.at, String(last.id)) : null,
   };
 };
@@ -357,6 +369,7 @@ const listAgenda = async (ctx: Ctx): Promise<Response> => {
   const page = pageOfSection(ctx.url, tab);
   const limit = params.has("limit") ? page.limit : LIMIT_DEFAULT;
   const day = kstDayBounds(ctx.now);
+  const lang = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   const bounds: Bounds = {
     now: ctx.now.toISOString(),
     start: day.start.toISOString(),
@@ -366,7 +379,7 @@ const listAgenda = async (ctx: Ctx): Promise<Response> => {
     const [counts, sections] = await Promise.all([
       countsOf(ctx, bounds),
       Promise.all(SECTIONS.map(async (section) => {
-        const preview = await sectionPage(ctx, section, bounds, null, PREVIEW);
+        const preview = await sectionPage(ctx, section, bounds, null, PREVIEW, lang);
         return { section, items: preview.items, nextCursor: null };
       })),
     ]);
@@ -374,7 +387,7 @@ const listAgenda = async (ctx: Ctx): Promise<Response> => {
   }
   const [counts, result] = await Promise.all([
     countsOf(ctx, bounds),
-    sectionPage(ctx, tab, bounds, page.cursor, limit),
+    sectionPage(ctx, tab, bounds, page.cursor, limit, lang),
   ]);
   return data(200, {
     counts,

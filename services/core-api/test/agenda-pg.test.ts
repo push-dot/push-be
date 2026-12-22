@@ -73,7 +73,7 @@ test("the agenda lists what needs me, what runs and what finished today", async 
      VALUES ($1, $2, 'BROWSER_HANDOVER', 'NEEDS_INPUT', $3::jsonb, $4, $4) RETURNING id`,
     [crypto.randomUUID(), user.id, JSON.stringify({ code: "HANDOVER", message: "Need a human", fields: [] }), today(4)]);
   await insert(
-    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'CHAT_MESSAGE', 'SUCCEEDED', $3, $3) RETURNING id",
+    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'JOB_ANALYSIS', 'SUCCEEDED', $3, $3) RETURNING id",
     [crypto.randomUUID(), user.id, today(1)]);
 
   const approval = await insert(
@@ -113,7 +113,16 @@ test("the agenda lists what needs me, what runs and what finished today", async 
     assert.doesNotMatch(title, /^[A-Z_]+$/);
   }
   const doneOperation = itemsOf(doneToday).find((item) => item.source === "operation");
-  assert.equal(doneOperation?.title, "봇과 대화하기");
+  assert.equal(doneOperation?.title, "공고 분석하기");
+
+  const english = await db.call(user, "GET", "/me/agenda?tab=all", undefined, {}, {
+    headers: { "accept-language": "en-US" },
+  });
+  assert.equal(english.status, 200);
+  const englishPayload = english.body.data;
+  assert.ok(isJsonObject(englishPayload));
+  const englishOperation = itemsOf(sectionOf(englishPayload, "done_today")).find((item) => item.source === "operation");
+  assert.equal(englishOperation?.title, "Analyze a job posting");
 
   const serialized = JSON.stringify(res.body);
   assert.equal(serialized.includes("TOPSECRET-123"), false);
@@ -143,6 +152,52 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   assert.equal(bad.status, 400);
   assert.equal(bad.error?.code, "VALIDATION_ERROR");
   assert.equal(bad.error?.details.field, "cursor");
+});
+
+test("chat message operations never appear in the agenda or change its counts", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const pg = db.pg;
+  const user = await db.person("PRO");
+  const now = new Date();
+  const { start } = kstDayBounds(now);
+  const today = (hours: number): string => new Date(start.getTime() + hours * 3_600_000).toISOString();
+  await pg.query(
+    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'JOB_ANALYSIS', 'RUNNING', $3, $3)",
+    [crypto.randomUUID(), user.id, today(5)]);
+
+  const before = await db.call(user, "GET", "/me/agenda?tab=all");
+  assert.equal(before.status, 200);
+  const beforePayload = before.body.data;
+  assert.ok(isJsonObject(beforePayload));
+  const countsBefore = countsOf(beforePayload);
+
+  await pg.query(
+    `INSERT INTO operations (id, user_id, type, status, input_request, created_at, updated_at)
+     VALUES ($1, $2, 'CHAT_MESSAGE', 'NEEDS_INPUT', $3::jsonb, $4, $4)`,
+    [crypto.randomUUID(), user.id, JSON.stringify({ message: "chat needs input" }), today(4)]);
+  await pg.query(
+    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'CHAT_MESSAGE', 'RUNNING', $3, $3)",
+    [crypto.randomUUID(), user.id, today(3)]);
+  await pg.query(
+    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1, $2, 'CHAT_MESSAGE', 'SUCCEEDED', $3, $3)",
+    [crypto.randomUUID(), user.id, today(2)]);
+
+  const after = await db.call(user, "GET", "/me/agenda?tab=all");
+  assert.equal(after.status, 200);
+  const afterPayload = after.body.data;
+  assert.ok(isJsonObject(afterPayload));
+  assert.deepEqual(countsOf(afterPayload), countsBefore);
+  const sections = afterPayload.sections;
+  assert.ok(Array.isArray(sections));
+  const items = sections.flatMap((section) => (isJsonObject(section) ? itemsOf(section) : []));
+  const operationTypes = items.flatMap((item) => {
+    const operation = item.operation;
+    return isJsonObject(operation) && typeof operation.type === "string" ? [operation.type] : [];
+  });
+  assert.deepEqual(operationTypes, ["JOB_ANALYSIS"]);
+  for (const item of items) {
+    assert.doesNotMatch(String(item.title), /^[A-Z_]+$/);
+  }
 });
 
 test("active bot suggestions show in needs_me and leave once done or dismissed", async (t) => {
