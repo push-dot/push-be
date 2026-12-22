@@ -166,6 +166,16 @@ def test_calendar_tools_are_flag_gated_and_watch_always_asks():
     assert "watch_calendar" in ALWAYS_ASK_TOOLS
 
 
+def test_the_google_event_card_holds_the_keys_core_checks():
+    tool = _tool("create_google_event")
+    args = tool.args_model(
+        title="면접", starts_at="2026-12-29T23:00:00+09:00", ends_at="2026-12-29T23:15:00+09:00")
+    # core-api internal-auth.ts APPROVAL_ROUTES binds title, startsAt and endsAt.
+    assert tool.card_args(args) == {
+        "title": "면접", "startsAt": "2026-12-29T23:00:00+09:00",
+        "endsAt": "2026-12-29T23:15:00+09:00"}
+
+
 async def test_list_offers_reads_the_received_box():
     seen: list[tuple[str, str, str | None]] = []
 
