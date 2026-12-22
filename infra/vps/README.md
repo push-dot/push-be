@@ -283,6 +283,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 - 광고는 제목과 메일 제목이 `(광고)`로 시작해야 하고, 본문과 메일 `text`·`html`에 `수신 거부` 안내가 있어야 해요.
 - 시행일은 보내는 날(Asia/Seoul) + 30일이다. `publishAt`으로 예약하면 예약한 날(Asia/Seoul) + 30일이다. 서버가 정하고, 제목·본문·메일의 `{effectiveOn}`을 `2027년 1월 5일`처럼 바꾼다.
 - `key`가 같은 공지는 다시 보내지 않는다(`409 ALREADY_SENT`). 보낸 기록과 수는 `notice_broadcasts`에 남는다.
+- `push`를 `false`로 주면 앱 안 공지만 만들고 기기 푸시는 보내지 않는다. 기본값은 `true`다.
 - `publishAt`(ISO 시각)을 주면 그 시각에 보낸다. 지금부터 60일 안의 미래만 되고, 응답은 `202`와 `key`, `publishAt`, `effectiveOn`, `revision`이다. 예약한 공지는 그 시각까지 알림·푸시·메일을 쓰지 않는다.
 - 예약한 공지는 `PATCH /admin/notices/{key}`로 고친다. 본문에 `revision`을 함께 보내고, `title`·`body`·`url`·`mail`·`publishAt` 중 바꿀 것만 보낸다. 서버는 `revision`이 같을 때만 고치고 1을 올린다. 다르면 `409 REVISION_CONFLICT`, 이미 보냈으면 `409 ALREADY_SENT`다.
 - `POST /admin/notices/{key}/withdraw`는 공지를 거둔다. 예약한 공지는 보내지 않고, 보낸 공지는 앱 배너에서만 숨긴다. `notice_broadcasts` 행과 `NOTICE` 알림은 지우지 않는다. 두 번 불러도 처음 시각이 남는다.

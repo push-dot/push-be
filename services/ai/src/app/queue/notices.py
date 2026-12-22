@@ -49,6 +49,7 @@ class Notice:
     effective_on: date | None = None
     kind: str = "notice"
     publish_at: datetime | None = None
+    push: bool = True
 
     @property
     def target(self) -> dict:
@@ -95,12 +96,13 @@ def notice_payload(notice: Notice) -> dict:
         "mail": {"subject": notice.mail.subject, "text": notice.mail.text, "html": notice.mail.html}
         if notice.mail is not None else None,
         "kind": notice.kind,
+        "push": notice.push,
         "publishAt": iso_instant(notice.publish_at),
     }
 
 
 def notice_from_payload(payload: dict) -> Notice:
-    raw = {key: payload[key] for key in ("key", "title", "body", "url", "userIds", "mail", "kind")
+    raw = {key: payload[key] for key in ("key", "title", "body", "url", "userIds", "mail", "kind", "push")
            if payload.get(key) is not None}
     notice = parse_notice(raw)
     publish_at = payload.get("publishAt")
@@ -111,7 +113,8 @@ def _row_payload(row) -> dict:
     payload = row.get("payload")
     if payload:
         return {key: payload.get(key) for key in
-                ("key", "title", "body", "url", "userIds", "mail", "kind", "publishAt")}
+                ("key", "title", "body", "url", "userIds", "mail", "kind", "push", "publishAt")
+                if key in payload}
     target = row["target"] or {}
     user_ids = row["user_ids"]
     return {
@@ -209,6 +212,10 @@ def parse_notice(raw: object, now: datetime | None = None) -> Notice:
     dry_run = raw.get("dryRun", False)
     if not isinstance(dry_run, bool):
         raise NoticeError("dryRun", "must be a boolean")
+    # false: the in-app notice only, no device push.
+    push = raw.get("push", True)
+    if not isinstance(push, bool):
+        raise NoticeError("push", "must be a boolean")
     publish_at = None
     if raw.get("publishAt") is not None:
         publish_at = _instant(raw.get("publishAt"), "publishAt")
@@ -233,13 +240,13 @@ def parse_notice(raw: object, now: datetime | None = None) -> Notice:
             if "수신 거부" not in mail.html:
                 raise NoticeError("html", 'ad mail html must contain the "수신 거부" opt-out path')
     return Notice(key, title, body, url, _user_ids(raw.get("userIds")), mail, dry_run, kind=kind,
-                  publish_at=publish_at)
+                  publish_at=publish_at, push=push)
 
 
 async def _deliver(db, notice: Notice, recipients, devices, emails, now, push: Push | None,
                   mail: Mail | None) -> dict:
     messages = [{"to": device["token"], "title": notice.title, "body": notice.body,
-                 "data": data_for(device["app"], notice.target)} for device in devices]
+                 "data": data_for(device["app"], notice.target)} for device in devices] if notice.push else []
     pushed = 0
     if push is not None:
         for start in range(0, len(messages), PUSH_BATCH):

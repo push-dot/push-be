@@ -134,3 +134,73 @@ async def test_second_fetch_to_one_host_waits_about_two_seconds(monkeypatch):
     assert await web_page.fetch_page_text("https://jobs.example/b") == "ok"
     assert len(slept) == 1
     assert slept[0] == pytest.approx(2.0, abs=0.2)
+
+
+def _browser_worker(monkeypatch, answers):
+    """The Cloudflare browser is on; each /render call gets the next answer."""
+    from app.browser import worker_client
+
+    monkeypatch.setenv("BROWSER_BACKEND", "cloudflare")
+    monkeypatch.setenv("BROWSER_WORKER_ORIGIN", "https://browser.test")
+    monkeypatch.setenv("BROWSER_WORKER_HMAC_SECRET", "s")
+    calls = []
+
+    def handler(request):
+        calls.append((request.url.path, request.read().decode()))
+        status, body = answers.pop(0)
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(worker_client, "reader", lambda: worker_client.BrowserWorkerClient(
+        "https://browser.test", "s", transport=httpx.MockTransport(handler)))
+    return calls
+
+
+def _short_page(monkeypatch, robots=""):
+    _dns(monkeypatch, {"jobs.example": ["93.184.216.34"]})
+
+    def handler(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text=robots)
+        return httpx.Response(200, headers={"content-type": "text/html"}, text="<p>shell</p>")
+
+    _pinned(monkeypatch, handler)
+
+
+async def test_a_page_that_needs_javascript_is_read_by_the_browser_worker(monkeypatch):
+    _short_page(monkeypatch)
+    calls = _browser_worker(monkeypatch, [
+        (200, {"url": "https://jobs.example/job", "text": "the  whole posting"})])
+    page = await web_page.fetch_page("https://jobs.example/job")
+    assert (page.text, page.reason) == ("the whole posting", "")
+    assert calls == [("/render", '{"url":"https://jobs.example/job"}')]
+
+
+async def test_robots_disallow_never_reaches_the_browser_worker(monkeypatch):
+    _short_page(monkeypatch, "User-agent: *\nDisallow: /\n")
+    calls = _browser_worker(monkeypatch, [])
+    page = await web_page.fetch_page("https://jobs.example/job")
+    assert (page.text, page.reason, calls) == ("", web_page.ROBOTS_REASON, [])
+
+
+async def test_a_script_move_to_a_disallowed_path_is_dropped(monkeypatch):
+    _short_page(monkeypatch, "User-agent: *\nDisallow: /private\n")
+    _browser_worker(monkeypatch, [
+        (200, {"url": "https://jobs.example/private", "text": "a much longer private text"})])
+    page = await web_page.fetch_page("https://jobs.example/job")
+    assert "private" not in page.text
+
+
+async def test_a_used_up_month_is_told_and_a_busy_browser_is_waited_for(monkeypatch):
+    _short_page(monkeypatch)
+    waits = []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(web_page.asyncio, "sleep", sleep)
+    _browser_worker(monkeypatch, [
+        (429, {"error": {"code": "BROWSER_BUSY"}}),
+        (429, {"error": {"code": "BROWSER_MONTH_LIMIT"}})])
+    page = await web_page.fetch_page("https://jobs.example/job")
+    assert (page.text, page.reason) == ("shell", web_page.RENDER_LIMIT_REASON)
+    assert 3 in waits

@@ -17,6 +17,7 @@ import httpx
 from app.config import load_config
 
 _TIMEOUT = 45.0
+_PAGE_READER = "00000000-0000-4000-8000-0000000b7075"
 
 
 class BrowserWorkerError(Exception):
@@ -139,6 +140,10 @@ class BrowserWorkerClient:
     async def close(self, user_id: str) -> dict[str, Any]:
         return await self.call("/session/close", user_id=user_id, payload={})
 
+    async def render(self, url: str) -> dict[str, Any]:
+        """{url, text} of one public page. No user state is involved, so no user is named."""
+        return await self.call("/render", user_id=_PAGE_READER, payload={"url": url})
+
 
 def _flatten(result: dict[str, Any]) -> dict[str, Any]:
     """The worker's {status, snapshot, snapshotId} as the local gateway's flat shape."""
@@ -155,14 +160,16 @@ def _flatten(result: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def reader() -> BrowserWorkerClient:
+    cfg = load_config()
+    return BrowserWorkerClient(cfg.browser_worker_origin, cfg.browser_worker_hmac_secret)
+
+
 class RemoteGateway:
     """The same gateway operations, executed by the Cloudflare browser-worker."""
 
     def __init__(self, client: BrowserWorkerClient | None = None):
-        cfg = load_config()
-        self.client = client or BrowserWorkerClient(
-            cfg.browser_worker_origin, cfg.browser_worker_hmac_secret
-        )
+        self.client = client or reader()
 
     async def open(self, ctx: Any, domain: str) -> dict[str, Any]:
         return _flatten(await self.client.open(ctx.user_id, domain))

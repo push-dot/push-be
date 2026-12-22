@@ -38,6 +38,10 @@ ROBOTS_REASON = (
     "이 사이트는 자동으로 읽는 것을 허용하지 않아요. "
     "공고 내용을 복사해 붙여 넣어 주세요."
 )
+RENDER_LIMIT_REASON = (
+    "이 페이지는 브라우저로 열어야 다 읽을 수 있는데, 이번 달 브라우저 사용 시간을 다 썼어요. "
+    "다음 달에 다시 열 수 있어요. 지금은 내용을 복사해 붙여 넣어 주세요."
+)
 # host -> monotonic time of the last page request; host -> (expires, parsed robots or None).
 _last_site_request: dict[str, float] = {}
 _robots_cache: dict[str, tuple[float, urllib.robotparser.RobotFileParser | None]] = {}
@@ -385,6 +389,33 @@ def _html_to_text(html: str, chunk: int = 65536) -> str:
 _MIN_TEXT = 1500
 
 
+class RenderLimit(Exception):
+    """The month's browser time is used up."""
+
+
+async def _render_remote(url: str, allow_hop: AllowHop,
+                         robots_ok: Callable[[str], Awaitable[bool]]) -> str:
+    """The Cloudflare browser reads the page. It stays on the host we already checked, and the
+    page it ended on must pass the same rules as every other hop."""
+    from app.browser import worker_client
+
+    client = worker_client.reader()
+    for wait in (3, 6, 0):
+        try:
+            page = await client.render(url)
+            break
+        except worker_client.BrowserWorkerError as err:
+            if err.code == "BROWSER_MONTH_LIMIT":
+                raise RenderLimit from err
+            if err.code != "BROWSER_BUSY" or not wait:
+                raise
+            await asyncio.sleep(wait)
+    final = str(page.get("url") or "")
+    if final != url and not ((allow_hop is None or allow_hop(final)) and await robots_ok(final)):
+        return ""
+    return _WS_RE.sub(" ", str(page.get("text") or "")).strip()[:_MAX_TEXT]
+
+
 async def _render_text(url: str, allow_hop: AllowHop = None) -> str:
     async def guard(route):
         req_url = route.request.url
@@ -479,6 +510,8 @@ async def _with_render_fallback(url: str, text: str, is_html: bool,
     try:
         async with asyncio.timeout(_RENDER_DEADLINE):
             rendered = await render(url)
+    except RenderLimit:
+        raise
     except Exception:
         return text
     return rendered if len(rendered) > len(text) else text
@@ -501,8 +534,20 @@ async def fetch_page(url: str, *, allow_hop: AllowHop = None) -> Page:
                 url, text, is_html = await _read_page(client, url, check_hop, allow_hop)
         except RobotsDisallowed as denied:
             return Page(denied.url, "", ROBOTS_REASON)
-    render = _render_text if allow_hop is None else (lambda page: _render_text(page, allow_hop))
-    return Page(url, await _with_render_fallback(url, text, is_html, render))
+        async def render(page: str) -> str:
+            # app.browser loads the harness, which imports this module.
+            from app.browser import worker_client
+
+            if worker_client.enabled():
+                return await _render_remote(
+                    page, allow_hop, lambda final: _robots_allows(client, final))
+            return await (_render_text(page) if allow_hop is None
+                          else _render_text(page, allow_hop))
+
+        try:
+            return Page(url, await _with_render_fallback(url, text, is_html, render))
+        except RenderLimit:
+            return Page(url, text, RENDER_LIMIT_REASON)
 
 
 async def fetch_page_text(url: str) -> str:

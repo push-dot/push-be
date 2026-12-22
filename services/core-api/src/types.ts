@@ -50,6 +50,7 @@ export interface CoreEnv {
   GITHUB_READ_ENABLED?: string;
   /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
   INBOUND_EMAIL_DOMAIN?: string;
+  INBOUND_EMAIL_MAILBOX?: string;
   EMAIL_INBOUND_SECRET?: string;
   EMAIL_INBOUND_ENABLED?: string;
   GITHUB_CLIENT_ID?: string;

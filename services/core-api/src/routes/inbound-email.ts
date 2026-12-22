@@ -22,10 +22,13 @@ const validDomain = (domain: string): boolean =>
     && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain);
 
 export const createEmailAlias = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.EMAIL_INBOUND_ENABLED !== "true") {throw disabled();}
   const domain = domainOf(ctx);
   if (!validDomain(domain)) {throw notConfigured("inbound email domain is not configured");}
   // 32 random bytes: the local part cannot be guessed, and it carries no user id.
-  const address = `u${randomToken()}@${domain}`;
+  // Cloudflare has no catch-all on a subdomain: one rule for the mailbox takes every plus address.
+  const mailbox = ctx.env.INBOUND_EMAIL_MAILBOX || "push";
+  const address = `${mailbox}+${randomToken()}@${domain}`;
   const hash = await aliasHash(address);
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
@@ -49,9 +52,10 @@ export const getEmailAlias = async (ctx: Ctx): Promise<Response> => {
   const row = await one(ctx.deps.query,
     "SELECT alias_hash, created_at, rotated_at FROM user_email_aliases WHERE user_id = $1",
     [ctx.user.id]);
+  const configured = ctx.env.EMAIL_INBOUND_ENABLED === "true" && validDomain(domain);
   return data(200, {
-    configured: validDomain(domain),
-    domain: validDomain(domain) ? domain : null,
+    configured,
+    domain: configured ? domain : null,
     hasAlias: Boolean(row),
     createdAt: row?.created_at ?? null,
     rotatedAt: row?.rotated_at ?? null,

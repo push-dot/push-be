@@ -15,6 +15,8 @@ from app.queue.notices import (
     dated,
     effective_on,
     in_quiet_hours,
+    notice_from_row,
+    notice_payload,
     parse_notice,
     resend_batch,
 )
@@ -265,3 +267,20 @@ def test_the_terms_notice_draft_parses_and_names_its_effective_day():
     assert notice.dry_run
     assert notice.title == "약관과 개인정보 처리방침이 2027년 1월 6일에 바뀌어요"
     assert notice.mail is not None and "{effectiveOn}" not in notice.mail.text + notice.mail.html
+
+
+async def test_an_in_app_only_notice_pushes_no_device_now_or_when_it_was_scheduled():
+    pushed = []
+
+    async def push(messages):
+        pushed.append(messages)
+        return len(messages)
+
+    raw = {**BODY, "push": False}
+    del raw["mail"]
+    notice = dated(parse_notice(raw), NOW)
+    sent = await broadcast(FakeNoticeDb(), notice, NOW, push, None)
+    assert (sent["recipients"], sent["pushed"], sent["emailed"], pushed) == (3, 0, 0, [])
+    assert notice_from_row({"payload": notice_payload(notice)}).push is False
+    with pytest.raises(NoticeError):
+        parse_notice({**BODY, "push": "no"})

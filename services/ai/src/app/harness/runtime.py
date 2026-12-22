@@ -9,7 +9,7 @@ from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
@@ -368,6 +368,18 @@ def _already_ran(snapshot, job_id) -> bool:
     return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
 
 
+def _stale_answers(snapshot, job_id) -> list:
+    """Removals for the text answers of this job's earlier run: a model that sees its own answer
+    comments on it instead of answering again."""
+    messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
+    mine = _user_message_id(job_id)
+    start = next((i for i, m in enumerate(messages) if getattr(m, "id", None) == mine), None)
+    if mine is None or start is None:
+        return []
+    return [RemoveMessage(id=m.id) for m in messages[start + 1:]
+            if isinstance(m, AIMessage) and not m.tool_calls and m.id]
+
+
 def _rejections(values: dict, result: dict | None = None, *,
                 tiers: dict[str, Tier] | None = None,
                 write_result: dict | None = None) -> list:
@@ -724,7 +736,8 @@ class HarnessRuntime:
                 snapshot.values, crashed,
                 tiers={tool.name: tool.tier for tool in spec.tools},
                 write_result=RESULT_UNKNOWN if rerun and crashed is not None else None,
-            ), *state["messages"]]
+            ), *(_stale_answers(snapshot, payload.get("job_id")) if rerun else []),
+                *state["messages"]]
             if spec.start_flow is not None:
                 start = spec.start_flow(payload, conversation)
                 if start is not None:
