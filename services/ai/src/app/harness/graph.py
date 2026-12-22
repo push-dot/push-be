@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import re
@@ -82,11 +81,13 @@ from app.harness.tense import finished_summary
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
+    call_key,
     call_retrying,
     emit,
     to_structured_tool,
 )
 from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
+from app.infrastructure.store_chat_jobs import user_message_id
 
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
@@ -477,9 +478,54 @@ def _original_results(messages: list[Any]) -> dict[str, str]:
 
 
 def _call_key(name: str, args: Any) -> str:
-    payload = args.model_dump(mode="json") if hasattr(args, "model_dump") else args
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-    return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
+    return call_key(name, args)
+
+
+def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
+    """Successful results of this job's earlier calls, keyed by name and arguments.
+
+    A rerun sees the first run's messages after its own USER row. Calls with no ToolMessage
+    crashed before a result, so they are absent here and the runtime answers them separately.
+    """
+    try:
+        wanted = str(user_message_id(UUID(str(job_id)))) if job_id else ""
+    except ValueError:
+        return {}
+    if not wanted:
+        return {}
+    start = None
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage) and str(getattr(message, "id", "")) == wanted:
+            start = index
+            break
+    if start is None:
+        return {}
+    calls: dict[str, dict] = {}
+    results: dict[str, Any] = {}
+    for message in messages[start + 1:]:
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls or []:
+                calls[str(call.get("id"))] = call
+        elif isinstance(message, ToolMessage):
+            results[str(message.tool_call_id)] = message
+    found: dict[str, dict] = {}
+    for call_id, call in calls.items():
+        message = results.get(call_id)
+        if message is None:
+            continue
+        raw = (getattr(message, "additional_kwargs", None) or {}).get("original_tool_result")
+        if not isinstance(raw, str):
+            raw = _content(message)
+        try:
+            result = _tool_result_json(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict) or "error" in result:
+            continue
+        found[_call_key(str(call.get("name")), call.get("args") or {})] = result
+    return found
 
 
 def tool_bundle(state: dict[str, Any], names: Any,
@@ -1283,6 +1329,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
             read_guides=_guides_read(state.get("messages") or [], call_id),
             original_results=_original_results(state.get("messages") or []),
+            stored_results=_job_tool_results(
+                state.get("messages") or [], state.get("job_id")),
         )
 
     def _callable(state: dict, name: str):

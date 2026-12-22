@@ -80,6 +80,19 @@ export const routes: Array<Route> = [
     params: [id],
     responses: { 200: ok(obj({ status: enumOf("CANCELLED"), resumable: bool })) },
   }),
+  post("core", "/api/v1/bots/{id}/turns/{turnId}/retry", {
+    tag: "bots",
+    summary: "Run an unanswered turn again",
+    description: "Runs the same job again in place. 200 with the transcript status when the turn is PENDING or RUNNING; nothing starts. 202 with status PENDING when it is queued again. 409 TURN_ANSWERED when the turn has a reply, a card, a file or a Code session, TURN_CANCELLED when the job is CANCELLED, TURN_NOT_LATEST when a newer chat job exists in the bot's thread. 404 for a bot that is not the caller's or a turn that is not a chat job of the bot's thread. The same consent, monthly limit and credit errors as a send.",
+    params: [id, pathParam("turnId")],
+    body: body(closed({}, [])),
+    responses: {
+      200: ok(obj({ turnId: uuid, status: enumOf("PENDING", "RUNNING") })),
+      202: ok(obj({ turnId: uuid, status: enumOf("PENDING") }), "Accepted; the turn runs again"),
+      404: { description: "NOT_FOUND" },
+      409: { description: "TURN_ANSWERED, TURN_CANCELLED, or TURN_NOT_LATEST" },
+    },
+  }),
   post("core", "/api/v1/bots/{id}/approvals/{approvalId}", {
     tag: "bots",
     summary: "Answer a card of the bot's thread",

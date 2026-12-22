@@ -47,6 +47,7 @@ from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.personal.upcoming import upcoming_context
+from app.harness.policy import Tier
 from app.harness.reply_lang import lang_of_turn, named_document_language, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (
@@ -162,6 +163,11 @@ LOOP_RETRY_NOTE = (
     "같은 도구를 같은 값으로 여러 번 불러서 멈췄어요. "
     "이번에는 다른 도구나 다른 값으로 방법을 바꿔서 다시 해 주세요."
 )
+
+RESULT_UNKNOWN = {
+    "error": "RESULT_UNKNOWN",
+    "note": "이 작업이 끝났는지 알 수 없어요. 다시 실행하지 말고, 확인이 필요하다고 사용자에게 말해요.",
+}
 
 
 def _saved_resume(raw) -> dict:
@@ -362,9 +368,18 @@ def _already_ran(snapshot, job_id) -> bool:
     return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
 
 
-def _rejections(values: dict, result: dict | None = None) -> list:
+def _rejections(values: dict, result: dict | None = None, *,
+                tiers: dict[str, Tier] | None = None,
+                write_result: dict | None = None) -> list:
     content = json.dumps(result or {"rejected": True})
-    return [ToolMessage(content=content, tool_call_id=call["id"]) for call in _open_calls(values)]
+    messages = []
+    for call in _open_calls(values):
+        answer = content
+        if write_result is not None and tiers is not None \
+                and tiers.get(call["name"]) in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            answer = json.dumps(write_result)
+        messages.append(ToolMessage(content=answer, tool_call_id=call["id"]))
+    return messages
 
 
 def _final_text(values: dict) -> str:
@@ -702,7 +717,12 @@ class HarnessRuntime:
                 state["resume"] = dict(_CLOSED)
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
-            state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]
+            rerun = _already_ran(snapshot, payload.get("job_id"))
+            state["messages"] = [*_rejections(
+                snapshot.values, crashed,
+                tiers={tool.name: tool.tier for tool in spec.tools},
+                write_result=RESULT_UNKNOWN if rerun and crashed is not None else None,
+            ), *state["messages"]]
             if spec.start_flow is not None:
                 start = spec.start_flow(payload, conversation)
                 if start is not None:

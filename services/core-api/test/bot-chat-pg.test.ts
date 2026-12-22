@@ -405,6 +405,186 @@ for (const [name, before_] of CUTS) {
   });
 }
 
+const sendTurn = async (user: Person, botId: string, text = "질문"): Promise<string> => {
+  const sent = await call(user, "POST", `/bots/${botId}/messages/stream`, { text });
+  assert.equal(sent.status, 202);
+  return jobIdOf(sent);
+};
+
+const retryTurn = (user: Person, botId: string, turnId: string, body: unknown = {}) =>
+  call(user, "POST", `/bots/${botId}/turns/${turnId}/retry`, body);
+
+test("a DONE turn with tool rows and no answer runs again in place", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "RetryDone");
+  const jobId = await sendTurn(user, bot.id);
+  const [thread] = await threadsOf(bot.id);
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE', updated_at = now() WHERE id = $1::uuid", [jobId]);
+  await db.pg.query(
+    "INSERT INTO chat_events (job_id, type, payload) VALUES ($1::uuid, 'tool', $2::jsonb), ($1::uuid, 'token', $3::jsonb)",
+    [jobId, JSON.stringify({ name: "get_posting" }), JSON.stringify({ text: "부분" })]);
+  const [oldLast] = await rows("SELECT COALESCE(MAX(id), 0) AS id FROM chat_events WHERE job_id = $1::uuid", [jobId]);
+
+  const retried = await retryTurn(user, bot.id, jobId);
+
+  assert.deepEqual([retried.status, retried.data], [202, { turnId: jobId, status: "PENDING" }]);
+  const [job] = await rows("SELECT status, attempts FROM ai_jobs WHERE id = $1::uuid", [jobId]);
+  assert.deepEqual(job, { status: "QUEUED", attempts: 0 });
+  assert.deepEqual(
+    await rows("SELECT role, text FROM messages WHERE conversation_id = $1::uuid", [thread.id]),
+    [{ role: "USER", text: "질문" }]);
+  assert.deepEqual(
+    (await rows("SELECT type FROM chat_events WHERE job_id = $1::uuid ORDER BY id", [jobId])).map((event) => event.type),
+    ["status", "tool", "status"]);
+
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE', updated_at = now() WHERE id = $1::uuid", [jobId]);
+  const terminal = await rows(
+    "SELECT id, type FROM chat_events WHERE job_id = $1::uuid AND type IN ('done', 'error', 'cancelled')", [jobId]);
+  assert.equal(terminal.length, 1);
+  assert.equal(terminal[0].type, "done");
+  assert.ok(Number(terminal[0].id) > Number(oldLast.id));
+});
+
+test("a FAILED turn with the fixed text runs again without the old text or error", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "RetryFailed");
+  const jobId = await sendTurn(user, bot.id);
+  const [thread] = await threadsOf(bot.id);
+  const assistantId = await uuid5Url(`push:chat:${jobId}:assistant`);
+  const operationId = await uuid5Url(`push:chat:${jobId}:op`);
+  await db.pg.query(
+    "INSERT INTO operations (id, user_id, type, status, created_at, updated_at) VALUES ($1::uuid, $2::uuid, 'CHAT_MESSAGE', 'FAILED', now(), now())",
+    [operationId, user.id]);
+  await db.pg.query(
+    "INSERT INTO messages (id, user_id, conversation_id, role, text, operation_id, created_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'ASSISTANT', '잠시 문제가 있었어요. 다시 시도해 주세요.', $4::uuid, now())",
+    [assistantId, user.id, thread.id, operationId]);
+  await db.pg.query(
+    "INSERT INTO ai_usage (id, user_id, operation_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, job_id) VALUES ($1::uuid, $2::uuid, $3::uuid, 'OPENROUTER', 'm', true, 1, 1, 1000, 'SETTLED', now(), $4::uuid)",
+    [crypto.randomUUID(), user.id, operationId, jobId]);
+  await db.pg.query(
+    "UPDATE credit_reservations SET status = 'RELEASED', settled_micro = 1000, updated_at = now() WHERE job_id = $1::uuid",
+    [jobId]);
+  await db.pg.query(
+    "UPDATE ai_jobs SET status = 'FAILED', error = $2::jsonb, updated_at = now() WHERE id = $1::uuid",
+    [jobId, JSON.stringify({ message: "failed" })]);
+  await db.pg.query("INSERT INTO chat_events (job_id, type, payload) VALUES ($1::uuid, 'token', $2::jsonb)",
+    [jobId, JSON.stringify({ text: "잠시 문제가" })]);
+
+  const retried = await retryTurn(user, bot.id, jobId);
+
+  assert.equal(retried.status, 202);
+  assert.deepEqual(
+    await rows("SELECT role, text FROM messages WHERE conversation_id = $1::uuid", [thread.id]),
+    [{ role: "USER", text: "질문" }]);
+  assert.deepEqual(await rows("SELECT id FROM operations WHERE id = $1::uuid", [operationId]), []);
+  const [usage] = await rows("SELECT operation_id, cost_micro_credits FROM ai_usage WHERE job_id = $1::uuid", [jobId]);
+  assert.deepEqual(usage, { operation_id: null, cost_micro_credits: "1000" });
+  const events = await rows("SELECT type, payload FROM chat_events WHERE job_id = $1::uuid ORDER BY id", [jobId]);
+  assert.deepEqual(events.map((event) => event.type), ["status", "status"]);
+  assert.equal(events.some((event) => String(event.payload).includes("다시 시도해 주세요")), false);
+  const [reservation] = await rows("SELECT status, settled_micro FROM credit_reservations WHERE job_id = $1::uuid", [jobId]);
+  assert.deepEqual(reservation, { status: "RESERVED", settled_micro: null });
+});
+
+test("an answered turn, a card, and a cancelled turn refuse to run again", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const answeredBot = await companyBot(user, "Answered");
+  const answeredJob = await sendTurn(user, answeredBot.id);
+  const [answeredThread] = await threadsOf(answeredBot.id);
+  const assistantId = await uuid5Url(`push:chat:${answeredJob}:assistant`);
+  await db.pg.query(
+    "INSERT INTO messages (id, user_id, conversation_id, role, text, created_at) VALUES ($1::uuid, $2::uuid, $3::uuid, 'ASSISTANT', '답변', now())",
+    [assistantId, user.id, answeredThread.id]);
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE', updated_at = now() WHERE id = $1::uuid", [answeredJob]);
+  const answered = await retryTurn(user, answeredBot.id, answeredJob);
+  assert.deepEqual([answered.status, answered.error?.code], [409, "TURN_ANSWERED"]);
+
+  const cardBot = await companyBot(user, "CardTurn");
+  const cardJob = await sendTurn(user, cardBot.id);
+  await db.pg.query("INSERT INTO chat_events (job_id, type, payload) VALUES ($1::uuid, 'choice', '{}'::jsonb)", [cardJob]);
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE', updated_at = now() WHERE id = $1::uuid", [cardJob]);
+  const card = await retryTurn(user, cardBot.id, cardJob);
+  assert.deepEqual([card.status, card.error?.code], [409, "TURN_ANSWERED"]);
+
+  const cancelledBot = await companyBot(user, "CancelledTurn");
+  const cancelledJob = await sendTurn(user, cancelledBot.id);
+  await db.pg.query("UPDATE ai_jobs SET status = 'CANCELLED', updated_at = now() WHERE id = $1::uuid", [cancelledJob]);
+  const cancelled = await retryTurn(user, cancelledBot.id, cancelledJob);
+  assert.deepEqual([cancelled.status, cancelled.error?.code], [409, "TURN_CANCELLED"]);
+});
+
+test("an older turn and another user's bot are refused", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "Older");
+  const older = await sendTurn(user, bot.id, "첫 질문");
+  await sendTurn(user, bot.id, "둘째 질문");
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE', updated_at = now() WHERE id = $1::uuid", [older]);
+
+  const refused = await retryTurn(user, bot.id, older);
+  assert.deepEqual([refused.status, refused.error?.code], [409, "TURN_NOT_LATEST"]);
+
+  const stranger = await db.person("PRO");
+  const foreign = await retryTurn(stranger, bot.id, older);
+  assert.deepEqual([foreign.status, foreign.error?.code], [404, "NOT_FOUND"]);
+});
+
+test("two retries at once give one 202, one 200, one outbox row and one reservation", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { pg } = db;
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "RetryAtOnce");
+  const jobId = await sendTurn(user, bot.id);
+  await pg.query("UPDATE ai_jobs SET status = 'FAILED', updated_at = now() WHERE id = $1::uuid", [jobId]);
+  await pg.query("DELETE FROM outbox WHERE job_id = $1::uuid", [jobId]);
+
+  const both = await Promise.all([retryTurn(user, bot.id, jobId), retryTurn(user, bot.id, jobId)]);
+
+  assert.deepEqual(both.map((answer) => answer.status).sort((a, b) => a - b), [200, 202]);
+  assert.deepEqual(both.find((answer) => answer.status === 200)?.data, { turnId: jobId, status: "PENDING" });
+  assert.equal((await rows("SELECT id FROM outbox WHERE job_id = $1::uuid", [jobId])).length, 1);
+  assert.equal((await rows("SELECT job_id FROM credit_reservations WHERE job_id = $1::uuid", [jobId])).length, 1);
+});
+
+test("a short balance refuses the retry and changes nothing", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "ShortBalance");
+  const jobId = await sendTurn(user, bot.id);
+  await db.pg.query("UPDATE ai_jobs SET status = 'FAILED', updated_at = now() WHERE id = $1::uuid", [jobId]);
+  await db.pg.query(
+    "UPDATE credit_reservations SET status = 'RELEASED', amount_micro = 1_000_000_000_000, updated_at = now() WHERE job_id = $1::uuid",
+    [jobId]);
+  const [before] = await rows("SELECT count(*)::int AS n FROM chat_events WHERE job_id = $1::uuid", [jobId]);
+
+  const refused = await retryTurn(user, bot.id, jobId);
+
+  assert.deepEqual([refused.status, refused.error?.code], [402, "INSUFFICIENT_CREDITS"]);
+  const [job] = await rows("SELECT status FROM ai_jobs WHERE id = $1::uuid", [jobId]);
+  assert.deepEqual(job, { status: "FAILED" });
+  const [reservation] = await rows("SELECT status, amount_micro FROM credit_reservations WHERE job_id = $1::uuid", [jobId]);
+  assert.deepEqual(reservation, { status: "RELEASED", amount_micro: "1000000000000" });
+  const [after] = await rows("SELECT count(*)::int AS n FROM chat_events WHERE job_id = $1::uuid", [jobId]);
+  assert.deepEqual(after, before);
+});
+
+test("an active turn answers 200 with its transcript status", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "ActiveTurn");
+  const jobId = await sendTurn(user, bot.id);
+
+  const pending = await retryTurn(user, bot.id, jobId, undefined);
+  assert.deepEqual([pending.status, pending.data], [200, { turnId: jobId, status: "PENDING" }]);
+
+  await db.pg.query("UPDATE ai_jobs SET status = 'RUNNING', updated_at = now() WHERE id = $1::uuid", [jobId]);
+  const running = await retryTurn(user, bot.id, jobId);
+  assert.deepEqual([running.status, running.data], [200, { turnId: jobId, status: "RUNNING" }]);
+});
+
 test("find in chat returns the matching messages newest first, each with its turn", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");

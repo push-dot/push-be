@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -50,6 +52,9 @@ class ToolContext:
     original_results: dict[str, str] = field(default_factory=dict)
     # user_turn / check / briefing / routine. Added last so positional callers keep their slots.
     origin: str = "user_turn"
+    # This job's earlier completed calls, keyed by tool name and arguments. A rerun returns one
+    # instead of performing the write again.
+    stored_results: dict[str, dict] = field(default_factory=dict)
 
     @property
     def usage_job_id(self) -> str:
@@ -109,8 +114,18 @@ def emit(event: dict) -> None:
         return
 
 
+def call_key(name: str, args: Any) -> str:
+    payload = args.model_dump(mode="json") if hasattr(args, "model_dump") else args
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
+    return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
+
+
 async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[dict, bool]:
     """Every failure becomes a result, so no tool call is left without a ToolMessage."""
+    if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+        stored = ctx.stored_results.get(call_key(tool.name, args))
+        if stored is not None:
+            return stored, True
     try:
         result = await tool.run(ctx, args)
         if tool.audit is not None:
