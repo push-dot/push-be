@@ -10,7 +10,7 @@ import type { CoreEnv, Deps } from '../src/handler.ts';
 import { createMailer } from "../src/mail/mailer.ts";
 import { hashPassword, verifyPassword } from "../src/mail/password.ts";
 import { resetLimits } from "../src/ratelimit.ts";
-import { TERMS_VERSION } from "../src/routes/consents.ts";
+import { TERMS_VERSION } from "../src/terms-versions.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
 const EMAIL = "a@push.app";

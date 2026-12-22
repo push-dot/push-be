@@ -1,6 +1,6 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, dateTime, any, enumOf,
+  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, date, dateTime, any, enumOf,
   body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
 } from "./shared.ts";
 
@@ -175,6 +175,7 @@ export const routes: Array<Route> = [
       accountType: enumOf("EMPLOYER"),
       displayName: { type: "string", minLength: 1, maxLength: 80, description: "Trimmed. Blank after trim is rejected. Max 80 code points after trim." },
       agreeTerms: { type: "boolean", enum: [true], description: "The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의. Anything but true is 400 VALIDATION_ERROR (details.field agreeTerms). Verify stores age14, terms and privacy together, all at the signup time." },
+      termsVersion: { type: "string", minLength: 1, maxLength: 64, description: "The terms version the screen showed (GET /legal version). Omitted means 1.3. Same rule as PUT /me/consents/terms: 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now, before a code is mailed." },
     }, ["email", "accountType", "displayName", "agreeTerms"])),
     responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
   }),
@@ -658,6 +659,21 @@ export const routes: Array<Route> = [
     responses: { 204: noContent },
   }),
 
+  get("core", "/api/v1/legal", {
+    tag: "consents",
+    summary: "Current terms documents",
+    auth: "public",
+    description: "The newest published version of each document, its effective day (Korean date) and address. version is what to send as termsVersion. previous is the version still in force while a newer one is only announced, else null; it is also null while the current version has no page for the one before it.",
+    responses: { 200: ok(ref("LegalDocuments")) },
+  }),
+  put("core", "/api/v1/me/consents/connections/{service}", {
+    tag: "consents",
+    summary: "Agree to a connection",
+    description: "Before connecting Calendar, Drive or Notion. service is calendar, drive or notion. Agreeing again returns the first record. Disconnecting withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).",
+    params: [pathParam("service", enumOf("calendar", "drive", "notion"))],
+    body: body(closed({ version: str, language: enumOf("ko", "en") })),
+    responses: { 200: ok(ref("ConnectionConsent")) },
+  }),
   get("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Get data consents",
@@ -673,7 +689,7 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.",
     body: body({
       ...obj({
         age14: bool,
@@ -859,6 +875,20 @@ export const schemas = {
     expiresAt: dateTime,
     invitedAt: { ...dateTime, description: "Last send: expiresAt minus the 7 day invite TTL" },
   }),
+  LegalDocuments: obj({
+    version: str,
+    effectiveOn: date,
+    documents: obj({
+      termsOfService: ref("LegalDocument"),
+      privacyPolicy: ref("LegalDocument"),
+      privacyConsent: ref("LegalDocument"),
+      marketingConsent: ref("LegalDocument"),
+      paidTerms: ref("LegalDocument"),
+    }),
+    previous: nullable(obj({ version: str, effectiveOn: date, termsOfServiceUrl: str, privacyPolicyUrl: str })),
+  }),
+  LegalDocument: obj({ version: str, effectiveOn: date, url: str }),
+  ConnectionConsent: obj({ service: enumOf("calendar", "drive", "notion"), version: str, language: enumOf("ko", "en"), agreedAt: dateTime }),
   Consents: obj({
     referenceData: bool,
     updatedAt: nullable(dateTime),
@@ -869,7 +899,7 @@ export const schemas = {
       privacyAt: nullable(dateTime),
       marketing: bool,
       marketingAt: nullable(dateTime),
-      termsValid: { ...bool, description: "False when the user must accept the current terms (1.3) again. 1.1 stays valid until 2027-01-20T00:00:00+09:00." },
+      termsValid: { ...bool, description: "False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required." },
     }),
     aiTransfer: obj({ version: nullable(str), at: nullable(dateTime) }),
     conversationMemory: obj({

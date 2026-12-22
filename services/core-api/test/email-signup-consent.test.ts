@@ -6,7 +6,7 @@ import { after, before, test } from "node:test";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
-import { TERMS_VERSION } from "../src/routes/consents.ts";
+import { TERMS_VERSION } from "../src/terms-versions.ts";
 import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
 

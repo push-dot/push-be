@@ -1,6 +1,7 @@
 import { one, query } from "../db.ts";
 import { HttpError, asBool, data, fieldError } from "../http.ts";
 import { ts } from "../page.ts";
+import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -8,13 +9,6 @@ type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
 
 const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
-// The newest terms text, stored for sign-ups that send no version. A client may still send the previous one
-// (1.1, in force until the 1.3 notice takes effect); every version is stored as sent, and the client decides when it is too old.
-export const TERMS_VERSION = "1.3";
-export const PREVIOUS_TERMS_VERSION = "1.1";
-export const PREVIOUS_TERMS_UNTIL = new Date("2027-01-20T00:00:00+09:00");
-export const termsValid = (version: string | null, now: Date): boolean =>
-  version === TERMS_VERSION || (version === PREVIOUS_TERMS_VERSION && now < PREVIOUS_TERMS_UNTIL);
 // The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
 export const CONVERSATION_MEMORY_VERSION = "1.0";
 /** Matches push-bot `AI_TRANSFER_VERSION` when the client omits `aiTransferVersion`. */
@@ -48,8 +42,8 @@ const TERMS_UPSERT = "INSERT INTO user_consents (user_id, reference_data, update
   + "privacy_at = COALESCE(user_consents.privacy_at, EXCLUDED.privacy_at), "
   + "marketing = CASE WHEN $5::boolean THEN $6::boolean ELSE user_consents.marketing END, "
   + "marketing_at = CASE WHEN $5::boolean THEN $2::timestamptz ELSE user_consents.marketing_at END";
-// A different terms_version is a new agreement. The previous row is the proof, so it is copied
-// before the live row is overwritten. The same version stays on TERMS_UPSERT (COALESCE).
+// A newer terms_version is a new agreement. The previous row is the proof, so it is copied
+// before the live row is overwritten. The same or an older version stays on TERMS_UPSERT (COALESCE).
 const REPLACE_TERMS = "WITH previous AS ("
   + "SELECT user_id, terms_version, age14_at, service_terms_at, privacy_at FROM user_consents "
   + "WHERE user_id = $1::uuid AND terms_version IS NOT NULL AND terms_version IS DISTINCT FROM $3::text), "
@@ -63,7 +57,7 @@ const REPLACE_TERMS = "WITH previous AS ("
   + "marketing_at = CASE WHEN $4::boolean THEN $2::timestamptz ELSE user_consents.marketing_at END "
   + "WHERE user_id = $1::uuid AND user_id IN (SELECT user_id FROM archived)";
 
-const termsOf = (row: Row | null, now: Date) => {
+const termsOf = (row: Row | null, ctx: Ctx) => {
   const version = row?.terms_version === null || row?.terms_version === undefined ? null : String(row.terms_version);
   return {
     version,
@@ -72,7 +66,7 @@ const termsOf = (row: Row | null, now: Date) => {
     privacyAt: ts(row?.privacy_at),
     marketing: asBool(row?.marketing),
     marketingAt: ts(row?.marketing_at),
-    termsValid: termsValid(version, now),
+    termsValid: termsValid(version, ctx.env, ctx.now),
   };
 };
 
@@ -87,10 +81,10 @@ const memoryOf = (row: Row | null) => ({
   at: ts(row?.conversation_memory_at),
 });
 
-const view = (referenceData: boolean, updatedAt: string | null, row: Row | null, now: Date) => ({
+const view = (referenceData: boolean, updatedAt: string | null, row: Row | null, ctx: Ctx) => ({
   referenceData,
   updatedAt,
-  terms: termsOf(row, now),
+  terms: termsOf(row, ctx),
   aiTransfer: aiTransferOf(row),
   conversationMemory: memoryOf(row),
 });
@@ -100,8 +94,8 @@ const load = async (ctx: Ctx): Promise<Row | null> =>
 
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
-  if (!row) {return data(200, view(false, null, null, ctx.now), ctx.rid);}
-  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row, ctx.now), ctx.rid);
+  if (!row) {return data(200, view(false, null, null, ctx), ctx.rid);}
+  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row, ctx), ctx.rid);
 };
 
 const putConsents = async (ctx: Ctx): Promise<Response> => {
@@ -148,8 +142,8 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "consents", now]);
   }
   const row = await load(ctx);
-  if (referenceSet) {return data(200, view(body.referenceData === true, ts(now), row, ctx.now), ctx.rid);}
-  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row, ctx.now), ctx.rid);
+  if (referenceSet) {return data(200, view(body.referenceData === true, ts(now), row, ctx), ctx.rid);}
+  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row, ctx), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {
@@ -167,26 +161,20 @@ const putTerms = async (ctx: Ctx): Promise<Response> => {
     if (body[key] !== true) {throw fieldError(key, "cannot be turned off");}
   }
   const agree = sent.length === REQUIRED.length;
-  let version: string | null = null;
-  if ("termsVersion" in body) {
-    if (!agree) {throw fieldError("termsVersion", "send it with the required terms");}
-    if (typeof body.termsVersion !== "string" || body.termsVersion.length < 1 || body.termsVersion.length > 64) {
-      throw fieldError("termsVersion", "must be 1-64 characters");
-    }
-    version = body.termsVersion;
-  } else if (agree) {
-    version = TERMS_VERSION;
-  }
+  if ("termsVersion" in body && !agree) {throw fieldError("termsVersion", "send it with the required terms");}
+  const version = agree ? agreedTermsVersion(body.termsVersion, ctx.env, ctx.now) : null;
+  if (agree && version === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
   const marketingSet = "marketing" in body;
   if (marketingSet && typeof body.marketing !== "boolean") {throw fieldError("marketing", "must be a boolean");}
   if (!agree && !marketingSet) {throw new HttpError(400, "VALIDATION_ERROR", "request body required");}
   const now = ctx.now.toISOString();
   const marketing = marketingSet ? body.marketing : false;
   let replaced = false;
-  if (agree && version !== null && version !== undefined) {
+  if (version !== null) {
     const existing = await load(ctx);
     const stored = existing?.terms_version === null || existing?.terms_version === undefined ? null : String(existing.terms_version);
-    if (stored !== null && stored !== version) {
+    // An older text never replaces a newer agreement: the upsert below then keeps the stored version and its times.
+    if (stored !== null && !(termsValid(stored, ctx.env, ctx.now) && compareVersions(stored, version) >= 0)) {
       await query(ctx.deps.query, REPLACE_TERMS, [ctx.user.id, now, version, marketingSet, marketing, crypto.randomUUID()]);
       replaced = true;
     }

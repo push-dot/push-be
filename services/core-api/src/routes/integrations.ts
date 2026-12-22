@@ -13,6 +13,7 @@ import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
+import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
@@ -163,6 +164,7 @@ const eventDto = (row: Row) => ({
 const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {throw integrationRequired();}
+  await requireConnectionConsent(ctx, "calendar");
   return gi;
 };
 
@@ -305,7 +307,8 @@ const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array
 
 // Routes.
 
-export const googleStatus = async (ctx: Ctx): Promise<Response> => data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+export const googleStatus = async (ctx: Ctx): Promise<Response> =>
+  data(200, { ...statusOf(ctx, await loadIntegration(ctx)), ...await consentStatus(ctx, "calendar") }, ctx.rid);
 
 export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
@@ -319,6 +322,7 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   if (!values.codeChallenge) {throw fieldError("codeChallenge", "required");}
   const redirectUri = String(values.redirectUri);
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
+  await requireConnectionConsent(ctx, "calendar");
   const state = randomToken();
   const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
@@ -427,6 +431,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
       [ctx.user.id]);
     await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+    await withdrawConnectionConsent(q, ctx.user.id, "calendar", ctx.now);
   };
   await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
   const drive = await one(ctx.deps.query,

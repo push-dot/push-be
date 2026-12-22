@@ -15,6 +15,7 @@ import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
 import { langOf } from "./agenda.ts";
+import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 
 const API = "https://api.notion.com/v1";
 const AUTHORIZE_URL = API + "/oauth/authorize";
@@ -237,6 +238,7 @@ export const notionConnect = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   if (!configured(ctx)) {throw notConfigured();}
   await cipher(ctx);
+  await requireConnectionConsent(ctx, "notion");
   const state = randomToken();
   const callbackUrl = callbackOrigin(ctx) + CALLBACK_PATH;
   const expiresAt = addMs(ctx, STATE_TTL_MS);
@@ -356,6 +358,7 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
   if (!pageId) {throw fieldError("pageId", "must be a Notion page id");}
   const connection = await loadConnection(ctx);
   if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+  await requireConnectionConsent(ctx, "notion");
   const picked = await one(ctx.deps.query,
     "SELECT 1 FROM notion_page_selections WHERE user_id = $1 AND page_id = $2",
     [ctx.user.id, pageId]);
@@ -399,11 +402,12 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
 const notionConnection = async (ctx: Ctx): Promise<void> => {
   const connection = await one(ctx.deps.query, "SELECT 1 FROM notion_connections WHERE user_id = $1", [ctx.user.id]);
   if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+  await requireConnectionConsent(ctx, "notion");
 };
 
 export const notionStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
-    return data(200, { enabled: false, connected: false, needsReauth: false, pageIds: [] }, ctx.rid);
+    return data(200, { enabled: false, connected: false, needsReauth: false, pageIds: [], ...await consentStatus(ctx, "notion") }, ctx.rid);
   }
   const connection = await loadConnection(ctx);
   const connected = connection !== null && !needsReauth(connection.needs_reauth);
@@ -417,7 +421,7 @@ export const notionStatus = async (ctx: Ctx): Promise<Response> => {
       .filter((pageId): pageId is string => pageId !== null)
       .sort();
   }
-  return data(200, { enabled: true, connected, needsReauth: reconnect, pageIds }, ctx.rid);
+  return data(200, { enabled: true, connected, needsReauth: reconnect, pageIds, ...await consentStatus(ctx, "notion") }, ctx.rid);
 };
 
 export const notionSearch = async (ctx: Ctx): Promise<Response> => {
@@ -435,6 +439,7 @@ export const notionSearch = async (ctx: Ctx): Promise<Response> => {
   const { limit } = pageOf(limitUrl);
   const connection = await loadConnection(ctx);
   if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+  await requireConnectionConsent(ctx, "notion");
   const search: NotionSearch = {
     filter: { property: "object", value: "page" },
     sort: { timestamp: "last_edited_time", direction: "descending" },
@@ -551,6 +556,7 @@ export const disconnectNotion = async (ctx: Ctx): Promise<Response> => {
     const deleted = await deleteImportedSources(q, ctx.user.id, "NOTION");
     await query(q, "DELETE FROM notion_page_selections WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM notion_connections WHERE user_id = $1", [ctx.user.id]);
+    await withdrawConnectionConsent(q, ctx.user.id, "notion", ctx.now);
     return deleted;
   };
   const deleted = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);

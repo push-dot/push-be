@@ -1,6 +1,6 @@
 import type { QueryResult } from "../src/db.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
-import { TERMS_VERSION } from "../src/routes/consents.ts";
+import { TERMS_VERSION } from "../src/terms-versions.ts";
 import type { Ctx } from "../src/types.ts";
 
 /** A database row, as the query helpers hand it out. */
@@ -8,6 +8,8 @@ export type Row = QueryResult["rows"][number];
 type Call = { sql: string; params: Array<unknown> };
 
 export const USER = "12345678-1234-4678-9234-567812345678";
+
+const CONNECTION_CONSENT: Row = { version: "1.0", language: "ko", agreed_at: "2026-01-02T03:04:05Z" };
 
 export const recorder = (answer: (sql: string, params: Array<unknown>) => Array<Row> | null = () => null) => {
   const calls: Array<Call> = [];
@@ -26,7 +28,8 @@ export const recorder = (answer: (sql: string, params: Array<unknown>) => Array<
       };
     }
     if (sql.startsWith("INSERT INTO idempotency_keys")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
-    const rows = answer(sql, params) ?? [];
+    // Signed in with current terms, and agreed to every connection, unless the test answers these reads itself.
+    const rows = answer(sql, params) ?? (sql.includes("FROM connection_consents") ? [CONNECTION_CONSENT] : []);
     return { rows, rowCount: rows.length };
   };
   return { calls, query };

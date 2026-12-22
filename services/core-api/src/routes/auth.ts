@@ -1,4 +1,5 @@
 import { createSocialAccount } from "./phone-auth.ts";
+import { endAllConnections } from "../connections-off.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -10,7 +11,7 @@ import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
-import { TERMS_VERSION } from "./consents.ts";
+import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
@@ -57,7 +58,7 @@ const textOrNull = (value: unknown): string | null =>
   (value === null || value === undefined) || value === "" ? null : String(value);
 
 // A row selected without the consent column (the base fallback, or a test double) has no gate to fail.
-const termsVersionOf = (value: unknown): string | null => value === undefined ? TERMS_VERSION : textOrNull(value);
+const termsVersionOf = (value: unknown): string | null => value === undefined ? NEWEST_TERMS_VERSION : textOrNull(value);
 
 export const emailTaken = (row: Row): HttpError => {
   const employer = asBool(row.is_employer);
@@ -564,6 +565,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {
       await query(q, `DELETE FROM ${table} WHERE user_id = $1`, [ctx.user.id]);
     }
+    await endAllConnections(q, ctx.user.id, ctx.now);
   });
 }
 

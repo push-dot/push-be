@@ -14,6 +14,7 @@ import { ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
+import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 import {
   DRIVE_SCOPE,
   FILE_ID_PATTERN,
@@ -70,6 +71,7 @@ export const driveConnect = async (ctx: Ctx): Promise<Response> => {
   if (redirectUri !== APP_REDIRECT) {throw fieldError("redirectUri", "not allowed");}
   const codeChallenge = String(values.codeChallenge);
   if (!codeChallenge) {throw fieldError("codeChallenge", "required");}
+  await requireConnectionConsent(ctx, "drive");
   const state = randomToken();
   const callbackUrl = callbackOrigin(ctx) + CALLBACK_PATH;
   const expiresAt = addMs(ctx, STATE_TTL_MS);
@@ -164,6 +166,7 @@ export const driveExchange = async (ctx: Ctx): Promise<Response> => {
     code: { kind: "str", required: true },
     codeVerifier: { kind: "str", required: true },
   });
+  await requireConnectionConsent(ctx, "drive");
   const key = await cipher(ctx);
   const code = String(values.code);
   const rec = await one(ctx.deps.query,
@@ -240,7 +243,7 @@ export const driveExchange = async (ctx: Ctx): Promise<Response> => {
 
 export const driveStatus = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx) || !configured(ctx)) {
-    return data(200, { enabled: false, connected: false, needsReauth: false, files: [] }, ctx.rid);
+    return data(200, { enabled: false, connected: false, needsReauth: false, files: [], ...await consentStatus(ctx, "drive") }, ctx.rid);
   }
   const connection = await loadDriveConnection(ctx);
   const reconnect = connection !== null && needsReauth(connection.needs_reauth);
@@ -250,6 +253,7 @@ export const driveStatus = async (ctx: Ctx): Promise<Response> => {
     connected: connection !== null && !reconnect,
     needsReauth: reconnect,
     files,
+    ...await consentStatus(ctx, "drive"),
   }, ctx.rid);
 };
 
@@ -294,6 +298,7 @@ export const disconnectDrive = async (ctx: Ctx): Promise<Response> => {
     const deleted = await deleteImportedSources(q, ctx.user.id, "GOOGLE_DRIVE");
     await query(q, "DELETE FROM google_drive_files WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM google_drive_connections WHERE user_id = $1", [ctx.user.id]);
+    await withdrawConnectionConsent(q, ctx.user.id, "drive", ctx.now);
     return deleted;
   };
   const deleted = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
@@ -336,6 +341,7 @@ export const importDriveFile = async (ctx: Ctx): Promise<Response> => {
   const connection = await loadDriveConnection(ctx);
   if (!connection) {throw integrationRequired();}
   if (needsReauth(connection.needs_reauth)) {throw needsReauthError();}
+  await requireConnectionConsent(ctx, "drive");
   const imported = await importOneDriveFile(ctx, fileId);
   if (!imported) {throw notFound();}
   return data(200, imported, ctx.rid);
