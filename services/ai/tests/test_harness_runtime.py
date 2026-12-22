@@ -711,7 +711,7 @@ async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model()
 
     await _gate_model(FreeGate(), Recording).ainvoke([HumanMessage("hi")])
     assert built[0]["extra_body"]["provider"] == {
-        "only": ["together", "fireworks", "novita"], "allow_fallbacks": False,
+        "only": ["together", "fireworks"], "allow_fallbacks": False,
         "data_collection": "deny"}
 
 

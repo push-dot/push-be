@@ -57,7 +57,7 @@ def levers_for(audience: str, plan: str | None, config: object) -> PlanLevers:
 # on requests. Checked 2026-11-09 against openrouter.ai/api/v1/models/<model>/endpoints and
 # /api/v1/providers (headquarters US); see decisions.tsv. A prefix ending in "/" covers its family.
 _US_PROVIDERS = (
-    ("deepseek/deepseek-v4.1-flash-1017", ("together", "fireworks", "novita")),
+    ("deepseek/deepseek-v4.1-flash-1017", ("together", "fireworks")),
     ("deepseek/deepseek-v4.1-flash-1214", ("together", "fireworks")),
     ("anthropic/", ("anthropic",)),
     ("openai/text-embedding-3-small", ("openai",)),

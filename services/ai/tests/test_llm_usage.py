@@ -173,7 +173,7 @@ def test_langchain_requests_pin_us_providers_and_exa_search():
     body = model.kwargs["extra_body"]
     assert model.kwargs["model"] == "deepseek/deepseek-v4.1-flash-1017:online"
     assert body["provider"] == {
-        "only": ["together", "fireworks", "novita"],
+        "only": ["together", "fireworks"],
         "allow_fallbacks": False,
         "data_collection": "deny",
     }
