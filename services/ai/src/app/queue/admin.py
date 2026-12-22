@@ -213,7 +213,9 @@ class AdminJobs:
         # Before migration 0042 the table is missing; the other db conditions must still be evaluated.
         try:
             count = await self.conn.fetchval(
-                "SELECT count(*) FROM billing_alerts WHERE resolved_at IS NULL")
+                # The hourly job repeats a Toss key deletion by itself: a person is needed after a week.
+                "SELECT count(*) FROM billing_alerts WHERE resolved_at IS NULL "
+                "AND (kind <> 'TOSS_KEY_DELETE' OR created_at < now() - interval '7 days')")
         except Exception as exc:
             if getattr(exc, "sqlstate", None) != "42P01":
                 raise

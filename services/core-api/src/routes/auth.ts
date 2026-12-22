@@ -14,7 +14,7 @@ import { revokeAppleGrant } from "./apple-auth.ts";
 import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
-import { endLeavingBillingKeys, stopTossRenewal } from "./toss-billing.ts";
+import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 
 const ACCESS_TTL = 900;
@@ -571,7 +571,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     await endAllConnections(q, ctx.user.id, ctx.now);
   });
   // Best effort: the hourly job deletes a key that is still there.
-  if (leaving) {await endLeavingBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}
+  if (leaving) {await endBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}
 }
 
 export async function deleteAccount(ctx: Ctx): Promise<Response> {
