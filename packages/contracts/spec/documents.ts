@@ -350,6 +350,14 @@ export const routes: Array<Route> = [
     params: [id],
     responses: { 204: noContent },
   }),
+  post("core", "/api/v1/sources/{id}/resident-number", {
+    tag: "sources",
+    summary: "Keep or delete an original that holds a registration number",
+    description: "The answer to residentNumberFound. KEEP leaves the original as it is. DELETE replaces the original with its masked text: the same id, mimeType text/plain, a file name ending in .txt. The original is deleted from storage within two hours, except a copy already sent with an application. One answer covers every copy of the same file, and a later upload of a kept file is not asked again. The user may still choose DELETE after KEEP. 409 INVALID_TRANSITION when nothing was found in the file or the original is already gone.",
+    params: [id],
+    body: body(closed({ original: enumOf("KEEP", "DELETE") }, ["original"])),
+    responses: { 200: ok(ref("DocumentsLibraryItem")) },
+  }),
   get("core", "/api/v1/sources/{id}/content", {
     tag: "sources",
     summary: "Download source file bytes",
@@ -602,6 +610,7 @@ export const schemas = {
     sha256: str,
     status: str,
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    residentNumberFound: { type: "boolean", description: "True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already." },
     createdAt: dateTime,
   }),
   DocumentsSourceUpload: obj({
@@ -621,6 +630,7 @@ export const schemas = {
     size: int,
     pageCount: nullable(int),
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    residentNumberFound: { type: "boolean", description: "True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already." },
     createdAt: dateTime,
     origin: { type: "string", description: "UPLOAD, AI, or the stored source origin" },
     kind: { ...nullable(str), description: "Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored." },

@@ -76,6 +76,16 @@ class SourceStore(Store):
             "UPDATE sources SET ocr_text = $3 WHERE id = $1 AND user_id = $2",
             id_, user_id, text)
 
+    async def mark_resident_number(self, user_id: UUID, id_: UUID, masked: str) -> None:
+        """The original holds a registration number: keep its masked text, which replaces the original when the user
+        asks for it. An answer to the same file counts here too, so nobody is asked twice."""
+        await self.q().execute(
+            "UPDATE sources SET ocr_text = $3, resident_number = CASE WHEN EXISTS (SELECT 1 FROM sources k "
+            "WHERE k.user_id = $2 AND k.sha256 = sources.sha256 AND k.resident_number = 'KEPT') "
+            "THEN 'KEPT' ELSE 'FOUND' END "
+            "WHERE id = $1 AND user_id = $2 AND resident_number = 'NONE'",
+            id_, user_id, masked)
+
     async def delete(self, user_id: UUID, id_: UUID) -> None:
         tag = await self.q().execute(
             "DELETE FROM sources WHERE id = $1 AND user_id = $2", id_, user_id)
