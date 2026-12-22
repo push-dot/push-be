@@ -1,14 +1,9 @@
 {
  "status": "done",
  "max_cost_usd": 0.01,
- "turns": 2,
- "gates": [
-  "TOOL_ACTION"
- ],
+ "turns": 1,
  "tools": {
-  "create_calendar_event": {
-   "min": 1
-  }
+  "create_calendar_event": 1
  },
  "world": {
   "event_titles": [
