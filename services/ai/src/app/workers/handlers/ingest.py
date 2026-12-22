@@ -78,6 +78,8 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
                     text = recovered
                     quality = assess_text_quality(text)
             await source_store.set_text_quality(_uuid(row["user_id"]), row["id"], quality)
+            if source.get("resident_number"):
+                await source_store.mark_resident_number(_uuid(row["user_id"]), row["id"], text)
             await ingestor.ingest_text(
                 Tenant(user_id=_uuid(row["user_id"])), "source", row["id"], text)
         else:
@@ -211,6 +213,8 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
                     sources, user_id, source_id, config=config, plan="FREE")
                 quality = assess_text_quality(text) if text else UNREADABLE
             await sources.set_text_quality(user_id, source_id, quality)
+            if source.get("resident_number"):
+                await sources.mark_resident_number(user_id, source_id, text)
             if quality == UNREADABLE:
                 await ingestor.ingest_text(
                     Tenant(user_id=user_id, company_id=company_id), "source", source_id, "")

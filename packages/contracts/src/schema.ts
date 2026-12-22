@@ -5989,6 +5989,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sources/{id}/resident-number": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep or delete an original that holds a registration number
+         * @description The answer to residentNumberFound. KEEP leaves the original as it is. DELETE replaces the original with its masked text: the same id, mimeType text/plain, a file name ending in .txt. The original is deleted from storage within two hours, except a copy already sent with an application. One answer covers every copy of the same file, and a later upload of a kept file is not asked again. The user may still choose DELETE after KEEP. 409 INVALID_TRANSITION when nothing was found in the file or the original is already gone.
+         */
+        post: operations["postSourcesByIdResidentNumber"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/uploads/images": {
         parameters: {
             query?: never;
@@ -8264,6 +8284,8 @@ export interface components {
             pageCount: number | null;
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
+            /** @description True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already. */
+            residentNumberFound: boolean;
             size: number;
             /** @enum {string} */
             textQuality: "UNKNOWN" | "READABLE" | "UNREADABLE";
@@ -9114,6 +9136,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             mimeType: string;
+            /** @description True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already. */
+            residentNumberFound: boolean;
             sha256: string;
             size: number;
             status: string;
@@ -21663,6 +21687,41 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["DocumentsProfileDraft"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postSourcesByIdResidentNumber: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    original: "KEEP" | "DELETE";
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["DocumentsLibraryItem"];
                     };
                 };
             };

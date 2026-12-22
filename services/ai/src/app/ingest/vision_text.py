@@ -228,12 +228,15 @@ async def ensure_ocr_text(
         text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:
         return ""
-    text = mask_resident_numbers(text[:VISION_MAX_CHARS])
+    raw = text[:VISION_MAX_CHARS]
+    text = mask_resident_numbers(raw)
     store = SourceStore(db)
     if assess_text_quality(text) == UNREADABLE:
         await store.set_ocr_text(user_id, source_id, "")
         return ""
     await store.set_ocr_text(user_id, source_id, text)
+    if text != raw:
+        await store.mark_resident_number(user_id, source_id, text)
     await store.set_text_quality(user_id, source_id, READABLE)
     return text
 
