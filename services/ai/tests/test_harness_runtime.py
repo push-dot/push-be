@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import ClassVar
 from uuid import UUID
 
+import httpx
 import pytest
 from langchain_core.messages import (
     AIMessage,
@@ -26,6 +27,7 @@ from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
 from app.harness import runtime as runtime_module
+from app.harness.core_client import CoreClient
 from app.harness.graph import build_harness_graph
 from app.harness.model import GateModel, settle_turn
 from app.harness.policy import Tier
@@ -1996,3 +1998,218 @@ async def test_lang_of_turn_reads_the_last_user_message_for_a_tap():
     assert await lang_of_turn(TapRows(["Plan a small project"]), payload) == "en"
     assert await lang_of_turn(TapRows(["작은 프로젝트 설계해줘"]), payload) == "ko"
     assert await lang_of_turn(TapRows([]), payload) == "en"
+
+
+def _assert_provider_order(messages):
+    """Every tool call is answered directly after its assistant message; no orphan results."""
+    covered = set()
+    for index, message in enumerate(messages):
+        if isinstance(message, AIMessage) and message.tool_calls:
+            for offset, call in enumerate(message.tool_calls, start=1):
+                assert index + offset < len(messages), (index, call)
+                result = messages[index + offset]
+                assert isinstance(result, ToolMessage), (index, call, result)
+                assert result.tool_call_id == call["id"]
+                covered.add(index + offset)
+    for index, message in enumerate(messages):
+        if isinstance(message, ToolMessage):
+            assert index in covered, f"orphan tool result at {index}: {message.tool_call_id}"
+
+
+def _core_recorder():
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json={"data": {}})
+
+    return requests, CoreClient(
+        "http://core.test", "secret", transport=httpx.MockTransport(handler))
+
+
+def _start_document_calls():
+    return {"tool_calls": [
+        {"name": "start_document", "args": {}, "id": "sd1", "type": "tool_call"},
+        {"name": "get_my_profile", "args": {}, "id": "gp1", "type": "tool_call"},
+        {"name": "list_documents", "args": {}, "id": "ld1", "type": "tool_call"},
+    ]}
+
+
+def _choice(items):
+    return next(
+        chunk for mode, chunk in items
+        if mode == "custom" and chunk.get("type") == "choice"
+    )
+
+
+def _approval(items):
+    return next(
+        chunk for mode, chunk in items
+        if mode == "custom" and chunk.get("type") == "approval"
+    )
+
+
+async def _start_document_card(runtime, text="서류 만들어줘"):
+    first = await run(runtime, _payload(text))
+    return first, _choice(first)
+
+
+async def test_close_card_answers_once_and_does_not_run_the_other_calls():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": "닫은 뒤 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    _first, gate = await _start_document_card(runtime)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": gate["id"], "optionId": "cancel"}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "닫은 뒤 답"
+
+
+async def test_resume_based_submit_reaches_the_next_card_without_running_the_other_calls():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": json.dumps({"message": "자료를 올려 주세요"})},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    _first, gate = await _start_document_card(runtime)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    second = await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": gate["id"], "optionId": "resume_based"}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert _choice(second)["type"] == "choice"
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "자료를 올려 주세요"
+
+
+async def test_a_typed_message_instead_of_a_tap_closes_the_card_and_answers_once():
+    ScriptedLC.replies = [
+        _start_document_calls(),
+        {"content": json.dumps({"message": "어떤 방식으로 쓸지 골라 주세요"})},
+        {"content": "FLOW"},
+        {"content": "typed 답"},
+        {"content": "닫힘 답"},
+        {"content": "extra 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    await _start_document_card(runtime)
+
+    second = await run(runtime, _payload(
+        "이력서부터 쓰기", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
+    for messages in _RecordingLC.seen:
+        _assert_provider_order(messages)
+    gate = _choice(second)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        resume={"approvalId": gate["id"], "optionId": "cancel"}))
+
+    assert len(_RecordingLC.seen) == 1
+    assert requests == []
+    for messages in _RecordingLC.seen:
+        _assert_provider_order(messages)
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "닫힘 답"
+
+
+@pytest.mark.parametrize("option_id", ["approve", "reject"])
+async def test_an_approval_card_with_other_calls_keeps_provider_order(option_id):
+    ScriptedLC.replies = [
+        {"tool_calls": [
+            {"name": "get_my_profile", "args": {}, "id": "gp1", "type": "tool_call"},
+            {"name": "list_documents", "args": {}, "id": "ld1", "type": "tool_call"},
+            {"name": "create_calendar_event", "args": {
+                "type": "INTERVIEW",
+                "title": "면접",
+                "starts_at": "2026-10-23T01:00:00Z",
+                "ends_at": "2026-10-23T02:00:00Z",
+            }, "id": "cc1", "type": "tool_call"},
+        ]},
+        {"content": "일정 답"},
+    ]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    first = await run(runtime, _payload("면접 일정 잡아줘", access_mode="ALWAYS_ASK"))
+    card = _approval(first)
+    _RecordingLC.seen = []
+    requests.clear()
+
+    await run(runtime, _payload(
+        "", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": card["id"], "optionId": option_id}))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert not [path for method, path in requests if method == "GET"]
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "일정 답"
+
+
+async def test_a_stored_bad_order_is_fixed_for_the_provider_not_rewritten():
+    history = [
+        HumanMessage(content="이전", id="h1"),
+        AIMessage(content="", id="a1", tool_calls=[
+            {"name": "get_my_profile", "args": {}, "id": "r1", "type": "tool_call"},
+            {"name": "list_documents", "args": {}, "id": "r2", "type": "tool_call"},
+            {"name": "list_bookmarks", "args": {}, "id": "r3", "type": "tool_call"},
+        ]),
+        ToolMessage(content='{"r": 1}', tool_call_id="r1", id="t1"),
+        AIMessage(content="중간 답", id="a2"),
+        ToolMessage(content='{"r": 2}', tool_call_id="r2", id="t2"),
+        ToolMessage(content='{"r": 3}', tool_call_id="r3", id="t3"),
+    ]
+    ScriptedLC.replies = [{"content": "새 답"}]
+    _RecordingLC.seen = []
+    rows = Rows({"company_id": None, "resume_state": None})
+    svc = service(rows)
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(svc, model_cls=_RecordingLC)
+    runtime._core = core
+    graph = runtime._graph(REGISTRY["personal"])
+    config = {"configurable": {"thread_id": str(CONV)}}
+    await graph.aupdate_state(config, {"messages": history})
+
+    await run(runtime, _payload("새 질문"))
+
+    assert len(_RecordingLC.seen) == 1
+    _assert_provider_order(_RecordingLC.seen[0])
+    assert requests == []
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "새 답"
+    stored = await graph.aget_state(config)
+    kept = [m.id for m in stored.values["messages"] if getattr(m, "id", "") in {
+        "h1", "a1", "t1", "a2", "t2", "t3"}]
+    assert kept == ["h1", "a1", "t1", "a2", "t2", "t3"], "stored history is not rewritten"
