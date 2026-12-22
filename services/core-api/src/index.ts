@@ -6,6 +6,7 @@ import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
+import { reportAiBalance } from "./ai-balance.ts";
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { handleInboundEmail } from "./email-handler.ts";
@@ -107,6 +108,9 @@ const worker = {
         },
       ));
     }
+    ctx.waitUntil(reportAiBalance(env).catch((error: unknown) => {
+      console.error(`scheduled balance report threw: ${error instanceof Error ? error.message : String(error)}`);
+    }));
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
       console.error(`scheduled vault purge threw: ${error instanceof Error ? error.message : String(error)}`);
     }));

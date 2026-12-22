@@ -4509,7 +4509,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to a posting
-         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 FILE_ORIGINAL_REMOVED (details.sourceId) for a file with originalRemovedReason; 409 FILE_NOT_CHECKED (details.sourceId) while a file uploaded in the last two minutes still has textQuality UNKNOWN: try again. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
+         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 SAMPLE_POSTING on an example posting (isSample). 409 FILE_ORIGINAL_REMOVED (details.sourceId) for a file with originalRemovedReason; 409 FILE_NOT_CHECKED (details.sourceId) while a file uploaded in the last two minutes still has textQuality UNKNOWN: try again. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201, or 409 APPLICATION_WITHDRAWN when the user withdrew it: nothing is stored then, companyConsent included. The same Idempotency-Key still returns its first answer. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
          */
         post: operations["postPostingsByIdApply"];
         delete?: never;
@@ -7716,6 +7716,8 @@ export interface components {
             viewCount: number;
         };
         Posting: {
+            /** @description True when the user withdrew the application to this posting (applied stays true). Applying again answers 409 APPLICATION_WITHDRAWN: hide the apply button. */
+            applicationWithdrawn: boolean;
             applied: boolean;
             bookmarked: boolean;
             careerMax: number | null;
@@ -7730,6 +7732,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             imageUrl: string | null;
+            /** @description True for a labelled example posting. It takes no applications: apply answers 409 SAMPLE_POSTING. */
+            isSample: boolean;
             /** @enum {string} */
             jobCategory: "dev" | "data" | "design" | "plan" | "marketing" | "sales" | "hr" | "ops";
             location: string;

@@ -5,6 +5,7 @@ import { asBool, data, fieldError, jsonList, noContent, pageBody, parseUuid, req
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import {
+  applicationFlags,
   unprocessable,
   notFound,
   readObject,
@@ -359,7 +360,7 @@ async function listBookmarks(ctx: Ctx): Promise<Response> {
     const params: Array<unknown> = [ctx.user.id];
     const cols = withStatus ? `${POSTING_COLS}, p.status` : POSTING_COLS;
     let sql = `SELECT ${cols}, bk.created_at AS bookmark_created_at, true AS bookmarked,
-      EXISTS (SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = $1 WHERE j.source_posting_id = p.id) AS applied
+      ${applicationFlags("$1")}
       FROM bookmarks bk JOIN job_postings p ON p.id = bk.posting_id
       WHERE bk.user_id = $1 AND ${openClause(withStatus)}`;
     const total = await countWhere(ctx, sql, " FROM bookmarks bk", params.slice());
@@ -391,7 +392,7 @@ const listPostingViews = async (ctx: Ctx): Promise<Response> => {
       const params: Array<unknown> = [ctx.user.id];
       const cols = withStatus ? `${POSTING_COLS}, p.status` : POSTING_COLS;
       const flags = `EXISTS (SELECT 1 FROM bookmarks b WHERE b.user_id = $1 AND b.posting_id = p.id) AS bookmarked,
-        EXISTS (SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = $1 WHERE j.source_posting_id = p.id) AS applied`;
+        ${applicationFlags("$1")}`;
       const open = openClause(withStatus);
       const totalRow = await one(ctx.deps.query,
         `SELECT count(*)::int AS total FROM (

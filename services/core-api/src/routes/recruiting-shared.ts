@@ -158,10 +158,12 @@ export function postingDto(row: Row, detail: boolean, member = false): JsonObjec
     deadline: (row.deadline === null || row.deadline === undefined) || row.deadline === "" ? null : String(row.deadline).slice(0, 10),
     bookmarked: asBool(row.bookmarked),
     applied: asBool(row.applied),
+    applicationWithdrawn: asBool(row.application_withdrawn),
     sourceUrl: (row.source_url === null || row.source_url === undefined) ? null : String(row.source_url),
     createdAt: ts(row.created_at),
     revision: Number(row.revision ?? 1),
     closedAt: ts(row.closed_at),
+    isSample: asBool(row.is_sample),
   };
   if (detail) {
     dto.description = String(row.description ?? "");
@@ -183,7 +185,13 @@ export function postingDto(row: Row, detail: boolean, member = false): JsonObjec
   return dto;
 }
 
-export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_key, p.skills, p.career_min, p.career_max, p.location, p.employment_type, p.deadline, p.source_url, p.created_at, p.revision, p.preferred, p.closed_at";
+export const POSTING_COLS = "p.id, p.company, p.title, p.job_category, p.image_key, p.skills, p.career_min, p.career_max, p.location, p.employment_type, p.deadline, p.source_url, p.created_at, p.revision, p.preferred, p.closed_at, p.is_sample";
+
+/** The user's own application for the posting p: there is at most one. */
+export const applicationFlags = (userParam: string): string => {
+  const mine = `SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = ${userParam} WHERE j.source_posting_id = p.id`;
+  return `EXISTS (${mine}) AS applied, EXISTS (${mine} AND a.stage = 'WITHDRAWN') AS application_withdrawn`;
+};
 
 export const openClause = (withStatus: boolean): string =>
   withStatus ? "p.status = 'OPEN' AND p.closed_at IS NULL" : "p.closed_at IS NULL";

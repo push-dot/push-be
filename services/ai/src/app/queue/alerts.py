@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 
-from app.queue.config import ALERT_PREFIX, QUEUE_GROUPS, SERVER_ERRORS_KEY
+from app.queue.config import ALERT_PREFIX, BALANCE_KEY, QUEUE_GROUPS, SERVER_ERRORS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,11 @@ SERVER_ERROR_LIMIT = 5
 # Money left at OpenRouter: told once a day while it stays low.
 BALANCE_LIMITS_USD = (10, 5)
 KEY_LIMIT_RATIO = 0.8
-REPEAT = {f"ai_balance_{usd}": timedelta(hours=24) for usd in BALANCE_LIMITS_USD} | {"ai_key_limit": timedelta(hours=24)}
+# Core reports every hour; three missed reports count as a failed check.
+BALANCE_SILENCE = timedelta(hours=3)
+REPEAT = {name: timedelta(hours=24) for name in (
+    *(f"ai_balance_{usd}" for usd in BALANCE_LIMITS_USD), "ai_balance_unread", "ai_key_limit", "ai_key_unread",
+    "alert_discord_failed", "alert_mail_failed")}
 DB_LIMIT_BYTES = 1 << 30
 DB_ALERT_RATIO = 0.8
 RED = 0xE74C3C
@@ -41,7 +45,30 @@ async def redis_conditions(queue, now) -> dict:
         # The worker records only 401 and 402 answers there, and the key lives two minutes (queue/circuit.py).
         "provider_refused": (bool(refused), f"AI provider answered 401 or 402: {', '.join(sorted(refused)) or 'none'}"),
         "server_errors": (errors >= SERVER_ERROR_LIMIT, f"{errors} answers with 5xx in 10 min"),
+        **await balance_conditions(queue.redis, now),
     }
+
+
+async def record_balance(redis, now, usd: float | None, error: str = "") -> None:
+    logger.info(json.dumps({"event": "ai_balance", "usd": usd, "error": error}))
+    await redis.set(BALANCE_KEY, json.dumps({"at": now.isoformat(), "usd": usd, "error": error}))
+
+
+async def balance_conditions(redis, now) -> dict:
+    """The credit left at OpenRouter as core last reported it. A failed reading changes no low-balance alert."""
+    raw = await redis.get(BALANCE_KEY)
+    if raw is None:
+        # First start: the three hours count from now.
+        await redis.set(BALANCE_KEY, json.dumps({"at": now.isoformat(), "usd": None, "error": ""}), nx=True)
+        return {}
+    last = json.loads(raw)
+    silent = now - datetime.fromisoformat(last["at"]) > BALANCE_SILENCE
+    error = "no report from core for 3 hours" if silent else last["error"]
+    out = {"ai_balance_unread": (bool(error), f"the balance at OpenRouter could not be read: {error or 'read again'}")}
+    if not error and last["usd"] is not None:
+        out |= {f"ai_balance_{usd}": (last["usd"] < usd, f"{last['usd']:.2f} USD left at OpenRouter")
+                for usd in BALANCE_LIMITS_USD}
+    return out
 
 
 async def record_server_error(redis, now) -> None:
@@ -52,25 +79,20 @@ async def record_server_error(redis, now) -> None:
 
 
 async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str) -> dict:
-    """The credit left on the OpenRouter account and on this key. {} when it did not answer: no false recovery."""
+    """How much of this key's own limit is used. An answer other than 200 is a failed check, not a recovery."""
     out = {}
-    headers = {"authorization": f"Bearer {key}"}
-    for path in ("/credits", "/key"):
-        try:
-            resp = await client.get(base_url.rstrip("/") + path, headers=headers)
-            data = resp.json().get("data") if resp.is_success else None
-            if data is None:
-                logger.warning("provider balance check %s answered %s", path, resp.status_code)
-            elif path == "/credits":
-                left = float(data["total_credits"]) - float(data["total_usage"])
-                logger.info(json.dumps({"event": "ai_balance", "usd": round(left, 2)}))
-                out |= {f"ai_balance_{usd}": (left < usd, f"{left:.2f} USD left at OpenRouter")
-                        for usd in BALANCE_LIMITS_USD}
-            elif data.get("limit"):
-                used = 1 - float(data["limit_remaining"]) / float(data["limit"])
-                out["ai_key_limit"] = (used >= KEY_LIMIT_RATIO, f"{used:.0%} of the key limit used")
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as err:
-            logger.warning("provider balance check %s failed: %s", path, type(err).__name__)
+    try:
+        resp = await client.get(base_url.rstrip("/") + "/key", headers={"authorization": f"Bearer {key}"})
+        error = "" if resp.status_code == 200 else f"OpenRouter answered {resp.status_code}"
+        data = {} if error else resp.json()["data"]
+        if data.get("limit"):
+            used = 1 - float(data["limit_remaining"]) / float(data["limit"])
+            out["ai_key_limit"] = (used >= KEY_LIMIT_RATIO, f"{used:.0%} of the key limit used")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as err:
+        error = type(err).__name__
+    if error:
+        logger.warning("provider key check failed: %s", error)
+    out["ai_key_unread"] = (bool(error), f"the limit of the AI key could not be read: {error or 'read again'}")
     return out
 
 
@@ -95,20 +117,29 @@ class Alerts:
         self.email_from = email_from
         self.email_to = email_to
         self.active: dict = {}
+        # Channel -> why its last message was refused, "" when it arrived.
+        self.channels: dict[str, str] = {}
 
     async def evaluate(self, conditions: dict, now, *, redis=None) -> None:
         """With `redis`, the firing state lives in `alert:<name>` keys, so a restart keeps the
         debounce and still sends the recovery; without it, in memory."""
         for name, (firing, detail) in conditions.items():
-            last = await self._last(redis, name)
-            if firing and (last is None or now - last >= REPEAT.get(name, DEBOUNCE)):
-                await self.send(name, detail, now, recovered=False)
-                await self._remember(redis, name, now)
-            elif firing and redis is not None:
-                await redis.expire(ALERT_PREFIX + name, ALERT_TTL)
-            elif not firing and last is not None:
-                await self.send(name, detail, now, recovered=True)
-                await self._forget(redis, name)
+            await self._step(name, firing, detail, now, redis)
+        # What a channel refused just now goes out over the other one.
+        for channel, error in list(self.channels.items()):
+            await self._step(f"alert_{channel}_failed", bool(error), f"alerts by {channel} do not arrive: {error or 'arrive again'}",
+                             now, redis)
+
+    async def _step(self, name: str, firing: bool, detail: str, now, redis) -> None:
+        last = await self._last(redis, name)
+        if firing and (last is None or now - last >= REPEAT.get(name, DEBOUNCE)):
+            await self.send(name, detail, now, recovered=False)
+            await self._remember(redis, name, now)
+        elif firing and redis is not None:
+            await redis.expire(ALERT_PREFIX + name, ALERT_TTL)
+        elif not firing and last is not None:
+            await self.send(name, detail, now, recovered=True)
+            await self._forget(redis, name)
 
     async def _last(self, redis, name):
         if redis is None:
@@ -128,45 +159,42 @@ class Alerts:
         if redis is not None:
             await redis.delete(ALERT_PREFIX + name)
 
-    async def send(self, name: str, detail: str, now, *, recovered: bool) -> None:
-        title = ("[복구] " if recovered else "[경보] ") + name
-        if self.discord_url and await self._discord(title, name, detail, now, recovered):
-            return
-        if self.resend_key and self.email_to:
-            await self._email(title, detail, now)
+    async def send(self, name: str, detail: str, now, *, recovered: bool) -> dict[str, bool]:
+        """Every channel gets every alert, so a broken one shows at the next alert and not when it is the last one left."""
+        return await self._deliver(("[복구] " if recovered else "[경보] ") + name, name, detail, now, recovered)
 
     async def send_test(self, now) -> dict[str, bool]:
         """One message to each channel, so an operator sees that both arrive."""
-        title, detail = "[테스트] alert_test", "운영 알림이 도착하는지 확인하는 테스트예요. 조치할 것은 없어요."
-        return {
-            "discord": bool(self.discord_url) and await self._discord(title, "alert_test", detail, now, True),
-            "mail": bool(self.resend_key and self.email_to) and await self._email(title, detail, now),
-        }
+        return await self._deliver(
+            "[테스트] alert_test", "alert_test", "운영 알림이 도착하는지 확인하는 테스트예요. 조치할 것은 없어요.", now, True)
 
-    async def _discord(self, title, name, detail, now, recovered) -> bool:
-        embed = {
-            "title": title,
-            "description": name,
-            "color": GREEN if recovered else RED,
-            "fields": [{"name": "값", "value": detail}],
-            "timestamp": now.isoformat(),
-        }
-        try:
-            resp = await self.client.post(self.discord_url, json={"embeds": [embed]})
-        except httpx.HTTPError:
-            return False
-        return resp.is_success
+    async def _deliver(self, title: str, name: str, detail: str, now, good: bool) -> dict[str, bool]:
+        sent = {"discord": False, "mail": False}
+        if self.discord_url:
+            sent["discord"] = await self._post("discord", self.discord_url, {"embeds": [{
+                "title": title,
+                "description": name,
+                "color": GREEN if good else RED,
+                "fields": [{"name": "값", "value": detail}],
+                "timestamp": now.isoformat(),
+            }]})
+        if self.resend_key and self.email_to:
+            sent["mail"] = await self._post("mail", "https://api.resend.com/emails", {
+                "from": self.email_from, "to": [self.email_to], "subject": title,
+                "text": f"{title}\n{detail}\n{now.isoformat()}",
+            }, headers={"authorization": "Bearer " + self.resend_key})
+        return sent
 
-    async def _email(self, title, detail, now) -> bool:
+    async def _post(self, channel: str, url: str, body: dict, headers: dict | None = None) -> bool:
         try:
-            resp = await self.client.post(
-                "https://api.resend.com/emails",
-                headers={"authorization": "Bearer " + self.resend_key},
-                json={"from": self.email_from, "to": [self.email_to], "subject": title,
-                      "text": f"{title}\n{detail}\n{now.isoformat()}"})
-        except httpx.HTTPError:
-            return False
-        return resp.is_success
+            resp = await self.client.post(url, headers=headers, json=body)
+            error = "" if resp.is_success else f"answered {resp.status_code}"
+        except httpx.HTTPError as err:
+            error = type(err).__name__
+        self.channels[channel] = error
+        if error:
+            logger.warning("operator alert by %s failed: %s", channel, error)
+        return not error
 
 
 def alerts_from_env(client: httpx.AsyncClient) -> Alerts | None:

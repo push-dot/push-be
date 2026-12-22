@@ -14,6 +14,7 @@ import type { Ctx } from "../types.ts";
 import { stageEnteredAt } from "./applications.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
 import {
+  applicationFlags,
   JOB_CATEGORIES,
   GUEST_ID,
   unprocessable,
@@ -149,7 +150,7 @@ function appendPostingFilters(
 
 function postingFlags(userParam: string): string {
   return `EXISTS (SELECT 1 FROM bookmarks b WHERE b.user_id = ${userParam} AND b.posting_id = p.id) AS bookmarked,
-    EXISTS (SELECT 1 FROM jobs j JOIN applications a ON a.job_id = j.id AND a.user_id = ${userParam} WHERE j.source_posting_id = p.id) AS applied`;
+    ${applicationFlags(userParam)}`;
 }
 
 const applicantCountSql = (): string =>
@@ -575,9 +576,15 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
   )
   SELECT id FROM app`;
 
+const langOf = (acceptLanguage: string | null, userLocale: string): "ko" | "en" => {
+  const first = (acceptLanguage ?? "").trim().toLowerCase();
+  if (first.startsWith("en")) {return "en";}
+  if (first.startsWith("ko")) {return "ko";}
+  return userLocale.toLowerCase().startsWith("en") ? "en" : "ko";
+};
+
 /** A file whose original held a registration number is not sent to a company, nor one that nobody has looked into yet. */
-const refuseUncheckedFiles = (files: Array<Row>, locale: string): void => {
-  const language = locale.toLowerCase().startsWith("en") ? "en" : "ko";
+const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
   const refused = files.find((file) => file.original_removed) ?? files.find((file) => asBool(file.unchecked));
   if (!refused) {return;}
   const details = { sourceId: String(refused.id) };
@@ -590,12 +597,24 @@ const refuseUncheckedFiles = (files: Array<Row>, locale: string): void => {
     ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", details);
 };
 
+/** An application that was withdrawn is final: applying again stores nothing. */
+const notWithdrawn = (application: Row, language: string): Row => {
+  if (application.stage !== "WITHDRAWN") {return application;}
+  throw new HttpError(409, "APPLICATION_WITHDRAWN", language === "en"
+    ? "You withdrew your application, so you can't apply to this posting again." : "지원을 취소한 공고라서 다시 지원할 수 없어요.");
+};
+
 async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
+  const language = langOf(ctx.request.headers.get("accept-language"), ctx.user.locale);
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
-    `SELECT p.company, p.title, p.description, p.requirements, p.deadline FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
+    `SELECT p.company, p.title, p.description, p.requirements, p.deadline, p.is_sample FROM job_postings p WHERE p.id = $1 AND ${openClause(withStatus)}`,
     [id]));
   if (!posting) {throw notFound();}
+  if (asBool(posting.is_sample)) {
+    throw new HttpError(409, "SAMPLE_POSTING", language === "en"
+      ? "This is a sample posting, so you can't apply." : "예시 공고라서 지원할 수 없어요.");
+  }
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "employer account required");}
   const missing = await missingContact(ctx);
   if (missing.length) {throw new HttpError(403, "CONTACT_REQUIRED", "a verified phone and email are required to apply", { missing });}
@@ -619,9 +638,9 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   if (documentIds.some((docId) => !owned.has(docId))) {throw notFound();}
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
-  if (existing) {return data(201, applicationDto(existing), ctx.rid);}
-  refuseUncheckedFiles(sources?.rows ?? [], ctx.user.locale);
-  const consent = applyConsentOf(body.companyConsent, ctx.env, id, ctx.user.locale);
+  if (existing) {return data(201, applicationDto(notWithdrawn(existing, language)), ctx.rid);}
+  refuseUncheckedFiles(sources?.rows ?? [], language);
+  const consent = applyConsentOf(body.companyConsent, ctx.env, id, language);
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
   const now = ctx.now.toISOString();
   const jobId = crypto.randomUUID();
@@ -663,7 +682,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     // A concurrent apply for the same posting won; answer with its application.
     const winner = await existingApplication(ctx, id);
     if (!winner) {throw new HttpError(500, "INTERNAL", "internal error");}
-    return data(201, applicationDto(winner), ctx.rid);
+    return data(201, applicationDto(notWithdrawn(winner, language)), ctx.rid);
   }
   await enqueueIngest(ctx, { jobId });
   return data(201, applicationDto({
@@ -686,7 +705,7 @@ const revisionConflict = (currentRevision: number): HttpError =>
 const postingClosed = (): HttpError =>
   new HttpError(409, "INVALID_TRANSITION", "posting is closed", { reason: "POSTING_CLOSED" });
 
-const POSTING_RETURNING = `id, company, title, job_category, image_key, skills, career_min, career_max, location, employment_type, deadline, source_url, created_at, revision, preferred, closed_at, description, requirements, work_conditions, status`;
+const POSTING_RETURNING = `id, company, title, job_category, image_key, skills, career_min, career_max, location, employment_type, deadline, source_url, created_at, revision, preferred, closed_at, is_sample, description, requirements, work_conditions, status`;
 
 const DRAFT_SOURCE_RETURNING = "to_jsonb(job_postings) ->> 'draft_source' AS draft_source";
 
@@ -1169,7 +1188,7 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4,
        stage_entered_at = COALESCE(stage_entered_at, '{}'::jsonb) || CASE WHEN COALESCE(stage_entered_at, '{}'::jsonb) ? $3 THEN '{}'::jsonb ELSE jsonb_build_object($3, $4::timestamptz) END
-       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5) AND stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN')
          AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
@@ -1177,7 +1196,7 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
     if (!isUndefinedColumn(error)) {throw error;}
     updated = await one(ctx.deps.query,
       `UPDATE applications SET stage = $3, revision = revision + 1, updated_at = $4
-       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5)
+       WHERE id = $1 AND user_id = $2 AND ($5::bigint IS NULL OR revision = $5) AND stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN')
          AND ($6::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM job_postings WHERE id = $6 AND closed_at IS NOT NULL))
        RETURNING id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at`,
       applicantParams);
@@ -1185,6 +1204,11 @@ const patchApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: stri
   if (!updated && closedGuard !== null) {
     const again = await requirePostingMember(ctx, postingId);
     if (again.closed_at !== null && again.closed_at !== undefined) {throw postingClosed();}
+  }
+  if (!updated) {
+    // The applicant may withdraw between the read above and this write; that decision stays.
+    const latest = await loadApplicant(ctx, postingId, applicationId);
+    if (TERMINAL_STAGES.has(String(latest.stage))) {throw new HttpError(409, "INVALID_TRANSITION", "terminal stage");}
   }
   if (!updated && expected !== null) {throw revisionConflict(Number((await loadApplicant(ctx, postingId, applicationId)).revision));}
   if (!updated) {throw notFound();}

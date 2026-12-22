@@ -1791,6 +1791,27 @@ test("a posting closed between the check and the write turns an advance into INV
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
 });
 
+test("a withdrawal made between the check and the write stays, and the stage change answers INVALID_TRANSITION", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  let written = false;
+  const res = await handle(patch(`/api/v1/postings/${POSTING}/applicants/${APP}`, { stage: "INTERVIEW" }), env(), deps(authed(seen, true, async (sql) => {
+    if (sql.includes("company_members") && !sql.includes("access_tokens") && !sql.includes("applications")) {
+      return { rows: [{ id: POSTING, closed_at: null }], rowCount: 1 };
+    }
+    if (sql.includes("UPDATE") && sql.includes("applications")) {
+      assert.match(sql, /stage NOT IN \('ACCEPTED','REJECTED','WITHDRAWN'\)/);
+      written = true;
+      return empty;
+    }
+    if (sql.includes("applications")) {return { rows: [applicationRow(written ? "WITHDRAWN" : "SCREENING")], rowCount: 1 };}
+    return empty;
+  })));
+  assert.equal(res.status, 409);
+  assert.equal((await readJson<Err>(res)).error.code, "INVALID_TRANSITION");
+  assert.equal(seen.some((call) => call.sql.includes("INSERT INTO notifications")), false);
+});
+
 test("a same-stage patch on a closed posting answers the row unchanged", async () => {
   resetLimits();
   const seen: Array<Call> = [];

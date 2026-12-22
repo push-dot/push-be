@@ -222,7 +222,7 @@ async def test_alert_debounces_30_minutes_and_sends_recovery():
     assert len(sent.discord) == 3
     assert sent.discord[0]["embeds"][0]["title"].startswith("[경보]")
     assert sent.discord[2]["embeds"][0]["title"].startswith("[복구]")
-    assert sent.email == []
+    assert len(sent.email) == 3  # every channel gets every alert
 
 
 @pytest.mark.asyncio
@@ -260,14 +260,13 @@ async def test_alert_keys_expire_and_a_firing_alert_keeps_its_key():
 
 
 @pytest.mark.asyncio
-async def test_alert_falls_back_to_email_when_discord_fails():
+async def test_a_failed_discord_message_is_reported_by_mail():
     sent = Sent(discord_ok=False)
     async with httpx.AsyncClient(transport=sent.transport()) as http:
         await alerts(sent, http).evaluate({"dead_recent": (True, "3 dead in 10 min")}, NOW)
-    assert len(sent.discord) == 1
-    assert len(sent.email) == 1
+    subjects = [mail["subject"] for mail in sent.email]
+    assert subjects == ["[경보] dead_recent", "[경보] alert_discord_failed"]
     assert sent.email[0]["to"] == ["ops@push.example"]
-    assert "dead_recent" in sent.email[0]["subject"]
 
 
 @pytest.mark.asyncio
