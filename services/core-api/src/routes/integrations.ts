@@ -59,6 +59,8 @@ const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAU
 const providerError = (message: string): HttpError => new HttpError(502, "PROVIDER_ERROR", message);
 const integrationRequired = (): HttpError => new HttpError(409, "INTEGRATION_REQUIRED", "google account is not connected");
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
+const appRedirect = (base: string, params: Record<string, string>, rid: string): Response =>
+  new Response(null, { status: 302, headers: { location: `${base}?${new URLSearchParams(params)}`, "x-request-id": rid } });
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
@@ -370,6 +372,10 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
   if (ctx.now.getTime() > Date.parse(String(ts(rec.expires_at))) || rec.purpose !== "GOOGLE" || (rec.user_id === null || rec.user_id === undefined)) {
     throw unauthenticated("state expired");
   }
+  const appCallback = rec.final_uri ? String(rec.final_uri) : APP_CALLBACK;
+  if (ctx.url.searchParams.get("error") || !code) {
+    return appRedirect(appCallback, { status: "error", reason: "authorization_denied" }, ctx.rid);
+  }
   const userId = String(rec.user_id);
   let tokens: Tokens;
   try {
@@ -378,7 +384,7 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
       code, redirect_uri: String(rec.redirect_uri), grant_type: "authorization_code",
     });
   } catch {
-    throw providerError("provider token exchange failed");
+    return appRedirect(appCallback, { status: "error", reason: "exchange_failed" }, ctx.rid);
   }
   const payload = pyJson({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, scope: tokens.scope, expiresIn: tokens.expiresIn });
   const sealed = await seal(key, payload, userId, PURPOSE);
@@ -386,8 +392,7 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
   await query(ctx.deps.query,
     "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at, used_at, created_at) VALUES ($1,$2,$3,$4::jsonb,$5,NULL,$6)",
     [integrationCode, userId, rec.code_challenge, JSON.stringify({ ciphertext: sealed.ct, nonce: sealed.nonce }), addMs(ctx, CODE_TTL_MS), ts(ctx.now)]);
-  const target = (rec.final_uri ? String(rec.final_uri) : APP_CALLBACK) + "?code=" + integrationCode;
-  return new Response(null, { status: 302, headers: { location: target, "x-request-id": ctx.rid } });
+  return appRedirect(appCallback, { code: integrationCode }, ctx.rid);
 };
 
 export const googleComplete = async (ctx: Ctx): Promise<Response> => {
