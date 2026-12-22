@@ -29,6 +29,7 @@
     "accept_offer",
     "apply_to_posting",
     "change_applicant_stage",
+    "create_google_event",
     "propose_followup",
     "watch_calendar"
   ],

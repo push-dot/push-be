@@ -33,6 +33,8 @@ const integrationRow = async (opts: { refresh?: boolean; expiresIn?: string | nu
   };
 };
 
+const throwingFetch: typeof fetch = async () => { throw new Error("network down"); };
+
 const disconnect = async (opts: {
   row: Awaited<ReturnType<typeof integrationRow>> | null;
   env?: Record<string, string>;
@@ -98,8 +100,7 @@ test("a Google 500 keeps the queue row and still deletes the synced data", async
 
 test("a thrown revoke fetch keeps the queue row and still answers 204", async () => {
   const row = await integrationRow();
-  const throwing: typeof fetch = async () => { throw new Error("network down"); };
-  const { res, calls } = await disconnect({ row, fetch: throwing });
+  const { res, calls } = await disconnect({ row, fetch: throwingFetch });
   assert.equal(res.status, 204);
   assert.ok(calls.some((c) => c.sql.includes("INSERT INTO oauth_revocations")));
   assert.equal(calls.some((c) => c.sql === "DELETE FROM oauth_revocations WHERE id = $1"), false);

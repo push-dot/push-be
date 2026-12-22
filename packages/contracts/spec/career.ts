@@ -619,6 +619,18 @@ export const routes: Array<Route> = [
     params: [...pageParams, query("from", rfc3339, "startsAt lower bound"), query("to", rfc3339, "startsAt upper bound"), query("q", str, "Case-insensitive title filter")],
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
   }),
+  post("core", "/api/v1/integrations/google/events", {
+    tag: "integrations",
+    summary: "Add an event to the user's Google Calendar",
+    description: "Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR.",
+    body: body(closed({
+      title: { type: "string", minLength: 1, maxLength: 300 },
+      startsAt: rfc3339,
+      endsAt: rfc3339,
+      notes: { type: "string", maxLength: 5000 },
+    }, ["title", "startsAt", "endsAt"])),
+    responses: { 201: ok(ref("CareerGoogleCalendarEvent")) },
+  }),
   post("core", "/api/v1/integrations/google/calendar/watch", {
     tag: "integrations",
     summary: "Register a Google Calendar webhook channel",

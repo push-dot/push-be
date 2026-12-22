@@ -118,6 +118,54 @@ const calendarEvents = (fixtures: FakeGoogleFixtures, url: URL): Response => {
     : { items: slice, nextSyncToken: fixtures.calendar.nextSyncToken });
 };
 
+const eventResource = (event: FakeGoogleEvent) => ({
+  id: event.id,
+  status: event.status,
+  summary: event.summary,
+  start: event.start,
+  end: event.end,
+});
+
+type CalendarEventBody = {
+  id?: string;
+  summary?: string;
+  start?: FakeGoogleEvent["start"];
+  end?: FakeGoogleEvent["end"];
+};
+
+const isCalendarEventBody = (value: unknown): value is CalendarEventBody =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const calendarInsert = (fixtures: FakeGoogleFixtures, init?: RequestInit): Response => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+  } catch {
+    return json({ error: { code: 400, message: "bad json" } }, 400);
+  }
+  if (!isCalendarEventBody(parsed)) {
+    return json({ error: { code: 400, message: "bad event" } }, 400);
+  }
+  const id = String(parsed.id ?? "");
+  if (fixtures.calendar.events.some((event) => event.id === id)) {
+    return json({ error: { code: 409, message: "duplicate event id" } }, 409);
+  }
+  const event: FakeGoogleEvent = {
+    id,
+    status: "confirmed",
+    summary: String(parsed.summary ?? ""),
+    start: parsed.start ?? {},
+    end: parsed.end ?? {},
+  };
+  fixtures.calendar.events.push(event);
+  return json(eventResource(event));
+};
+
+const calendarGet = (fixtures: FakeGoogleFixtures, id: string): Response => {
+  const event = fixtures.calendar.events.find((item) => item.id === id);
+  return event ? json(eventResource(event)) : json({ error: { code: 404, message: "not found" } }, 404);
+};
+
 const fakeFetch = (fake: FakeGoogle) => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -139,8 +187,15 @@ const fakeFetch = (fake: FakeGoogle) => async (input: RequestInfo | URL, init?: 
     if (match) {return gmailMessage(fake.fixtures, decodeURIComponent(match[1]), url);}
     if (url.pathname === "/gmail/v1/users/me/profile") {return json(fake.fixtures.profile);}
   }
-  if (url.hostname === "www.googleapis.com" && url.pathname === "/calendar/v3/calendars/primary/events") {
-    return calendarEvents(fake.fixtures, url);
+  if (url.hostname === "www.googleapis.com") {
+    if (url.pathname === "/calendar/v3/calendars/primary/events" && method === "GET") {
+      return calendarEvents(fake.fixtures, url);
+    }
+    if (url.pathname === "/calendar/v3/calendars/primary/events" && method === "POST") {
+      return calendarInsert(fake.fixtures, init);
+    }
+    const event = /^\/calendar\/v3\/calendars\/primary\/events\/([^/]+)$/.exec(url.pathname);
+    if (event && method === "GET") {return calendarGet(fake.fixtures, decodeURIComponent(event[1]));}
   }
   return json({ error: { code: 404, message: `no fake route for ${method} ${url.href}` } }, 404);
 };
@@ -154,7 +209,9 @@ export const fakeGoogle = (
   options: FakeGoogleOptions = {},
 ): FakeGoogle => {
   const fake: FakeGoogle = {
-    fetch: undefined as unknown as typeof fetch,
+    fetch: async () => {
+      throw new Error("fake fetch not initialized");
+    },
     requests: [],
     fixtures,
     revokeStatus: options.revokeStatus ?? 200,

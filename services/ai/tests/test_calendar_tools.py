@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 import httpx
 
 from app.harness.core_client import CoreClient
-from app.harness.personal.tools import PERSONAL_TOOLS, free_slots
+from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools, free_slots
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.tools import ToolContext
 
@@ -164,3 +164,10 @@ def test_calendar_tools_are_flag_gated_and_watch_always_asks():
     assert _tool("find_free_slots").tier is Tier.READ
     assert _tool("watch_calendar").tier is Tier.RISKY_WRITE
     assert "watch_calendar" in ALWAYS_ASK_TOOLS
+
+
+def test_create_google_event_is_absent_without_the_calendar_flag(monkeypatch):
+    monkeypatch.delenv("GOOGLE_CALENDAR_ENABLED", raising=False)
+    assert "create_google_event" not in {tool.name for tool in enabled_personal_tools()}
+    monkeypatch.setenv("GOOGLE_CALENDAR_ENABLED", "true")
+    assert "create_google_event" in {tool.name for tool in enabled_personal_tools()}

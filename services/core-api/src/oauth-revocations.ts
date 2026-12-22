@@ -9,9 +9,6 @@ const RETRY_DELAY_MS = 60 * 60 * 1000;
 const MAX_ATTEMPTS = 48;
 const BATCH = 20;
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Google answers 200 for a revoked token and 400 invalid_token once it is already gone. */
 export const revokeGoogle = async (fetchImpl: typeof fetch, token: string): Promise<boolean> => {
   try {
@@ -24,7 +21,7 @@ export const revokeGoogle = async (fetchImpl: typeof fetch, token: string): Prom
     if (res.status === 200) {return true;}
     if (res.status !== 400) {return false;}
     const body: unknown = await res.json().catch(() => null);
-    return isObject(body) && body.error === "invalid_token";
+    return typeof body === "object" && body !== null && "error" in body && body.error === "invalid_token";
   } catch {
     return false;
   }
@@ -41,7 +38,7 @@ export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Pro
      LIMIT ${BATCH}`,
     [ts(now)]);
   if (due.rows.length === 0) {return;}
-  let key: CryptoKey | null = null;
+  let key: CryptoKey | null;
   try {
     key = env.TOKEN_ENCRYPTION_KEY ? await masterKey(env.TOKEN_ENCRYPTION_KEY) : null;
   } catch {
@@ -55,15 +52,18 @@ export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Pro
       await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
       continue;
     }
-    let token: string | null = null;
+    let revoked: boolean;
     if (key) {
       try {
-        token = await open(key, row.token_ciphertext, row.token_nonce, userId, "google");
+        const token = await open(key, row.token_ciphertext, row.token_nonce, userId, "google");
+        revoked = await revokeGoogle(deps.fetch ?? fetch, token);
       } catch {
-        token = null;
+        revoked = false;
       }
+    } else {
+      revoked = false;
     }
-    if (token !== null && await revokeGoogle(deps.fetch ?? fetch, token)) {
+    if (revoked) {
       await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
       continue;
     }

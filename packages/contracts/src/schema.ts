@@ -3099,7 +3099,11 @@ export interface paths {
          */
         get: operations["getIntegrationsGoogleEvents"];
         put?: never;
-        post?: never;
+        /**
+         * Add an event to the user's Google Calendar
+         * @description Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR.
+         */
+        post: operations["postIntegrationsGoogleEvents"];
         delete?: never;
         options?: never;
         head?: never;
@@ -15535,6 +15539,43 @@ export interface operations {
                     "application/json": {
                         data: components["schemas"]["CareerGoogleCalendarEvent"][];
                         page: components["schemas"]["Page"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postIntegrationsGoogleEvents: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description RFC3339 timestamp; naive values are treated as UTC */
+                    endsAt: string;
+                    notes?: string;
+                    /** @description RFC3339 timestamp; naive values are treated as UTC */
+                    startsAt: string;
+                    title: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CareerGoogleCalendarEvent"];
                     };
                 };
             };

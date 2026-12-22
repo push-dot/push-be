@@ -98,6 +98,7 @@ TOOL_STATUS = {
     "bookmark_posting": "공고를 저장하는 중",
     "unbookmark_posting": "저장한 공고에서 빼는 중",
     "create_calendar_event": "일정을 추가하는 중",
+    "create_google_event": "Google 캘린더에 일정을 추가하는 중",
     "update_calendar_event": "일정을 고치는 중",
     "edit_document": "서류를 고치는 중",
     "start_document": "서류 작성을 준비하는 중",

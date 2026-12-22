@@ -150,7 +150,8 @@ function isCore(method: string, path: string): boolean {
   if (path === "/api/v1/integrations/github/contents") {return method === "GET";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
-  if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/integrations\/google\/(callback|messages)$/.test(path)) {return method === "GET";}
+  if (path === "/api/v1/integrations/google/events") {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+$/.test(path)) {return method === "GET";}
   if (path === "/api/v1/integrations/google/calendar/webhook") {return method === "POST";}
   if (path === "/api/v1/integrations/google/calendar/watch") {return method === "POST";}
