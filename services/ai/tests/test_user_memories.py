@@ -55,6 +55,10 @@ class MemoryDb:
             return self.active
         return []
 
+    async def fetchval(self, sql, *args):
+        # The memory switch is on and nothing was deleted before.
+        return "user_consents" in sql
+
     async def fetchrow(self, sql, *args):
         assert sql == memories._SAME
         return self.same

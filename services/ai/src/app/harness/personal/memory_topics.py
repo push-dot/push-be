@@ -64,11 +64,11 @@ async def upsert_topic(
     bid = _uid(bot_id)
     if db is None or uid is None:
         return {"saved": False}
-    if not await is_on(db.q(), uid):
-        return MEMORY_OFF
     refused = too_long("topic_title", title) or too_long("topic_body", body)
     if refused:
         return refused
+    if not await is_on(db.q(), uid):
+        return MEMORY_OFF
     key = _key(title)
     blocked = []
     for raw in body.splitlines():

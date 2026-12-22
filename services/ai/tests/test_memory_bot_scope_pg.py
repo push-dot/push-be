@@ -365,8 +365,10 @@ async def test_topic_titles_omit_the_body_and_are_scoped_like_memory(db):
     }
 
 
-async def test_topics_merge_particle_only_titles_keep_source_and_refuse_forgotten_facts(db):
+async def test_topics_merge_particle_only_titles_keep_source_and_refuse_forgotten_facts(db, monkeypatch):
     from app.harness.personal import memory_topics
+
+    monkeypatch.setenv("AI_SHARED_SECRET", "test-key")
 
     db, made = db
     user = await person(db, made)
