@@ -27,6 +27,7 @@ from app.harness.personal.resume.workspace import (
     save_notes,
 )
 from app.harness.policy import Tier
+from app.harness.reply_lang import phase_note
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
@@ -361,7 +362,8 @@ async def run_explore(model, state: dict, ctx: ToolContext, *, budget: Budget,
     messages: list = [
         SystemMessage(content=system + "\n\n" + EXPLORE_NOTE
                       + "\n\n결과는 JSON 객체 하나로만 답하고, 사용자에게 보여줄 한두 문장은 message 키에 넣는다."
-                      + "\n\n" + DATA_RULE),
+                      + "\n\n" + DATA_RULE
+                      + phase_note()),
         HumanMessage(content=as_data(json.dumps(payload, ensure_ascii=False), "resume_state", None)),
     ]
     bound = [to_structured_tool(spec) for spec in specs.values()] + [to_structured_tool(NOTE_SPEC)]

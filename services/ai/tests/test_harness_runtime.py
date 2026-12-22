@@ -2,16 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from types import SimpleNamespace
 from typing import ClassVar
 from uuid import UUID
 
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 
 from app.config import Config
 from app.domain import entities as ent
 from app.domain.errors import DomainError
+from app.domain.ui_text import english_text
 from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
@@ -1636,6 +1644,7 @@ async def test_words_that_answer_the_card_still_go_to_the_gate(monkeypatch, text
 
 async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     from langgraph.types import Command
+
     from tests.harness_fakes import Rows
 
     resume = {"status": "active", "phase": "strategy"}
@@ -1693,10 +1702,11 @@ async def test_queue_turn_provider_rate_limit_streams_and_stores_the_fallback_re
     assert err.value.error["code"] == "PROVIDER_ERROR"
     assert err.value.error["details"]["cause"] == "rate_limit"
     assert ctx.events == [
-        ("token", {"text": jobs.FAILED_REPLY}),
+        ("token", {"text": english_text(jobs.FAILED_REPLY)}),
         ("error", {"error": err.value.error}),
     ]
-    assert [(m.role, m.text) for m in svc.messages] == [("ASSISTANT", jobs.FAILED_REPLY)]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("ASSISTANT", english_text(jobs.FAILED_REPLY))]
     assert svc.messages[0].id == assistant_message_id(ctx.job["id"])
 
 
@@ -1737,3 +1747,103 @@ def test_decline_counters_reset_each_turn():
     state = runtime_module._state(_payload(), {})
     assert state["declines"] == 0
     assert state["declined_tools"] == []
+
+
+class _RecordingLC(ScriptedLC):
+    seen: ClassVar[list[list]] = []
+
+    async def ainvoke(self, messages, **kwargs):
+        type(self).seen.append(list(messages))
+        return await super().ainvoke(messages, **kwargs)
+
+
+def _experience_rows() -> Rows:
+    return Rows({
+        "company_id": None, "resume_state": None, "bot_kind": "push", "bot_id": None,
+        "bot_name": "Push", "bot_company": None, "bot_posting_id": None, "bot_posting_title": None,
+    })
+
+
+async def test_english_personal_turn_is_english_in_tokens_status_cards_and_model_prompts():
+    from app.domain.a2ui import CARD_KINDS
+    from app.domain.services.conversation import _live_event
+    from app.harness.reply_lang import english_note
+
+    _RecordingLC.seen = []
+    ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(10)]
+    svc = service(_experience_rows())
+    items = await run(HarnessRuntime(svc, model_cls=_RecordingLC), _payload(
+        "Plan a small project that shows Customer support chatbot side project",
+        intent="experience"))
+
+    custom = [chunk for mode, chunk in items if mode == "custom"]
+    assert any(chunk.get("type") == "status" for chunk in custom)
+    for chunk in custom:
+        if "token" in chunk:
+            assert not re.search("[가-힣]", chunk["token"])
+        if chunk.get("type") == "status":
+            assert not re.search("[가-힣]", chunk["text"])
+        if chunk.get("type") in CARD_KINDS:
+            live = _live_event(chunk, "job")
+            assert live is not None
+            for projection in live[1]["a2ui"].values():
+                assert not re.search("[가-힣]", json.dumps(projection, ensure_ascii=False))
+
+    assert _RecordingLC.seen
+    for messages in _RecordingLC.seen:
+        system = [message.content for message in messages if isinstance(message, SystemMessage)]
+        assert system and system[-1].endswith(english_note())
+
+
+async def test_korean_personal_turn_keeps_its_card_and_prompt_korean():
+    _RecordingLC.seen = []
+    ScriptedLC.replies = [{"content": json.dumps({"message": "안녕하세요"})} for _ in range(10)]
+    svc = service(_experience_rows())
+    items = await run(HarnessRuntime(svc, model_cls=_RecordingLC), _payload(
+        "작은 프로젝트를 설계해줘", intent="experience"))
+
+    card = next(chunk for mode, chunk in items
+               if mode == "custom" and chunk.get("type") == "choice")
+    assert card["title"] == "무엇을 만들까요?"
+    assert all("Reply language: English" not in message.content
+               for messages in _RecordingLC.seen for message in messages)
+
+
+async def test_named_document_language_is_stored_and_reaches_output_prompts():
+    from app.harness.personal.resume.graph import _context, _output
+
+    for text, named in (("Write my resume in Korean", "Korean"), ("영어로 이력서 써줘", "English")):
+        ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(20)]
+        rows = Rows({"company_id": None, "resume_state": None})
+        svc = service(rows)
+        await run(HarnessRuntime(svc, model_cls=ScriptedLC), _payload(text, intent="match_posting"))
+        saved = json.loads(rows.conversation["resume_state"])
+        assert saved["inputs"]["document_language"] == named
+
+        _RecordingLC.seen = []
+        ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(5)]
+        state = {"user_id": str(USER), "conversation_id": str(CONV), "job_id": "job",
+                 "inputs": saved["inputs"]}
+        await _output(_RecordingLC(), "craft", state, _context(rows, state))
+        system = [message.content for message in _RecordingLC.seen[0]
+                  if isinstance(message, SystemMessage)]
+        assert f"Document language: {named}" in system[-1]
+        assert system[-1].endswith("this wins over every other language rule.")
+
+
+async def test_lang_of_turn_reads_the_last_user_message_for_a_tap():
+    from app.harness.reply_lang import lang_of_turn
+
+    class TapRows(Rows):
+        def __init__(self, texts):
+            super().__init__()
+            self.texts = texts
+
+        async def fetch(self, sql, *args):
+            return [{"text": text} for text in self.texts]
+
+    payload = {"text": "", "conversation_id": str(CONV), "lang": "en",
+               "resume": {"approvalId": "a", "optionId": "continue"}}
+    assert await lang_of_turn(TapRows(["Plan a small project"]), payload) == "en"
+    assert await lang_of_turn(TapRows(["작은 프로젝트 설계해줘"]), payload) == "ko"
+    assert await lang_of_turn(TapRows([]), payload) == "en"
