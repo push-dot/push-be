@@ -3845,7 +3845,7 @@ export interface paths {
         put?: never;
         /**
          * Make or return my push-bot invite link
-         * @description Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.
+         * @description Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is <web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off, and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.
          */
         post: operations["postMeBotAccessInvites"];
         delete?: never;
@@ -6838,7 +6838,7 @@ export interface components {
             remaining: number;
             /** @description People the link can admit in all */
             total: number;
-            /** @description pushbot://invite/<code> */
+            /** @description <web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off */
             url: string;
             /** @description The latest entry with the link; null when nobody used it */
             usedAt: string | null;

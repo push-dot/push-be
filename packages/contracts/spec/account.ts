@@ -351,7 +351,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
     summary: "Make or return my push-bot invite link",
-    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
+    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is <web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off, and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
     responses: { 201: ok(ref("BotInvite"), "Created"), 200: ok(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/redeem", {
@@ -760,7 +760,7 @@ export const schemas = {
   }, ["status", "source", "invitesLeft", "phoneVerified", "joinedAt", "admittedAt"]),
   BotInvite: obj({
     code: { type: "string", pattern: "^[0-9A-Z]{8}$" },
-    url: { type: "string", description: "pushbot://invite/<code>" },
+    url: { type: "string", description: "<web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off" },
     createdAt: dateTime,
     usedAt: { ...nullable(dateTime), description: "The latest entry with the link; null when nobody used it" },
     remaining: { type: "integer", description: "People the link can still admit" },

@@ -2480,7 +2480,7 @@
             "type": "integer"
           },
           "url": {
-            "description": "pushbot://invite/<code>",
+            "description": "<web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off",
             "type": "string"
           },
           "usedAt": {
@@ -33308,7 +33308,7 @@
         "x-owner": "core"
       },
       "post": {
-        "description": "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
+        "description": "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is <web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off, and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
         "operationId": "postMeBotAccessInvites",
         "parameters": [
           {

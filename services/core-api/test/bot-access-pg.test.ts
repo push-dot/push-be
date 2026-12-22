@@ -205,6 +205,10 @@ test("an admitted account gets one reusable invite with two uses", { skip: SKIP 
   assert.equal(made.status, 201);
   assert.match(String(made.data.code), /^[0-9A-Z]{8}$/);
   assert.equal(made.data.url, `pushbot://invite/${String(made.data.code)}`);
+  const web = { env: { BOT_INVITE_WEB_ORIGIN: "https://web.example/" } };
+  const link = `https://web.example/invite/${String(made.data.code)}`;
+  assert.equal((await db!.call(user, "POST", "/me/bot-access/invites", undefined, {}, web)).data.url, link);
+  assert.ok(JSON.stringify((await db!.call(user, "GET", "/me/bot-access/invites", undefined, {}, web)).data).includes(`"${link}"`));
   assert.equal(made.data.usedAt, null);
   assert.equal(made.data.remaining, 2);
   assert.equal(made.data.total, 2);

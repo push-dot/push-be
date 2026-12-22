@@ -39,7 +39,7 @@ export type CaptureError = (error: unknown, tags: Record<string, string>) => voi
 const DEFAULT_DD_SITE = "datadoghq.com";
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
 // Routes whose path carries a push, invite, reset or share token. The token must not reach a log, a trace or an error.
-const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
+const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/invite\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 
 type ErrorDetail = { type: string; message: string; stack: string };
