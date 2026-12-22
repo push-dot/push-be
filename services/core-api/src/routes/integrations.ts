@@ -708,7 +708,7 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
 export const purgeOldGoogleEvents = async (q: Query): Promise<number> => {
   const result = await q(`DELETE FROM calendar_events WHERE id IN (
     SELECT id FROM calendar_events WHERE source = 'GOOGLE'
-      AND (ends_at < now() - make_interval(days => ${CALENDAR_DAYS_BACK}) OR updated_at < now() - interval '30 days') LIMIT 5000)`);
+      AND (ends_at < now() - make_interval(days => $1) OR updated_at < now() - interval '30 days') LIMIT 5000)`, [CALENDAR_DAYS_BACK]);
   return result.rowCount ?? 0;
 };
 
