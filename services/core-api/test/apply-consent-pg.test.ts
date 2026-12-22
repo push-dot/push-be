@@ -64,6 +64,8 @@ test("an example posting says so and takes no application", { skip }, async () =
   const refused = await db!.call(user, "POST", `/postings/${sample}/apply`, { companyConsent: AGREED });
   assert.equal(refused.status, 409);
   assert.equal(refused.error?.code, "SAMPLE_POSTING");
+  const english = await db!.call(user, "POST", `/postings/${sample}/apply`, { companyConsent: AGREED }, {}, { headers: { "accept-language": "en-US" } });
+  assert.match(JSON.stringify(english.body), /This is a sample posting, so you can't apply/);
   assert.deepEqual(await applications(user), []);
   assert.equal((await db!.call(user, "GET", `/postings/${sample}`)).data.isSample, true);
   assert.equal((await db!.call(user, "GET", `/postings/${real}`)).data.isSample, false);

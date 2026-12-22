@@ -1,6 +1,7 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
 import { objectKeyOf, readFile } from "../files.ts";
 import { applyConsentOf } from "../apply-consent.ts";
+import { langOf } from "./agenda.ts";
 import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
@@ -582,7 +583,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
     [id]));
   if (!posting) {throw notFound();}
   if (asBool(posting.is_sample)) {
-    throw new HttpError(409, "SAMPLE_POSTING", ctx.user.locale.toLowerCase().startsWith("en")
+    throw new HttpError(409, "SAMPLE_POSTING", langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en"
       ? "This is a sample posting, so you can't apply." : "예시 공고라서 지원할 수 없어요.");
   }
   if (ctx.user.accountType === "EMPLOYER") {throw new HttpError(403, "FORBIDDEN", "employer account required");}
@@ -609,7 +610,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
   if (existing) {return data(201, applicationDto(existing), ctx.rid);}
-  const consent = applyConsentOf(body.companyConsent, ctx.env, id, ctx.user.locale);
+  const consent = applyConsentOf(body.companyConsent, ctx.env, id, langOf(ctx.request.headers.get("accept-language"), ctx.user.locale));
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
   const now = ctx.now.toISOString();
   const jobId = crypto.randomUUID();
