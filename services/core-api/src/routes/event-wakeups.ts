@@ -273,6 +273,15 @@ const markTrigger = async (ctx: Ctx, trigger: Row, at: Date): Promise<void> => {
     [String(trigger.bot_id), String(trigger.service), String(trigger.event_type), at.toISOString()]);
 };
 
+/** Items a check routine already took up in the last day. The user hears about each once, not from the routine and the event. */
+const routineItems = async (ctx: Ctx, userId: string, now: Date): Promise<Array<string>> => {
+  const rows = await query(ctx.deps.query,
+    `SELECT DISTINCT jsonb_array_elements_text(payload->'items') AS item FROM bot_wakeups
+     WHERE user_id = $1 AND source = 'routine' AND status IN ('QUEUED', 'RUNNING', 'DONE') AND created_at > $2`,
+    [userId, new Date(now.getTime() - DAY_MS).toISOString()]);
+  return rows.rows.map((row) => String(row.item));
+};
+
 const runTrigger = async (ctx: Ctx, trigger: Row, now: Date): Promise<boolean> => {
   const service = eventServiceOf(String(trigger.service));
   const eventType = String(trigger.event_type);
@@ -314,7 +323,9 @@ const runTrigger = async (ctx: Ctx, trigger: Row, now: Date): Promise<boolean> =
       [candidates.map((c) => c.id), now.toISOString()]);
   }
   await markTrigger(ctx, trigger, now);
-  const wakes = wakeCandidates.filter((candidate) => fresh.has(candidate.eventKey));
+  const told = isExternal ? [] : await routineItems(ctx, userId, now);
+  const wakes = wakeCandidates.filter((candidate) => fresh.has(candidate.eventKey)
+    && !told.some((item) => item === candidate.eventKey || item.startsWith(`${candidate.eventKey}:`)));
   if (wakes.length === 0 || !conversationId) {return false;}
   const slotKey = `${service}:${eventType}:${wakes[0].eventKey}`;
   const dedupeKey = `event:${botId}:${slotKey}`;

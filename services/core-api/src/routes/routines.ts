@@ -564,6 +564,8 @@ const runRoutine = async (
     source: "routine" as const,
   };
   if (dbTime.getTime() - slot.scheduledFor.getTime() > GRACE_MS) {
+    // A slot from before the routine existed was never its own, so it did not miss it.
+    if (new Date(String(routine.created_at)) > slot.scheduledFor) {return false;}
     await insertWakeup(ctx, {
       ...base, status: "SKIPPED", reason: "missed", modelCalled: false,
     });
@@ -585,7 +587,7 @@ const runRoutine = async (
   }
   const wakeupId = await insertWakeup(ctx, {
     ...base, status: "QUEUED", reason: null, modelCalled: true,
-    payload: { kind, slot: slot.slotKey },
+    payload: { kind, slot: slot.slotKey, items: candidates.map((c) => c.itemKey) },
   });
   if (!wakeupId) {return false;}
   const allowed = await consumeCheckBudget(ctx.deps.query, userId, String(routine.plan ?? "FREE"), now);
