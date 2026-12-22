@@ -1,0 +1,25 @@
+# Sends one message marked as a test through the running dispatcher to Discord and the operators' mail address.
+name: Alert test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: alert-test
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      - name: Send
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          DISPATCH_HOST: ${{ vars.DISPATCH_HOST }}
+        run: |
+          answer=$(curl -sS --fail-with-body --max-time 30 -X POST -H "authorization: Bearer $ADMIN_TOKEN" "https://$DISPATCH_HOST/admin/alerts/test")
+          echo "$answer"
+          echo "$answer" | jq -e '.data.discord and .data.mail' > /dev/null

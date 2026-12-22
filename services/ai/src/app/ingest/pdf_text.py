@@ -32,7 +32,15 @@ def extract_pdf_bytes(data: bytes, max_chars: int = MAX_CHARS, max_pages: int = 
 
 
 async def read_pdf_text(data: bytes) -> str:
-    """``extract_pdf_bytes`` in a child process. ValueError when the PDF cannot be read in time."""
+    """The PDF's text with registration numbers masked. ValueError when the PDF cannot be read in time."""
+    # Imported here: the child runs this file as a script and has no app package.
+    from app.domain.resident_number import mask_resident_numbers
+
+    return mask_resident_numbers(await read_pdf_raw(data))
+
+
+async def read_pdf_raw(data: bytes) -> str:
+    """``extract_pdf_bytes`` in a child process, unmasked: only for a caller that masks it and says so."""
     async with _READ_SLOTS:
         # -P: the script's directory (app/ingest) must not shadow stdlib or pypdf modules.
         child = await asyncio.create_subprocess_exec(

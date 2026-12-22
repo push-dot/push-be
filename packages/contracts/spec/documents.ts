@@ -360,7 +360,7 @@ export const routes: Array<Route> = [
   get("ai", "/api/v1/sources/{id}/profile-draft", {
     tag: "sources",
     summary: "Parse a profile draft from a source",
-    description: "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
+    description: "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, or the user has not given the AI transfer agreement, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
     params: [id],
     responses: { 200: ok(ref("DocumentsProfileDraft")) },
   }),
@@ -602,6 +602,7 @@ export const schemas = {
     sha256: str,
     status: str,
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application." },
     createdAt: dateTime,
   }),
   DocumentsSourceUpload: obj({
@@ -621,6 +622,7 @@ export const schemas = {
     size: int,
     pageCount: nullable(int),
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application." },
     createdAt: dateTime,
     origin: { type: "string", description: "UPLOAD, AI, or the stored source origin" },
     kind: { ...nullable(str), description: "Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored." },

@@ -100,10 +100,11 @@ def _row(row, *keys):
 
 class Dispatcher:
     def __init__(self, queue: StreamQueue, open_db, secret: str, *,
-                 admin_token: str = "", now=utcnow, alerts=None, push=None, mail=None):
+                 admin_token: str = "", now=utcnow, alerts=None, push=None, mail=None, client=None):
         self.queue = queue
         self.push = push
         self.mail = mail
+        self.client = client
         self.open_db = open_db
         self.secret = secret
         self.admin_token = admin_token

@@ -67,7 +67,7 @@ test("apply snapshots an owned source and a member can stream that file", async 
         return { rows: [{ company: "Acme", title: "Backend", description: "Build", requirements: [], deadline: null }], rowCount: 1 };
       }
       if (sql.includes("INSERT INTO application_files")) {return { rows: [{ id: APP }], rowCount: 1 };}
-      if (sql.startsWith("SELECT id FROM sources")) {return { rows: [{ id: SOURCE }], rowCount: 1 };}
+      if (sql.startsWith("SELECT id, original_removed")) {return { rows: [{ id: SOURCE }], rowCount: 1 };}
       if (sql.includes("applications") && sql.includes("source_posting_id") && !sql.includes("INSERT")) {return empty;}
       if (sql.includes("FROM job_postings")) {
         return { rows: [{ company: "Acme", title: "Backend", description: "Build", requirements: [], deadline: null }], rowCount: 1 };

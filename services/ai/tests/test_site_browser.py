@@ -22,6 +22,12 @@ PAGE = (
 )
 
 
+@pytest.fixture(autouse=True)
+def writes_on(monkeypatch):
+    """Development and staging: the Bot may log in and write on outside sites."""
+    monkeypatch.setenv("APP_ENV", "development")
+
+
 class FakeCore:
     def __init__(self, stored=None, *, put_event: asyncio.Event | None = None):
         self.stored = stored
@@ -343,6 +349,21 @@ async def test_on_site_requires_https_and_the_site_host(site_browser, page):
     assert not session.on_site()
     await page.goto(f"http://{DOMAIN}/")
     assert not session.on_site()
+
+
+async def test_production_reads_several_pages_and_keeps_no_cookie(site_browser, monkeypatch):
+    monkeypatch.delenv("APP_ENV")
+    core = FakeCore({"cookies": [{"name": "old", "value": "x", "domain": DOMAIN, "path": "/"}], "origins": []})
+    await route_open(site_browser, monkeypatch)
+    session = await site_browser.open("u1", DOMAIN, core)
+    assert await session._context.cookies() == []
+    await session._context.add_cookies([{"name": "sid", "value": "x", "domain": DOMAIN, "path": "/"}])
+    for path in ("/a", "/b"):
+        await session.page.goto(f"https://{DOMAIN}{path}")
+        assert "Welcome back" in (await session.snapshot())["text"]
+    assert [c["name"] for c in await session._context.cookies()] == ["sid"]
+    await session.close()
+    assert session.closed and core.puts == []
 
 
 async def test_idle_close_saves_then_closes():

@@ -181,9 +181,11 @@ async def test_notify_worker_cleans_up_on_crash_and_honours_env(env, monkeypatch
 class FakeDispatcher:
     fail = None
 
-    def __init__(self, queue, open_db, secret, *, admin_token="", alerts=None, push=None, mail=None):
+    def __init__(self, queue, open_db, secret, *, admin_token="", alerts=None, push=None, mail=None,
+                 client=None):
         Env.made["dispatcher"] = SimpleNamespace(
-            queue=queue, open_db=open_db, secret=secret, admin_token=admin_token, alerts=alerts, push=push, mail=mail)
+            queue=queue, open_db=open_db, secret=secret, admin_token=admin_token, alerts=alerts, push=push, mail=mail,
+            client=client)
 
     async def run_forever(self):
         if FakeDispatcher.fail:
@@ -204,6 +206,7 @@ async def test_dispatcher_defaults_to_empty_secrets_and_no_alerts(dispatcher_env
     assert (d.secret, d.admin_token, d.alerts, d.mail) == ("", "", None, None)
     assert callable(d.push)  # Expo push works without an access token
     assert d.open_db is dispatcher_main.open_db
+    assert d.client is dispatcher_env["clients"][0]  # the balance check needs it
     assert dispatcher_env["clients"][0].timeout == 10
     assert_closed(dispatcher_env)
 

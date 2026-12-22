@@ -8,6 +8,8 @@ from typing import Any
 
 from langchain_core.messages import SystemMessage
 
+from app.config import site_writes_off
+
 _REFERENCES = Path(__file__).resolve().parents[2] / "resources" / "super-resume" / "references"
 
 WEB_IDENTITY = "당신은 Push에서 구직자의 커리어를 돕는 에이전트예요."
@@ -28,9 +30,29 @@ GUIDE_NOTE = (
 )
 
 
-def site_writes_off() -> bool:
-    """The terms say the Bot neither fills in nor submits anything on outside sites: off on production."""
-    return os.environ.get("APP_ENV", "production") != "development"
+# What the lines about logins say while site_writes_off(): first words of the line, then the line instead ("" drops it).
+_NO_LOGINS = {
+    "비밀번호, 인증 코드, 아이디": (
+        "비밀번호, 인증 코드, 아이디, 주민등록번호, 카드 번호 같은 민감한 값을 채팅으로 물어보지 않아요. "
+        "사용자가 로그인 정보를 저장하거나 대신 로그인해 달라고 하면 아직 할 수 없는 기능이라고 말해요. "
+        "채용 사이트는 로그인 없이 읽고, 로그인해야 볼 수 있으면 그렇다고 말해요. "
+        "사용자가 이런 값을 채팅에 보내려 하면 말려요."),
+    "로그인 중에 사이트가": "",
+    "사이트 일은 site_open": "",
+    "보안 입력 카드가 열리지": "",
+    "사용자의 마지막 메시지에 secret_in_chat": (
+        "사용자의 마지막 메시지에 secret_in_chat 이벤트가 있었거나 값이 '••••'로 가려져 있으면 앱이 값을 "
+        "지웠다고 이미 알렸어요. 그 말을 되풀이하지 않고 메시지의 나머지 요청만 이어서 해요. "
+        "채팅에 남은 값은 다시 말하거나 쓰지 않아요."),
+}
+
+
+def _without_logins(line: str) -> str | None:
+    """The line as production reads it, or None where it is dropped."""
+    for start, instead in _NO_LOGINS.items():
+        if line.startswith(start):
+            return instead or None
+    return line
 
 
 def tasks_off() -> bool:
@@ -56,6 +78,9 @@ def capability_block() -> str:
         lines.append(
             "- 외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요. site_open과 view_page로 읽기만 해요. "
             "지원과 제출은 사용자가 사이트에서 직접 해요.")
+        lines.append(
+            "- 로그인 정보를 저장하는 기능은 아직 없어요. 저장해 달라고 하면 그렇게 말하고, "
+            "아이디나 비밀번호를 채팅으로 묻지 않아요.")
     if apply_on_web_only():
         lines.append(
             "- 공고에 대신 지원할 수 없어요. 지원해 달라고 하면 apply_link로 공고 링크를 받아 "
@@ -84,9 +109,10 @@ def _rules() -> str:
     # Identity and plan wording are variable: web says 에이전트/요금제, the app says Bot/플랜.
     # They travel in a separate system message so messages[0] stays byte-identical.
     drop = {WEB_IDENTITY, PLAN_WEB, BILLING_WEB}
-    return "\n".join(
-        line for line in rules.splitlines()
-        if line not in drop and not (site_writes_off() and line.startswith("사이트 일은 site_open")))
+    lines = [line for line in rules.splitlines() if line not in drop]
+    if site_writes_off():
+        lines = [kept for line in lines if (kept := _without_logins(line)) is not None]
+    return "\n".join(lines)
 
 
 def personal_prompt() -> str:

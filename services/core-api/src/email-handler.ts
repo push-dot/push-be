@@ -1,3 +1,4 @@
+import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
 import type { Query } from "./db.ts";
 import { handle } from "./handler.ts";
 import type { CoreEnv } from "./handler.ts";
@@ -131,7 +132,7 @@ export const handleInboundEmail = async (
   let text = "";
   if (message.rawSize <= MAX_RAW_BYTES) {
     try {
-      text = extractEmailText(await new Response(message.raw).text());
+      text = maskResidentNumbers(extractEmailText(await new Response(message.raw).text()));
     } catch {
       text = "";
     }

@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field
 
 from app.claimctx import ends_the_run
+from app.domain.resident_number import mask_resident_numbers_in
 from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401  (squash: re-exported for callers)
@@ -183,7 +184,7 @@ async def run_subagent(model, name: str, summary: str, system: str, brief: dict,
         where = target(args)
         emit(line(name, "run", summary, where))
         try:
-            result = await fn(args)
+            result = mask_resident_numbers_in(await fn(args))
         except Exception:
             result = {"error": "TOOL_FAILED"}
         emit(line(name, "err" if "error" in result else "ok", summary, where,

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
 import { toolEnv } from "../src/durable.ts";
+import { allowedModels } from "../src/models.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
@@ -18,6 +19,7 @@ function app(runner = new MockRunner()) {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -148,6 +150,7 @@ test("a failed start is deleted so the same idempotency key runs on retry", asyn
   const runtime = new SessionRuntime(store, mock, () => NOW, tools);
   let fail = true;
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store,
     host: {
       fetch: async (request) => {
@@ -234,6 +237,7 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -247,6 +251,36 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
   const body = await read<{ error: { code: string } }>(res);
   assert.equal(body.error.code, "PLAN_REQUIRED");
   assert.equal((await store.listSessions(USER, 10)).length, 0);
+});
+
+test("without the AI transfer agreement no session starts, and the next message of a running session is 403 for every model", async () => {
+  const store = new MemoryStore();
+  const runner = new MockRunner();
+  const runtime = new SessionRuntime(store, runner, () => NOW, tools);
+  let agreed = true;
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), agreedOf: async () => agreed,
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Agreed" })), env, deps);
+  assert.equal(created.status, 201);
+  const { id } = (await read<{ data: { id: string } }>(created)).data;
+
+  agreed = false;
+  const refused = [
+    handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Refused" })), env, deps),
+    handle(await signedRequest("POST", "/internal/code/sessions", JSON.stringify({ userId: USER, title: "Refused" }), { audience: "internal" }), env, deps),
+  ];
+  for (const model of [undefined, ...allowedModels("ULTRA")]) {
+    refused.push(handle(await signedRequest("POST", `/api/v1/code/sessions/${id}/messages/stream`, JSON.stringify({ text: "go on", model })), env, deps));
+  }
+  for (const res of await Promise.all(refused)) {
+    assert.equal(res.status, 403);
+    assert.equal((await read<{ error: { code: string } }>(res)).error.code, "CONSENT_REQUIRED");
+  }
+  assert.equal((await store.listSessions(USER, 10)).length, 1);
+  assert.equal((await store.listMessages(id, 10)).length, 0);
+  assert.equal((await handle(await signedRequest("GET", `/api/v1/code/sessions/${id}`, ""), env, deps)).status, 200);
 });
 
 test("a missing nonce is 401, a replayed nonce is 409 REPLAYED, and distinct nonces both run", async () => {
@@ -353,6 +387,7 @@ test("session files come from core as the session user, filtered and capped", as
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
     tools: { secret: "core-secret", origin: "https://gateway.example", fetchImpl: coreFetch, nowMs: () => NOW.getTime() },
   };
@@ -424,6 +459,7 @@ test("the client's abort reaches the session host on a message stream", async ()
   const store = new MemoryStore();
   const signals: Array<AbortSignal> = [];
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store,
     host: {
       fetch: async (request) => {
@@ -454,6 +490,7 @@ function data204(_request: Request): Response {
 test("Code is off on production until CODE_ENABLED: nothing starts, reading still works", async () => {
   const store = new MemoryStore();
   const deps: CodeDeps = {
+    agreedOf: async () => true,
     store, host: localHost(new SessionRuntime(store, new MockRunner(), () => NOW, tools)),
     now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
   };

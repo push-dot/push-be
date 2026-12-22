@@ -102,6 +102,7 @@ test("a company conversation rejects a personal quick-start intent", async () =>
   }), "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeee21"), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {

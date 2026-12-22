@@ -6,8 +6,9 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
+from app.domain.resident_number import mask_resident_numbers
 from app.infrastructure.files import stored_bytes
-from app.ingest.pdf_text import read_pdf_text
+from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -28,6 +29,7 @@ def docx_text(data: bytes) -> str:
 
 
 async def read_source(query, source_id: UUID) -> dict | None:
+    """The source's masked text. resident_number: the stored original holds one and must go."""
     row = await query.fetchrow(
         "SELECT id, user_id, mime_type, file_name, path, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
@@ -45,15 +47,16 @@ async def read_source(query, source_id: UUID) -> dict | None:
     data = await stored_bytes(row)
     try:
         if mime == "application/pdf":
-            text = await read_pdf_text(data)
+            raw = await read_pdf_raw(data)
         elif mime == DOCX:
-            text = await asyncio.to_thread(docx_text, data)
+            raw = await asyncio.to_thread(docx_text, data)
         else:
-            text = data.decode("utf-8", errors="replace")
+            raw = data.decode("utf-8", errors="replace")
     except Exception:
-        text = ""
+        raw = ""
+    text = mask_resident_numbers(raw)
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text)}
+            "text_quality": assess_text_quality(text), "resident_number": text != raw}
 
 
 async def read_posting(query, posting_id: UUID) -> dict | None:

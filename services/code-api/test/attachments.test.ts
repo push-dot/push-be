@@ -28,7 +28,7 @@ function app(withBucket = true) {
   const store = new MemoryStore();
   const runner = new MockRunner();
   const runtime = new SessionRuntime(store, runner, () => NOW, { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() }, undefined, bucket);
-  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket };
+  const deps: CodeDeps = { store, agreedOf: async () => true, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket };
   return { store, runner, bucket, call: (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps) };
 }
 

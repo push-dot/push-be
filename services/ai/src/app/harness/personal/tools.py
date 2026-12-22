@@ -21,6 +21,7 @@ from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
 from app.harness.approval import (
     approval_conversation_id,
@@ -38,7 +39,8 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
-from app.harness.personal.prompt import apply_on_web_only, site_writes_off, tasks_off
+from app.config import site_writes_off
+from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
@@ -1445,7 +1447,7 @@ async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     user_id = None if query is None else _user_id(ctx)
     return await judge_fit(
         args.requirements, args.keywords, args.description, args.content,
-        await read_plan(query, user_id), gate=gate, job_id=job_id, user_id=user_id)
+        await read_plan(query, user_id), permit=AiPermit(ctx.db.q if ctx.db else None, user_id), gate=gate, job_id=job_id, user_id=user_id)
 
 
 async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
@@ -1896,7 +1898,9 @@ FLAG_TOOL_ENV = {
 
 
 # Reading a site stays on where site writes are off. A click can submit a form, so it counts as a write.
-_SITE_WRITE_TOOLS = frozenset(tool.name for tool in SITE_TOOLS) - {"site_open", "site_close", "view_page"}
+# A secret is only ever asked for to log in somewhere, so the secure input goes with it.
+_SITE_WRITE_TOOLS = (frozenset(tool.name for tool in [*SITE_TOOLS, *VAULT_TOOLS])
+                     - {"site_open", "site_close", "view_page"})
 
 
 _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})

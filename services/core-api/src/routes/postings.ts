@@ -575,6 +575,21 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
   )
   SELECT id FROM app`;
 
+/** A file whose original held a registration number is not sent to a company, nor one that nobody has looked into yet. */
+const refuseUncheckedFiles = (files: Array<Row>, locale: string): void => {
+  const language = locale.toLowerCase().startsWith("en") ? "en" : "ko";
+  const refused = files.find((file) => file.original_removed) ?? files.find((file) => asBool(file.unchecked));
+  if (!refused) {return;}
+  const details = { sourceId: String(refused.id) };
+  if (refused.original_removed) {
+    throw new HttpError(409, "FILE_ORIGINAL_REMOVED", language === "en"
+      ? "We deleted the original file because it contained a resident registration number. Please upload a file with the number hidden."
+      : "주민등록번호가 있어서 원본 파일을 지웠어요. 번호를 가린 파일을 다시 올려 주세요.", details);
+  }
+  throw new HttpError(409, "FILE_NOT_CHECKED", language === "en"
+    ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", details);
+};
+
 async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const id = requireUuid(idRaw, "id");
   const posting = await withPublicStatus((withStatus) => one(ctx.deps.query,
@@ -596,8 +611,8 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
        ORDER BY d.id, v.number DESC, v.created_at DESC, v.id DESC`,
       [ctx.user.id, JSON.stringify(documentIds)]) : null,
     sourceIds.length ? query(ctx.deps.query,
-      "SELECT id FROM sources WHERE user_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)",
-      [ctx.user.id, JSON.stringify(sourceIds)]) : null,
+      "SELECT id, original_removed, (text_quality = 'UNKNOWN' AND origin = 'UPLOAD' AND created_at > $3::timestamptz - interval '2 minutes') AS unchecked FROM sources WHERE user_id = $1 AND id IN (SELECT jsonb_array_elements_text($2::jsonb)::uuid)",
+      [ctx.user.id, JSON.stringify(sourceIds), ctx.now.toISOString()]) : null,
     existingApplication(ctx, id),
   ]);
   const owned = new Map((docs?.rows ?? []).map((row) => [String(row.id), row]));
@@ -605,6 +620,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
   if (existing) {return data(201, applicationDto(existing), ctx.rid);}
+  refuseUncheckedFiles(sources?.rows ?? [], ctx.user.locale);
   const consent = applyConsentOf(body.companyConsent, ctx.env, id, ctx.user.locale);
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
   const now = ctx.now.toISOString();

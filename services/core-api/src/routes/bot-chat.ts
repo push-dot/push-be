@@ -1,3 +1,4 @@
+import { requireAgentConsent } from "../agent-consent.ts";
 import type { QueryResult } from "../db.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
@@ -7,7 +8,7 @@ import type { Ctx } from "../types.ts";
 import { resolveBot } from "./bots.ts";
 import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
-  requireAgentConsent, resolveApproval,
+  resolveApproval,
 } from "./conversations.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 

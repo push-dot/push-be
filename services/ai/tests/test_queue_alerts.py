@@ -67,6 +67,27 @@ async def test_a_failed_balance_check_says_nothing_instead_of_recovered(answer):
         assert await provider_conditions(client, "k", "https://openrouter.test/api/v1") == {}
 
 
+async def test_the_dispatcher_reads_the_balance_with_its_own_client_and_the_alert_follows(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.test/api/v1")
+    seen = []
+
+    class Told:
+        async def evaluate(self, conditions, _now, redis):
+            seen.append(conditions)
+
+    def answer(request):
+        path = request.url.path
+        data = {"total_credits": 10, "total_usage": 6} if path.endswith("/credits") else {"limit": None}
+        return httpx.Response(200, json={"data": data})
+
+    async with _client(answer) as client:
+        box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), None, SECRET, alerts=Told(), client=client)
+        await box.check_provider(NOW)
+        await box.check_alerts(NOW)
+    assert (seen[0]["ai_balance_10"][0], seen[0]["ai_balance_5"][0]) == (True, True)
+
+
 async def test_a_low_balance_is_told_once_a_day():
     sent = []
 
@@ -88,3 +109,19 @@ def test_the_server_error_route_needs_the_dispatch_secret():
     client = TestClient(kick_app(Dispatcher(queue, None, SECRET)))
     assert client.post("/internal/server-error").status_code == 401
     assert client.post("/internal/server-error", headers={"x-push-dispatch-secret": SECRET}).status_code == 200
+
+
+async def test_the_operators_test_message_goes_to_both_channels_and_says_which_one_failed():
+    sent = []
+
+    def answer(request):
+        sent.append((request.url.host, request.content.decode()))
+        return httpx.Response(422 if request.url.host == "api.resend.com" else 204)
+
+    async with _client(answer) as client:
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test", email_to="b@test")
+        assert await alerts.send_test(NOW) == {"discord": True, "mail": False}
+        assert await Alerts(client, discord_url="", resend_key="", email_from="", email_to="").send_test(NOW) == {
+            "discord": False, "mail": False}
+    assert [host for host, _ in sent] == ["discord.test", "api.resend.com"]
+    assert all("alert_test" in body for _, body in sent)

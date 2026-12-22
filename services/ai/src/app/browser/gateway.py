@@ -24,6 +24,7 @@ from app.browser.site_session import (
     SiteBrowser,
     SiteSession,
 )
+from app.config import site_writes_off
 from app.harness.personal.fill_secret import canonical_host
 from app.ingest.web_page import _html_to_text
 
@@ -463,7 +464,8 @@ async def record_action(
     form_hash: str | None = None,
     field_labels: list[str] | None = None,
 ) -> None:
-    """I-10: append one browser_actions row and one audit event. Input values never go in."""
+    """I-10: append one browser_actions row and one audit event. Input values never go in. Where the
+    Bot only reads sites there is no row: the audit event names the host alone."""
     from app.audit import AuditActor, record_audit_event
 
     db = getattr(ctx, "db", None)
@@ -476,27 +478,28 @@ async def record_action(
         path = urlsplit(target).path[:300]
     except ValueError:
         path = ""
-    try:
-        await db.q().execute(
-            "INSERT INTO browser_actions (user_id, conversation_id, job_id, action, origin, path, "
-            "element_label, outcome, refusal_reason, approval_id, snapshot_id, form_hash, "
-            "field_labels) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
-            _uuid(ctx.user_id),
-            _uuid(getattr(ctx, "conversation_id", None)),
-            str(getattr(ctx, "job_id", "") or "")[:80] or None,
-            action[:40],
-            (normalize_origin(target) or f"https://{host}")[:300],
-            path,
-            (element_label or "")[:_MAX_LABEL] or None,
-            outcome[:40],
-            refusal_reason,
-            _uuid(approval_id),
-            (snapshot_id or "")[:80] or None,
-            form_hash if form_hash and re.fullmatch(r"[0-9a-f]{64}", form_hash) else None,
-            [str(label)[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
-        )
-    except Exception:
-        return
+    if not site_writes_off():
+        try:
+            await db.q().execute(
+                "INSERT INTO browser_actions (user_id, conversation_id, job_id, action, origin, path, "
+                "element_label, outcome, refusal_reason, approval_id, snapshot_id, form_hash, "
+                "field_labels) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
+                _uuid(ctx.user_id),
+                _uuid(getattr(ctx, "conversation_id", None)),
+                str(getattr(ctx, "job_id", "") or "")[:80] or None,
+                action[:40],
+                (normalize_origin(target) or f"https://{host}")[:300],
+                path,
+                (element_label or "")[:_MAX_LABEL] or None,
+                outcome[:40],
+                refusal_reason,
+                _uuid(approval_id),
+                (snapshot_id or "")[:80] or None,
+                form_hash if form_hash and re.fullmatch(r"[0-9a-f]{64}", form_hash) else None,
+                [str(label)[:_MAX_LABEL] for label in (field_labels or [])][:_MAX_FIELDS],
+            )
+        except Exception:
+            return
     try:
         await record_audit_event(
             db,

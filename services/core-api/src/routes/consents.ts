@@ -2,6 +2,7 @@ import { one, query } from "../db.ts";
 import { HttpError, asBool, data, fieldError } from "../http.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
+import { stopRunKeys } from "../openrouter-keys.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -81,8 +82,9 @@ const memoryOf = (env: Ctx["env"], row: Row | null) => ({
   at: ts(row?.conversation_memory_at),
 });
 
-const view = (env: Ctx["env"], referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
-  referenceData,
+/** Reference data is not offered: nobody's agreement counts and none is turned on. */
+const view = (env: Ctx["env"], updatedAt: string | null, row: Row | null) => ({
+  referenceData: false,
   updatedAt,
   terms: termsOf(row),
   aiTransfer: aiTransferOf(row),
@@ -94,8 +96,8 @@ const load = async (ctx: Ctx): Promise<Row | null> =>
 
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
-  if (!row) {return data(200, view(ctx.env, false, null, null), ctx.rid);}
-  return data(200, view(ctx.env, asBool(row.reference_data), ts(row.updated_at), row), ctx.rid);
+  if (!row) {return data(200, view(ctx.env, null, null), ctx.rid);}
+  return data(200, view(ctx.env, ts(row.updated_at), row), ctx.rid);
 };
 
 /** Scanned files uploaded before the AI transfer consent were kept unread; the new consent reads them. */
@@ -127,11 +129,9 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
   if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
   const now = ctx.now.toISOString();
-  if (referenceSet) {
-    await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, body.referenceData, now]);
-    if (!body.referenceData) {
-      await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
-    }
+  if (body.referenceData === false) {
+    await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, false, now]);
+    await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
   }
   if (grantAi) {
     const before = await load(ctx);
@@ -139,14 +139,14 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     if (!ts(before?.ai_transfer_at)) {await readScansNow(ctx);}
   } else if (aiSet) {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
+    await stopRunKeys(ctx);
   }
   if (typeof body.conversationMemory === "boolean") {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, typeof memoryVersion === "string" ? memoryVersion : CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
   }
   const row = await load(ctx);
-  if (typeof body.referenceData === "boolean") {return data(200, view(ctx.env, body.referenceData, ts(now), row), ctx.rid);}
-  return data(200, view(ctx.env, asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
+  return data(200, view(ctx.env, ts(row?.updated_at), row), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

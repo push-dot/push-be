@@ -9,6 +9,7 @@ import { recordAuditEvent } from "../audit.ts";
 import { browserWorkerLiveView } from "../browser-worker.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, noContent } from "../http.ts";
+import { siteWritesOff } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { issueSessionToken, verifySessionToken } from "../vault/session-token.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -80,7 +81,8 @@ export const recordBrowserAction = async (ctx: Ctx): Promise<Response> => {
         typeof label === "string" && label.length > 0 && label.length <= 80 && !/[\r\n]/.test(label)
       )).slice(0, 40)
     : [];
-  await query(
+  // Where the Bot only reads sites there is no row: the audit event names the host alone.
+  if (!siteWritesOff(ctx.env)) {await query(
     ctx.deps.query,
     `INSERT INTO browser_actions (
        user_id, action, origin, path, element_label, outcome, refusal_reason,
@@ -90,7 +92,7 @@ export const recordBrowserAction = async (ctx: Ctx): Promise<Response> => {
       ctx.user.id, action, origin, path, elementLabel, outcome, refusal,
       approvalId, snapshotId, formHash, fieldLabels,
     ],
-  );
+  );}
   await recordAuditEvent(ctx.deps.query, {
     eventCode: `browser.${action}`,
     trigger: "bot_turn",

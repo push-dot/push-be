@@ -1524,7 +1524,7 @@ test("apply checks every document and source in one query each and writes in one
   const { calls, query } = recorder((sql) => {
     if (sql.includes("FROM job_postings p WHERE p.id = $1")) {return [postingRow];}
     if (sql.includes("FROM documents d")) {return [E1, E2].map((id) => ({ id, title: "Doc", content: { id } }));}
-    if (sql.startsWith("SELECT id FROM sources")) {return [{ id: S1 }, { id: S2 }];}
+    if (sql.startsWith("SELECT id, original_removed")) {return [{ id: S1 }, { id: S2 }];}
     if (sql.startsWith("WITH job AS")) {return [{ id: APP }];}
     if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: "00000000-0000-4000-8000-000000000099", queue: "q:ingest" }];}
     return null;

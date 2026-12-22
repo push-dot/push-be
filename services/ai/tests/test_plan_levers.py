@@ -16,6 +16,7 @@ from app.infrastructure.openai_client import (
     completion_body,
     stream_body,
 )
+from tests.permits import PERMIT
 
 FREE = "deepseek/deepseek-v4.1-flash-1017"
 PRO = "anthropic/claude-sonnet-5-5"
@@ -121,9 +122,9 @@ def test_chat_model_for_passes_the_vision_route():
 
     cfg = _cfg()
     levers = levers_for("PERSONAL", "FREE", cfg)
-    vision = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel, vision=True)
+    vision = chat_model_for(levers, permit=PERMIT, streaming=False, config=cfg, cls=_CaptureModel, vision=True)
     assert vision.kwargs["extra_body"]["provider"] == VISION_US
-    text = chat_model_for(levers, streaming=False, config=cfg, cls=_CaptureModel)
+    text = chat_model_for(levers, permit=PERMIT, streaming=False, config=cfg, cls=_CaptureModel)
     assert text.kwargs["extra_body"]["provider"] == DEEPSEEK_US
 
 

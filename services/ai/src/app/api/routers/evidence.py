@@ -9,7 +9,7 @@ from app.api.deps import bind_json, current_user, data, deps, param_id
 from app.db import NotFoundError
 from app.domain.errors import DomainError, not_found, unreadable_source
 from app.framework.profile_draft_llm import parse_profile_draft_llm
-from app.harness.consent import CONSENT_REQUIRED
+from app.framework.permit import CONSENT_REQUIRED, AiPermit
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
 
@@ -62,5 +62,5 @@ async def get_source_profile_draft(id: str, request: Request):
     if quality == UNREADABLE:
         raise unreadable_source()
     draft = await parse_profile_draft_llm(
-        text, plan=user.plan, config=getattr(d, "config", None))
+        text, permit=AiPermit(d.sources.q, user.id), plan=user.plan, config=getattr(d, "config", None))
     return data(200, draft)

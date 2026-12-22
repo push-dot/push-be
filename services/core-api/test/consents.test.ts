@@ -93,7 +93,7 @@ test("missing consent row is false and does not insert", async () => {
   assert.equal(consentSql(seen, "DELETE").length, 0);
 });
 
-test("existing consent returns the stored choice", async () => {
+test("a stored reference agreement counts as off while the feature is not offered", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(get(), env(), deps(authed(seen, async (sql) => {
@@ -104,11 +104,11 @@ test("existing consent returns the stored choice", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T03:04:05Z", terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
+  assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T03:04:05Z", terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
   assert.equal(consentSql(seen, "INSERT").length, 0);
 });
 
-test("turning reference data on upserts and keeps samples", async () => {
+test("referenceData true agrees to the AI transfer and turns no reference data on", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(put({ referenceData: true }), env(), deps(authed(seen, async (sql) => {
@@ -121,16 +121,15 @@ test("turning reference data on upserts and keeps samples", async () => {
   const body = await read(res);
   assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "terms", "aiTransfer", "conversationMemory"]);
   assert.deepEqual(body.data, {
-    referenceData: true,
+    referenceData: false,
     updatedAt: "2026-10-21T00:00:00Z",
     terms: EMPTY_TERMS,
     aiTransfer: { version: "1.0", at: "2026-10-21T00:00:00Z" },
     conversationMemory: NO_MEMORY,
   });
-  const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
-  assert.equal(upsert?.sql.includes("ON CONFLICT (user_id)"), true);
-  assert.deepEqual(upsert?.params, [USER, true, NOW]);
-  assert.deepEqual(seen.find((call) => call.sql.includes("INSERT INTO user_consents (user_id, ai_transfer_version"))?.params, [USER, "1.0", NOW]);
+  const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
+  assert.deepEqual(upserts.map((call) => call.params), [[USER, "1.0", NOW]]);
+  assert.match(upserts[0].sql, /ai_transfer_version/);
   assert.equal(seen.some((call) => call.sql.includes("reference_samples")), false);
 });
 
@@ -144,8 +143,6 @@ test("agreeing to the AI transfer stores the disclosure version and the time", a
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(body.data.aiTransfer, { version: "1.0", at: "2026-10-21T00:00:00Z" });
-  const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
-  assert.deepEqual(upsert?.params, [USER, true, NOW]);
   assert.deepEqual(seen.find((call) => call.sql.includes("INSERT INTO user_consents (user_id, ai_transfer_version"))?.params, [USER, "1.0", NOW]);
 });
 
@@ -172,10 +169,32 @@ test("the AI transfer is agreed to and withdrawn without reference data", async 
   }
 });
 
+test("taking the AI transfer agreement back turns off the key of every run that is going", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const sent: Array<{ url: string; method?: string; body: unknown }> = [];
+  let down = 1;
+  const res = await handle(put({ aiTransfer: false }), { ...env(), OPENROUTER_PROVISIONING_KEY: "provisioning" }, {
+    ...deps(authed(seen, async (sql) => (sql.includes("managed_key_hash") ? { rows: [{ hash: "h1" }, { hash: "h2" }], rowCount: 2 } : empty))),
+    fetch: async (input, init) => {
+      if (down > 0) {down -= 1; throw new Error("network");}
+      sent.push({ url: String(input), method: init?.method, body: init?.body });
+      return Response.json({});
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(new Set(sent.map((call) => `${call.method} ${new URL(call.url).pathname} ${String(call.body)}`)), new Set([
+    'PATCH /api/v1/keys/h1 {"disabled":true}', 'PATCH /api/v1/keys/h2 {"disabled":true}',
+  ]));
+  const cleared = seen.findIndex((call) => call.sql.includes("ai_transfer_at = NULL"));
+  assert.ok(cleared >= 0 && cleared < seen.findIndex((call) => call.sql.includes("managed_key_hash")), "no new key can be made once the live ones are read");
+});
+
 test("turning reference data off deletes samples and stores false", async () => {
   resetLimits();
   const seen: Array<Call> = [];
-  const res = await handle(put({ referenceData: false }), env(), deps(authed(seen, async () => empty)));
+  const res = await handle(put({ referenceData: false }), env(), deps(authed(seen, async (sql) =>
+    sql.startsWith("SELECT reference_data") ? { rows: [{ reference_data: false, updated_at: NOW }], rowCount: 1 } : empty)));
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T00:00:00Z", terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
@@ -275,7 +294,7 @@ test("marketing can change without restating the required terms", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.terms.marketing, false);
   assert.equal(body.data.terms.version, null);
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
@@ -378,7 +397,7 @@ test("conversation memory on stores the time and wording version and leaves refe
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(body.data.conversationMemory, { enabled: true, consentVersion: "1.1", coversSavedMemories: false, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upsert = seen.find((call) => call.sql.includes("conversation_memory_version"));
   assert.deepEqual(upsert?.params, [USER, true, NOW, CONVERSATION_MEMORY_VERSION]);

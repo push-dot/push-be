@@ -2400,6 +2400,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
     async def score_text(state: dict, text: str) -> dict:
         from app.framework.fit_judge import judge_fit
+        from app.framework.permit import AiPermit
         from app.harness.personal.tools import current_ai_gate
         from app.infrastructure.posting_fit_cache import read_plan
 
@@ -2417,6 +2418,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             description,
             text,
             plan,
+            permit=AiPermit(None if db is None else db.q, user_id),
             gate=current_ai_gate(),
             job_id=job_of(state) or None,
             user_id=user_id,

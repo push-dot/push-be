@@ -58,7 +58,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/vault/secrets", {
     tag: "vault",
     summary: "Save what the user typed into a secure card",
-    description: "requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. "
+    description: "403 FEATURE_DISABLED on production, where the Bot does not log in to outside sites and opens no such card. requestId is the id of the open SECURE_INPUT card (stream frame request_secure_input). No Idempotency-Key is needed and none is stored: the body holds the secret, so it is never hashed or replayed; requestId dedupes. "
       + "The values are encrypted with the user's own key and never echoed or logged. 201 with the secretRef the run resumes with. "
       + "404 REQUEST_NOT_FOUND, 409 REQUEST_NOT_PENDING (already answered), 410 REQUEST_EXPIRED (cards last 10 minutes). "
       + "400 SECRET_KIND_REFUSED when a field is a 주민등록번호 (with or without the dash) or a card number (13-19 digits that pass the Luhn check). "

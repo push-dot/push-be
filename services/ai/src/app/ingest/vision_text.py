@@ -11,6 +11,8 @@ from itertools import islice
 from typing import Any, Final
 from uuid import UUID, uuid5
 
+from app.framework.permit import CONSENT_REQUIRED, AiPermit
+
 VISION_MAX_PAGES: Final = 5
 VISION_RENDER_DPI: Final = 200
 VISION_MAX_DIMENSION: Final = 2048
@@ -150,7 +152,7 @@ async def _record_ocr_usage(
 
 
 async def vision_read_pdf(
-    data: bytes, *, config: Any, plan: str, usage: tuple[Any, UUID, UUID] | None = None
+    data: bytes, *, permit: AiPermit, config: Any, plan: str, usage: tuple[Any, UUID, UUID] | None = None
 ) -> str:
     """Transcribe a PDF's page images with the vision-pinned managed model.
 
@@ -174,7 +176,7 @@ async def vision_read_pdf(
     # Page images only go to the DeepInfra vision pin, never the plan's text model.
     levers = levers_for("PERSONAL", "FREE", config)
     model = chat_model_for(
-        replace(levers, effort=""), streaming=False, config=config, temperature=0, vision=True
+        replace(levers, effort=""), permit=permit, streaming=False, config=config, temperature=0, vision=True
     )
     reply = await asyncio.wait_for(
         model.ainvoke([HumanMessage(content=content)]), VISION_LLM_TIMEOUT_S
@@ -194,7 +196,7 @@ async def ensure_ocr_text(
     Without the user's AI transfer consent nothing leaves the server: CONSENT_REQUIRED, file kept.
     """
     from app.domain.errors import DomainError
-    from app.harness.consent import CONSENT_REQUIRED
+    from app.domain.resident_number import mask_resident_numbers
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
     from app.ingest.text_quality import READABLE, UNREADABLE, assess_text_quality
@@ -226,13 +228,19 @@ async def ensure_ocr_text(
             "the text of this scanned file cannot be read without the AI transfer consent",
             {"field": "sourceId", "textQuality": UNREADABLE})
     try:
-        text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
+        text = await vision_read_pdf(
+            data, permit=AiPermit(db.q, user_id), config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:
         return ""
-    text = text[:VISION_MAX_CHARS]
+    raw = text[:VISION_MAX_CHARS]
+    text = mask_resident_numbers(raw)
+    store = SourceStore(db)
+    if text != raw:
+        await store.drop_original(user_id, source_id, text)
+        await store.set_text_quality(user_id, source_id, READABLE)
+        return text
     if assess_text_quality(text) == UNREADABLE:
         return ""
-    store = SourceStore(db)
     await store.set_ocr_text(user_id, source_id, text)
     await store.set_text_quality(user_id, source_id, READABLE)
     return text

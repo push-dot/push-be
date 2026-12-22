@@ -63,7 +63,7 @@ async def test_read_source_returns_none_for_missing_row():
 
 async def test_read_source_decodes_plain_text_with_replacement():
     out = await read_source(RowQuery(source_row("text/plain", "안녕 ".encode() + b"\xff")), SOURCE)
-    assert out == {"user_id": USER, "text": "안녕 �", "text_quality": "UNREADABLE"}
+    assert out == {"user_id": USER, "text": "안녕 �", "text_quality": "UNREADABLE", "resident_number": False}
 
 
 async def test_read_source_marks_long_text_readable():
@@ -84,9 +84,9 @@ async def test_read_source_extracts_pdf_bytes(monkeypatch):
         seen.append(data)
         return "pdf text"
 
-    monkeypatch.setattr(readers, "read_pdf_text", fake_read)
+    monkeypatch.setattr(readers, "read_pdf_raw", fake_read)
     out = await read_source(RowQuery(source_row("application/pdf", b"%PDF-1.4")), SOURCE)
-    assert out == {"user_id": USER, "text": "pdf text", "text_quality": "UNREADABLE"}
+    assert out == {"user_id": USER, "text": "pdf text", "text_quality": "UNREADABLE", "resident_number": False}
     assert seen == [b"%PDF-1.4"]
 
 
@@ -94,7 +94,7 @@ async def test_read_source_prefers_stored_ocr_text(monkeypatch):
     async def no_extract(_data):
         raise AssertionError("stored OCR text must avoid pdf extraction")
 
-    monkeypatch.setattr(readers, "read_pdf_text", no_extract)
+    monkeypatch.setattr(readers, "read_pdf_raw", no_extract)
     row = source_row("application/pdf", b"%PDF-1.4")
     row["ocr_text"] = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
     out = await read_source(RowQuery(row), SOURCE)
@@ -109,9 +109,9 @@ async def test_read_source_marks_failed_pdf_extraction_unreadable(monkeypatch):
     async def broken(data):
         raise ValueError("corrupt pdf")
 
-    monkeypatch.setattr(readers, "read_pdf_text", broken)
+    monkeypatch.setattr(readers, "read_pdf_raw", broken)
     out = await read_source(RowQuery(source_row("application/pdf", b"bad")), SOURCE)
-    assert out == {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+    assert out == {"user_id": USER, "text": "", "text_quality": "UNREADABLE", "resident_number": False}
 
 
 async def test_read_source_extracts_docx():
