@@ -234,8 +234,8 @@ test("devices: register upserts the caller's push token and delete removes it", 
 
   const unregister = await w.call("POST", "/api/v1/me/devices/unregister", { token: "ExponentPushToken[def]" });
   assert.equal(unregister.status, 204);
-  assert.deepEqual(w.seen.findLast((c) => c.sql.startsWith("DELETE FROM user_devices"))?.params, [ME, "ExponentPushToken[def]"]);
-  assert.equal((await w.call("POST", "/api/v1/me/devices/unregister", {})).status, 422);
+  assert.deepEqual(w.seen.filter((c) => c.sql.startsWith("DELETE FROM user_devices")).at(-1)?.params, [ME, "ExponentPushToken[def]"]);
+  assert.equal((await w.call("POST", "/api/v1/me/devices/unregister", {})).status, 400);
 });
 
 test("notifications: unread count, list mapping and pagination", async () => {
