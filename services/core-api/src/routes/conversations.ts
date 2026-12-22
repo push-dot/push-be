@@ -379,6 +379,19 @@ export const enqueueChatMessage = async (
     liveOwner,
     runAfter: delayed ? new Date(ctx.now.getTime() + pressure.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
+  if (headerKey) {
+    const existing = await one(ctx.deps.query,
+      "SELECT conversation_id, payload->>'text' AS text FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2",
+      [ctx.user.id, headerKey]);
+    if (existing) {
+      const sameChat = existing.conversation_id !== null && existing.conversation_id !== undefined
+        && String(existing.conversation_id) === conversationId;
+      const sameText = existing.text !== null && existing.text !== undefined && String(existing.text) === text;
+      if (!sameChat || !sameText) {
+        throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict");
+      }
+    }
+  }
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
     "WITH conv AS (SELECT id FROM conversations WHERE id = $2 AND ((company_id IS NULL AND user_id = $1) OR (" + memberOfCaller("company_id", "$1") + "))), "

@@ -1206,6 +1206,12 @@ test("email auth posts are owned by core", () => {
   assert.equal(ownerOf("DELETE", "/api/v1/auth/email/password-reset/tok_en-1"), "deny");
 });
 
+test("a bot turn retry is owned by core, not the AI service", () => {
+  const path = "/api/v1/bots/push/turns/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/retry";
+  assert.equal(ownerOf("POST", path), "core");
+  assert.equal(ownerOf("GET", path), "core");
+});
+
 test("company routes are owned by core", () => {
   for (const path of [
     "/api/v1/companies",
