@@ -5,6 +5,8 @@ import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 import { revokeGoogle } from "../oauth-revocations.ts";
+import { InvalidGrant, tokenRequest } from "../google-oauth.ts";
+import type { Tokens } from "../google-oauth.ts";
 import type { Query, QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
@@ -15,7 +17,6 @@ import type { Ctx } from "../types.ts";
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
-const SCOPE_DRIVE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -41,7 +42,6 @@ type NewIntegration = {
 type MessageList = { ids: Array<string>; next: string; history: string };
 type EventList = { events: Array<GoogleEvent>; next: string; page: string };
 type Integration = Row & { scopes: Array<string> };
-type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
 type GoogleEvent = { id: string; status: string; summary: string; timeZone: string; startsAt: string; endsAt: string };
 
@@ -51,8 +51,7 @@ const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.fi
 
 class SyncTokenInvalid extends Error {}
 
-/** The refresh token is revoked or expired: retrying cannot help, the user must reconnect (O-210). */
-export class InvalidGrant extends Error {}
+export { InvalidGrant };
 
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
@@ -167,23 +166,6 @@ const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   return gi;
 };
 
-const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tokens> => {
-  const res = await http(ctx)("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-  });
-  const body = objectOf(await res.json().catch(() => ({})));
-  if (body.error === "invalid_grant") {throw new InvalidGrant();}
-  if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
-  return {
-    accessToken: String(body.access_token),
-    refreshToken: String(body.refresh_token ?? ""),
-    expiresIn: Number(body.expires_in ?? 0),
-    scope: String(body.scope ?? ""),
-  };
-};
-
 const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
   const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE);
@@ -215,16 +197,6 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
 export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
   routerCheck(ctx);
   const gi = await requireConnection(ctx);
-  return (await accessTokenFor(ctx, gi)).token;
-};
-
-/** Drive imports only work after the user granted drive.file for files they picked. */
-export const googleDriveToken = async (ctx: Ctx): Promise<string> => {
-  routerCheck(ctx);
-  const gi = await requireConnection(ctx);
-  if (!gi.scopes.includes(SCOPE_DRIVE)) {
-    throw new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
-  }
   return (await accessTokenFor(ctx, gi)).token;
 };
 
