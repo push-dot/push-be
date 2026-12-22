@@ -23,6 +23,10 @@ from app.queue.streams import StreamQueue
 logger = logging.getLogger(__name__)
 
 BATCH = 500
+# The hourly pass is due when this key is gone. It lives in Redis, so a restart does not start the hour again,
+# and only the process that sets it runs the pass.
+SWEEP_KEY = "dispatcher:sweep"
+SWEEP_CHECK_S = 60
 # A finished job whose reservation is still RESERVED this long after is reconciled.
 RECONCILE_AFTER_S = 300
 
@@ -119,6 +123,12 @@ class Dispatcher:
     async def run_once(self, now, *, maintain: bool = False) -> DispatchStats:
         async with self._pass:
             return await self._run_once(now, maintain)
+
+    async def sweep_if_due(self, now) -> bool:
+        if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
+            return False
+        await self.run_once(now, maintain=True)
+        return True
 
     async def tick(self, now) -> None:
         """The fast pass: Redis every time, the full Postgres pass while work is in flight,
@@ -218,7 +228,7 @@ class Dispatcher:
                         logger.exception("dispatcher periodic task failed")
 
         return [
-            asyncio.create_task(every(SWEEP_S, lambda now: self.run_once(now, maintain=True))),
+            asyncio.create_task(every(SWEEP_CHECK_S, self.sweep_if_due)),
             asyncio.create_task(every(ALERT_S, self.check_alerts)),
             asyncio.create_task(every(BALANCE_S, self.check_provider)),
             asyncio.create_task(every(PROMOTE_S, self.tick)),
