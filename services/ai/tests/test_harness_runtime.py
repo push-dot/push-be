@@ -1823,6 +1823,69 @@ async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text
     assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [expected]
 
 
+@pytest.mark.parametrize("origin", ["check", "briefing", "routine"])
+async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, caplog, origin):
+    from app.queue.worker import _outcome
+
+    model = ScriptedChat([{"content": ""}, {"content": ""}])
+    svc, runtime = _blank_runtime(monkeypatch, _scripted_read_graph(model), model)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin=origin, system_note=True)
+
+    with caplog.at_level("INFO"):
+        result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result == {"cause": "EMPTY_REPLY"}
+    assert _outcome(result) is None  # no push
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert [kind for kind, _ in ctx.events][-1] == "done"
+    assert svc.messages == []
+    assert svc.ops_created == []
+    assert "turn.empty_reply" in caplog.text
+
+
+async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
+    ctx = _blank_ctx("")
+    ctx.job["payload"].update(
+        origin="routine", resume={"approvalId": str(UUID(int=7)), "optionId": "approve"})
+
+    async def stored_card(_approval_id):
+        return "EVIDENCE_DRAFT", {}
+
+    monkeypatch.setattr(runtime, "_stored_card", stored_card)
+    ctx.job["payload"]["resume"]["optionId"] = "add"
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [FAILED_REPLY]
+
+
+async def test_a_stopped_turn_gets_no_fallback(monkeypatch):
+    class Stopped(_BlankGraph):
+        stopped = False
+
+        async def astream(self, state, config, stream_mode=None, subgraphs=False):
+            async for item in super().astream(state, config, stream_mode, subgraphs):
+                yield item
+            self.stopped = True
+
+    graph = Stopped()
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    async def cancelled(_job_id):
+        return graph.stopped
+
+    with pytest.raises(JobCancelled):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, cancelled)
+
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert svc.messages == []
+    assert svc.ops_created == []
+
+
 async def test_a_resume_flow_that_ends_blank_fails_the_same_way(monkeypatch):
     svc, runtime = _blank_runtime(monkeypatch, _BlankGraph(resume={"status": "done"}))
     ctx = _blank_ctx("안녕")
