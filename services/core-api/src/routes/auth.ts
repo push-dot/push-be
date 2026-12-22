@@ -10,7 +10,7 @@ import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
-import { endLeavingBillingKeys, stopTossRenewal } from "./toss-billing.ts";
+import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
 
 const ACCESS_TTL = 900;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
@@ -551,7 +551,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     }
   });
   // Best effort: the hourly job deletes a key that is still there.
-  if (leaving) {await endLeavingBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}
+  if (leaving) {await endBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}
 }
 
 export async function deleteAccount(ctx: Ctx): Promise<Response> {
