@@ -8026,7 +8026,7 @@ export interface components {
                 /** @description Developer text in English. Not for display. */
                 message: string;
                 requestId: string;
-                /** @description A sentence the app may show (Korean by default). Set by the gateway on every error. */
+                /** @description A sentence the app may show. Korean by default; English when Accept-Language starts with en, or with no Accept-Language when the signed-in user's locale is en. Set by the gateway on every error. */
                 userMessage: string;
             };
         };

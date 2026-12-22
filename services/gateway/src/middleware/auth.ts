@@ -7,7 +7,7 @@ import type { CachedUser } from "./cache.ts";
 import { clampTtl } from "./cache.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 import type { User } from "../types.ts";
-import { asBool, codedError, errorResponse, rateLimited, secretEquals, sha256Hex } from "../http.ts";
+import { asBool, codedError, errorResponse, rateLimited, rememberLocale, secretEquals, sha256Hex } from "../http.ts";
 import {
   acceptGrant, allow, allowShared, AUTH_RATE_SQL, AUTH_SQL, isolate, leases,
   nextBatch, queryToleratingCompany, rateParams, readCap, releaseExpired, remoteHits, spendLease, tsText, windowOf,
@@ -179,10 +179,14 @@ export function rememberBag(ctx: TokenCtx, env: FrontEnv) {
 }
 
 export async function requireUser(request: Request, env: FrontEnv, deps: Deps, rid: string, limits: { user: number; windowMs: number }, now: () => Date): Promise<User | Response> {
+  const remember = (result: User | Response): User | Response => {
+    if (!(result instanceof Response)) {rememberLocale(request, result.locale);}
+    return result;
+  };
   const ctx = await tokenContext(request, env, deps, rid, limits, now);
   if (ctx instanceof Response) {return ctx;}
-  if (ctx.user) {return ctx.user;}
-  if (ctx.revalidate) {return revalidateAuth(ctx, env, deps, rid);}
+  if (ctx.user) {return remember(ctx.user);}
+  if (ctx.revalidate) {return remember(await revalidateAuth(ctx, env, deps, rid));}
   if (ctx.dev) {
     try {
       const resolved = await resolveDevUser(env, deps);
@@ -190,7 +194,7 @@ export async function requireUser(request: Request, env: FrontEnv, deps: Deps, r
       if (!await allowShared(deps, "user", resolved.id, limits.user, limits.windowMs, ctx.moment)) {
         return rateLimited(rid);
       }
-      return resolved;
+      return remember(resolved);
     } catch (error) {
       return codedError(error, rid);
     }
@@ -210,7 +214,7 @@ export async function requireUser(request: Request, env: FrontEnv, deps: Deps, r
       return errorResponse(500, "INTERNAL", "internal error", rid);
     }
   }
-  return interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, shared, rid, deps, rememberBag(ctx, env));
+  return remember(interpretAuth(rows, ctx.moment, limits.user, limits.windowMs, ctx.cacheKey, shared, rid, deps, rememberBag(ctx, env)));
 }
 async function resolveDevUser(env: FrontEnv, deps: Deps): Promise<User | null> {
   const rows = await queryToleratingCompany(

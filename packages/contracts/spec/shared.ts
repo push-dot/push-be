@@ -108,7 +108,7 @@ export const sharedSchemas = {
     error: obj({
       code: { type: "string", description: `Stable code; the full list with user sentences is packages/contracts/error-codes.json: ${Object.keys(errorCodes).join(", ")}` },
       message: { type: "string", description: "Developer text in English. Not for display." },
-      userMessage: { type: "string", description: "A sentence the app may show (Korean by default). Set by the gateway on every error." },
+      userMessage: { type: "string", description: "A sentence the app may show. Korean by default; English when Accept-Language starts with en, or with no Accept-Language when the signed-in user's locale is en. Set by the gateway on every error." },
       requestId: str,
       details: nullable({ type: "object", additionalProperties: true }),
     }),
