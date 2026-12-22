@@ -32,7 +32,7 @@ const UNSETTLED_CODES = new Set(["IDEMPOTENT_REQUEST_PROCESSING", "ALREADY_PROCE
 export const isUnsettled = (err: unknown): boolean =>
   err instanceof TossError && (err.status === 0 || err.status >= 500 || UNSETTLED_CODES.has(err.code));
 
-const call = async (ctx: Ctx, path: string, body: JsonObject | null, idempotencyKey?: string): Promise<JsonObject> => {
+const call = async (ctx: Ctx, path: string, body: JsonObject | null, idempotencyKey?: string, method: "GET" | "POST" | "DELETE" = body ? "POST" : "GET"): Promise<JsonObject> => {
   const fetchImpl = ctx.deps.fetch ?? fetch;
   const secret = ctx.env.TOSS_SECRET_KEY || "";
   const base = { authorization: "Basic " + btoa(secret + ":"), "content-type": "application/json" };
@@ -40,7 +40,7 @@ const call = async (ctx: Ctx, path: string, body: JsonObject | null, idempotency
   let res: Response;
   try {
     res = await fetchImpl(TOSS_ORIGIN + path, {
-      method: body ? "POST" : "GET",
+      method,
       headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(TOSS_TIMEOUT_MS),
@@ -71,6 +71,15 @@ export const issueBillingKey = async (ctx: Ctx, authKey: string, customerKey: st
   const body = await call(ctx, "/v1/billing/authorizations/issue", { authKey, customerKey });
   if (typeof body.billingKey !== "string" || !body.billingKey) {throw new TossError(502, "NO_BILLING_KEY");}
   return body.billingKey;
+};
+
+/** Ends the card registration at Toss. A key Toss no longer knows counts as ended. */
+export const deleteBillingKey = async (ctx: Ctx, billingKey: string): Promise<void> => {
+  try {
+    await call(ctx, "/v1/billing/" + encodeURIComponent(billingKey), null, undefined, "DELETE");
+  } catch (error) {
+    if (!(error instanceof TossError && error.status === 404)) {throw error;}
+  }
 };
 
 export const chargeBillingKey = async (

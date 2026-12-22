@@ -96,6 +96,8 @@ const database = (employer: boolean, role: string | null): Deps["query"] => asyn
     world.bill ??= { customer_key: String(params[1]), billing_key_enc: null, plan: null, period_start: null, period_end: null, next_charge_at: null, canceled_at: null, failures: 0 };
     return empty;
   }
+  // No company here is leaving; toss-leave-pg.test.ts covers those.
+  if (sql.includes("FROM toss_billing WHERE billing_key_enc IS NOT NULL")) {return empty;}
   if (sql.includes("FROM toss_billing WHERE next_charge_at")) {
     const due = world.bill?.plan && world.bill.next_charge_at && world.bill.next_charge_at <= String(params[0]);
     return rowOf(due ? [{ company_id: COMPANY, ...world.bill }] : []);
