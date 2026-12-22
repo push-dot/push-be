@@ -9,6 +9,7 @@ import { reserveCredits } from "../jobs/credits.ts";
 import { kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
+import { resolveLang } from "../reply-lang.ts";
 import { resolveBot } from "./bots.ts";
 import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
@@ -262,6 +263,7 @@ const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Resp
   const existing = await findTurnJob(ctx, botId, turnId);
   if (!existing) {throw notFound();}
   const stored = payloadOf(existing.payload);
+  const lang = resolveLang(typeof stored.text === "string" ? stored.text : "", stored.lang);
   await allowChat(ctx, isObject(stored.ai) ? stored.ai : null);
   const transaction = ctx.deps.transaction;
   if (!transaction) {throw new HttpError(500, "INTERNAL", "internal error");}
@@ -312,8 +314,8 @@ const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Resp
       "UPDATE ai_jobs SET status = 'QUEUED', attempts = 0, error = NULL, heartbeat_at = NULL, run_after = $2, updated_at = $2 WHERE id = $1",
       [turnId, now]);
     await query(tx,
-      `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS} FROM ai_jobs j WHERE j.id = $1`,
-      [turnId]);
+      `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS("$2")} FROM ai_jobs j WHERE j.id = $1`,
+      [turnId, lang]);
     await query(tx, "INSERT INTO outbox (job_id, queue) VALUES ($1, $2)", [turnId, String(job.queue)]);
     return { kind: "retried" as const, queue: queueNameOf(job.queue) };
   });
