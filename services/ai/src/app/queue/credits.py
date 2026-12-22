@@ -89,8 +89,9 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
 
     The job's usage stays charged either way. Usage past the reservation and the owner's available balance is
     written off (a WRITE_OFF ledger row and a log line), so the user is never charged into a negative balance for an
-    overrun they could not see. A job that FAILED with cause EMPTY_REPLY is waived instead: its whole
-    settled usage is written off, less what an earlier close of the same job already wrote off.
+    overrun they could not see. A job that FAILED with cause EMPTY_REPLY is waived instead: its
+    whole settled usage is written off, less what an earlier close of the same job already wrote
+    off.
     """
     async with conn.transaction():
         owner = await conn.fetchrow(
@@ -153,7 +154,8 @@ async def settle_job(conn, job_id, now) -> int:
 
 
 async def release_job(conn, job_id, now) -> None:
-    """Release the hold of a job that failed, died or was cancelled; usage it already ran stays charged.
+    """Release the hold of a job that failed, died or was cancelled; usage it already ran stays
+    charged.
 
     A FAILED job whose error cause is EMPTY_REPLY is the exception: its settled usage is written
     off, so the blank turn costs the user nothing.

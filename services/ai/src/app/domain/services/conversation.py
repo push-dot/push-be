@@ -15,6 +15,8 @@ from app.domain.services.ai import AIGate
 from app.domain.services.interview import InterviewService
 from app.framework.tasks import spawn
 from app.domain.a2ui import CARD_KINDS, mint_sid, surfaces
+from app.domain.ui_text import english_text
+from app.harness.reply_lang import resolve_lang
 from app.jobs import get_job_scheduler, set_job_scheduler
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_applications import ApplicationStore
@@ -89,9 +91,13 @@ async def store_failed_reply(svc, job) -> None:
         exists = getattr(conversations, "message_exists", None)
         if exists is not None and await exists(message_id):
             return
+        payload = job.get("payload") or {}
+        text = FAILED_REPLY
+        if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
+            text = english_text(text)
         await conversations.create_message(ent.Message(
             id=message_id, user_id=job["user_id"], conversation_id=job["conversation_id"],
-            role="ASSISTANT", text=FAILED_REPLY, attachments=[], operation_id=None,
+            role="ASSISTANT", text=text, attachments=[], operation_id=None,
             created_at=utcnow()))
     except Exception:
         logging.getLogger(__name__).exception("failed reply save failed")
@@ -294,6 +300,8 @@ class ConversationService:
                     "user_id": job["user_id"],
                     "conversation_id": job["conversation_id"],
                     "text": p.get("text") or "",
+                    "lang": p.get("lang"),
+                    "system_note": bool(p.get("system_note")),
                     "context": p.get("context") or {},
                     "ai": with_managed_default(p.get("ai")),
                     "access_mode": p.get("access_mode") or "SUGGEST",

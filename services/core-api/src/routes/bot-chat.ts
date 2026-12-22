@@ -9,6 +9,7 @@ import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
   requireAgentConsent, resolveApproval,
 } from "./conversations.ts";
+import { langOf } from "./agenda.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 const MATERIAL_KINDS = ["file", "document", "posting", "link"] as const;
@@ -113,6 +114,7 @@ export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, inte
   if (ai) {ai.effort = effortFor("PERSONAL", ctx.user.plan);}
   const payload = {
     text, context: contextOf(materials), ai, accessMode, access_mode: accessMode, intent, applicationId: null,
+    lang: langOf(ctx.request.headers.get("accept-language"), ctx.user.locale),
   };
   try {
     const thread = await ensureThread(ctx, botId);

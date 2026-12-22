@@ -65,6 +65,7 @@ from app.harness.policy import (
     outbound_guard,
     standing_options,
 )
+from app.harness.reply_lang import english_note, named_document_language, turn_lang
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
@@ -148,8 +149,6 @@ class HarnessState(TypedDict, total=False):
     force_text: bool
     # The job's last retry: answer with what it has, no tools.
     final_attempt: bool
-    # "ko" or "en": the request language when the user's message has none.
-    reply_lang: str
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -675,6 +674,9 @@ def _child_resume(state: dict) -> dict:
         said = [str(item) for item in inputs.get("steer") or []]
         if steer not in said:
             inputs["steer"] = [*said, steer]
+        named = named_document_language(steer)
+        if named is not None:
+            inputs["document_language"] = named
         child["inputs"] = inputs
     return child
 
@@ -1123,7 +1125,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 extras.append(SystemMessage(content=identity))
             from app.harness.personal.prompt import reply_language_note
 
-            extras.append(SystemMessage(content=reply_language_note(state.get("reply_lang"))))
+            if turn_lang.get() != "en":
+                extras.append(SystemMessage(content=reply_language_note("ko")))
             if quick_block is not None:
                 extras.append(quick_block)
             if lines:
@@ -1152,6 +1155,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             asked = await open_questions(db, state.get("conversation_id"))
             if asked:
                 extras.append(SystemMessage(content=asked))
+        if turn_lang.get() == "en":
+            extras.append(SystemMessage(content=english_note()))
         messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         repeated = bool(state.get("force_text"))
@@ -1226,7 +1231,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
         if not plan_only and _blank(reply):
             log_empty(reply, 1)
-            retry = await call([*messages, SystemMessage(content=_EMPTY_NOTE)])
+            retry_messages = [*messages, SystemMessage(content=_EMPTY_NOTE)]
+            if turn_lang.get() == "en":
+                retry_messages.append(SystemMessage(content=english_note()))
+            retry = await call(retry_messages)
             if _blank(retry):
                 log_empty(retry, 2)
             if retry is not None:

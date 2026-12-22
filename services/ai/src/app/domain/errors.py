@@ -1,7 +1,4 @@
 from __future__ import annotations
-
-import re
-
 VALIDATION = "VALIDATION_ERROR"
 UNAUTHENTICATED = "UNAUTHENTICATED"
 TOKEN_EXPIRED = "TOKEN_EXPIRED"
@@ -29,15 +26,7 @@ INTERNAL = "INTERNAL"
 
 # The reply a failed turn leaves when it streamed nothing of its own.
 FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요."
-FAILED_REPLY_EN = "I couldn't write a reply. Please send it again in a moment."
 EMPTY_REPLY = "EMPTY_REPLY"
-
-
-def failed_reply(text: str) -> str:
-    """The fallback in the user's language: English only when the text has Latin and no Hangul."""
-    if re.search(r"[A-Za-z]", text or "") and not re.search(r"[가-힣]", text or ""):
-        return FAILED_REPLY_EN
-    return FAILED_REPLY
 
 
 class DomainError(Exception):

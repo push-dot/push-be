@@ -23,6 +23,7 @@ from app.harness.graph import (
 )
 from app.harness.memory import estimate_tokens, message_text
 from app.harness.policy import Tier
+from app.harness.reply_lang import english_note, turn_lang
 from app.harness.tools import HarnessSpec, ToolContext, ToolSpec
 from tests.fakes import ScriptedChat, data_json
 
@@ -1446,3 +1447,31 @@ async def test_two_blank_answers_log_both_attempts(caplog):
     assert [event["attempt"] for event in empty] == [1, 2]
     assert [event["dropped_tool_call"] for event in empty] == [False, False]
     assert len(model.seen) == 3, "one retry only"
+
+
+async def test_english_blank_answer_retry_ends_with_english_note():
+    runs = []
+    model = ScriptedChat([{"content": ""}, {"content": "Done"}])
+    graph, _db = _graph(model, runs)
+    token = turn_lang.set("en")
+    try:
+        await _events(graph, _input("AUTO"))
+    finally:
+        turn_lang.reset(token)
+
+    assert model.seen[-1][-1].content == english_note()
+    assert model.seen[-1][-2].content == _EMPTY_NOTE
+
+
+async def test_korean_blank_answer_retry_ends_with_empty_note():
+    runs = []
+    model = ScriptedChat([{"content": ""}, {"content": "정리했어요"}])
+    graph, _db = _graph(model, runs)
+    token = turn_lang.set("ko")
+    try:
+        await _events(graph, _input("AUTO"))
+    finally:
+        turn_lang.reset(token)
+
+    assert model.seen[-1][-1].content == _EMPTY_NOTE
+    assert all(message.content != english_note() for message in model.seen[-1])

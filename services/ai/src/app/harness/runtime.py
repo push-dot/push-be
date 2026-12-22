@@ -17,7 +17,8 @@ from app.domain import entities as ent
 from app.domain.a2ui import CARD_KINDS
 from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
-from app.domain.errors import EMPTY_REPLY, INTERNAL, PROVIDER_ERROR, DomainError, failed_reply
+from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERROR, DomainError
+from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.tasks import spawn
@@ -46,6 +47,7 @@ from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.personal.upcoming import upcoming_context
+from app.harness.reply_lang import lang_of_turn, named_document_language, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
@@ -226,7 +228,6 @@ def _state(payload: dict, conversation: dict) -> dict:
         "conversation_id": str(payload.get("conversation_id") or ""),
         "job_id": str(payload.get("job_id") or ""),
         "access_mode": mode.value,
-        "reply_lang": "en" if payload.get("lang") == "en" else "ko",
         "origin": str(payload.get("origin") or "user_turn"),
         "tool_calls_used": 0,
         "declines": 0,
@@ -384,6 +385,18 @@ def _flow_reply(snapshot) -> tuple[str, str]:
     return "", ""
 
 
+def _localized(mode: str, chunk: Any, lang: str) -> Any:
+    """What leaves for the user in an English turn. A card keeps its stored Korean and says its
+    language, so a2ui.py draws the same surface live and on replay."""
+    if lang != "en" or mode != "custom" or not isinstance(chunk, dict):
+        return chunk
+    if "token" in chunk:
+        return {**chunk, "token": english_text(str(chunk["token"]))}
+    if chunk.get("type") in CARD_KINDS:
+        return {**chunk, "lang": "en"}
+    return english(chunk)
+
+
 class HarnessRuntime:
     def __init__(self, svc, model_cls=None, http_async_client=None):
         self.svc = svc
@@ -487,6 +500,9 @@ class HarnessRuntime:
         posting_id = posting_id or context.get("postingId")
         if posting_id:
             incoming.update(await self._posting_input(posting_id))
+        named = named_document_language(str(payload.get("text") or ""))
+        if named:
+            incoming["document_language"] = named
         return incoming
 
     async def _open(self, payload):
@@ -538,6 +554,7 @@ class HarnessRuntime:
         run = Run(str(payload.get("job_id") or ""), wire_time(started),
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
+        lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
         tokens = [
             (bound_services, bound_services.set(self.svc)),
             (turn_model, turn_model.set(self._model(payload, ai, turn))),
@@ -545,6 +562,7 @@ class HarnessRuntime:
             (current_run, current_run.set(run)),
             (current_sources, current_sources.set(TurnSources())),
             (stats.current, stats.current.set(turn)),
+            (turn_lang, turn_lang.set(lang)),
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False
@@ -552,10 +570,10 @@ class HarnessRuntime:
         try:
             first = run.status("thinking", THINKING)
             if first is not None:
-                yield "custom", first
+                yield "custom", _localized("custom", first, lang)
             async for item in self._chat_turn(
                     graph, payload, conversation, config, stream_mode, ai, turn, spec):
-                yield item
+                yield item[0], _localized(item[0], item[1], lang)
             ok = True
         finally:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
@@ -632,7 +650,7 @@ class HarnessRuntime:
                 and not _already_ran(snapshot, payload.get("job_id"))
                 and (resume_card or (waiting is None and flowing_now))):
             title, labels = await self._card_prompt(waiting)
-            other = (not obvious_flow_reply(text, labels)
+            other = (not obvious_flow_reply(text, [*labels, *map(english_text, labels)])
                      and not await about_flow(turn_model.get(), title, labels, text))
         # A new message while a decision card waits closes the card; it is not an answer to it.
         # A message about something else closes a resume card the same way.
@@ -742,7 +760,12 @@ class HarnessRuntime:
                     if dropped:
                         await drop_flow_notes(self.svc.db, payload["conversation_id"])
                     base = dict(kept)
-                    if any(incoming.get(key) for key in _INPUT_KEYS):
+                    if (isinstance(base.get("inputs"), dict)
+                            and "document_language" in base["inputs"]):
+                        base["inputs"] = {key: value for key, value in base["inputs"].items()
+                                          if key != "document_language"}
+                    if (any(incoming.get(key) for key in _INPUT_KEYS)
+                            or incoming.get("document_language")):
                         base["inputs"] = merge_inputs(base.get("inputs") or {}, incoming)
                     if asked:
                         # Naming an uploaded resume, as the agent's attachment route does,
@@ -783,19 +806,24 @@ class HarnessRuntime:
             await self._save_resume_state(payload["conversation_id"], stored)
         operation = None
         seen = _seen_text(after.values or {})
+        fallback = english_text(FAILED_REPLY) if turn_lang.get() == "en" else FAILED_REPLY
         failed_said = None
         if interrupted:
             reply, reply_job = _flow_reply(after)
+            if turn_lang.get() == "en":
+                reply = english_text(reply)
             # Stopping at a card is a complete turn; only a silent, card-less stop is a failure.
             if (not strip_exfil(reply, seen).strip()
                     and not (done or {}).get("awaiting") and not card_sent):
-                failed_said = failed_reply(text)
+                failed_said = fallback
             elif reply and reply_job == str(payload.get("job_id") or ""):
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
         else:
             reply = _final_text(after.values)
+            if turn_lang.get() == "en":
+                reply = english_text(reply)
             if not strip_exfil(reply, seen).strip() and not card_sent:
-                failed_said = failed_reply(text)
+                failed_said = fallback
             else:
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
         if failed_said is not None:

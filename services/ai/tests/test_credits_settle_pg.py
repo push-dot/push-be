@@ -75,8 +75,8 @@ async def job(pool, user, reserve, used, *, company=None, status="RUNNING", rese
              error=None):
     jid = uuid4()
     await pool.execute(
-        "INSERT INTO ai_jobs (id, type, queue, user_id, company_id, status, max_attempts, payload, error, "
-        "updated_at) VALUES ($1, 'chat', 'q:chat', $2, $3, $4, 3, '{}', $5, $6)",
+        "INSERT INTO ai_jobs (id, type, queue, user_id, company_id, status, max_attempts, payload, "
+        "error, updated_at) VALUES ($1, 'chat', 'q:chat', $2, $3, $4, 3, '{}', $5, $6)",
         jid, user, company, status, json.dumps(error) if error is not None else None,
         NOW - timedelta(hours=1))
     if reservation is not None:

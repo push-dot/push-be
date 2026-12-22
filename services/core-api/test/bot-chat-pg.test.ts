@@ -34,12 +34,12 @@ type Answer = { status: number; data: JsonObject; error?: { code: string; detail
 
 const envFor = (user: Person): CoreEnv => ({ APP_ENV: "development", DEV_AUTH_TOKEN: "dev", DEV_USER_ID: user.id, QUEUE_BACKEND: "redis" });
 
-const call = async (user: Person, method: string, path: string, body?: unknown, run: Query = db!.pg.query, key: string = crypto.randomUUID()): Promise<Answer> => {
+const call = async (user: Person, method: string, path: string, body?: unknown, run: Query = db!.pg.query, key: string = crypto.randomUUID(), extra: Record<string, string> = {}): Promise<Answer> => {
   const res = await handle(new Request("https://core.example/api/v1" + path, {
     method,
     headers: method === "POST"
-      ? { authorization: "Bearer dev", "content-type": "application/json", "idempotency-key": key }
-      : { authorization: "Bearer dev", "content-type": "application/json" },
+      ? { authorization: "Bearer dev", "content-type": "application/json", "idempotency-key": key, ...extra }
+      : { authorization: "Bearer dev", "content-type": "application/json", ...extra },
     body: body === undefined ? undefined : JSON.stringify(body),
   }), envFor(user), { query: run, transaction: db!.pg.transaction, now: () => new Date() });
   const json = await readJson<{ data?: JsonObject; error?: Answer["error"] }>(res);
@@ -143,6 +143,27 @@ test("a send stores its attachments with their titles and hands them to the run"
   const unknownKey = await call(user, "POST", `/bots/${fresh.id}/messages/stream`, { text: "봐 줘", context: { evidenceIds: [file] } });
   assert.equal(unknownKey.status, 400);
   assert.deepEqual(await threadsOf(fresh.id), [], "a refused send creates no thread");
+});
+
+test("an English send stores its language and a card answer carries it", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const sent = await call(user, "POST", "/bots/push/messages/stream", { text: "안녕" }, db.pg.query, crypto.randomUUID(), { "accept-language": "en-US" });
+  assert.equal(sent.status, 202);
+  const [job] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [jobIdOf(sent)]);
+  assert.equal(viaJson<{ lang: string }>(job.payload).lang, "en");
+
+  const [thread] = await rows("SELECT id FROM conversations WHERE user_id = $1::uuid", [user.id]);
+  const url = new URL("https://core.example/");
+  const resumed = await enqueueResumeJob({
+    request: new Request(url), env: envFor(user), rid: "test", url, now: new Date(),
+    user: {
+      id: user.id, displayName: "", locale: "ko", email: "", provider: "dev", plan: "FREE", subscriptionStatus: "NONE",
+      stripeCustomerId: null, periodEndsAt: null, createdAt: "", accountType: "PERSONAL", companyId: null, companyRole: null,
+    }, deps: { query: db.pg.query, transaction: db.pg.transaction },
+  }, { conversationId: String(thread.id), userId: user.id, payload: { resume: { approvalId: crypto.randomUUID(), optionId: "approve" } } });
+  const [answer] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [resumed]);
+  assert.equal(viaJson<{ lang: string }>(answer.payload).lang, "en");
 });
 
 test("a queued job starts with one status row that carries its phase, its start and the queue ahead", async (t) => {
