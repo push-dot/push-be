@@ -42,6 +42,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         "final_attempt": final,
         **turn_from_payload(payload),
         **({"resume": payload["resume"]} if payload.get("resume") else {}),
+        # A routine, check or briefing must not run with the rights and the replies of a user turn.
+        **{key: payload[key] for key in ("origin", "system_note") if payload.get(key)},
     }
     result: dict = {}
     pending: list[str] = []
@@ -94,7 +96,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         async with aclosing(stream):
             async for mode, chunk in stream:
                 final = mode == "values" and isinstance(chunk, dict) and bool(chunk.get("operation"))
-                ending = final or (isinstance(chunk, dict) and chunk.get("type") == "done")
+                ending = final or (isinstance(chunk, dict) and (
+                    chunk.get("type") == "done" or bool(chunk.get("fallback"))))
                 # One cancelled() query per second instead of per token, and always before done.
                 if ending or monotonic() - checked_at >= _CANCEL_CHECK_SECONDS:
                     checked_at = monotonic()
@@ -104,6 +107,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                 if mode == "custom" and isinstance(chunk, dict):
                     if chunk.get("type") == "done" and chunk.get("awaiting"):
                         result["awaiting"] = chunk["awaiting"]
+                    if chunk.get("type") == "done" and chunk.get("cause"):
+                        result["cause"] = chunk["cause"]
                     if "token" in chunk:
                         if not pending:
                             pending_at = monotonic()

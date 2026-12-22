@@ -626,6 +626,23 @@ async def test_release_waives_a_blank_failed_turn(pg):
 
 
 @pytest.mark.asyncio
+async def test_settle_waives_a_silent_blank_background_run(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 30, status="DONE")
+    other = await job(pool, user, 20, 10, status="DONE")
+    await pool.execute(
+        "UPDATE ai_jobs SET result = $2::jsonb WHERE id = $1", jid, json.dumps({"cause": "EMPTY_REPLY"}))
+
+    await settle(pool, jid)
+    await settle(pool, other)
+
+    assert await write_offs(pool, "user_id", user) == [30]
+    assert await available(pool, user) == 90
+
+
+@pytest.mark.asyncio
 async def test_a_retried_blank_job_writes_off_only_the_new_usage(pg):
     pool, new_user, _ = pg
     user = await new_user()
