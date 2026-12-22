@@ -1,6 +1,9 @@
 import os
+from datetime import timedelta
 
 STREAM_MAXLEN = 100_000
+# Job numbers are kept this long after a message was queued.
+STREAM_KEEP = timedelta(days=30)
 DELAYED_KEY = "q:delayed"
 DEAD_QUEUE = "q:dead"
 # Also the Postgres safety net while idle. Neon stays awake ~5 minutes after each pass,

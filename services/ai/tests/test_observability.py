@@ -319,3 +319,17 @@ def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch
 
     assert "event" in sent
     assert not {"span", "transaction"} & set(sent)
+
+
+def test_logs_keep_request_urls_and_database_values_out():
+    import logging
+
+    from asyncpg.exceptions import UniqueViolationError
+
+    from app.observability import quiet_logs
+
+    quiet_logs()
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    err = UniqueViolationError("duplicate key value")
+    err.detail = "Key (email)=(someone@mail.test) already exists."
+    assert str(err) == "duplicate key value"
