@@ -6,6 +6,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { resetLimits } from "../src/ratelimit.ts";
+import { NEWEST_TERMS_VERSION } from "../src/terms-versions.ts";
 import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
 
@@ -47,10 +48,15 @@ test("only the newest signup code works, and the account takes that signup's nam
   const stepEnv = { ...env, NTS_SERVICE_KEY: "nts-key" };
   const signup = (displayName: string) =>
     handle(post("signup", { email, displayName, accountType: "EMPLOYER", agreeTerms: true }), env, deps);
+  const future = await handle(post("signup", { email, displayName: "Owner", accountType: "EMPLOYER", agreeTerms: true, termsVersion: "9.9" }), env, deps);
+  assert.equal(future.status, 400);
+  assert.equal(mails.length, 0, "a version nobody can agree to is refused before a mail goes out");
   assert.equal((await signup("Intruder")).status, 202);
   assert.equal((await signup("Early")).status, 429);
   now = new Date(now.getTime() + 61_000);
-  assert.equal((await signup("Owner")).status, 202);
+  // The newest text is published today: the account must keep the version its screen showed.
+  const published = { ...env, TERMS_1_4_PUBLISHED_ON: new Date(now.getTime() + 9 * 3_600_000).toISOString().slice(0, 10) };
+  assert.equal((await handle(post("signup", { email, displayName: "Owner", accountType: "EMPLOYER", agreeTerms: true, termsVersion: NEWEST_TERMS_VERSION }), published, deps)).status, 202);
   assert.equal(mails.length, 2);
   const stale = await handle(post("signup/code", { email, code: codeOf(mails[0]) }), env, deps);
   assert.equal(stale.status, 400);
@@ -68,10 +74,11 @@ test("only the newest signup code works, and the account takes that signup's nam
   const verified = await handle(post("verify", { token, password }), stepEnv, deps);
   assert.equal(verified.status, 200, await verified.clone().text());
   const { rows } = await pg!.query(
-    "SELECT u.display_name, u.is_employer, u.phone, m.role, c.b_no, c.verified_at, c.representative_name FROM users u JOIN company_members m ON m.user_id = u.id JOIN companies c ON c.id = m.company_id WHERE lower(u.email) = lower($1)",
+    "SELECT (SELECT terms_version FROM user_consents k WHERE k.user_id = u.id) AS terms_version, u.display_name, u.is_employer, u.phone, m.role, c.b_no, c.verified_at, c.representative_name FROM users u JOIN company_members m ON m.user_id = u.id JOIN companies c ON c.id = m.company_id WHERE lower(u.email) = lower($1)",
     [email]);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].display_name, "Owner");
+  assert.equal(rows[0].terms_version, NEWEST_TERMS_VERSION);
   assert.equal(rows[0].is_employer, true);
   assert.equal(rows[0].role, "ADMIN");
   assert.equal(rows[0].phone, phone);

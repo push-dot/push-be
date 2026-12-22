@@ -64,7 +64,8 @@ class EvidenceStore(Store):
 class SourceStore(Store):
     async def get(self, user_id: UUID, id_: UUID) -> Source:
         return to_model(Source, await self.one(
-            f"SELECT {_SOURCE_SELECT} FROM sources WHERE id = $1 AND user_id = $2", id_, user_id))
+            f"SELECT {_SOURCE_SELECT} FROM sources WHERE id = $1 AND user_id = $2 "
+            "AND connection_consented(user_id, origin)", id_, user_id))
 
     async def set_text_quality(self, user_id: UUID, id_: UUID, quality: str) -> None:
         await self.q().execute(

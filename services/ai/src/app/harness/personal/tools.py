@@ -574,7 +574,7 @@ async def _ensure_calendar_sync(ctx: ToolContext) -> bool:
         "GET", "/api/v1/integrations/google",
         user_id=ctx.user_id, company_id=ctx.company_id,
     )
-    if not status.get("connected"):
+    if not status.get("connected") or status.get("consentRequired"):
         return False
     calendar_status = status.get("calendarStatus")
     if calendar_status is not None and calendar_status != "CONNECTED":
@@ -818,7 +818,7 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         )
     except CoreError as err:
-        if err.code not in {"NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH"}:
+        if err.code not in {"NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH", "CONNECTION_CONSENT_REQUIRED"}:
             raise
         return {"error": err.code}
     return {
@@ -841,7 +841,7 @@ async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         )
     except CoreError as err:
-        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED"}:
+        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED"}:
             raise
         return {"error": err.code}
     return {

@@ -113,6 +113,7 @@ const CANDIDATES = `SELECT item_key, title, source_kind, source_id FROM (
     FROM calendar_events e
     WHERE e.user_id = $1 AND e.type = 'INTERVIEW'
       AND e.starts_at >= $3::timestamptz AND e.starts_at < $4::timestamptz
+      AND connection_consented(e.user_id, e.source)
     UNION ALL
     SELECT 'task:' || t.id, t.title, 'bot_task', t.id::text, t.waiting_since
     FROM bot_tasks t

@@ -17,7 +17,10 @@ from app.rag.store import vector_literal
 _TENANT = (
     "(($2::uuid IS NOT NULL AND user_id = $2) OR ($3::uuid IS NOT NULL AND company_id = $3)) "
     "AND ($4::text IS NULL OR embedding_model = $4) "
-    "AND ($5::text[] IS NULL OR source_type = ANY($5::text[]))")
+    "AND ($5::text[] IS NULL OR source_type = ANY($5::text[])) "
+    # Imported files stay out of a search once the consent to that connection is gone.
+    "AND (source_type <> 'source' OR connection_consented("
+    "user_id, (SELECT s.origin FROM sources s WHERE s.id = rag_nodes.source_id)))")
 
 _COLS = "id, user_id, company_id, source_type, source_id, document_id, seq, text, metadata"
 

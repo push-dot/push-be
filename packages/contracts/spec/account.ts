@@ -397,7 +397,7 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
-    description: "Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
+    description: "Marks the account for deletion (logging in within 30 days restores it), revokes all sessions, and disconnects Google Calendar, Drive, Notion and GitHub at once with everything imported from them; a restored account connects them again. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
     responses: { 204: noContent },
   }),
   post("core", "/api/v1/me/message-reports", {

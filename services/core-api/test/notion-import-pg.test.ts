@@ -22,6 +22,7 @@ test("reimport replaces the source text and index, and removing one page keeps t
   const user = await db.person("PRO");
   const key = await masterKey(MASTER);
   const access = await seal(key, "access-token", user.id, "notion");
+  await db.call(user, "PUT", "/me/consents/connections/notion", { version: "1.0", language: "ko" });
   await db.pg.query(
     `INSERT INTO notion_connections (user_id, workspace_id, notion_bot_id, access_ciphertext, access_nonce, created_at)
      VALUES ($1::uuid, 'workspace', 'bot', decode($2, 'base64'), decode($3, 'base64'), now())`,
