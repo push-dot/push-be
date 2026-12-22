@@ -243,6 +243,20 @@ test("active bot suggestions show in needs_me and leave once done or dismissed",
   ]);
   assert.equal(JSON.stringify(payload).includes(otherActive), false);
 
+  const english = await db.call(user, "GET", "/me/agenda?tab=needs_me", undefined, {}, {
+    headers: { "accept-language": "en-US" },
+  });
+  assert.equal(english.status, 200);
+  const englishPayload = english.body.data;
+  assert.ok(isJsonObject(englishPayload));
+  const englishSuggestion = itemsOf(sectionOf(englishPayload, "needs_me"))
+    .find((entry) => entry.source === "suggestion")?.suggestion;
+  assert.ok(isJsonObject(englishSuggestion));
+  assert.deepEqual(englishSuggestion.actions, [
+    { id: "done", label: "Done", method: "POST", path: `/api/v1/me/suggestions/${active}/done` },
+    { id: "dismiss", label: "Not interested", method: "POST", path: `/api/v1/me/suggestions/${active}/dismiss` },
+  ]);
+
   await pg.query("UPDATE bot_suggestions SET status = 'done' WHERE id = $1", [active]);
   const after = await db.call(user, "GET", "/me/agenda?tab=needs_me");
   assert.equal(after.status, 200);

@@ -68,6 +68,10 @@ export const OPERATION_TITLES = new Map<string, Title>([
   ["APPLICATION_SUBMIT", { ko: "지원서 제출하기", en: "Submit an application" }],
   ["BROWSER_HANDOVER", { ko: "브라우저에서 직접 진행하기", en: "Continue in the browser" }],
 ]);
+const SUGGESTION_ACTION_LABELS = {
+  done: { ko: "했어요", en: "Done" },
+  dismiss: { ko: "관심 없어요", en: "Not interested" },
+} as const;
 const OPERATION_TITLE_FALLBACK: Title = { ko: "작업", en: "Task" };
 
 export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
@@ -194,7 +198,7 @@ const taskDto = (row: Row) => ({
   updatedAt: ts(row.updated_at),
 });
 
-const suggestionDto = (row: Row) => {
+const suggestionDto = (row: Row, lang: Lang) => {
   const id = String(row.id);
   return {
     id,
@@ -207,8 +211,8 @@ const suggestionDto = (row: Row) => {
     createdAt: ts(row.created_at),
     updatedAt: ts(row.updated_at),
     actions: [
-      { id: "done", label: "했어요", method: "POST", path: `/api/v1/me/suggestions/${id}/done` },
-      { id: "dismiss", label: "관심 없어요", method: "POST", path: `/api/v1/me/suggestions/${id}/dismiss` },
+      { id: "done", label: SUGGESTION_ACTION_LABELS.done[lang], method: "POST", path: `/api/v1/me/suggestions/${id}/done` },
+      { id: "dismiss", label: SUGGESTION_ACTION_LABELS.dismiss[lang], method: "POST", path: `/api/v1/me/suggestions/${id}/dismiss` },
     ],
   };
 };
@@ -285,7 +289,7 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>, lang: Lan
     }
     if (key.source === "suggestion") {
       const row = suggestionRows.get(id);
-      return row ? [{ source: "suggestion", id, title: String(row.title), section, at, suggestion: suggestionDto(row) }] : [];
+      return row ? [{ source: "suggestion", id, title: String(row.title), section, at, suggestion: suggestionDto(row, lang) }] : [];
     }
     if (key.source === "application_check") {
       const cut = id.indexOf(":");
