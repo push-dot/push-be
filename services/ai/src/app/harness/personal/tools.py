@@ -1899,7 +1899,9 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/calendar/events", write=True),
     _core("create_google_event", Tier.RISKY_WRITE, GoogleEventCreate,
           "Google 캘린더에 일정을 추가해요", "POST",
-          lambda _args: "/api/v1/integrations/google/events", write=True),
+          lambda _args: "/api/v1/integrations/google/events", write=True,
+          # Core compares the approved card with the request body, key by key.
+          card_args=lambda args: args.model_dump(mode="json", by_alias=True)),
     _core("update_calendar_event", Tier.SAFE_WRITE, CalendarUpdate, "일정을 수정해요", "PATCH",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
