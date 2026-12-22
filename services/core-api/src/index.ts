@@ -14,6 +14,7 @@ import { purgeExpiredAuditPartitions, purgeOldAdminAccessLog, purgeOldBrowserAct
 import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
+import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import {
   errorForLog, logRequest, observabilityConfig, reportError, sentryOptions,
@@ -131,6 +132,14 @@ const worker = {
       },
       (error: unknown) => {
         console.error(`scheduled browser action retention threw: ${errorForLog(error)}`);
+      },
+    ));
+    ctx.waitUntil(purgeOldGoogleEvents(deps.query).then(
+      (deleted) => {
+        if (deleted > 0) {console.info(`scheduled google event retention deleted ${deleted} rows`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled google event retention threw: ${errorForLog(error)}`);
       },
     ));
     // D13

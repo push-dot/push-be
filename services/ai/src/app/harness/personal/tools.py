@@ -214,6 +214,25 @@ def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[
     return start_at.isoformat(), end_at.isoformat()
 
 
+# The server keeps only these days of a Google calendar (core-api integrations.ts CALENDAR_DAYS_BACK/AHEAD).
+GOOGLE_DAYS_BACK = 30
+GOOGLE_DAYS_AHEAD = 180
+OUTSIDE_GOOGLE_DAYS = (
+    "Google 캘린더는 30일 전부터 180일 뒤까지만 볼 수 있어요. "
+    "그 밖의 날짜는 일정이 없는 것이 아니라 볼 수 없는 것이라고 답에 그대로 말해요."
+)
+
+
+def google_window(
+    start: str | None, end: str | None, now: datetime
+) -> tuple[datetime, datetime, dict[str, str]]:
+    """The asked range cut to the days the server keeps, and a note when something was cut off."""
+    asked = [datetime.fromisoformat(value) for value in calendar_window(start, end, now)]
+    first, last = now - timedelta(days=GOOGLE_DAYS_BACK), now + timedelta(days=GOOGLE_DAYS_AHEAD)
+    kept = [min(max(value, first), last) for value in asked]
+    return kept[0], kept[1], {} if kept == asked else {"note": OUTSIDE_GOOGLE_DAYS}
+
+
 # APPLIED is left out on purpose: core only reaches it through submissions.
 Stage = Literal[
     "DISCOVERED", "PREPARING", "READY", "SCREENING", "INTERVIEW", "OFFER",
@@ -692,15 +711,15 @@ async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) ->
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
-    start, end = calendar_window(args.start, args.end, datetime.now(UTC))
-    events = await _calendar_events(ctx, start, end)
+    start, end, note = google_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start.isoformat(), end.isoformat()) if start < end else []
     query = args.query.strip().casefold()
     if query:
         events = [event for event in events if query in str(event.get("title") or "").casefold()]
     text = "\n".join(_calendar_event_line(event) for event in events) or "일정이 없어요."
     await _audit_read(ctx, "calendar.search", "search_calendar_events", None,
                       {"start": args.start, "end": args.end, "query": args.query})
-    return {"text": as_data(text, "google_calendar"), "count": len(events)}
+    return {"text": as_data(text, "google_calendar"), "count": len(events), **note}
 
 
 async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, Any]:
@@ -708,12 +727,8 @@ async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, A
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
-    start_text, end_text = calendar_window(args.start, args.end, datetime.now(UTC))
-    start = _parse_iso(start_text)
-    end = _parse_iso(end_text)
-    if start is None or end is None:
-        return {"error": "INVALID_ARGS"}
-    events = await _calendar_events(ctx, start_text, end_text)
+    start, end, note = google_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start.isoformat(), end.isoformat()) if start < end else []
     slots = free_slots(
         events,
         start,
@@ -730,7 +745,7 @@ async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, A
         "start": args.start, "end": args.end,
         "duration_minutes": args.duration_minutes,
     })
-    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots)}
+    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots), **note}
 
 
 async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:

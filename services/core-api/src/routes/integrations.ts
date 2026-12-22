@@ -27,6 +27,9 @@ const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
 // Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
 const SYNC_SUBREQUEST_BUDGET = 40;
+/** The only part of a Google calendar that is kept. The Bot names the same days (AI: tools.py GOOGLE_DAYS_BACK/AHEAD). */
+const CALENDAR_DAYS_BACK = 30;
+const CALENDAR_DAYS_AHEAD = 180;
 const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, needs_reauth, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
 // Search adds the classification columns. Plain list reads keep their old shape and SQL.
@@ -41,7 +44,7 @@ type NewIntegration = {
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
-type EventList = { events: Array<GoogleEvent>; next: string; page: string; calendarName: string };
+type EventList = { events: Array<GoogleEvent>; page: string; calendarName: string };
 type Integration = Row & { scopes: Array<string> };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
 type GoogleEvent = { id: string; status: string; summary: string; timeZone: string; startsAt: string; endsAt: string };
@@ -49,8 +52,6 @@ type GoogleEvent = { id: string; status: string; summary: string; timeZone: stri
 const isRow = (value: unknown): value is Row => typeof value === "object" && value !== null && !Array.isArray(value);
 const objectOf = (value: unknown): Row => (isRow(value) ? value : {});
 const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.filter(isRow) : []);
-
-class SyncTokenInvalid extends Error {}
 
 export { InvalidGrant };
 
@@ -246,13 +247,13 @@ const googleTime = (dateTime: string, date: string): string => {
   return formatJsonTimestamp(new Date(0));
 };
 
-const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken: string, timeMin: string): Promise<EventList> => {
-  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=2500&singleEvents=true";
-  if (syncToken) {url += "&syncToken=" + encodeURIComponent(syncToken);}
-  else {url += "&timeMin=" + encodeURIComponent(timeMin);}
+/** Every sync reads the whole window: a sync token would never report an event that only moved into it with time. */
+const listEvents = async (ctx: Ctx, token: string, pageToken: string): Promise<EventList> => {
+  const day = (days: number): string => encodeURIComponent(new Date(ctx.now.getTime() + days * 86_400_000).toISOString());
+  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=2500&singleEvents=true"
+    + `&timeMin=${day(-CALENDAR_DAYS_BACK)}&timeMax=${day(CALENDAR_DAYS_AHEAD)}`;
   if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
   const { status, body } = await getJson(ctx, token, url);
-  if (status === 410) {throw new SyncTokenInvalid();}
   if (status !== 200) {throw new Error(`calendar list failed: status ${status}`);}
   const items = rowList(body.items);
   const events = items.map((it) => {
@@ -265,7 +266,7 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken:
       endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")),
     };
   });
-  return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? ""),
+  return { events, page: String(body.nextPageToken ?? ""),
     calendarName: String(body.summary ?? "").trim().slice(0, 200) };
 };
 
@@ -286,25 +287,28 @@ const SYNC_SQL = `WITH msg AS (
     FROM jsonb_to_recordset($3::jsonb) AS m(id uuid, external_id text, thread_id text, sender text, subject text, snippet text, received_at timestamptz)
     ON CONFLICT (user_id, external_id) DO UPDATE SET thread_id = EXCLUDED.thread_id, sender = EXCLUDED.sender, subject = EXCLUDED.subject, snippet = EXCLUDED.snippet, received_at = EXCLUDED.received_at
   ), gone AS (
-    DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE' AND external_id IN (SELECT jsonb_array_elements_text($4::jsonb))
+    DELETE FROM calendar_events WHERE $4::boolean AND user_id = $1 AND source = 'GOOGLE' AND updated_at < $2
+      AND external_id NOT IN (SELECT e.external_id FROM jsonb_to_recordset($5::jsonb) AS e(external_id text))
   )
   INSERT INTO calendar_events (${EVENT_COLS})
   SELECT e.id, $1, 1, NULL, 'CUSTOM', e.title, e.starts_at, e.ends_at, e.time_zone, 'GOOGLE', e.external_id, '', $2, $2
   FROM jsonb_to_recordset($5::jsonb) AS e(id uuid, title text, starts_at timestamptz, ends_at timestamptz, time_zone text, external_id text)
-  ON CONFLICT (user_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, time_zone = EXCLUDED.time_zone, notes = '', revision = calendar_events.revision + 1, updated_at = EXCLUDED.updated_at`;
+  ON CONFLICT (user_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, time_zone = EXCLUDED.time_zone, notes = '',
+    revision = calendar_events.revision + CASE WHEN (calendar_events.title, calendar_events.starts_at, calendar_events.ends_at, calendar_events.time_zone)
+      IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.starts_at, EXCLUDED.ends_at, EXCLUDED.time_zone) THEN 1 ELSE 0 END,
+    updated_at = EXCLUDED.updated_at`;
 
-/** Every synced message and event in one round trip instead of one per row. */
-const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null): Promise<void> => {
+/** Every synced message and event in one round trip instead of one per row. `whole`: stored Google events that are not in `events` go. */
+const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null, whole: boolean): Promise<void> => {
   const rows = lastById(messages).map((m) => ({
     id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: m.subject, snippet: m.snippet, received_at: m.receivedAt,
   }));
   const latest = lastById(events);
-  const cancelled = latest.filter((ev) => ev.status === "cancelled").map((ev) => ev.id);
   const upserts = latest.filter((ev) => ev.status !== "cancelled").map((ev) => ({
     id: crypto.randomUUID(), title: ev.summary, starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
     ends_at: Date.parse(ev.endsAt) <= Date.parse(ev.startsAt) ? formatJsonTimestamp(new Date(Date.parse(ev.startsAt) + 3_600_000)) : ev.endsAt,
   }));
-  await query(ctx.deps.query, SYNC_SQL, [ctx.user.id, now, JSON.stringify(rows), JSON.stringify(cancelled), JSON.stringify(upserts)]);
+  await query(ctx.deps.query, SYNC_SQL, [ctx.user.id, now, JSON.stringify(rows), whole, JSON.stringify(upserts)]);
 };
 
 // Routes.
@@ -498,51 +502,24 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       "google access token unavailable");
   }
   const messages: Array<MessageMeta> = [];
-  let events: Array<GoogleEvent> = [];
+  const events: Array<GoogleEvent> = [];
   let historyId = (gi.gmail_history_id === null || gi.gmail_history_id === undefined) ? null : String(gi.gmail_history_id);
-  let syncToken = (gi.calendar_sync_token === null || gi.calendar_sync_token === undefined) ? null : String(gi.calendar_sync_token);
+  let wholeCalendar = false;
   let gmailPageToken = "";
   let calendarName = "";
   // A continuation call only pages Gmail; the first call of the session already synced the calendar.
   if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
-    const timeMin = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    const stored = syncToken;
-    let useSync = syncToken ?? "";
     let pageToken = "";
-    let pages = 0;
-    let retried = false;
-    let complete = false;
-    let nextSync = "";
-    while (pages < 10) {
-      let listed: EventList;
+    for (let pages = 0; pages < 10 && !wholeCalendar; pages += 1) {
+      let listed: EventList = { events: [], page: "", calendarName: "" };
       try {
         spent += 1;
-        listed = await listEvents(ctx, token, useSync, pageToken, timeMin);
-      } catch (error) {
-        if (!(error instanceof SyncTokenInvalid) || retried) {await fail("PROVIDER_ERROR", "calendar event list failed");}
-        retried = true;
-        useSync = "";
-        pageToken = "";
-        pages = 0;
-        events = [];
-        continue;
-      }
+        listed = await listEvents(ctx, token, pageToken);
+      } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
       events.push(...listed.events);
       calendarName = listed.calendarName || calendarName;
-      pages += 1;
-      if (listed.page) {
-        pageToken = listed.page;
-        continue;
-      }
-      complete = true;
-      nextSync = listed.next;
-      break;
-    }
-    // A walk cut off at ten pages keeps the stored token, so the next sync reads the same pages again.
-    if (complete) {
-      if (nextSync) {syncToken = nextSync;}
-    } else {
-      syncToken = stored;
+      pageToken = listed.page;
+      wholeCalendar = !pageToken;
     }
   }
   if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
@@ -574,7 +551,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     value: { messages: 0, events: 0, lastSyncedAt: now },
   };
   try {
-    await persistSync(ctx, messages, events, now);
+    await persistSync(ctx, messages, events, now, wholeCalendar);
     let classified = 0;
     if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL) && messages.length > 0
       && spent < SYNC_SUBREQUEST_BUDGET && (ctx.env.AI_ORIGIN || "").trim()) {
@@ -589,7 +566,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     if (classified > 0) {value.classified = classified;}
     if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
     result = { kind: "GOOGLE_SYNC", value };
-    await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });
+    await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: null, last_synced_at: now, updated_at: now });
     if (calendarName) {
       await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = $2 WHERE user_id = $1", [ctx.user.id, calendarName]);
     }
@@ -723,6 +700,17 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
   return listPage(ctx.deps.query, ctx.rid, EVENT_COLS, "calendar_events", where, params, page, eventDto);
 };
 
+/**
+ * What fell out of the window goes, and so does everything of a user whose sync has not worked for 30 days:
+ * each sync that works stamps updated_at on every event it keeps.
+ */
+export const purgeOldGoogleEvents = async (q: Query): Promise<number> => {
+  const result = await q(`DELETE FROM calendar_events WHERE id IN (
+    SELECT id FROM calendar_events WHERE source = 'GOOGLE'
+      AND (ends_at < now() - make_interval(days => ${CALENDAR_DAYS_BACK}) OR updated_at < now() - interval '30 days') LIMIT 5000)`);
+  return result.rowCount ?? 0;
+};
+
 const GOOGLE_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
 export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
@@ -781,7 +769,7 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
       : endsAt,
   };
   const now = ts(ctx.now);
-  await persistSync(ctx, [], [event], now);
+  await persistSync(ctx, [], [event], now, false);
   const row = await one(ctx.deps.query,
     `SELECT ${EVENT_COLS} FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE' AND external_id = $2`,
     [ctx.user.id, event.id]);

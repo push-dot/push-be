@@ -61,16 +61,16 @@ const sync = async (storedToken: string | null, summary?: string) => {
 const calendarUrls = (google: ReturnType<typeof fakeGoogle>): Array<URL> =>
   google.requests.filter((r) => r.url.includes("/calendar/")).map((r) => new URL(r.url));
 
-test("one sync follows every calendar page and saves the last page's sync token", async () => {
+test("one sync follows every calendar page of 30 days back and 180 days ahead", async () => {
   const { res, body, calls, google } = await sync(null);
   assert.equal(res.status, 202);
   assert.equal(body.data.result.value.events, 250);
   const urls = calendarUrls(google);
   assert.equal(urls.length, 3);
   assert.deepEqual(urls.map((u) => u.searchParams.get("pageToken")), [null, "1", "2"]);
-  const timeMins = new Set(urls.map((u) => u.searchParams.get("timeMin")));
-  assert.equal(timeMins.size, 1, "every page uses the same timeMin");
   for (const url of urls) {
+    assert.equal(url.searchParams.get("timeMin"), "2026-09-21T00:00:00.000Z");
+    assert.equal(url.searchParams.get("timeMax"), "2027-04-19T00:00:00.000Z");
     assert.equal(url.searchParams.get("maxResults"), "2500");
     assert.equal(url.searchParams.get("singleEvents"), "true");
   }
@@ -79,43 +79,15 @@ test("one sync follows every calendar page and saves the last page's sync token"
   assert.equal(parseJson<Array<unknown>>(String(write.params[4])).length, 250);
   const saved = calls.find((c) => c.sql.includes("INSERT INTO google_integrations"));
   assert.ok(saved);
-  assert.equal(saved.params[8], "sync-token-2");
+  assert.equal(write.params[3], true, "the stored copy is replaced as a whole");
 });
 
-test("the next sync sends the saved sync token and singleEvents on every page", async () => {
+test("a stored sync token is not used: every sync reads the whole window again", async () => {
   const { res, calls, google } = await sync("sync-token-2");
   assert.equal(res.status, 202);
-  const urls = calendarUrls(google);
-  assert.equal(urls.length, 3);
-  for (const url of urls) {
-    assert.equal(url.searchParams.get("syncToken"), "sync-token-2");
-    assert.equal(url.searchParams.get("singleEvents"), "true");
-  }
+  assert.ok(calendarUrls(google).every((url) => url.searchParams.get("syncToken") === null));
   const saved = calls.find((c) => c.sql.includes("INSERT INTO google_integrations"));
-  assert.ok(saved);
-  assert.equal(saved.params[8], "sync-token-2");
-});
-
-test("a 410 on the incremental sync restarts from the first page without the sync token", async () => {
-  const { res, calls, google } = await sync("stale");
-  assert.equal(res.status, 202);
-  const urls = calendarUrls(google);
-  assert.equal(urls.length, 4);
-  assert.equal(urls[0].searchParams.get("syncToken"), "stale");
-  const retried = urls.slice(1);
-  assert.deepEqual(retried.map((u) => u.searchParams.get("pageToken")), [null, "1", "2"]);
-  const timeMins = new Set(retried.map((u) => u.searchParams.get("timeMin")));
-  assert.equal(timeMins.size, 1);
-  for (const url of retried) {
-    assert.equal(url.searchParams.get("syncToken"), null);
-    assert.equal(url.searchParams.get("singleEvents"), "true");
-  }
-  const write = calls.find((c) => c.sql.includes("INSERT INTO google_messages"));
-  assert.ok(write);
-  assert.equal(parseJson<Array<unknown>>(String(write.params[4])).length, 250);
-  const saved = calls.find((c) => c.sql.includes("INSERT INTO google_integrations"));
-  assert.ok(saved);
-  assert.equal(saved.params[8], "sync-token-2");
+  assert.equal(saved?.params[8], null);
 });
 
 test("a sync stores the calendar name with the connection, and never clears it", async () => {
