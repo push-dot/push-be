@@ -6281,6 +6281,7 @@ export interface components {
         };
         Applicant: {
             applicant: {
+                /** @description Always null: a company gets no applicant photo */
                 avatarUrl: string | null;
                 displayName: string;
                 headline: string | null;
@@ -6343,7 +6344,7 @@ export interface components {
                 /** @description The applicant's user id when their hub profile is public (GET /profiles/{id} works), else null */
                 hubProfileId: string | null;
                 jobCategory: string | null;
-                /** @description The applicant's verified phone (E.164), or null */
+                /** @description Always null: a company gets no applicant phone number */
                 phone: string | null;
                 /**
                  * @description SUBMITTED is the profile captured at apply time. CURRENT is the live profile, for an application with no snapshot.

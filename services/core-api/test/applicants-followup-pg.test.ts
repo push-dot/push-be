@@ -86,7 +86,7 @@ test("isNew clears on open, and the detail keeps the profile from apply time", a
   await pg.query(postingSql, [posting, company]);
   await pg.query(postingSql, [oldPosting, company]);
   await pg.query(
-    "INSERT INTO profiles (user_id, headline, job_category, tenure_years, careers, skills) VALUES ($1, $2, 'dev', 4, $3::jsonb, $4::jsonb)",
+    "INSERT INTO profiles (user_id, headline, job_category, tenure_years, careers, skills, avatar_key) VALUES ($1, $2, 'dev', 4, $3::jsonb, $4::jsonb, 'face.png')",
     [applicant, "제출한 한 줄", JSON.stringify([{ company: "옛회사", role: "백엔드" }]), JSON.stringify(["Go"])]);
 
   const applied = await call<DetailBody>(people, applicant, "POST", `/api/v1/postings/${posting}/apply`, {});
@@ -112,6 +112,10 @@ test("isNew clears on open, and the detail keeps the profile from apply time", a
   assert.equal(opened.body.data.applicant.profileSource, "SUBMITTED");
   assert.equal(opened.body.data.applicant.headline, "제출한 한 줄");
   assert.equal(opened.body.data.applicant.displayName, "김태윤");
+  const { phone } = (await pg.query("SELECT phone FROM users WHERE id = $1", [applicant])).rows[0];
+  for (const text of [before.text, opened.text]) {
+    assert.equal(text.includes(String(phone)) || text.includes("face.png"), false, "a company gets no phone number and no photo");
+  }
 
   await pg.query(
     "UPDATE profiles SET headline = $2, job_category = 'design', tenure_years = 9, careers = $3::jsonb, skills = $4::jsonb WHERE user_id = $1",

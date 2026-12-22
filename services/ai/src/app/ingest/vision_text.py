@@ -191,13 +191,18 @@ async def ensure_ocr_text(
 
     Provider and timeout errors propagate so callers never persist UNREADABLE for a transient
     failure. A PDF that cannot be rendered or read is a quality failure and returns "".
+    Without the user's AI transfer consent nothing leaves the server: CONSENT_REQUIRED, file kept.
     """
+    from app.domain.errors import DomainError
+    from app.harness.consent import CONSENT_REQUIRED
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
     from app.ingest.text_quality import READABLE, UNREADABLE, assess_text_quality
 
     row = await db.q().fetchrow(
-        "SELECT object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
+        "SELECT object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text, "
+        "EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = $2 "
+        "AND c.ai_transfer_at IS NOT NULL) AS ai_transfer "
         "FROM sources WHERE id = $1 AND user_id = $2",
         source_id,
         user_id,
@@ -215,6 +220,11 @@ async def ensure_ocr_text(
     data = await stored_bytes(row)
     if not data:
         return ""
+    if not row["ai_transfer"]:
+        raise DomainError(
+            403, CONSENT_REQUIRED,
+            "the text of this scanned file cannot be read without the AI transfer consent",
+            {"field": "sourceId", "textQuality": UNREADABLE})
     try:
         text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:

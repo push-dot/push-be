@@ -77,7 +77,7 @@ async function setup(prUrl: string | null = "https://github.com/push/app/pull/7"
   const runs: Array<Promise<unknown>> = [];
   const runtime = new SessionRuntime(store, runner, () => NOW, tools, (promise) => { runs.push(promise); });
   const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
-  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const seen: Array<string> = [];
   const call = async (method: string, path: string, body = "", extra: { key?: string; userId?: string } = {}) => {
     const res = await handle(await signedRequest(method, path, body, extra), env, deps);

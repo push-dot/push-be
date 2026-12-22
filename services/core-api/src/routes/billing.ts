@@ -1,4 +1,4 @@
-import { BOT_TOPUP_MICRO, DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, iapTopupMicro, lockOwner, monthGranted, storeCutoff, storeExpiry } from "../billing/credits.ts";
+import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
 import type { StoreReceipts } from '../billing/stores.ts';
@@ -106,9 +106,6 @@ const takeBack = async (ctx: Ctx, owner: { userId: string } | { companyId: strin
   }
   else {await userLedger(ctx, userId, amount, referenceId, "REFUND");}
 };
-
-const topupMicro = (env: CoreEnv, productId: string): number =>
-  productId === env.IAP_BOT_PRODUCT_TOPUP ? BOT_TOPUP_MICRO : iapTopupMicro(env.IAP_TOPUP_CREDITS);
 
 // Takes back what is unspent of one refunded bot top-up (REFUND row, referenceId the purchase's); plan credits are spent first.
 // The caller holds the user row lock. A refunded top-up writes nothing more.
@@ -412,7 +409,7 @@ export const verifyIap = async (ctx: Ctx): Promise<Response> => {
     const known = await one(q, "SELECT 1 FROM iap_subscriptions WHERE original_transaction_id = $1", [receipt.originalTransactionId]);
     await claimPurchase(tx, platform, receipt, kind === "TOPUP" ? "CONSUMED" : "ACTIVE");
     if (kind === "TOPUP") {
-      await userLedger(tx, ctx.user.id, topupMicro(ctx.env, receipt.productId), receipt.originalTransactionId);
+      await userLedger(tx, ctx.user.id, topupMicro(receipt.productId), receipt.originalTransactionId);
       return;
     }
     await query(q,
@@ -493,7 +490,7 @@ const storeNote = async (
       return;
     }
     if (row.topup === true) {
-      await takeBack(ctx, { userId: String(row.user_id) }, iapTopupMicro(ctx.env.IAP_TOPUP_CREDITS), transactionId);
+      await takeBack(ctx, { userId: String(row.user_id) }, topupMicro(String(row.product_id)), transactionId);
       return;
     }
     if (drivesPlan) {
@@ -514,7 +511,7 @@ const storeNote = async (
   if (sandbox && !sandboxAllowed(ctx, userId)) {return;}
   await lockUser(ctx, userId);
   if (kind === "TOPUP") {
-    await userLedger(ctx, userId, topupMicro(ctx.env, productId), transactionId);
+    await userLedger(ctx, userId, topupMicro(productId), transactionId);
     return;
   }
   const updated = await one(ctx.deps.query,

@@ -617,7 +617,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "Always null: a company gets no applicant photo"
               },
               "displayName": {
                 "type": "string"
@@ -916,7 +917,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "The applicant's verified phone (E.164), or null"
+                "description": "Always null: a company gets no applicant phone number"
               },
               "profileSource": {
                 "description": "SUBMITTED is the profile captured at apply time. CURRENT is the live profile, for an application with no snapshot.",

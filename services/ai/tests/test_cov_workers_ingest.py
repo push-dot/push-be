@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.domain.errors import DomainError
 from app.queue.worker import JobFailed
 from app.rag.tenant import Tenant
 from app.workers.handlers.ingest import make_ingest, reindex_all
@@ -425,3 +426,31 @@ async def test_profile_document_transient_ocr_error_writes_nothing(monkeypatch):
         }))
     assert query.quality_updates == []
     assert not any("document_versions" in sql for sql, _args in query.writes)
+
+
+async def _scan_without_consent(*_args, **_kwargs):
+    raise DomainError(403, "CONSENT_REQUIRED", "no AI transfer consent")
+
+
+async def test_a_scan_without_consent_keeps_the_file_and_says_why(monkeypatch):
+    async def fake_read(_conn, _source_id):
+        return {"user_id": USER, "text": "", "text_quality": "UNREADABLE"}
+
+    monkeypatch.setattr("app.workers.handlers.ingest.read_source", fake_read)
+    monkeypatch.setattr("app.workers.handlers.ingest.ensure_ocr_text", _scan_without_consent)
+    query = Query(sources={SOURCE: (USER, "")})
+    ingest, _ingestor = handler(query)
+    assert await ingest(ctx({"sourceId": str(SOURCE)})) == {
+        "nodes": 0, "textQuality": "UNREADABLE", "reason": "CONSENT_REQUIRED"}
+    assert query.quality_updates == [(SOURCE, USER, "UNREADABLE")]
+
+    store = Store([{"id": SOURCE, "user_id": USER}])
+    ingest, _ingestor = handler(Query(), Ingestor(), store)
+    assert await ingest(ctx({"reindex": True})) == {"sources": 1}
+
+    ingest, _ingestor = handler(_ProfileQuery({}))
+    with pytest.raises(JobFailed) as err:
+        await ingest(ctx({
+            "sourceId": str(SOURCE),
+            "profileDocumentId": "88888888-8888-4888-8888-888888888888"}))
+    assert err.value.error["code"] == "CONSENT_REQUIRED"

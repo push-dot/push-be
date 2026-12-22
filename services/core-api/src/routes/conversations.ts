@@ -9,6 +9,7 @@ import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requir
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { nextMonthlyReset } from "../jobs/credits.ts";
+import { CODE_OFF_MESSAGE, codeOff } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
@@ -623,7 +624,10 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   }
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   // Checked before the card is spent so a FREE user can still answer it later.
-  if (optionId === "start_code") {assertPlanAllows(ctx.user.plan, "code_session");}
+  if (optionId === "start_code") {
+    if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+    assertPlanAllows(ctx.user.plan, "code_session");
+  }
   const kind = String(row.kind ?? "");
   // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.
   if (VAULT_KINDS.includes(kind)) {throw new HttpError(400, "VALIDATION_ERROR", "answer this card through the vault", { field: "optionId" });}
