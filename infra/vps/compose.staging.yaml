@@ -97,6 +97,7 @@ x-ai-env: &ai-env
   GOOGLE_GMAIL_BETA_ENABLED: "false"
   GOOGLE_CALENDAR_ENABLED: "true"
   NOTION_ENABLED: "true"
+  GITHUB_READ_ENABLED: "true"
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
   RERANK_PROVIDER: similarity
