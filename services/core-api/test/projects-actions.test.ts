@@ -46,6 +46,8 @@ let dispatchResponse: () => Response = () => Response.json({});
 let artifactResponse: () => Response = () => Response.json({ artifacts: [] });
 let zipResponse: (() => Response) | null = null;
 let secretDeleteStatus = 204;
+let guardrails: Array<unknown> = [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic"] }];
+let assignStatus = 200;
 const secretCalls: Array<{ method: string; url: string }> = [];
 const outbound: Array<{ method: string; url: string; body: unknown }> = [];
 
@@ -63,6 +65,8 @@ const fetchFor = (answer: Parameters<typeof recorder>[0]) => async (input: Reque
   if (url.includes("/artifacts")) {return artifactResponse();}
   if (url.includes("/dispatches")) {return dispatchResponse();}
   if (url.endsWith("/api/v1/keys") && method === "POST") {return Response.json({ key: "sk-or-run-1234567890", data: { hash: "h1" } });}
+  if (url.endsWith("/api/v1/guardrails")) {return Response.json({ data: guardrails });}
+  if (url.endsWith("/api/v1/guardrails/g1/assignments/keys")) {return Response.json({}, { status: assignStatus });}
   if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
   if (url.includes("/contents/")) {return Response.json({ content: {} });}
   if (url.includes("api.github.com/repos/")) {return repoResponse();}
@@ -268,6 +272,9 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   assert.equal(reserved?.params[2], "1800000");
   const issued = outbound.find((c) => c.url.endsWith("/api/v1/keys") && c.method === "POST");
   assert.match(String(issued?.body), /"limit":0\.72/);
+  const pinned = outbound.findIndex((c) => c.url.endsWith("/guardrails/g1/assignments/keys") && String(c.body) === '{"key_hashes":["h1"]}');
+  assert.ok(pinned !== -1 && pinned < outbound.findIndex((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT"),
+    "the key is held to the provider before the workflow gets it");
   const secretPut = secretCalls.find((c) => c.method === "PUT");
   assert.ok(secretPut);
   const put = outbound.find((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT");
@@ -275,6 +282,29 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   assert.ok(!String(put?.body).includes("sk-or-run-1234567890"));
   assert.ok(!calls.some((c) => c.params.some((p) => String(p).includes("sk-or-run-1234567890"))));
 });
+
+for (const [what, listed, status] of [
+  ["the provider list is missing", [], 200],
+  ["the provider list allows more", [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic", "other"] }], 200],
+  ["the key cannot be put on the list", [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic"] }], 500],
+] as const) {
+  test(`a project run does not start and its key is deleted when ${what}`, async () => {
+    const before = guardrails;
+    guardrails = [...listed];
+    assignStatus = status;
+    outbound.length = 0;
+    try {
+      const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approvalRow()));
+      assert.equal(res.status, 502);
+      assert.ok(outbound.some((c) => c.url.endsWith("/api/v1/keys/h1") && c.method === "DELETE"));
+      assert.ok(!outbound.some((c) => c.url.includes("/actions/secrets/") && c.method === "PUT"));
+      assert.ok(!outbound.some((c) => c.url.includes("/dispatches")));
+    } finally {
+      guardrails = before;
+      assignStatus = 200;
+    }
+  });
+}
 
 test("the BYOK path writes the user's key only to the Secret", async () => {
   dispatchResponse = () => Response.json({ workflow_run_id: 777, run_url: "https://github.com/ada/proj/actions/runs/777" });

@@ -740,7 +740,7 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
       const issued = await issueRunKey(ctx, runId, reserved ?? 0n, async (hash) => {
         managedHash = hash;
         await query(ctx.deps.query, "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1", [runId, hash, now]);
-      });
+      }, "project");
       secretValue = issued.key;
     } else {
       secretValue = key ?? "";
