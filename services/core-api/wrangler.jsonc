@@ -82,6 +82,7 @@
         "GOOGLE_GMAIL_BETA_ENABLED": "false",
         "GOOGLE_CALENDAR_ENABLED": "true",
         "NOTION_ENABLED": "true",
+        "GITHUB_READ_ENABLED": "true",
         // F-36: Email Routing -> this worker. EMAIL_INBOUND_SECRET is a wrangler secret.
         "EMAIL_INBOUND_ENABLED": "true",
         "INBOUND_EMAIL_DOMAIN": "inbound-staging.push.app",
