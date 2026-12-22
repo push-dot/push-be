@@ -20,4 +20,5 @@ def version_required() -> bool:
 
 
 async def is_on(q, uid, lock: str = "") -> bool:
-    return bool(await q.fetchval(f"SELECT {switch_on(lock)}", uid))
+    return bool(await q.fetchval(
+        f"SELECT 1 FROM users u WHERE u.id = $1 AND {switch_on(lock)}", uid))
