@@ -700,6 +700,9 @@ jobs:
           RERANK_PROVIDER: ${{ vars.RERANK_PROVIDER }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
           NEON_STORAGE_LIMIT_BYTES: ${{ vars.NEON_STORAGE_LIMIT_BYTES }}
+          # Optional: another model for the plan's chat. Empty keeps the default of the environment.
+          MODEL_PRO: ${{ vars.MODEL_PRO }}
+          MODEL_ULTRA: ${{ vars.MODEL_ULTRA }}
           ALERT_EMAIL_TO: ${{ vars.ALERT_EMAIL_TO }}
           ALERT_EMAIL_FROM: ${{ vars.ALERT_EMAIL_FROM }}
           # The sender of the dispatcher's operator notice mail, the same address core mails from.
@@ -780,7 +783,7 @@ jobs:
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
                QUEUE_BACKEND, EMBEDDING_PROVIDER, EMBEDDING_API_MODEL,
-               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, ALERT_EMAIL_TO,
+               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, MODEL_PRO, MODEL_ULTRA, ALERT_EMAIL_TO,
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,
                INGEST_WORKER_CONCURRENCY, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,
                DD_TRACES_SAMPLE_RATE, DD_API_KEY, DD_SITE, DD_ENV, OTEL_EXPORTER_OTLP_ENDPOINT,
