@@ -37,6 +37,9 @@ const OPERATION_ROWS = `SELECT id, type, application_id, status, progress, resul
 const VAULT_ROWS = `SELECT id, kind, expires_at, tool_args, created_at
   FROM approvals WHERE user_id = $1 AND id = ANY($2::uuid[])`;
 
+const SUGGESTION_ROWS = `SELECT id, bot_id, item_key, title, body, source_kind, source_id, created_at, updated_at
+  FROM bot_suggestions WHERE user_id = $1 AND id = ANY($2::uuid[]) AND status = 'active'`;
+
 const APPLICATION_ROWS = `SELECT id, company FROM applications WHERE user_id = $1 AND id = ANY($2::uuid[])`;
 
 const CHECK_TITLES = new Map([
@@ -69,6 +72,9 @@ const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
       WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
         AND (expires_at IS NULL OR expires_at > $3::timestamptz)
     UNION ALL
+    SELECT 'suggestion', id::text, updated_at FROM bot_suggestions
+      WHERE user_id = $1 AND status = 'active'
+    UNION ALL
     SELECT 'application_check', id::text || ':' || key, updated_at FROM (${UNCHECKED_CHECKS}) AS checks
   ) AS items
   WHERE $4::timestamptz IS NULL OR (at, id COLLATE "C") < ($4::timestamptz, $5::text COLLATE "C")
@@ -96,7 +102,8 @@ const COUNTS = `SELECT
      + (SELECT count(*) FROM operations WHERE user_id = $1 AND status = 'NEEDS_INPUT')
      + (SELECT count(*) FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
         AND (expires_at IS NULL OR expires_at > $3::timestamptz))
-     + (SELECT count(*) FROM (${UNCHECKED_CHECKS}) AS checks))::int AS needs_me,
+     + (SELECT count(*) FROM (${UNCHECKED_CHECKS}) AS checks)
+     + (SELECT count(*) FROM bot_suggestions WHERE user_id = $1 AND status = 'active'))::int AS needs_me,
     (SELECT count(*) FROM operations WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING'))::int AS in_progress,
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status = 'done'
         AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz)
@@ -159,6 +166,25 @@ const taskDto = (row: Row) => ({
   updatedAt: ts(row.updated_at),
 });
 
+const suggestionDto = (row: Row) => {
+  const id = String(row.id);
+  return {
+    id,
+    itemKey: String(row.item_key),
+    title: String(row.title),
+    body: String(row.body ?? ""),
+    botId: textOrNull(row.bot_id),
+    sourceKind: textOrNull(row.source_kind),
+    sourceId: textOrNull(row.source_id),
+    createdAt: ts(row.created_at),
+    updatedAt: ts(row.updated_at),
+    actions: [
+      { id: "done", label: "했어요", method: "POST", path: `/api/v1/me/suggestions/${id}/done` },
+      { id: "dismiss", label: "관심 없어요", method: "POST", path: `/api/v1/me/suggestions/${id}/dismiss` },
+    ],
+  };
+};
+
 const inputMessage = (row: Row): string | null => {
   const raw = row.input_request;
   return isJsonObject(raw) && typeof raw.message === "string" ? raw.message : null;
@@ -206,16 +232,18 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<
     const cut = id.indexOf(":");
     return cut < 0 ? [] : [id.slice(0, cut)];
   });
-  const [tasks, operations, approvals, applications] = await Promise.all([
+  const [tasks, operations, approvals, applications, suggestions] = await Promise.all([
     rowsFor(ctx, TASK_ROWS, idsOf("task")),
     rowsFor(ctx, OPERATION_ROWS, idsOf("operation")),
     rowsFor(ctx, VAULT_ROWS, idsOf("vault_request")),
     rowsFor(ctx, APPLICATION_ROWS, [...new Set(applicationIds)]),
+    rowsFor(ctx, SUGGESTION_ROWS, idsOf("suggestion")),
   ]);
   const taskRows = byId(tasks);
   const operationRows = byId(operations);
   const approvalRows = byId(approvals);
   const applicationRows = byId(applications);
+  const suggestionRows = byId(suggestions);
   return keys.flatMap((key): Array<object> => {
     const id = String(key.id);
     const at = ts(key.at);
@@ -226,6 +254,10 @@ const loadItems = async (ctx: Ctx, section: Section, keys: Array<Row>): Promise<
     if (key.source === "operation") {
       const row = operationRows.get(id);
       return row ? [{ source: "operation", id, title: operationTitle(row), section, at, operation: operationDto(row) }] : [];
+    }
+    if (key.source === "suggestion") {
+      const row = suggestionRows.get(id);
+      return row ? [{ source: "suggestion", id, title: String(row.title), section, at, suggestion: suggestionDto(row) }] : [];
     }
     if (key.source === "application_check") {
       const cut = id.indexOf(":");

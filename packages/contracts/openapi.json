@@ -266,6 +266,46 @@
               "company"
             ],
             "type": "object"
+          },
+          {
+            "properties": {
+              "at": {
+                "description": "Sort key, newest first inside a section",
+                "format": "date-time",
+                "type": "string"
+              },
+              "id": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "section": {
+                "enum": [
+                  "needs_me",
+                  "in_progress",
+                  "done_today"
+                ],
+                "type": "string"
+              },
+              "source": {
+                "const": "suggestion",
+                "type": "string"
+              },
+              "suggestion": {
+                "$ref": "#/components/schemas/AgendaSuggestion"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "id",
+              "title",
+              "section",
+              "at",
+              "suggestion"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -331,6 +371,110 @@
         "required": [
           "counts",
           "sections"
+        ],
+        "type": "object"
+      },
+      "AgendaSuggestion": {
+        "properties": {
+          "actions": {
+            "items": {
+              "properties": {
+                "id": {
+                  "enum": [
+                    "done",
+                    "dismiss"
+                  ],
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "method": {
+                  "enum": [
+                    "POST"
+                  ],
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "method",
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "body": {
+            "description": "Korean text written for the user; may be empty",
+            "type": "string"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "itemKey": {
+            "description": "Send this to POST /api/v1/me/suggestion-outcomes to record accepted or started",
+            "type": "string"
+          },
+          "sourceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sourceKind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "itemKey",
+          "title",
+          "body",
+          "botId",
+          "sourceKind",
+          "sourceId",
+          "createdAt",
+          "updatedAt",
+          "actions"
         ],
         "type": "object"
       },
@@ -31792,7 +31936,7 @@
     },
     "/api/v1/me/agenda": {
       "get": {
-        "description": "Reads bot tasks, operations, open vault requests and application checklists; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only.",
+        "description": "Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey.",
         "operationId": "getMeAgenda",
         "parameters": [
           {

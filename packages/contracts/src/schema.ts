@@ -3562,7 +3562,7 @@ export interface paths {
         };
         /**
          * What needs me, what is running, what finished today
-         * @description Reads bot tasks, operations, open vault requests and application checklists; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only.
+         * @description Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey.
          */
         get: operations["getMeAgenda"];
         put?: never;
@@ -6047,6 +6047,20 @@ export interface components {
             /** @constant */
             source: "application_check";
             title: string;
+        } | {
+            /**
+             * Format: date-time
+             * @description Sort key, newest first inside a section
+             */
+            at: string;
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            section: "needs_me" | "in_progress" | "done_today";
+            /** @constant */
+            source: "suggestion";
+            suggestion: components["schemas"]["AgendaSuggestion"];
+            title: string;
         };
         AgendaPage: {
             counts: {
@@ -6060,6 +6074,30 @@ export interface components {
                 /** @enum {string} */
                 section: "needs_me" | "in_progress" | "done_today";
             }[];
+        };
+        AgendaSuggestion: {
+            actions: {
+                /** @enum {string} */
+                id: "done" | "dismiss";
+                label: string;
+                /** @enum {string} */
+                method: "POST";
+                path: string;
+            }[];
+            /** @description Korean text written for the user; may be empty */
+            body: string;
+            botId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            /** @description Send this to POST /api/v1/me/suggestion-outcomes to record accepted or started */
+            itemKey: string;
+            sourceId: string | null;
+            sourceKind: string | null;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
         };
         AiJob: {
             /** Format: date-time */
