@@ -11,8 +11,14 @@ from app.domain import entities as ent
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
 from app.domain.errors import DomainError, not_configured
 from app.domain.services.ai import AIGate, AIService
-from tests.stubs import (FakeDB, StubAiUsageStore, StubApplicationStore,
-                         StubChatCompleter, StubOperationStore, StubUserStore)
+from tests.stubs import (
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubChatCompleter,
+    StubOperationStore,
+    StubUserStore,
+)
 from tests.test_ai import _now, _user
 
 
@@ -110,47 +116,11 @@ async def test_free_plan_allowance_is_per_user():
     await g.check(b, _ai())  # B is not charged for A's spend
 
 
-# ---- _meter / embed / company_research ------------------------------------
+# ---- _meter / company_research ------------------------------------
 
-class _Embedder(StubChatCompleter):
-    def __init__(self, err=None):
+class _Researcher(StubChatCompleter):
+    def __init__(self):
         super().__init__(text="research", in_tokens=7, out_tokens=9)
-        self.embed_err = err
-        self.embedded = None
-
-    async def embed(self, key, model, texts):
-        if self.embed_err is not None:
-            raise self.embed_err
-        self.embedded = (key, model, list(texts))
-        return [[0.1, 0.2] for _ in texts]
-
-
-async def test_embed_returns_vectors_and_meters_the_user():
-    user_id, chat = uuid4(), _Embedder()
-    g = _gate(chat=chat)
-    vecs = await g.embed(["abcd" * 10, "efgh"], user_id=user_id)
-    assert vecs == [[0.1, 0.2], [0.1, 0.2]]
-    assert chat.embedded[0] == "sk-managed"
-    (row,) = g.usage.items
-    assert (row.user_id, row.input_tokens, row.output_tokens) == (user_id, 11, 0)
-    assert row.status == ent.USAGE_SETTLED and row.managed
-
-
-@pytest.mark.parametrize("managed_key,texts,err", [
-    ("", ["a"], None),
-    ("sk", [], None),
-    ("sk", ["a"], RuntimeError("down")),
-])
-async def test_embed_degrades_to_empty_without_metering(managed_key, texts, err):
-    g = _gate(managed_key=managed_key, chat=_Embedder(err))
-    assert await g.embed(texts, user_id=uuid4()) == []
-    assert g.usage.items == []
-
-
-async def test_embed_without_user_skips_metering():
-    g = _gate(chat=_Embedder())
-    assert len(await g.embed(["x"])) == 1
-    assert g.usage.items == []
 
 
 async def test_meter_failure_is_swallowed_but_lost_claim_propagates():
@@ -162,15 +132,15 @@ async def test_meter_failure_is_swallowed_but_lost_claim_propagates():
         async def create(self, u):
             raise self.err
 
-    g = _gate(chat=_Embedder(), usage=Usage(RuntimeError("db")))
-    assert len(await g.embed(["x"], user_id=uuid4())) == 1
-    g = _gate(chat=_Embedder(), usage=Usage(LostClaim()))
+    g = _gate(chat=_Researcher(), usage=Usage(RuntimeError("db")))
+    assert await g.company_research("Acme", user_id=uuid4()) == "research"
+    g = _gate(chat=_Researcher(), usage=Usage(LostClaim()))
     with pytest.raises(LostClaim):
-        await g.embed(["x"], user_id=uuid4())
+        await g.company_research("Acme", user_id=uuid4())
 
 
 async def test_company_research_queries_online_model_and_meters():
-    user_id, chat = uuid4(), _Embedder()
+    user_id, chat = uuid4(), _Researcher()
     g = _gate(chat=chat)
     out = await g.company_research("Acme", context="c" * 5000,
                                    user_id=user_id, job_id="job-1")
@@ -184,13 +154,13 @@ async def test_company_research_queries_online_model_and_meters():
 
 
 async def test_company_research_custom_model_and_no_context():
-    chat = _Embedder()
-    await _gate(chat=chat).company_research("Acme", model="x/y")
+    chat = _Researcher()
+    await _gate(chat=chat).company_research("Acme", model="x/y", user_id=uuid4())
     assert chat.got["model"] == "x/y:online" and chat.got["user"] == "Acme"
 
 
 @pytest.mark.parametrize("managed_key,chat", [
-    ("", _Embedder()),
+    ("", _Researcher()),
     ("sk", None),
     ("sk", StubChatCompleter(err=RuntimeError("timeout"))),
 ])

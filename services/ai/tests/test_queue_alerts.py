@@ -10,7 +10,9 @@ from app.queue.alerts import (
     SERVER_ERROR_LIMIT,
     SERVER_ERROR_WINDOW,
     Alerts,
+    balance_conditions,
     provider_conditions,
+    record_balance,
     record_server_error,
     redis_conditions,
 )
@@ -47,24 +49,91 @@ async def test_server_errors_alert_at_the_limit_and_only_within_the_window():
 
 @pytest.mark.parametrize(("left", "below_10", "below_5"), [(10, False, False), (9.99, True, False), (4.99, True, True)])
 async def test_the_balance_alerts_below_10_and_below_5_dollars(left, below_10, below_5):
-    def answer(request):
-        if request.url.path.endswith("/credits"):
-            return httpx.Response(200, json={"data": {"total_credits": 100, "total_usage": 100 - left}})
-        return httpx.Response(200, json={"data": {"limit": 50, "limit_remaining": 10, "usage": 40}})
-
-    async with _client(answer) as client:
-        out = await provider_conditions(client, "k", "https://openrouter.test/api/v1")
-    assert (out["ai_balance_10"][0], out["ai_balance_5"][0], out["ai_key_limit"][0]) == (below_10, below_5, True)
+    redis = FakeRedis(decode_responses=True)
+    await record_balance(redis, NOW, left)
+    out = await balance_conditions(redis, NOW)
+    assert (out["ai_balance_10"][0], out["ai_balance_5"][0], out["ai_balance_unread"][0]) == (below_10, below_5, False)
 
 
-@pytest.mark.parametrize("answer", [
-    lambda _request: httpx.Response(403, json={"error": "no"}),
-    lambda _request: httpx.Response(200, json={"data": {}}),
-    lambda _request: httpx.Response(200, text="<html>"),
+async def test_an_unread_balance_is_an_alert_and_no_recovery_of_a_low_one():
+    redis = FakeRedis(decode_responses=True)
+    assert await balance_conditions(redis, NOW) == {}
+    late = await balance_conditions(redis, NOW + timedelta(hours=3, seconds=1))
+    assert late["ai_balance_unread"][0] is True
+    await record_balance(redis, NOW, None, "OpenRouter answered 403")
+    out = await balance_conditions(redis, NOW)
+    assert list(out) == ["ai_balance_unread"]
+    assert out["ai_balance_unread"][0] is True and "403" in out["ai_balance_unread"][1]
+
+
+def _key_answer(**limit) -> dict:
+    # GET /api/v1/key as OpenRouter answered on 2026-12-23, shortened; a key without a limit has null here.
+    return {"data": {"label": "sk-or-v1-abc...123", "is_management_key": False, "limit": None, "limit_reset": None,
+                     "limit_remaining": None, "usage": 0, "usage_daily": 0, "is_free_tier": False, **limit}}
+
+
+@pytest.mark.parametrize(("answer", "used", "unread"), [
+    (httpx.Response(200, json=_key_answer()), None, False),
+    (httpx.Response(200, json=_key_answer(limit=50, limit_remaining=10, usage=40)), True, False),
+    # A normal key asking for the credit got 403 on production on 2026-12-23; the key route refuses the same way.
+    (httpx.Response(403, json={"error": {"code": 403, "message": "Only management keys can perform this operation"}}), None, True),
+    (httpx.Response(200, text="<html>"), None, True),
 ])
-async def test_a_failed_balance_check_says_nothing_instead_of_recovered(answer):
+async def test_the_key_limit_alerts_and_an_answer_other_than_200_is_a_failed_check(answer, used, unread):
+    async with _client(lambda _request: answer) as client:
+        out = await provider_conditions(client, "k", "https://openrouter.test/api/v1")
+    assert out.get("ai_key_limit", (None,))[0] is used
+    assert out["ai_key_unread"][0] is unread
+
+
+async def test_the_dispatcher_checks_the_key_with_its_own_client_and_the_alert_follows(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    seen = []
+
+    class Told:
+        async def evaluate(self, conditions, _now, redis):
+            seen.append(conditions)
+
+    async with _client(lambda _request: httpx.Response(200, json=_key_answer(limit=50, limit_remaining=1))) as client:
+        box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), None, SECRET, alerts=Told(), client=client)
+        await box.check_provider(NOW)
+        await box.check_alerts(NOW)
+    assert seen[0]["ai_key_limit"][0] is True
+
+
+async def test_core_hands_the_balance_to_the_dispatcher():
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    box = Dispatcher(queue, None, SECRET, now=lambda: NOW)
+    transport = httpx.ASGITransport(app=kick_app(box))
+    async with httpx.AsyncClient(transport=transport, base_url="http://box") as client:
+        async def send(body, secret=SECRET):
+            return (await client.post("/internal/ai-balance", json=body, headers={"x-push-dispatch-secret": secret})).status_code
+
+        assert await send({"usd": 1}, "wrong") == 401
+        assert await send({"usd": 9.5}) == 200
+        assert (await balance_conditions(queue.redis, NOW))["ai_balance_10"][0] is True
+        assert await send({"error": "OpenRouter answered 403"}) == 200
+        assert (await balance_conditions(queue.redis, NOW))["ai_balance_unread"][0] is True
+
+
+async def test_a_refused_mail_is_logged_and_reported_in_discord_once(caplog):
+    told = []
+
+    def answer(request):
+        if request.url.host == "api.resend.com":
+            # Resend answered 403 on 2026-12-23: the sender's domain was not verified.
+            return httpx.Response(403)
+        told.append(request.content.decode())
+        return httpx.Response(204)  # Discord's answer to a webhook message, seen on 2026-12-23
+
+    redis = FakeRedis(decode_responses=True)
     async with _client(answer) as client:
-        assert await provider_conditions(client, "k", "https://openrouter.test/api/v1") == {}
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test", email_to="b@test")
+        for minutes in (0, 31):
+            await alerts.evaluate({"queue_wait": (True, "q:chat 180s")}, NOW + timedelta(minutes=minutes), redis=redis)
+    assert ["alert_mail_failed" in body for body in told] == [False, True, False]
+    assert "answered 403" in told[1]
+    assert "operator alert by mail failed: answered 403" in caplog.text
 
 
 async def test_a_low_balance_is_told_once_a_day():

@@ -1,3 +1,4 @@
+import { requireAgentConsent } from "../agent-consent.ts";
 import { boundTransaction, ensureMonthlyGrant, lockOwner } from "../billing/credits.ts";
 import type { Query, QueryResult } from "../db.ts";
 import { one, query } from "../db.ts";
@@ -13,7 +14,7 @@ import { resolveLang } from "../reply-lang.ts";
 import { resolveBot } from "./bots.ts";
 import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
-  requireAgentConsent, resolveApproval,
+  resolveApproval,
 } from "./conversations.ts";
 import { langOf } from "./agenda.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";

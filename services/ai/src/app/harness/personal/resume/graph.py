@@ -90,9 +90,9 @@ from app.harness.personal.resume.tools import (
 )
 from app.harness.personal.resume.verify import verify_draft
 from app.harness.personal.resume.workspace import ledger_text, load_notes, save_notes
+from app.harness.policy import Tier
 from app.harness.reply_lang import phase_note
 from app.harness.source_text import read_source_text
-from app.harness.policy import Tier
 from app.harness.status import (
     SAVE_DOCUMENT,
     SCORE_FIT,
@@ -2322,9 +2322,10 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             project = _chosen_project(merged)
             if project:
-                await ask_open_code(
-                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
-                )
+                brief = blueprint_brief(project)
+                # The card asks about this text, so the user sees all of it first.
+                emit({"token": brief})
+                await ask_open_code(db, {**merged, "job_id": job_of(merged)}, brief)
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):
@@ -2406,6 +2407,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
     async def score_text(state: dict, text: str) -> dict:
         from app.framework.fit_judge import judge_fit
+        from app.framework.permit import AiPermit
         from app.harness.personal.tools import current_ai_gate
         from app.infrastructure.posting_fit_cache import read_plan
 
@@ -2423,6 +2425,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
             description,
             text,
             plan,
+            permit=AiPermit(None if db is None else db.q, user_id),
             gate=current_ai_gate(),
             job_id=job_of(state) or None,
             user_id=user_id,

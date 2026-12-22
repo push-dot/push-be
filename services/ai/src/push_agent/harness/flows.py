@@ -30,6 +30,7 @@ from app.clock import utcnow
 from push_agent.domain.employer_baseline import baseline_stats
 from push_agent.domain.fair_hiring import DECISION_DISCLAIMER, banned_in_posting
 from app.domain.plan_levers import levers_for
+from app.domain.resident_number import mask_resident_numbers
 from app.framework.tasks import spawn
 from app.harness.approvals import insert_chat_approval
 from push_agent.harness import nodes
@@ -630,7 +631,7 @@ def build_flows(
         found = await store.attachment(
             flow["attachment_id"], state.get("conversation_id"), state.get("company_id")
         )
-        if found is None or found["mime_type"] != "application/pdf":
+        if found is None or found["mime_type"] not in ("application/pdf", "text/plain"):
             reply = "이 대화에 올린 PDF를 찾지 못했어요. 다시 올려 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
@@ -641,7 +642,9 @@ def build_flows(
             reply = "어떤 공고로 볼지 알려 주세요. 공고 관리에서 골라 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
-        text = await read_pdf(await stored_bytes(found))
+        raw = await stored_bytes(found)
+        text = (mask_resident_numbers(raw.decode("utf-8", errors="replace"))
+                if found["mime_type"] == "text/plain" else await read_pdf(raw))
         emit(line("read_documents", "ok", "첨부 서류 읽기", found["file_name"]))
         return flow_update(
             state,

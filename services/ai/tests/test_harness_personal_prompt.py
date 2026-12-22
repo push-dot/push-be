@@ -4,6 +4,8 @@ from uuid import uuid4
 
 from langgraph.checkpoint.memory import MemorySaver
 
+import pytest
+
 from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.reference import reference_lines
 from app.harness.registry import REGISTRY
@@ -109,6 +111,11 @@ def test_personal_prompt_routes_code_requests_to_open_code_session():
 def test_personal_prompt_keeps_resume_and_cover_letter_out_of_code():
     prompt = REGISTRY["personal"].prompt
     assert "이력서 초안, 자기소개서, 포트폴리오 문서 같은 서류 요청은 Code로 보내지 말고 start_document" in prompt
+
+
+@pytest.fixture(autouse=True)
+def _reference_data_offered(monkeypatch):
+    monkeypatch.setattr("app.infrastructure.store_jobs.REFERENCE_AVAILABLE", True)
 
 
 async def test_reference_lines_stay_inside_the_free_window():

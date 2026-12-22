@@ -35,6 +35,8 @@
     "STORE_SANDBOX_USER_IDS": "",
     // fo-web origin that verify, reset and invite mail links open.
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
+    // The web page of a Push Bot invite, <origin>/invite/<code>.
+    "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
     "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
@@ -78,6 +80,7 @@
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
         "STORAGE_SWEEP_QUEUE": "1",
         "MANAGED_AI": "1",
+        "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
         // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.

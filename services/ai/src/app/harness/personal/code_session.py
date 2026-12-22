@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.clock import utcnow
 from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.approvals import insert_chat_approval
+from app.harness.card_rows import LABELS
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
 from app.korean_style import PLAN_STYLE
@@ -268,6 +269,38 @@ def code_off() -> bool:
     return env.get("APP_ENV", "production") != "development" and env.get("CODE_ENABLED") != "true"
 
 
+async def code_refusal(db, user_id: str, conversation_id: str, job_id: str) -> dict | None:
+    """Why no Code session can open for this turn, checked before the user is asked anything."""
+    if code_off():
+        return {
+            "error": "CODE_UNAVAILABLE",
+            "message": "Code is not available yet on any plan. Say that in your reply; suggest no upgrade.",
+        }
+    if await _already_emitted(db, job_id):
+        return {"error": "ALREADY_OPENED", "message": "this turn already opened a code session"}
+    if await _bot_id(db, conversation_id) is None:
+        return {"error": "NOT_BOT_THREAD", "message": "code sessions open only from a bot chat"}
+    if await _user_plan(db, user_id) not in _PRO_PLANS:
+        return {
+            "error": "PLAN_REQUIRED",
+            "message": "Code sessions need a PRO or ULTRA plan. Explain that in your reply; do not open a session.",
+        }
+    return None
+
+
+async def code_card(args: OpenCodeSessionArgs, _db) -> list[dict]:
+    """Everything that goes to Code, uncut: the user approves this text and no other."""
+    sent = {"title": _title(args), "repo_full_name": args.repo_full_name, "ref": args.ref, "prompt": args.prompt}
+    rows = [{"label": LABELS[field], "value": value, "verbatim": True} for field, value in sent.items() if value]
+    if not args.prompt:
+        rows.append({"label": LABELS["prompt"], "value": "보낼 내용 없이 빈 세션만 열어요"})
+    return rows
+
+
+def _title(args: OpenCodeSessionArgs) -> str:
+    return (args.title or "Code").strip() or "Code"
+
+
 async def open_code_session(
     ctx: ToolContext,
     args: OpenCodeSessionArgs,
@@ -275,26 +308,15 @@ async def open_code_session(
     client: CodeClient | None = None,
 ) -> dict:
     """Opens a Code session from a bot run and streams a codeSession event to the client."""
-    if code_off():
-        return {
-            "error": "CODE_UNAVAILABLE",
-            "message": "Code is not available yet on any plan. Say that in your reply; suggest no upgrade.",
-        }
-    if await _already_emitted(ctx.db, ctx.job_id):
-        return {"error": "ALREADY_OPENED", "message": "this turn already opened a code session"}
+    refused = await code_refusal(ctx.db, ctx.user_id, ctx.conversation_id, ctx.job_id)
+    if refused is not None:
+        return refused
     bot_id = await _bot_id(ctx.db, ctx.conversation_id)
-    if bot_id is None:
-        return {"error": "NOT_BOT_THREAD", "message": "code sessions open only from a bot chat"}
     plan = await _user_plan(ctx.db, ctx.user_id)
-    if plan not in _PRO_PLANS:
-        return {
-            "error": "PLAN_REQUIRED",
-            "message": "Code sessions need a PRO or ULTRA plan. Explain that in your reply; do not open a session.",
-        }
     code = client or code_from_env()
     if code is None:
         return {"error": "NOT_CONFIGURED", "message": "code api is not configured"}
-    title = (args.title or "Code").strip() or "Code"
+    title = _title(args)
     try:
         session = await code.create_bot_session(
             user_id=ctx.user_id,

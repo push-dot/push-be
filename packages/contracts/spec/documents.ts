@@ -394,7 +394,7 @@ export const routes: Array<Route> = [
   get("ai", "/api/v1/sources/{id}/profile-draft", {
     tag: "sources",
     summary: "Parse a profile draft from a source",
-    description: "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
+    description: "Readable text is parsed by the managed model into displayName, headline, tenureYears, intro, careers, projects and skills. If the model call fails, times out or returns invalid JSON, or the user has not given the AI transfer agreement, the label parser returns the same shape. 422 UNREADABLE_SOURCE (details {field: sourceId, textQuality: UNREADABLE}) when the source has no stored file, its PDF cannot be read, or its extracted text fails the quality gate. 400 when the file is neither a PDF nor text.",
     params: [id],
     responses: { 200: ok(ref("DocumentsProfileDraft")) },
   }),

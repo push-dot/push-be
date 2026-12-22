@@ -253,13 +253,14 @@ test("AI transfer versions: which are current, and an older app never lowers one
   assert.deepEqual(await state({ aiTransfer: true }), ["1.0", false]);
   // An employer account agrees on the web with its own text and may do so without touching the reference data.
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "web-employer-1.0" }), ["web-employer-1.0", true]);
+  assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "web-employer-1.1" }), ["web-employer-1.1", true]);
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "2.0" }), ["2.0", true]);
   assert.deepEqual(await state({ referenceData: true }), ["2.0", true]);
   assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "1.0" }), ["2.0", true]);
   assert.deepEqual(await state({ aiTransfer: false }), [null, false]);
 });
 
-test("reference data: cancelled agreements are asked again until answered, and only the current wording turns it on", async (t) => {
+test("reference data is not offered: nobody is asked again and no wording turns it on", async (t) => {
   if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
   const user = crypto.randomUUID();
   await pg.query(
@@ -267,15 +268,43 @@ test("reference data: cancelled agreements are asked again until answered, and o
     [user, EARLIER]);
   await pg.query("INSERT INTO user_consents (user_id, reference_data, reference_cancelled_at) VALUES ($1::uuid, false, $2::timestamptz)", [user, EARLIER]);
   const send = (body?: ConsentPut) => consents(user, body);
-  assert.equal((await send()).body.data.referenceConsent.askAgain, true);
+  assert.equal((await send()).body.data.referenceConsent.askAgain, false);
   const wrong = await send({ referenceData: true, referenceDataVersion: "1.0" });
   assert.deepEqual([wrong.status, wrong.body.error.details.field], [400, "referenceDataVersion"]);
   const older = (await send({ referenceData: true })).body.data;
-  assert.deepEqual([older.referenceData, older.referenceConsent.askAgain], [false, true], "an older app names no version");
+  assert.deepEqual([older.referenceData, older.referenceConsent.askAgain], [false, false], "an older app names no version");
   const off = (await send({ referenceData: false })).body.data;
-  assert.deepEqual([off.referenceData, off.referenceConsent.askAgain], [false, true], "no version is not an answer");
+  assert.deepEqual([off.referenceData, off.referenceConsent.askAgain], [false, false], "no version is not an answer");
   const answered = (await send({ referenceData: false, referenceDataVersion: "2.0" })).body.data;
   assert.deepEqual([answered.referenceConsent.version, answered.referenceConsent.askAgain], ["2.0", false]);
   const on = (await send({ referenceData: true, referenceDataVersion: "2.0" })).body.data;
-  assert.deepEqual([on.referenceData, on.referenceConsent.available, on.referenceConsent.version], [true, true, "2.0"]);
+  assert.deepEqual([on.referenceData, on.referenceConsent.available, on.referenceConsent.version], [false, false, "2.0"]);
+  const stored = await pg.query("SELECT reference_data FROM user_consents WHERE user_id = $1::uuid", [user]);
+  assert.equal(stored.rows[0].reference_data, false);
+});
+
+test("every agreement and withdrawal keeps its version and time, and access reads the latest state", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'history fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  const events = async (kind: string) => (await pg!.query(
+    "SELECT version, agreed, at FROM user_agreement_events WHERE user_id = $1::uuid AND kind = $2::text ORDER BY xmin::text::bigint", [user, kind])).rows;
+  const states = async (kind: string) => (await events(kind)).map((row) => [row.version, row.agreed]);
+  const steps = [
+    { aiTransfer: true, aiTransferVersion: "2.0" }, { aiTransfer: false }, { aiTransfer: false },
+    { aiTransfer: true, aiTransferVersion: "web-employer-1.0" }, { aiTransfer: false },
+    { conversationMemory: true, conversationMemoryVersion: "1.1" }, { conversationMemory: false }, { marketing: true },
+  ];
+  for (const step of steps) {assert.equal((await putConsents(user, step)).status, 200);}
+  assert.deepEqual(await states("AI_TRANSFER"), [["2.0", true], ["2.0", false], ["web-employer-1.0", true], ["web-employer-1.0", false]]);
+  assert.deepEqual(await states("CONVERSATION_MEMORY"), [["1.1", true], ["1.1", false]]);
+  assert.deepEqual(await states("REFERENCE_DATA"), []);
+  const [agreed] = await events("AI_TRANSFER");
+  assert.equal(new Date(String(agreed.at)).toISOString(), NOW);
+  assert.equal((await consents(user)).body.data.aiTransfer.aiTransferValid, false);
+
+  await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);
+  assert.deepEqual(await events("AI_TRANSFER"), []);
 });

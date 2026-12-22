@@ -266,7 +266,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/projects/runs/{id}/start", {
     tag: "projects",
     summary: "Start a GitHub Actions run",
-    description: "Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED).",
+    description: "Consumes an APPROVED PROJECT_RUN approval targeting the run, then dispatches .github/workflows/push-project.yml with workflow_dispatch and stores the workflow run id and URL. A missing or unapproved approval is 409 APPROVAL_REQUIRED; a payload hash mismatch is 409 APPROVAL_STALE; any other state is 409 INVALID_TRANSITION. The body cannot carry an AI key: BYOK key handling is not part of this stage (409 NOT_SUPPORTED). A credit run without the AI transfer agreement is 403 CONSENT_REQUIRED.",
     params: [pathParam("id")],
     body: body(closed({ approvalId: uuid }, ["approvalId"])),
     responses: { 200: ok(ref("ProjectRun")) },

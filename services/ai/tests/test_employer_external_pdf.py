@@ -56,14 +56,14 @@ async def _resume_text(_data):
     return "Kotlin 4년 결제 승인 API 운영"
 
 
-def _review(plan: str, store: FakeStore):
+def _review(plan: str, store: FakeStore, read_pdf=_resume_text):
     _state, flows = build_flows(
         db=None,
         generate_for=lambda _s: _generate,
         research_text=None,
         plan_of=lambda _s: plan,
         store=store,
-        read_pdf=_resume_text,
+        read_pdf=read_pdf,
     )
     return flows["review"]
 
@@ -90,6 +90,31 @@ async def test_ultra_reviews_an_attached_pdf_and_keeps_it_in_the_conversation():
     )
 
 
+class TextStore(FakeStore):
+    async def attachment(self, attachment_id, conversation_id, company_id):
+        if (attachment_id, conversation_id, company_id) != ("att-1", "conv-1", "co-1"):
+            return None
+        return {
+            "file_name": "외부지원자_이력서.txt",
+            "mime_type": "text/plain",
+            "object_key": "attachments/conv-1/att-1-masked",
+        }
+
+
+async def test_ultra_reads_the_masked_text_that_replaced_an_attachment(monkeypatch):
+    async def stored(_row):
+        return "주민 900101-1234567\nKotlin 4년".encode()
+
+    async def no_pdf(_data):
+        raise AssertionError("a replaced attachment is read as text, not by the PDF reader")
+
+    monkeypatch.setattr("push_agent.harness.flows.stored_bytes", stored)
+    out = await _review("ULTRA", TextStore(), read_pdf=no_pdf).ainvoke(dict(STATE))
+    assert out["flow"]["status"] == "done"
+    assert "900101-1******" in out["flow"]["documents"]
+    assert "900101-1234567" not in out["flow"]["documents"]
+
+
 async def test_pdf_review_is_ultra_only():
     for plan in ("", "BASIC", "PRO"):
         store = FakeStore()
@@ -111,9 +136,14 @@ async def test_posting_from_another_company_is_rejected():
 
 
 def test_external_pdfs_never_reach_rag_or_reference_samples():
-    for folder in ("rag", "workers", "ingest"):
+    for folder in ("rag", "ingest"):
         for path in (SRC / folder).rglob("*.py"):
             assert "conversation_attachments" not in path.read_text(encoding="utf-8"), path
+    workers = SRC / "workers"
+    readers = [path.relative_to(SRC) for path in workers.rglob("*.py")
+               if "conversation_attachments" in path.read_text(encoding="utf-8")]
+    # The ingest job reads the PDF only to mask a registration number; it never indexes it.
+    assert readers == [Path("workers") / "handlers" / "ingest.py"]
     job = (SRC / "domain" / "services" / "job.py").read_text(encoding="utf-8")
     assert "conversation_attachments" not in job
 

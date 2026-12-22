@@ -63,6 +63,31 @@ test("no application is made without the consent once it is required, or with on
   assert.equal(agreed.status, 201);
 });
 
+test("a withdrawn application is final: applying again says so and stores nothing", { skip }, async () => {
+  const user = await db!.person("FREE");
+  const posting = await db!.posting("취소회사");
+  const flags = async () => {
+    const { data } = await db!.call(user, "GET", `/postings/${posting}`);
+    return [data.applied, data.applicationWithdrawn];
+  };
+  assert.deepEqual(await flags(), [false, false]);
+  const applied = await db!.call(user, "POST", `/postings/${posting}/apply`, {});
+  assert.equal(applied.status, 201);
+  assert.deepEqual(await flags(), [true, false]);
+  const withdrawn = await db!.call(user, "PATCH", `/applications/${applied.data.id}`, { expectedRevision: 1, stage: "WITHDRAWN" });
+  assert.equal(withdrawn.status, 200);
+  assert.deepEqual(await flags(), [true, true]);
+  const listed = await db!.call(user, "GET", "/postings?q=" + encodeURIComponent("취소회사"));
+  assert.match(JSON.stringify(listed.data), /"applicationWithdrawn":true/);
+
+  const before = await applications(user);
+  const again = await db!.call(user, "POST", `/postings/${posting}/apply`, { companyConsent: AGREED });
+  assert.equal(again.status, 409);
+  assert.equal(again.error?.code, "APPLICATION_WITHDRAWN");
+  assert.deepEqual(await applications(user), before);
+  assert.equal(before[0].version, null);
+});
+
 test("an example posting says so and takes no application", { skip }, async () => {
   const user = await db!.person("FREE");
   const [sample, real] = [await db!.posting("예시회사"), await db!.posting("진짜회사")];

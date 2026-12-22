@@ -37,7 +37,7 @@ type Answer = { status: number; data: Row; error?: { code: string; details?: { f
 type CallOptions = { key?: string | null; headers?: Record<string, string>; env?: Partial<CoreEnv>; deps?: Partial<Deps>; bearer?: boolean };
 
 const envOf = (user: Person, extra: Partial<CoreEnv> = {}): CoreEnv => ({
-  APP_ENV: "development", DEV_AUTH_TOKEN: DEV, DEV_USER_ID: user.id, QUEUE_BACKEND: "redis", VAULT_MASTER_KEY: MASTER, INTERNAL_API_SECRET: INTERNAL, ...extra,
+  APP_ENV: "development", BOT_SITE_ACTIONS_ENABLED: "true", DEV_AUTH_TOKEN: DEV, DEV_USER_ID: user.id, QUEUE_BACKEND: "redis", VAULT_MASTER_KEY: MASTER, INTERNAL_API_SECRET: INTERNAL, ...extra,
 });
 
 const call = async (user: Person, method: string, path: string, body?: unknown, options: CallOptions = {}): Promise<Answer> => {
@@ -112,12 +112,13 @@ const connectSite = async (s: Scene, domain: string): Promise<void> => {
 test("migration 0118 runs twice, and site_sessions refuses every Google domain", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const migrations = resolve(import.meta.dirname, "../../../db/migrations");
-  const sql = readFileSync(resolve(migrations, "0118_vault.sql"), "utf8");
-  await db.pg.query(sql);
-  await db.pg.query(sql);
-  // 0118 recreates approvals_kind_chk without the kinds added after it, so restore the later migrations.
+  const sql = (name: string): string => readFileSync(resolve(migrations, name), "utf8");
+  await db.pg.query(sql("0118_vault.sql"));
+  await db.pg.query(sql("0118_vault.sql"));
+  // 0118 recreates approvals_kind_chk without the kinds added after it. Only the migrations that set it run again:
+  // the others would undo each other for a moment under the test files that run at the same time.
   const later = readdirSync(migrations).filter((name) => name > "0118_vault.sql" && name.endsWith(".sql")).sort();
-  for (const name of later) {await db.pg.query(readFileSync(resolve(migrations, name), "utf8"));}
+  for (const name of later) {if (sql(name).includes("approvals_kind_chk")) {await db.pg.query(sql(name));}}
   const user = await db.person("PRO");
   for (const domain of ["accounts.google.com", "google.com", "mail.google.com", "GOOGLE.COM", "accounts.google.co.kr", "google.com."]) {
     await assert.rejects(rows("INSERT INTO site_sessions (user_id, domain, ciphertext, nonce) VALUES ($1::uuid, $2, decode('00', 'hex'), decode('00', 'hex'))", [user.id, domain]), /site_sessions_not_google_chk/, domain);
@@ -691,6 +692,24 @@ test("the AI deletes a stored session, and a site disconnect removes it too", as
   assert.equal((await call(s.user, "DELETE", "/vault/sites/WWW.Saramin.co.kr")).status, 204);
   assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), []);
   assert.equal((await sessionCall(s, "GET", domain)).status, 404);
+});
+
+test("production stores no secret and no site session; listing and deleting stay open", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await connectSite(s, "saramin.co.kr");
+  await rows("DELETE FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]);
+  const production = { env: { APP_ENV: "production", BOT_SITE_ACTIONS_ENABLED: "" } };
+  const ai = { ...AI(s.user), ...production };
+  const answers = [
+    await call(s.user, "PUT", "/internal/vault/site-sessions/saramin.co.kr", { cookies: [{ name: "sid", value: COOKIE, domain: "saramin.co.kr" }] }, ai),
+    await call(s.user, "POST", "/internal/vault/requests", { conversationId: s.conversation, jobId: s.job, kind: "SECURE_INPUT", payload: {} }, ai),
+  ];
+  for (const answer of answers) {assert.deepEqual([answer.status, answer.error?.code], [403, "FEATURE_DISABLED"], answer.text);}
+  for (const table of ["vault_secrets", "site_sessions"]) {
+    assert.deepEqual(await rows(`SELECT 1 FROM ${table} WHERE user_id = $1::uuid`, [s.user.id]), [], table);
+  }
+  assert.equal((await call(s.user, "DELETE", "/internal/vault/site-sessions/saramin.co.kr", undefined, ai)).status, 204);
 });
 
 test("site session routes are act-as only and refuse the wrong method", async (t) => {

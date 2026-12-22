@@ -10,6 +10,7 @@ from app.domain.plan_levers import levers_for
 from app.domain.profile_draft import parse_profile_draft
 from app.framework import profile_draft_llm
 from app.framework.profile_draft_llm import parse_profile_draft_llm
+from tests.permits import PERMIT
 
 LABELED = (
     "이름: 김서준\n"
@@ -119,7 +120,7 @@ async def test_llm_success_normalizes_fields_and_drops_unknown_keys():
         }
 
     config = Config()
-    draft = await parse_profile_draft_llm("이력서 본문", plan="PRO", config=config, cls=_Fake)
+    draft = await parse_profile_draft_llm("이력서 본문", permit=PERMIT, plan="PRO", config=config, cls=_Fake)
 
     assert draft == {
         "displayName": "한서윤",
@@ -173,7 +174,7 @@ async def test_career_description_is_capped_and_omitted_when_blank():
             ]
         }
 
-    draft = await parse_profile_draft_llm("이력서 본문", config=Config(), cls=_Fake)
+    draft = await parse_profile_draft_llm("이력서 본문", permit=PERMIT, config=Config(), cls=_Fake)
     assert draft["careers"] == [
         {
             "company": "가",
@@ -190,7 +191,7 @@ async def test_llm_empty_fields_return_a_blank_draft():
     class _Fake(_FakeLLM):
         args: ClassVar[dict] = {}
 
-    draft = await parse_profile_draft_llm("이력서 본문", config=Config(), cls=_Fake)
+    draft = await parse_profile_draft_llm("이력서 본문", permit=PERMIT, config=Config(), cls=_Fake)
     assert draft == BLANK
 
 
@@ -201,7 +202,7 @@ async def test_llm_timeout_falls_back_to_the_label_parser(monkeypatch):
             raise AssertionError("unreachable")
 
     monkeypatch.setattr(profile_draft_llm, "PROFILE_DRAFT_LLM_TIMEOUT_S", 0.01)
-    draft = await parse_profile_draft_llm(LABELED, config=Config(), cls=_Slow)
+    draft = await parse_profile_draft_llm(LABELED, permit=PERMIT, config=Config(), cls=_Slow)
     assert draft == LABEL_DRAFT
 
 
@@ -210,7 +211,7 @@ async def test_llm_invalid_json_falls_back_to_the_label_parser():
         tool = False
         text = "JSON을 만들 수 없어요."
 
-    draft = await parse_profile_draft_llm(LABELED, config=Config(), cls=_Fake)
+    draft = await parse_profile_draft_llm(LABELED, permit=PERMIT, config=Config(), cls=_Fake)
     assert draft == LABEL_DRAFT
 
 
@@ -219,7 +220,7 @@ async def test_llm_error_falls_back_to_the_label_parser():
         async def ainvoke(self, messages, config=None, **kwargs):
             raise RuntimeError("provider down")
 
-    draft = await parse_profile_draft_llm(LABELED, config=Config(), cls=_Boom)
+    draft = await parse_profile_draft_llm(LABELED, permit=PERMIT, config=Config(), cls=_Boom)
     assert draft == LABEL_DRAFT
 
 
@@ -228,6 +229,6 @@ async def test_no_config_uses_the_label_parser_without_calling_the_llm():
         def __init__(self, **kwargs):
             raise AssertionError("LLM must not be built without config")
 
-    draft = await parse_profile_draft_llm(LABELED, cls=_Boom)
+    draft = await parse_profile_draft_llm(LABELED, permit=PERMIT, cls=_Boom)
     assert draft == LABEL_DRAFT
     assert parse_profile_draft("") == BLANK

@@ -67,11 +67,11 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
 | `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 
-선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EMBEDDING_API_KEY`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
+선택 시크릿(비어 있으면 건너뛴다): `RESEND_API_KEY`(VPS, `push-be-core`), `DISCORD_ALERT_WEBHOOK_URL`, `EXPO_ACCESS_TOKEN`, `SENS_ACCESS_KEY`·`SENS_SECRET_KEY`(VPS `sms-api`만. NCP가 VPS IP에서만 받는다. Worker에는 넣지 않는다). 관측성은 `SENTRY_DSN`(VPS와 두 Worker), `DD_API_KEY`(VPS와 두 Worker), `SENTRY_AUTH_TOKEN`(Worker 소스맵을 올릴 때만)을 넣으면 켜진다. 비우면 Sentry와 Datadog를 끄고 배포는 그대로 진행한다.
 
 필수 변수: `AI_HOST`, `DISPATCH_HOST`, `CORE_ORIGIN`(AI 서비스가 부르는 core 주소. 운영 AI는 이것과 `INTERNAL_JOB_TOKEN`, `INTERNAL_API_SECRET` 없이 뜨지 않고 compose가 먼저 실패한다), `GOOGLE_CLIENT_ID`, `GH_OAUTH_CLIENT_ID`(`GITHUB_CLIENT_ID`로 들어간다), `VPS_SSH_HOST_KEY`(`harden.sh`가 출력한 `ssh-ed25519 AAAA…`. CI는 이 키만 믿는다. 처음 본 키를 믿지 않는다).
 
-선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `EMBEDDING_API_MODEL`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `DD_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
+선택 변수: `AGENT_HOST`(push-agent의 공개 호스트. 비우면 push-agent는 큐로만 일하고 공개 경로가 없다), `QUEUE_BACKEND`, `EMBEDDING_PROVIDER`, `RERANK_PROVIDER`, `AI_BASE_URL`, `NEON_STORAGE_LIMIT_BYTES`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `MAIL_FROM`(디스패처 운영 공지 메일의 보내는 주소. core와 같은 값), `AI_WORKER_CONCURRENCY`, `AGENT_WORKER_CONCURRENCY`, `INGEST_WORKER_CONCURRENCY`, `DEPLOY_BRANCH`, `SENS_SERVICE_ID`·`SMS_FROM`(VPS `sms-api`만), `SENTRY_ENVIRONMENT`, `DD_TRACES_SAMPLE_RATE`, `DD_SITE`(기본 `datadoghq.com`), `DD_ENV`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `SENTRY_ORG`·`SENTRY_PROJECT`(Worker 소스맵 업로드).
 
 CI가 하는 일:
 
@@ -106,6 +106,8 @@ Neon 시점 복원(PITR)의 보존 기간은 요금제에 달렸다. 콘솔 **Se
 복원 연습은 `scripts/db-restore-rehearsal.sh`가 한다. 부모 브랜치의 한 시점에서 `rehearsal-<UTC 시각>` 브랜치를 만들고, 그 브랜치에 `db/tests/schema_checks.sql`을 적용한 뒤 `schema_migrations`의 마지막 이름과 `users` 행 수를 읽는다. 필요한 env는 `NEON_API_KEY`, `NEON_PROJECT_ID`, `NEON_PARENT_BRANCH_ID`다. `NEON_DATABASE`(기본 `neondb`), `NEON_ROLE`(기본 `neondb_owner`), `REHEARSAL_AT`(RFC3339, 기본 1시간 전)은 선택이다. 마지막 줄이 `schema checks passed`로 끝나면 통과다. 만든 브랜치는 스크립트가 지우지 않는다. 승인 뒤 콘솔에서 손으로만 지운다.
 
 백업은 `scripts/db-backup.sh`가 한다. `DATABASE_URL`, age 공개 키 `AGE_RECIPIENT`, `BACKUP_DIR`를 env로 준다. `pg_dump -Fc` 출력을 곧바로 `age`로 암호화하므로 평문 덤프는 디스크에 닿지 않는다. 파일 이름은 `push-<UTC 시각>.dump.age`다. age 개인 키는 서버나 저장소에 두지 않는다. 볼트 마스터 키와 암호화 키는 백업과 같은 곳에 두지 않는다. 정기 백업은 아직 없다. cron도 워크플로 스케줄도 없다.
+
+운영 마이그레이션(`Migrate database`, production) 직전 사본은 `scripts/neon-backup-branch.sh`가 만든다. 이름은 `backup-<UTC 시각>`이고, 7일 뒤 Neon이 스스로 지운다. 만든 뒤 만료 시각을 다시 읽어서 다르면 실패로 끝난다. 브랜치가 이미 10개면 아무것도 만들지 않고 멈춘다. 이때는 `scripts/db-backup.sh`로 덤프를 먼저 뜬 다음 `dump_taken`을 켜고 다시 실행한다. production 환경에 secret `NEON_API_KEY`(프로젝트 범위 키)와 변수 `NEON_PROJECT_ID`가 필요하다.
 
 실제 복원 순서:
 
@@ -227,9 +229,8 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | `volume-init` | 배포할 때 한 번 돌고 끝난다. `traefik-acme`, `tei-models` 볼륨의 최상위 디렉터리 소유자를 non-root 사용자로 바꾼다. `CHOWN` 권한 하나만 있고 네트워크가 없다 | — |
 | 합계 | | 5,888 MB |
 
-- `rerank`(TEI `bge-reranker-v2-m3`)는 기본으로 띄우지 않는다. 이 모델도 가중치가 약 2.3 GB다. 재정렬은 `RERANK_PROVIDER=similarity`(기본값)로 임베딩 코사인 유사도를 쓴다. 쓰려면 `EMBEDDING_PROVIDER=api`로 바꿔(아래 경고 참고) `embed`를 멈추거나 VPS를 올린 뒤 `--profile rerank`로 `rerank`를 띄우고 `RERANK_PROVIDER=tei`를 넣는다.
-- `embed`가 메모리 부족으로 재시작되면 `EMBEDDING_PROVIDER=api`로 바꾸고 `embed`를 멈춘다. 그러면 합계가 3,072 MB로 줄어든다.
-  > **경고:** `EMBEDDING_PROVIDER=api`는 서류 조각 텍스트를 OpenRouter를 거쳐 OpenAI로 보낸다. 개인정보 처리방침의 국외 이전 표(7·8항)에 OpenAI를 먼저 추가하고 문서를 새로 시행한 뒤에만 켠다. 그 전에 켜면 처리방침이 사실과 달라진다.
+- `rerank`(TEI `bge-reranker-v2-m3`)는 기본으로 띄우지 않는다. 이 모델도 가중치가 약 2.3 GB다. 재정렬은 `RERANK_PROVIDER=similarity`(기본값)로 임베딩 코사인 유사도를 쓴다. 쓰려면 VPS를 올린 뒤 `--profile rerank`로 `rerank`를 띄우고 `RERANK_PROVIDER=tei`를 넣는다.
+- `embed`가 메모리 부족으로 재시작되면 VPS를 올린다. 서류 조각 텍스트는 외부 임베딩 제공사로 보내지 않는다.
 
 배포한 뒤 `docker stats`로 실제 사용량을 확인한다.
 
@@ -238,7 +239,7 @@ KVM 2는 8,192 MB다. 관리 패널이 없어서 이 compose의 한도 합계 5,
 | 변수 | 값 | 되돌리기 |
 | --- | --- | --- |
 | `QUEUE_BACKEND` | `redis` | `postgres`로 바꾸면 `push-bot`과 `push-agent`의 API 프로세스가 다시 `chat_jobs`를 직접 처리한다. `push-bot`은 회사가 없는 대화의 작업만, `push-agent`는 회사 대화의 작업만 가져간다. core에도 같은 값을 넣는다 |
-| `EMBEDDING_PROVIDER` | `tei` | `api`로 바꾸면 OpenAI 호환 `/embeddings`(1024차원)를 쓴다. 처리방침 국외 이전 표에 OpenAI를 먼저 올린 뒤에만 켠다 |
+| `EMBEDDING_PROVIDER` | `tei` | `tei`만 쓴다. 다른 값이면 서비스가 시작하지 않는다 |
 | `RERANK_PROVIDER` | `similarity` | `tei`는 `rerank` 프로필을 띄웠을 때만 쓴다 |
 
 기존 업로드를 `rag_nodes`에 다시 색인하려면 `q:ingest`에 `{"reindex": true}`를 넣는다. 그다음 `run_eval.py`로 검색 품질을 본다.
@@ -252,7 +253,7 @@ docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/i
 docker compose -p push-ai --env-file /opt/push-be/.env -f /opt/push-be/current/infra/vps/compose.yaml exec ingest-worker python eval/rag/run_eval.py --engine llamaindex
 ```
 
-`meetsTarget`이 `false`면 VPS를 올리거나 `EMBEDDING_PROVIDER=api`를 기본으로 둔다. `api`는 처리방침 국외 이전 표(7·8항)에 OpenAI를 올리고 문서를 시행한 뒤에만 쓴다.
+`meetsTarget`이 `false`면 VPS를 올린다.
 
 ## 관리 엔드포인트
 

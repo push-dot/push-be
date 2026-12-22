@@ -18,11 +18,13 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from app.config import site_writes_off
 from app.domain.access_mode import AccessMode
 from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
 from app.harness.approval import (
     approval_conversation_id,
@@ -39,7 +41,7 @@ from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.site_tools import SITE_TOOLS
@@ -494,9 +496,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
-
-
-SITE_ACTIONS_FLAG = "BOT_SITE_ACTIONS_ENABLED"
 
 
 def _flag_on(name: str) -> bool:
@@ -976,7 +975,7 @@ async def _apply_rows(args, db) -> list[dict]:
 
 
 _STAGE_APPLICATION = (
-    "SELECT a.stage, coalesce(j.title, p.title, '') AS title "
+    "SELECT a.stage, coalesce(j.title, p.title, '') AS title, p.id AS posting_id "
     "FROM applications a "
     "JOIN jobs j ON j.id = a.job_id "
     "LEFT JOIN job_postings p ON p.id = j.source_posting_id "
@@ -1008,6 +1007,9 @@ async def _stage_rows(args, db) -> list[dict]:
         {"label": "지원", "value": str(_cell(row, "title") or ""), "verbatim": True},
         {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
     ]
+    # Core answers 409 APPLICATION_WITHDRAWN from then on; only a Push posting takes applications.
+    if stage == "WITHDRAWN" and _cell(row, "posting_id"):
+        rows.append({"label": "바뀌는 것", "value": "이 공고에는 다시 지원할 수 없어요"})
     if note:
         rows.append({"label": "메모", "value": str(note), "verbatim": True})
     return rows
@@ -1561,7 +1563,7 @@ async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     user_id = None if query is None else _user_id(ctx)
     return await judge_fit(
         args.requirements, args.keywords, args.description, args.content,
-        await read_plan(query, user_id), gate=gate, job_id=job_id, user_id=user_id)
+        await read_plan(query, user_id), permit=AiPermit(ctx.db.q if ctx.db else None, user_id), gate=gate, job_id=job_id, user_id=user_id)
 
 
 async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
@@ -1657,7 +1659,7 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
 
     A second read of the same text in one thread is a one-line reference.
     """
-    if args.name == "site_apply" and not _flag_on(SITE_ACTIONS_FLAG):
+    if args.name == "site_apply" and site_writes_off():
         return {"error": "NOT_FOUND"}
     try:
         text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
@@ -1856,6 +1858,7 @@ def _spec(
 # What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
 # 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
 CARD_LABEL = {
+    "open_code_session": "Code에 보내기",
     "site_open": "사이트 열기",
     "site_click": "사이트에서 누르기",
     "site_type": "사이트에 입력",
@@ -1923,7 +1926,8 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/posts"),
     _spec("get_fit_score", Tier.READ, FitArgs, _get_fit_score, "공고와 얼마나 맞는지 봐요"),
     _spec("search_career_context", Tier.READ, CareerQuery, _search_career, "내 경력 자료를 찾아요"),
-    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
+    ToolSpec("open_code_session", Tier.SAFE_WRITE, OpenCodeSessionArgs, open_code_session,
+             lambda _args: "이 내용을 Code에 보내요", display=code_card),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
@@ -2042,9 +2046,13 @@ FLAG_TOOL_ENV = {
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",
-    # External recruiting-site login, form filling and submit. Off unless the flag is on.
-    **{tool.name: SITE_ACTIONS_FLAG for tool in (*SITE_TOOLS, *VAULT_TOOLS)},
 }
+
+
+# Reading a site stays on where site writes are off. A click can submit a form, so it counts as a write.
+# A secret is only ever asked for to log in somewhere, so the secure input goes with it.
+_SITE_WRITE_TOOLS = (frozenset(tool.name for tool in [*SITE_TOOLS, *VAULT_TOOLS])
+                     - {"site_open", "site_close", "view_page"})
 
 
 _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
@@ -2064,5 +2072,6 @@ def enabled_personal_tools() -> list[ToolSpec]:
         APPLY_LINK if tool.name == "apply_to_posting" and apply_on_web_only() else tool
         for tool in PERSONAL_TOOLS
         if not (tool.name in _TASK_TOOLS and tasks_off())
+        and not (tool.name in _SITE_WRITE_TOOLS and site_writes_off())
         and ((flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag))
     ]

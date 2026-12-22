@@ -2,7 +2,7 @@ import os
 
 import httpx
 
-from app.embedding.api import ApiEmbedder, SimilarityReranker
+from app.embedding.api import SimilarityReranker
 from app.embedding.cache import CachedEmbedder
 from app.embedding.tei import TeiEmbedder, TeiReranker
 
@@ -15,20 +15,12 @@ def _provider() -> str:
     return _env("EMBEDDING_PROVIDER", "tei").lower()
 
 
-def _api(client: httpx.AsyncClient) -> ApiEmbedder:
-    return ApiEmbedder(
-        _env("EMBEDDING_API_BASE_URL", _env("AI_BASE_URL", "https://openrouter.ai/api/v1")),
-        _env("EMBEDDING_API_KEY", os.environ.get("OPENROUTER_API_KEY", "")),
-        _env("EMBEDDING_API_MODEL", "openai/text-embedding-3-small"),
-        client)
-
-
 def get_embedder(client: httpx.AsyncClient, redis=None):
-    if _provider() == "api":
-        inner = _api(client)
-    else:
-        inner = TeiEmbedder(_env("TEI_EMBED_URL", "http://embed:80"), client,
-                            model=_env("TEI_EMBED_MODEL", "BAAI/bge-m3"))
+    # Embeddings are made on our own server. Users' texts never go to an outside provider for this.
+    if _provider() != "tei":
+        raise RuntimeError("EMBEDDING_PROVIDER must be tei")
+    inner = TeiEmbedder(_env("TEI_EMBED_URL", "http://embed:80"), client,
+                        model=_env("TEI_EMBED_MODEL", "BAAI/bge-m3"))
     return CachedEmbedder(inner, redis) if redis is not None else inner
 
 

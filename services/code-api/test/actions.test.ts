@@ -76,7 +76,7 @@ async function setup(prUrl: string | null = "https://github.com/push/app/pull/7"
   const tools: ToolEnv = { secret: "core-secret", origin: "", binding: { fetch: (request) => core.fetch(request) }, fetchImpl: fetch, nowMs: () => NOW.getTime() };
   const runs: Array<Promise<unknown>> = [];
   const runtime = new SessionRuntime(store, runner, () => NOW, tools, (promise) => { runs.push(promise); });
-  const deps: CodeDeps = { store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
+  const deps: CodeDeps = { store, transferOf: async () => ({ agreed: true, needs: null }), host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const seen: Array<string> = [];
   const call = async (method: string, path: string, body = "", extra: { key?: string; userId?: string } = {}) => {
@@ -90,11 +90,11 @@ async function setup(prUrl: string | null = "https://github.com/push/app/pull/7"
   await store.insertSession({ id, ownerUserId: USER, title: "t", repoFullName: "push/app", conversationId: null, approvalId: null, botId: null, model: null, idempotencyKey: null, at: NOW.toISOString() });
   if (prUrl) {await store.setPrUrl(id, prUrl, NOW.toISOString());}
   /** One run that proposes these drafts. */
-  const propose = async (drafts: Array<ActionDraft>): Promise<Array<Proposal>> => {
+  const propose = async (drafts: Array<ActionDraft>, sent: JsonObject = {}): Promise<Array<Proposal>> => {
     runner.drafts = drafts;
     const before = runner.proposals.length;
     await runtime.fetch(new Request("https://code-session/start", {
-      method: "POST", headers: { "x-push-act-as": USER, "x-code-session": id, "content-type": "application/json" }, body: JSON.stringify({ text: "go" }),
+      method: "POST", headers: { "x-push-act-as": USER, "x-code-session": id, "content-type": "application/json" }, body: JSON.stringify({ text: "go", ...sent }),
     }));
     await Promise.all(runs.splice(0));
     return runner.proposals.slice(before);
@@ -157,6 +157,20 @@ test("a run's proposals become pending actions; repeats collapse; GET lists them
   const bad = await api.call("GET", `${api.base}?status=nope`);
   assert.equal(bad.status, 400);
   await api.clean();
+});
+
+test("a merge, an issue and a comment wait for the user in every access mode", async () => {
+  for (const accessMode of ["ALWAYS_ASK", "AUTO", "BYPASS", "READ_ONLY"]) {
+    const api = await setup();
+    await api.propose([
+      { type: "merge", title: "Rename the flag", body: null, target: null },
+      { type: "issue", title: "Flaky test", body: "Seen twice.", target: null },
+      { type: "comment", title: null, body: "Ready for review.", target: null },
+    ], { accessMode, access_mode: accessMode });
+    const listed = await api.call("GET", `${api.base}?status=PENDING`);
+    assert.equal(listed.json.data?.length, 3, accessMode);
+    assert.deepEqual(api.core.calls.map((item) => item.path.split("/").pop()).filter((op) => op !== "pull-state"), [], accessMode);
+  }
 });
 
 test("proposals that cannot be actions are refused: merge without the session's pull request, a comment without text", async () => {

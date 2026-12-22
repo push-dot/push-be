@@ -101,6 +101,7 @@ export interface CoreEnv {
   MEMORY_CONSENT_2_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
+  BOT_SITE_ACTIONS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
   BROWSER_WORKER_ORIGIN?: string;

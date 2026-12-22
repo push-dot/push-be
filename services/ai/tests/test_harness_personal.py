@@ -37,7 +37,7 @@ _TIERS = {
     "list_posts": Tier.READ,
     "get_fit_score": Tier.READ,
     "search_career_context": Tier.READ,
-    "open_code_session": Tier.READ,
+    "open_code_session": Tier.SAFE_WRITE,
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
     "read_guide": Tier.READ,

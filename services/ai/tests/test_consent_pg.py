@@ -12,7 +12,7 @@ from app.harness.consent import CONSENT_REQUIRED, require_consent
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")
-pytestmark = pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")
+pytestmark = [pytest.mark.real_permit, pytest.mark.skipif(not URL, reason="BILLING_PG_URL is not set")]
 
 
 @pytest.fixture

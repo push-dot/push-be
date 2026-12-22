@@ -82,7 +82,7 @@ test("personal create without reference consent is 403 and does not insert", asy
   assert.equal(sqls.some((sql) => sql.includes("INSERT INTO conversations")), false);
 });
 
-test("a personal message without reference consent is 403 and an employer message is not", async () => {
+test("without the AI transfer agreement a personal and a company message are both 403", async () => {
   resetLimits();
   const personal = await handle(post("/api/v1/conversations/" + CONV + "/messages", JSON.stringify({
     text: "안녕",
@@ -123,8 +123,9 @@ test("a personal message without reference consent is 403 and an employer messag
     }
     return { rows: [], rowCount: 0 };
   }));
-  assert.equal(employer.status, 202);
-  assert.equal(queued, true);
+  assert.equal(employer.status, 403);
+  assert.equal((await readJson<{ error: { code: string } }>(employer)).error.code, "CONSENT_REQUIRED");
+  assert.equal(queued, false);
 });
 
 test("employer create without a verified company is 403 BUSINESS_NOT_VERIFIED", async () => {
@@ -252,6 +253,9 @@ test("an ULTRA pdf upload goes to R2 and the row keeps only its key and size", a
       params = next ?? [];
       return { rows: [], rowCount: 1 };
     }
+    if (sql.includes("INSERT INTO ai_jobs")) {
+      return { rows: [{ id: "job-ingest", queue: "q:ingest" }], rowCount: 1 };
+    }
     if (sql.includes("FROM conversations") || sql.includes("company_members")) {
       return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };
     }
@@ -264,6 +268,78 @@ test("an ULTRA pdf upload goes to R2 and the row keeps only its key and size", a
   assert.deepEqual(params.slice(5), [key, bytes.byteLength, authRow.id]);
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
   assert.equal(bucket.objects.get(key)?.contentType, "application/pdf");
+});
+
+test("an ULTRA pdf upload queues one ingest job with the attachment id", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("%PDF-1.7 attached");
+  const form = new FormData();
+  form.append("file", new File([bytes], "cv.pdf", { type: "application/pdf" }));
+  const jobs: Array<Array<unknown>> = [];
+  const deletes: Array<Array<unknown>> = [];
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env({ FILES: bucket }), deps(async (sql, next) => {
+    if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-ingest" }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
+    if (sql.includes("AS used_bytes")) {return { rows: [{ plan: "ULTRA", used_bytes: 0 }], rowCount: 1 };}
+    if (sql.includes("FROM conversations") || sql.includes("company_members")) {
+      return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO conversation_attachments")) {return { rows: [], rowCount: 1 };}
+    if (sql.includes("INSERT INTO ai_jobs")) {
+      jobs.push(next ?? []);
+      return { rows: [{ id: "job-ingest", queue: "q:ingest" }], rowCount: 1 };
+    }
+    if (sql.includes("DELETE FROM conversation_attachments")) {
+      deletes.push(next ?? []);
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  }));
+  assert.equal(res.status, 201);
+  const id = (await readJson<{ data: { id: string } }>(res)).data.id;
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0][1], "ingest");
+  assert.deepEqual(JSON.parse(String(jobs[0][7])), { attachmentId: id });
+  assert.deepEqual(deletes, []);
+});
+
+test("a failed ingest queue leaves neither the attachment row nor the object", async () => {
+  resetLimits();
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("%PDF-1.7 attached");
+  const form = new FormData();
+  form.append("file", new File([bytes], "cv.pdf", { type: "application/pdf" }));
+  let attachmentId = "";
+  const deletes: Array<Array<unknown>> = [];
+  const res = await handle(post("/api/v1/conversations/" + CONV + "/attachments", form), env({ FILES: bucket }), deps(async (sql, next) => {
+    if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
+    if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-ingest-fail" }], rowCount: 1 };}
+    if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
+    if (sql.includes("AS used_bytes")) {return { rows: [{ plan: "ULTRA", used_bytes: 0 }], rowCount: 1 };}
+    if (sql.includes("FROM conversations") || sql.includes("company_members")) {
+      return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO conversation_attachments")) {
+      attachmentId = String((next ?? [])[0]);
+      return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("INSERT INTO ai_jobs")) {throw new Error("queue down");}
+    if (sql.includes("DELETE FROM conversation_attachments")) {
+      deletes.push(next ?? []);
+      return { rows: [], rowCount: 1 };
+    }
+    return { rows: [], rowCount: 0 };
+  }));
+  assert.equal(res.status, 500);
+  const key = `attachments/${CONV}/${attachmentId}`;
+  assert.notEqual(attachmentId, "");
+  assert.deepEqual(deletes, [[attachmentId]]);
+  assert.deepEqual(bucket.deleted, [key]);
+  assert.equal(bucket.objects.has(key), false);
 });
 
 test("a message intent is stored on the chat job payload", async () => {
@@ -342,6 +418,7 @@ test("a company member posts on a conversation they did not create", async () =>
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-team" }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
@@ -428,6 +505,7 @@ const interviewOnPlan = async (plan: string | null, key: string) => {
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: key }], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
       inserted = true;
@@ -464,6 +542,7 @@ test("interview without ai on a PRO company plan is queued", async () => {
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-pro" }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
@@ -833,6 +912,9 @@ const ultraConversation = (sqls: Array<string>, pool: { plan: string | null; use
   if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-rules" }], rowCount: 1 };}
   if (sql.includes("AS used_bytes")) {return { rows: [pool], rowCount: 1 };}
   if (sql.includes("FROM conversations")) {return { rows: [{ id: CONV, company_id: COMPANY, plan: "ULTRA", verified_at: NOW.toISOString() }], rowCount: 1 };}
+  if (sql.includes("INSERT INTO ai_jobs")) {
+    return { rows: [{ id: "00000000-0000-4000-8000-0000000000e1", queue: "q:ingest" }], rowCount: 1 };
+  }
   return { rows: [], rowCount: 0 };
 });
 

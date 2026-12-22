@@ -1,3 +1,4 @@
+import { requireAgentConsent } from "../agent-consent.ts";
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
 import { aheadText, resolveLang, waitingText } from "../reply-lang.ts";
@@ -6,10 +7,11 @@ import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
 import { one, query } from "../db.ts";
 import { attachmentObjectKey, objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
-import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requireUuid, uuid5Url } from "../http.ts";
+import { HttpError, codePoints, data, downloadHeaders, noContent, requireUuid, uuid5Url } from "../http.ts";
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { nextMonthlyReset } from "../jobs/credits.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import { CODE_OFF_MESSAGE, codeOff } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
@@ -64,19 +66,11 @@ export const CANONICAL_ACCESS: AccessModes = {
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
 const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE", "LOOP_GUARD"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
-const AGENT_CONSENT = "SELECT COALESCE((SELECT ai_transfer_at IS NOT NULL FROM user_consents WHERE user_id = $1), false) AND COALESCE((SELECT allow_ai_read_my_files FROM user_settings WHERE user_id = $1), true) AS reference_data";
 export const SAVED_ACCESS_MODE = "SELECT to_jsonb(s)->>'ai_access_mode' AS ai_access_mode FROM user_settings s WHERE s.user_id = $1";
 const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, revision = e.revision + 1, updated_at = $3"
   + " WHERE e.user_id = $1 AND e.archived = false"
   + ` AND e.id IN (${EVIDENCE_REFS} AND m.conversation_id = $2)`
   + ` AND e.id NOT IN (${EVIDENCE_REFS} AND m.conversation_id <> $2)`;
-
-export async function requireAgentConsent(ctx: Ctx): Promise<void> {
-  const row = await one(ctx.deps.query, AGENT_CONSENT, [ctx.user.id]);
-  if (!asBool(row?.reference_data)) {
-    throw new HttpError(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required");
-  }
-}
 
 function flag(value: string | undefined): boolean {
   const v = (value || "").trim().toLowerCase();
@@ -476,7 +470,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   // The worker reads context.documentId into the prompt; only the caller's live documents may go there.
   if ((contextDocumentId !== null && contextDocumentId !== undefined) && !contextDocument) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   rejectArchived(contextDocument);
-  if ((owned.company_id === null || owned.company_id === undefined)) {await requireAgentConsent(ctx);}
+  await requireAgentConsent(ctx, { ownFiles: owned.company_id === null || owned.company_id === undefined });
   await allowChat(ctx, ai);
   const canonical = access ? CANONICAL_ACCESS[access] : CANONICAL_ACCESS[String(saved?.ai_access_mode ?? "")] ?? "AUTO";
   if (ai && owned && (owned.company_id !== null && owned.company_id !== undefined)) {ai.effort = effortFor("EMPLOYER", owned.plan);}
@@ -562,7 +556,9 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     await query(ctx.deps.query,
       "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
       [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
+    await enqueueIngest(ctx, { attachmentId: id });
   } catch (error) {
+    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch(() => undefined);
     await bucket.delete(key).catch(() => undefined);
     throw error;
   }
@@ -628,6 +624,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   if (optionId === "start_code") {
     if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
     assertPlanAllows(ctx.user.plan, "code_session");
+    await requireAgentConsent(ctx, { ownFiles: false });
   }
   const kind = String(row.kind ?? "");
   // A vault card is answered through /api/v1/vault: its answer carries or checks what the generic route cannot.

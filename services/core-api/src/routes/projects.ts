@@ -1,3 +1,4 @@
+import { requireAgentConsent } from "../agent-consent.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, hashJson, parseUuid, requireUuid, sha256Hex } from "../http.ts";
@@ -708,7 +709,10 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   if (run.payload_hash && String(approval.payload_hash) !== String(run.payload_hash)) {throw approvalStale("approved content has changed");}
   await assertStartLimits(ctx, access);
   const plan = String(ctx.user.plan ?? "FREE").toUpperCase();
-  if (access === "CREDIT") {await assertCreditPath(ctx, String(run.project_id), plan);}
+  if (access === "CREDIT") {
+    await requireAgentConsent(ctx, { ownFiles: false });
+    await assertCreditPath(ctx, String(run.project_id), plan);
+  }
   const now = ts(ctx.now);
   let reserved: bigint | null = null;
   if (access === "CREDIT") {reserved = await reserveRunCredits(ctx, runId, plan);}
@@ -728,14 +732,16 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
   }
   let token: string | null = null;
   let secretWritten = false;
-  let managedHash: string | null = null;
+  let managedHash = "";
   try {
     token = await installationToken(ctx, installationId, { repo: repoFullName });
     let secretValue: string;
     if (access === "CREDIT") {
-      const issued = await issueRunKey(ctx, runId, reserved ?? 0n);
+      const issued = await issueRunKey(ctx, runId, reserved ?? 0n, async (hash) => {
+        managedHash = hash;
+        await query(ctx.deps.query, "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1", [runId, hash, now]);
+      });
       secretValue = issued.key;
-      managedHash = issued.hash;
     } else {
       secretValue = key ?? "";
     }

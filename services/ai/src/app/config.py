@@ -120,6 +120,13 @@ def load_config() -> Config:
     )
 
 
+def site_writes_off() -> bool:
+    """The terms say the Bot neither logs in, fills in nor submits anything on outside sites: off until
+    BOT_SITE_ACTIONS_ENABLED=true, in Core and here together. With it goes what only those need: secure
+    input, kept cookies and the site record. Reading a public page stays on."""
+    return os.environ.get("BOT_SITE_ACTIONS_ENABLED") != "true"
+
+
 def require_core_notify(cfg: Config) -> None:
     """Production workers must reach core's ai-done; missing values would skip every
     notice silently."""

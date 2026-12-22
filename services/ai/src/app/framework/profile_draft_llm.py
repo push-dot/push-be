@@ -8,6 +8,7 @@ from typing import Annotated
 
 from pydantic import AliasChoices, BaseModel, BeforeValidator, ConfigDict, Field
 
+from app.domain.errors import DomainError
 from app.domain.profile_draft import parse_profile_draft
 
 logger = logging.getLogger(__name__)
@@ -159,7 +160,7 @@ def _normalize(parsed: ProfileDraftExtraction) -> dict:
     }
 
 
-async def _extract(text: str, *, plan: str, config, cls) -> dict:
+async def _extract(text: str, *, permit, plan: str, config, cls) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from app.domain.plan_levers import levers_for
@@ -168,7 +169,7 @@ async def _extract(text: str, *, plan: str, config, cls) -> dict:
 
     levers = levers_for("PERSONAL", plan, config)
     model = chat_model_for(
-        replace(levers, effort=""), streaming=False, config=config, cls=cls, temperature=0
+        replace(levers, effort=""), permit=permit, streaming=False, config=config, cls=cls, temperature=0
     )
     messages = [
         SystemMessage(content=_SYSTEM + "\n\n" + DATA_RULE),
@@ -180,15 +181,18 @@ async def _extract(text: str, *, plan: str, config, cls) -> dict:
     return _normalize(parsed)
 
 
-async def parse_profile_draft_llm(text: str, *, plan: str = "FREE", config=None, cls=None) -> dict:
-    """LLM profile draft, falling back to the label parser on any failure."""
+async def parse_profile_draft_llm(text: str, *, permit, plan: str = "FREE", config=None, cls=None) -> dict:
+    """LLM profile draft, falling back to the label parser on any failure or without the user's AI agreement."""
     fallback = parse_profile_draft(text)
     if config is None or not text or not text.strip():
         return fallback
     try:
         return await asyncio.wait_for(
-            _extract(text, plan=plan, config=config, cls=cls), PROFILE_DRAFT_LLM_TIMEOUT_S
+            _extract(text, permit=permit, plan=plan, config=config, cls=cls), PROFILE_DRAFT_LLM_TIMEOUT_S
         )
+    except DomainError as err:
+        logger.info("profile draft made by the label parser code=%s", err.code)
+        return fallback
     except Exception:
         logger.warning("profile draft LLM parse failed; using label parser", exc_info=True)
         return fallback

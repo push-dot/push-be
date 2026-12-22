@@ -1,4 +1,6 @@
+import { requireAgentConsent } from "./agent-consent.ts";
 import { costCoveredBy } from "./credit-multiplier.ts";
+import { query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
@@ -9,9 +11,11 @@ const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_O
 
 /**
  * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
- * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80).
+ * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80). `store` keeps the hash with the run.
  */
-export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint): Promise<{ key: string; hash: string }> => {
+export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>): Promise<{ key: string; hash: string }> => {
+  // Every request of a run goes out with this key, so no key means nothing is sent.
+  await requireAgentConsent(ctx, { ownFiles: false });
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {throw new HttpError(503, "NOT_CONFIGURED", "the credit path is not configured");}
   const limit = Number(costCoveredBy(amountMicro)) / 1_000_000;
@@ -25,7 +29,37 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint):
   const key = String(body.key ?? "");
   const hash = String(asJsonObject(body.data).hash ?? "");
   if (!key || !hash) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
+  // The caller takes the key back when this or anything after it fails.
+  await store(hash);
+  // Taken back before the hash was stored: stopRunKeys did not find this key. Taken back later: it does.
+  await requireAgentConsent(ctx, { ownFiles: false });
   return { key, hash };
+};
+
+/** Turns a key off. Unlike a deleted key it still tells what it spent, so the run can be charged. */
+const disableRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => {
+  const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
+  if (!provisioning) {return false;}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },
+      body: JSON.stringify({ disabled: true }),
+    }).catch(() => null);
+    if (res && (res.ok || res.status === 404)) {return true;}
+  }
+  return false;
+};
+
+const LIVE_KEYS = `SELECT managed_key_hash AS hash FROM code_run_credits WHERE user_id = $1 AND status = 'RESERVED' AND managed_key_hash <> '' AND NOT key_revoked
+  UNION ALL SELECT managed_key_hash FROM project_run_credits WHERE user_id = $1 AND status = 'RESERVED' AND managed_key_hash <> '' AND NOT key_revoked`;
+
+/** The user took the AI transfer agreement back: a run that is going cannot send anything more. */
+export const stopRunKeys = async (ctx: Ctx): Promise<void> => {
+  const { rows } = await query(ctx.deps.query, LIVE_KEYS, [ctx.user.id]);
+  const stopped = await Promise.all(rows.map((row) => disableRunKey(ctx, String(row.hash))));
+  const left = stopped.filter((ok) => !ok).length;
+  if (left > 0) {console.error(`consent: ${left} run keys could not be turned off`);}
 };
 
 /** Revokes a run key after the workflow completes. A missing key counts as revoked. */

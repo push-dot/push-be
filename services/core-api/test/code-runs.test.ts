@@ -33,6 +33,8 @@ type Call = { sql: string; params: Array<unknown> };
 type Fetched = { url: string; method: string; body: string };
 
 interface World {
+  /** The AI transfer agreement (default true). */
+  agreed?: boolean;
   plan?: string;
   balance?: number;
   sessionRepo?: string | null;
@@ -74,6 +76,7 @@ const rows = (list: Array<Row>): QueryResult => ({ rows: list, rowCount: list.le
 const answer = (world: World, calls: Array<Call>) => async (sql: string, params: Array<unknown> = []): Promise<QueryResult> => {
   calls.push({ sql, params });
   if (sql.includes("rate_limits")) {return rows([{ hits: 1 }]);}
+  if (sql.includes("ai_transfer_at")) {return rows([{ reference_data: world.agreed !== false }]);}
   if (sql.includes("FROM users") && sql.includes("display_name")) {
     return rows([{ id: USER, display_name: "Ada", locale: "ko", plan: world.plan ?? "ULTRA", subscription_status: "ACTIVE", created_at: NOW, is_employer: false }]);
   }
@@ -163,7 +166,7 @@ test("start reserves the plan cap and mints the repository token, and issues no 
   assert.equal(calls.some((item) => item.sql.includes("managed_key_hash =")), false);
   const minted = fetched.find((item) => item.url.endsWith("/app/installations/42/access_tokens"));
   assert.deepEqual(JSON.parse(minted?.body ?? "{}"), {
-    repositories: ["app"], permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+    repositories: ["app"], permissions: { contents: "read", metadata: "read" },
   });
 });
 
@@ -471,6 +474,24 @@ test("push-token and pull-request act as the user when they authorized the app, 
   const unconnected = await call(`/api/v1/internal/code-runs/${RUN}/push-token`, {}, { ...world, installation: false });
   assert.equal(unconnected.json.error?.code, "GITHUB_NOT_CONNECTED");
   assert.equal(JSON.stringify(unconnected.json).includes(USER_TOKEN), false);
+});
+
+test("an agreement taken back while the key is made leaves no usable key", async () => {
+  const world: World = { run: { run_id: RUN, amount_micro: "15000000", status: "RESERVED" } };
+  let asked = 0;
+  Object.defineProperty(world, "agreed", { get: () => { asked += 1; return asked === 1; } });
+  const { res, json, fetched } = await call(`/api/v1/internal/code-runs/${RUN}/key`, {}, world);
+  assert.equal(res.status, 403);
+  assert.equal(json.error?.code, "CONSENT_REQUIRED");
+  assert.deepEqual(fetched.map((c) => c.method), ["POST", "DELETE"]);
+});
+
+test("no run starts and no key is made without the AI transfer agreement", async () => {
+  const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app", agreed: false });
+  assert.equal(res.status, 403);
+  assert.equal(json.error?.code, "CONSENT_REQUIRED");
+  assert.equal(fetched.length, 0);
+  assert.ok(!calls.some((c) => c.sql.startsWith("INSERT INTO code_run_credits")));
 });
 
 test("a run start never hands out the user token", async () => {

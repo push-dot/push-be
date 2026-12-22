@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.infrastructure import store_jobs
 from app.infrastructure.store_jobs import ReferenceSampleStore
 
 asyncpg = pytest.importorskip("asyncpg")
@@ -35,7 +36,12 @@ async def person(db, version):
     return user
 
 
-async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered(db):
+async def test_no_agreement_counts_while_the_feature_is_not_offered(db):
+    assert (await ReferenceSampleStore(db).context(await person(db, "2.0")))["reference_data"] is False
+
+
+async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered(db, monkeypatch):
+    monkeypatch.setattr(store_jobs, "REFERENCE_AVAILABLE", True)
     store = ReferenceSampleStore(db)
     old = await store.context(await person(db, None))
     assert old["reference_data"] is False
@@ -49,10 +55,12 @@ async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered
     assert (await store.context(user))["connected"] is True
 
 
-async def test_a_sample_is_written_and_read_and_has_no_text_column(db):
+async def test_a_sample_is_written_and_read_and_has_no_text_column(db, monkeypatch):
     store = ReferenceSampleStore(db)
     user = await person(db, "2.0")
     await store.insert(uuid4(), user, "ops", 3, 60, 60, "FREE", {"has_metric": True}, {"keyword": 1})
+    assert await store.list_for_prompt("ops") == [], "nobody reads one while the feature is not offered"
+    monkeypatch.setattr(store_jobs, "REFERENCE_AVAILABLE", True)
     (row,) = [r for r in await store.list_for_prompt("ops") if r["source_user_id"] == user]
     assert (row["tenure_years"], row["score_band"], row["features"]) == (3, 60, {"has_metric": True})
     columns = await db.q().fetch(

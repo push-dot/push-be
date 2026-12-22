@@ -20,6 +20,7 @@ from app.infrastructure.store_ai import AiUsageStore
 from app.queue.admin import AdminJobs
 from app.queue.credits import ShortBalance, available_micro, raise_hold, release_job, settle_job
 from app.queue.dispatcher import PgJobs
+from tests.permits import PERMIT
 
 NOW = datetime(2026, 11, 9, 12, 0, tzinfo=timezone.utc)
 
@@ -372,7 +373,7 @@ async def test_a_fit_judge_on_a_cancelled_job_releases_its_reservation(pg, monke
                 "name": self.schema.__name__, "id": "fit",
                 "args": {"tech_stack": 5, "experience_link": 5, "career_level": 5, "keyword": 5, "domain": 5}}])
 
-    await judge_fit([], ["Python"], "", "Python", "FREE", cls=Cancelled, gate=gate, job_id=jid, user_id=user)
+    await judge_fit([], ["Python"], "", "Python", "FREE", permit=PERMIT, cls=Cancelled, gate=gate, job_id=jid, user_id=user)
     # The fit judge never settles after the call, so the callback must not leave the row RESERVED.
     assert await pool.fetchval("SELECT status FROM ai_usage WHERE job_id = $1", jid) == "RELEASED"
     month = datetime.now(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)

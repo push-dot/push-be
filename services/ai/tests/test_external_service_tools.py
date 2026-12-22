@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -211,6 +212,27 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
     assert {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} <= names
 
 
+async def test_outside_sites_are_read_but_never_filled_in_or_submitted(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+    from app.harness.personal.site_tools import SITE_TOOLS
+
+    site = {tool.name for tool in SITE_TOOLS}
+    monkeypatch.delenv("BOT_SITE_ACTIONS_ENABLED", raising=False)
+    assert site & {tool.name for tool in enabled_personal_tools()} == {
+        "site_open", "site_close", "view_page"}
+    assert "외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요" in fixed_prompt()
+    assert "fill_form" not in fixed_prompt()
+    secrets = {"request_secure_input", "request_secret_use"}
+    assert not secrets & {tool.name for tool in enabled_personal_tools()}
+    assert "로그인 정보를 저장하는 기능은 아직 없어요" in fixed_prompt()
+    assert "request_secure_input" not in fixed_prompt() and "보안 입력" not in fixed_prompt()
+    assert "같은 민감한 값을 채팅으로 물어보지 않아요" in fixed_prompt()
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+    assert site | secrets <= {tool.name for tool in enabled_personal_tools()}
+    assert "request_secure_input" in fixed_prompt()
+    assert "fill_form" in fixed_prompt()
+
+
 async def test_tasks_and_suggestions_are_off_on_production(monkeypatch):
     from app.harness.personal.prompt import fixed_prompt
 
@@ -248,5 +270,6 @@ async def test_code_is_off_on_production_for_every_plan(monkeypatch):
 
     monkeypatch.delenv("APP_ENV", raising=False)
     monkeypatch.delenv("CODE_ENABLED", raising=False)
-    result = await open_code_session(None, OpenCodeSessionArgs())
+    nothing = SimpleNamespace(db=None, user_id="", conversation_id="", job_id="")
+    result = await open_code_session(nothing, OpenCodeSessionArgs())
     assert result["error"] == "CODE_UNAVAILABLE"

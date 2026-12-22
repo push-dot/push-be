@@ -200,7 +200,7 @@ jobs:
           node .github/scripts/check-pins.mjs
           node --test .github/scripts/check-pins.test.mjs
           node --test .github/scripts/check-config.test.mjs
-          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh
+          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh scripts/neon-backup-branch.sh
       - name: contracts are generated
         run: |
           npm run contracts
@@ -667,7 +667,6 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           ADMIN_TOKENS: ${{ secrets.ADMIN_TOKENS }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
           EXPO_ACCESS_TOKEN: ${{ secrets.EXPO_ACCESS_TOKEN }}
@@ -696,7 +695,6 @@ jobs:
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           QUEUE_BACKEND: ${{ vars.QUEUE_BACKEND }}
           EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
-          EMBEDDING_API_MODEL: ${{ vars.EMBEDDING_API_MODEL }}
           RERANK_PROVIDER: ${{ vars.RERANK_PROVIDER }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
           NEON_STORAGE_LIMIT_BYTES: ${{ vars.NEON_STORAGE_LIMIT_BYTES }}
@@ -778,11 +776,11 @@ jobs:
           jq -nr '
             env
             | {DATABASE_URL, REDIS_PASSWORD, AI_SHARED_SECRET, INTERNAL_API_SECRET, INTERNAL_JOB_TOKEN,
-               DISPATCH_SECRET, ADMIN_TOKEN, ADMIN_TOKENS, OPENROUTER_API_KEY, EMBEDDING_API_KEY, RESEND_API_KEY,
+               DISPATCH_SECRET, ADMIN_TOKEN, ADMIN_TOKENS, OPENROUTER_API_KEY, RESEND_API_KEY,
                DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
-               QUEUE_BACKEND, EMBEDDING_PROVIDER, EMBEDDING_API_MODEL,
+               QUEUE_BACKEND, EMBEDDING_PROVIDER,
                RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, MODEL_PRO, MODEL_ULTRA, ALERT_EMAIL_TO,
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,
                INGEST_WORKER_CONCURRENCY, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,

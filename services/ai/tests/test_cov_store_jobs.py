@@ -7,7 +7,11 @@ from app.db import ConflictError, NotFoundError
 from app.domain.entities import GapAnalysis, JobPosting, RequirementMatch
 from app.domain.pagination import Cursor
 from app.infrastructure.store_jobs import (
-    _ANALYSIS_COLS, _JOB_COLS, GapAnalysisStore, JobStore, ReferenceSampleStore,
+    _ANALYSIS_COLS,
+    _JOB_COLS,
+    GapAnalysisStore,
+    JobStore,
+    ReferenceSampleStore,
 )
 from tests.cov_fakes import NOW, USER, assert_scoped, entity, fake_db, page, row
 
@@ -86,13 +90,14 @@ async def test_gap_analysis_store():
     assert_scoped(conn.last, USER)
 
 
-async def test_reference_sample_store():
+async def test_reference_sample_store(monkeypatch):
+    monkeypatch.setattr("app.infrastructure.store_jobs.REFERENCE_AVAILABLE", True)
     app_id, sid = uuid4(), uuid4()
     db, conn = fake_db({"plan": "PRO"}, None, USER, 70,
                        [{"job_category": "be", "tenure_years": 2, "score_band": "A", "features": {}}])
     s = ReferenceSampleStore(db)
     assert await s.context(USER) == {"plan": "PRO"}
-    assert conn.last[2] == (USER,) and "WHERE u.id = $1" in conn.last[1]
+    assert conn.last[2] == (USER, True) and "WHERE u.id = $1" in conn.last[1]
     await s.insert(sid, USER, "be", 2, 70, "A", "PRO", {"f": 1}, {"p": NOW})
     assert conn.last[2] == (sid, USER, "be", 2, 70, "A", {"p": "2026-01-02T03:04:05Z"},
                             "PRO", {"f": 1})

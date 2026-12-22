@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { verifyCodeRequest } from "../../code-api/src/hmac.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
@@ -29,7 +31,7 @@ type AiTransfer = { version: string | null; at: string | null; aiTransferValid: 
 type Memory = { enabled: boolean; consentVersion: string; coversSavedMemories: boolean; version: string | null; at: string | null };
 type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; aiTransfer: AiTransfer; conversationMemory: Memory } };
 const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false };
-const NO_REFERENCE = { available: true, version: null, at: null, askAgain: false };
+const NO_REFERENCE = { available: false, version: null, at: null, askAgain: false };
 const NO_MEMORY: Memory = { enabled: false, consentVersion: "1.1", coversSavedMemories: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
   version: null,
@@ -42,15 +44,17 @@ const EMPTY_TERMS: Terms = {
 };
 type Err = { error: { code: string; details: { field?: string } | null } };
 
+const APP_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+
 const env = (): CoreEnv => ({ APP_ENV: "production" });
 
 const deps = (query: Deps["query"]): Deps => ({ query, now: () => new Date(NOW) });
 
-const tokenRow = () => ({
+const tokenRow = (plan = "FREE") => ({
   id: USER,
   display_name: "Ada",
   locale: "ko",
-  plan: "FREE",
+  plan,
   subscription_status: "NONE",
   created_at: NOW,
   token_expires_at: "2099-01-01T00:00:00Z",
@@ -58,10 +62,10 @@ const tokenRow = () => ({
   consented_terms_version: TERMS_VERSION,
 });
 
-const authed = (seen: Array<Call>, extra: Deps["query"]): Deps["query"] => async (sql, params = []) => {
+const authed = (seen: Array<Call>, extra: Deps["query"], plan?: string): Deps["query"] => async (sql, params = []) => {
   seen.push({ sql, params });
   if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
-  if (sql.includes("access_tokens")) {return { rows: [tokenRow()], rowCount: 1 };}
+  if (sql.includes("access_tokens")) {return { rows: [tokenRow(plan)], rowCount: 1 };}
   return extra(sql, params);
 };
 
@@ -97,7 +101,7 @@ test("missing consent row is false and does not insert", async () => {
   assert.equal(consentSql(seen, "DELETE").length, 0);
 });
 
-test("existing consent returns the stored choice", async () => {
+test("a stored reference agreement counts as off while the feature is not offered", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(get(), env(), deps(authed(seen, async (sql) => {
@@ -108,7 +112,7 @@ test("existing consent returns the stored choice", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T03:04:05Z", referenceConsent: NO_REFERENCE, terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
+  assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T03:04:05Z", referenceConsent: NO_REFERENCE, terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
   assert.equal(consentSql(seen, "INSERT").length, 0);
 });
 
@@ -125,7 +129,7 @@ test("an older app that sends only referenceData true agrees to the AI transfer 
   const body = await read(res);
   assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "referenceConsent", "terms", "aiTransfer", "conversationMemory"]);
   assert.deepEqual(body.data, {
-    referenceData: true,
+    referenceData: false,
     updatedAt: "2026-10-21T00:00:00Z",
     referenceConsent: NO_REFERENCE,
     terms: EMPTY_TERMS,
@@ -166,7 +170,7 @@ test("aiTransfer true alone leaves reference data alone", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upserts.length, 1);
@@ -195,6 +199,70 @@ test("an AI transfer version without referenceData true is a validation error", 
   const body = parseJson<Err>(await res.text());
   assert.equal(body.error.details?.field, "aiTransferVersion");
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO user_consents")), false);
+});
+
+test("the AI transfer is agreed to and withdrawn without reference data", async () => {
+  for (const [aiTransfer, version] of [[true, "1.0"], [false, null]] as const) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(put({ aiTransfer }), env(), deps(authed(seen, async () => empty)));
+    assert.equal(res.status, 200);
+    const writes = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
+    assert.equal(writes.length, 1);
+    assert.match(writes[0].sql, /ai_transfer_version/);
+    assert.deepEqual(writes[0].params, version ? [USER, version, NOW] : [USER]);
+  }
+});
+
+test("taking the AI transfer agreement back turns off the key of every run that is going", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const sent: Array<{ url: string; method?: string; body: unknown }> = [];
+  let down = 1;
+  const res = await handle(put({ aiTransfer: false }), { ...env(), OPENROUTER_PROVISIONING_KEY: "provisioning" }, {
+    ...deps(authed(seen, async (sql) => (sql.includes("managed_key_hash") ? { rows: [{ hash: "h1" }, { hash: "h2" }], rowCount: 2 } : empty))),
+    fetch: async (input, init) => {
+      if (down > 0) {down -= 1; throw new Error("network");}
+      sent.push({ url: String(input), method: init?.method, body: init?.body });
+      return Response.json({});
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(new Set(sent.map((call) => `${call.method} ${new URL(call.url).pathname} ${String(call.body)}`)), new Set([
+    'PATCH /api/v1/keys/h1 {"disabled":true}', 'PATCH /api/v1/keys/h2 {"disabled":true}',
+  ]));
+  const cleared = seen.findIndex((call) => call.sql.includes("ai_transfer_at = NULL"));
+  assert.ok(cleared >= 0 && cleared < seen.findIndex((call) => call.sql.includes("managed_key_hash")), "no new key can be made once the live ones are read");
+});
+
+test("taking the AI transfer agreement back stops the running Code turns and project runs, and stands when a stop fails", async () => {
+  for (const broken of [false, true]) {
+    resetLimits();
+    const stops: Array<Request> = [];
+    const github: Array<string> = [];
+    const e = {
+      ...env(), CODE_HMAC_SECRET: "code-hmac-secret", GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: APP_KEY,
+      CODE: { fetch: async (request: Request) => { stops.push(request); if (broken) {throw new Error("down");} return Response.json({ data: {} }, { status: 202 }); } },
+    };
+    const res = await handle(put({ aiTransfer: false }), e, {
+      ...deps(authed([], async (sql) => {
+        if (sql.includes("code.code_sessions")) {return { rows: [{ id: "s1" }, { id: "s2" }], rowCount: 2 };}
+        if (sql.includes("FROM cli_runs")) {return { rows: [{ repo_full_name: "ada/app", workflow_run_id: "77", installation_id: "5" }], rowCount: 1 };}
+        return empty;
+      }, "PRO")),
+      fetch: async (input, init) => {
+        const url = input instanceof Request ? input.url : String(input);
+        github.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+        if (broken) {return new Response("no", { status: 500 });}
+        return url.endsWith("/access_tokens") ? Response.json({ token: "ghs_x" }, { status: 201 }) : new Response("{}", { status: 202 });
+      },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(stops.map((r) => new URL(r.url).pathname), ["s1", "s2"].map((id) => `/api/v1/code/sessions/${id}/stream/cancel`));
+    const verified = await verifyCodeRequest(stops[0], "code-hmac-secret", Date.parse(NOW));
+    assert.ok(!(verified instanceof Response) && verified.audience === "user" && verified.nonce !== "");
+    assert.equal(github.includes("POST /repos/ada/app/actions/runs/77/cancel"), !broken);
+  }
 });
 
 test("turning reference data off deletes samples, stores false, and keeps the AI transfer", async () => {
@@ -338,7 +406,7 @@ test("marketing can change without restating the required terms", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.terms.marketing, false);
   assert.equal(body.data.terms.version, null);
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
@@ -446,7 +514,7 @@ test("conversation memory on stores the time and wording version and leaves refe
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(body.data.conversationMemory, { enabled: true, consentVersion: "1.1", coversSavedMemories: false, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upsert = seen.find((call) => call.sql.includes("conversation_memory_version"));
   assert.deepEqual(upsert?.params, [USER, true, NOW, CONVERSATION_MEMORY_VERSION]);

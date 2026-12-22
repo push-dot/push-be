@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, like_contains
+from app.jsonutil import dump
 
 _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, source_text, "
              "requirements, preferred, keywords, risks, deadline, language, archived, "
@@ -120,6 +121,10 @@ class GapAnalysisStore(Store):
             user_id, application_id)
 
 
+# The same switch as REFERENCE_AVAILABLE in core-api consents.ts: while it is off nobody's sample is written or used.
+REFERENCE_AVAILABLE = False
+
+
 class ReferenceSampleStore(Store):
     # Only an agreement to the 2.0 text counts (core-api consents.ts REFERENCE_VERSION).
     # connected: the user has or had Calendar, Drive or Notion connected. The row stays after a disconnect.
@@ -127,13 +132,13 @@ class ReferenceSampleStore(Store):
         return await self.q().fetchrow(
             "SELECT u.plan AS plan, p.job_category AS job_category, "
             "p.tenure_years AS tenure_years, "
-            "COALESCE(c.reference_data AND c.reference_version = '2.0', false) AS reference_data, "
+            "$2::boolean AND COALESCE(c.reference_data AND c.reference_version = '2.0', false) AS reference_data, "
             "EXISTS (SELECT 1 FROM connection_consents k WHERE k.user_id = u.id) AS connected "
             "FROM users u "
             "LEFT JOIN profiles p ON p.user_id = u.id "
             "LEFT JOIN user_consents c ON c.user_id = u.id "
             "WHERE u.id = $1",
-            user_id)
+            user_id, REFERENCE_AVAILABLE)
 
     async def insert(self, sample_id, source_user_id, job_category, tenure_years,
                      fit_score, band, plan, features, part_scores) -> None:
@@ -160,6 +165,8 @@ class ReferenceSampleStore(Store):
             application_id)
 
     async def list_for_prompt(self, job_category):
+        if not REFERENCE_AVAILABLE:
+            return []
         rows = await self.q().fetch(
             "SELECT source_user_id, job_category, tenure_years, score_band, features "
             "FROM reference_samples WHERE job_category = $1 "

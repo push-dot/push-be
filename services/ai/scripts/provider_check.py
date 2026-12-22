@@ -1,7 +1,7 @@
 """Daily provider check: embedding, rerank, posting analysis and document completion.
 
     cd services/ai
-    APP_ENV=staging OPENROUTER_API_KEY=... EMBEDDING_API_KEY=... \\
+    APP_ENV=staging OPENROUTER_API_KEY=... \\
         uv run --no-sync python scripts/provider_check.py
 
 The daily run sets PROVIDER_CHECK_AI_ORIGIN and AI_SHARED_SECRET: embedding and rerank

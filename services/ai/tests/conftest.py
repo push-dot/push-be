@@ -20,6 +20,7 @@ import socket  # noqa: E402
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 
+from app.framework.permit import AiPermit  # noqa: E402
 from app.infrastructure import files  # noqa: E402
 from tests.r2_fake import STORE  # noqa: E402
 
@@ -60,6 +61,17 @@ def _loopback_only(request, monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+
+
+@pytest.fixture(autouse=True)
+def agreed_user(request, monkeypatch):
+    """Every user agreed to the AI transfer, so a test about something else needs no consent row. A test marked
+    real_permit reads the database. A caller still has to name a user and a database, or nothing is sent."""
+    if request.node.get_closest_marker("real_permit") is None:
+        async def agreed(self):
+            return True
+
+        monkeypatch.setattr(AiPermit, "_agreed", agreed)
 
 
 @pytest.fixture(autouse=True)
