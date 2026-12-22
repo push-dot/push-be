@@ -85,6 +85,17 @@ export interface CoreEnv {
   /** Shared HMAC secret for POST /internal/code/sessions. */
   CODE_HMAC_SECRET?: string;
   CODE_ENABLED?: string;
+  /** "true" turns the feature on outside development (switches.ts). */
+  BOT_CHECKS_ENABLED?: string;
+  MEMORY_TIDY_ENABLED?: string;
+  /** "true": the Bot and Code send the user to the posting page instead of applying (apply-consent.ts). */
+  APPLY_ON_WEB_ONLY?: string;
+  /** "true": an application without companyConsent is refused. */
+  APPLY_CONSENT_REQUIRED?: string;
+  /** "true": only the 2.0 memory agreement counts. The AI service has the same setting. */
+  MEMORY_CONSENT_2_REQUIRED?: string;
+  COMPANY_MAIL_ENABLED?: string;
+  PROJECT_RUNS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
   BROWSER_WORKER_ORIGIN?: string;

@@ -1,11 +1,12 @@
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
 from redis.exceptions import ResponseError
 
-from app.queue.config import DEAD_QUEUE, DELAYED_KEY, PAUSE_PREFIX, STREAM_MAXLEN
+from app.queue.config import DEAD_QUEUE, DELAYED_KEY, PAUSE_PREFIX, QUEUE_GROUPS, STREAM_KEEP, STREAM_MAXLEN
 
 logger = logging.getLogger(__name__)
 
@@ -167,6 +168,21 @@ class StreamQueue:
         now_ms = int(now.timestamp() * 1000)
         age = max((now_ms - int(str(i).split("-")[0]) for i in oldest), default=0)
         return {"length": length, "oldestAgeSec": max(age // 1000, 0), "pending": pending}
+
+    async def expire(self, now, delete: bool) -> dict[str, dict]:
+        """Messages older than STREAM_KEEP per stream: how many, and the oldest day. Deletes them when asked. A job
+        that still waits for one is queued again by the dispatcher (_rehydrate)."""
+        before = int((now - STREAM_KEEP).timestamp() * 1000)
+        found = {}
+        for queue in (*QUEUE_GROUPS, DEAD_QUEUE):
+            old = await self.redis.xrange(queue, max=str(before - 1))
+            if not old:
+                continue
+            oldest = datetime.fromtimestamp(int(str(old[0][0]).split("-")[0]) / 1000, UTC)
+            found[queue] = {"count": len(old), "oldest": oldest.date().isoformat()}
+            if delete:
+                await self.redis.xtrim(queue, minid=str(before), approximate=False)
+        return found
 
     async def dead_since(self, since) -> int:
         rows = await self.redis.xrange(DEAD_QUEUE, min=str(int(since.timestamp() * 1000)))

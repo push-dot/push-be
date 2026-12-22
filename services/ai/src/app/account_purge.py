@@ -26,6 +26,8 @@ RETENTION = {
     "payment": "5 years",        # billing_ledger rows whose owner was purged (전자상거래법)
     "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
+    "profile_change": "30 days",  # profile_changes: the values kept for 되돌리기, after the change
+    "memory_tombstone": "30 days",  # user_memory_tombstones (a keyed hash): after the user deleted the memory
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
 }
 
@@ -87,11 +89,10 @@ EMAIL_TOKENS_SQL = (
     "DELETE FROM email_tokens WHERE ctid IN (SELECT ctid FROM email_tokens "
     "WHERE expires_at < now() - $1::text::interval LIMIT $2)"
 )
-# Employer signup mail codes have no account (user_id NULL, migration 0084), so no
-# cascade removes them.
-SIGNUP_CODES_SQL = (
+# Mail codes of every purpose: signup, contact address, company address.
+MAIL_CODES_SQL = (
     "DELETE FROM contact_email_codes WHERE ctid IN (SELECT ctid FROM contact_email_codes "
-    "WHERE user_id IS NULL AND expires_at < now() - $1::text::interval LIMIT $2)"
+    "WHERE expires_at < now() - $1::text::interval LIMIT $2)"
 )
 # The policy deletes invites that expired unaccepted; an accepted one goes with its company.
 INVITES_SQL = (
@@ -153,7 +154,16 @@ MATERIAL_BIN_SQL = (
     "WHERE deleted_at < now() - $1::text::interval LIMIT $2)"
 )
 
+PROFILE_CHANGES_SQL = (
+    "DELETE FROM profile_changes WHERE ctid IN (SELECT ctid FROM profile_changes "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
+
 # The thread itself stays; only its recall copy ages out.
+MEMORY_TOMBSTONES_SQL = (
+    "DELETE FROM user_memory_tombstones WHERE ctid IN (SELECT ctid FROM user_memory_tombstones "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
 CONVERSATION_MEMORIES_SQL = (
     "DELETE FROM conversation_memories WHERE ctid IN (SELECT ctid FROM conversation_memories "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
@@ -205,7 +215,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, EXCHANGE_CODES_SQL, "expired_token")
     await _sweep(pool, INTEGRATION_CODES_SQL, "expired_token")
     await _sweep(pool, EMAIL_TOKENS_SQL, "expired_token")
-    await _sweep(pool, SIGNUP_CODES_SQL, "expired_token")
+    await _sweep(pool, MAIL_CODES_SQL, "expired_token")
     await _sweep(pool, INVITES_SQL, "expired_token")
     await _sweep(pool, REFRESH_TOKENS_SQL, "expired_token")
     await _sweep(pool, ACCESS_TOKENS_SQL, "expired_token")
@@ -217,6 +227,8 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, LINKS_SQL, "document")
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
+    await _sweep(pool, PROFILE_CHANGES_SQL, "profile_change")
+    await _sweep(pool, MEMORY_TOMBSTONES_SQL, "memory_tombstone")
     await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
     if storage_dir and keys:
         # Up to 50 users' files: keep the unlinks off the event loop.

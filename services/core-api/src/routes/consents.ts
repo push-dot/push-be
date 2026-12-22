@@ -12,8 +12,11 @@ const TERMS_PATH = "/api/v1/me/consents/terms";
 // The newest terms text, stored for sign-ups that send no version. A client may still send the previous one
 // (1.0, in force until 30 days after the 1.1 notice); every version is stored as sent, and the client decides when it is too old.
 export const TERMS_VERSION = "1.1";
-// The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
+// The wordings of the optional Bot memory consent; a new wording is a new version. 2.0 also covers saved memories.
+const MEMORY_VERSIONS = ["1.0", "1.1", "2.0"];
 export const CONVERSATION_MEMORY_VERSION = "1.0";
+/** On once the app with the 2.0 wording is out: an agreement to older wording then counts as off (AI: memory_consent.py). */
+const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUIRED === "true";
 /** Matches push-bot `AI_TRANSFER_VERSION` when the client omits `aiTransferVersion`. */
 export const AI_TRANSFER_VERSION = "1.0";
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
@@ -69,18 +72,21 @@ const aiTransferOf = (row: Row | null) => ({
   at: ts(row?.ai_transfer_at),
 });
 
-const memoryOf = (row: Row | null) => ({
-  enabled: asBool(row?.conversation_memory),
+const memoryOf = (env: Ctx["env"], row: Row | null) => ({
+  enabled: asBool(row?.conversation_memory) && (!memory2Required(env) || row?.conversation_memory_version === "2.0"),
+  // The wording to show now, and whether it covers saved memories.
+  consentVersion: memory2Required(env) ? "2.0" : "1.1",
+  coversSavedMemories: memory2Required(env),
   version: row?.conversation_memory_version === null || row?.conversation_memory_version === undefined ? null : String(row.conversation_memory_version),
   at: ts(row?.conversation_memory_at),
 });
 
-const view = (referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
+const view = (env: Ctx["env"], referenceData: boolean, updatedAt: string | null, row: Row | null) => ({
   referenceData,
   updatedAt,
   terms: termsOf(row),
   aiTransfer: aiTransferOf(row),
-  conversationMemory: memoryOf(row),
+  conversationMemory: memoryOf(env, row),
 });
 
 const load = async (ctx: Ctx): Promise<Row | null> =>
@@ -88,8 +94,8 @@ const load = async (ctx: Ctx): Promise<Row | null> =>
 
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
-  if (!row) {return data(200, view(false, null, null), ctx.rid);}
-  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row), ctx.rid);
+  if (!row) {return data(200, view(ctx.env, false, null, null), ctx.rid);}
+  return data(200, view(ctx.env, asBool(row.reference_data), ts(row.updated_at), row), ctx.rid);
 };
 
 /** Scanned files uploaded before the AI transfer consent were kept unread; the new consent reads them. */
@@ -113,6 +119,10 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
   }
+  const memoryVersion = body.conversationMemoryVersion;
+  if (memoryVersion !== undefined && (typeof memoryVersion !== "string" || !MEMORY_VERSIONS.includes(memoryVersion))) {
+    throw fieldError("conversationMemoryVersion", `must be one of ${MEMORY_VERSIONS.join(", ")}`);
+  }
   // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
   const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
   if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
@@ -131,12 +141,12 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
   }
   if (typeof body.conversationMemory === "boolean") {
-    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
+    await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, typeof memoryVersion === "string" ? memoryVersion : CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
   }
   const row = await load(ctx);
-  if (typeof body.referenceData === "boolean") {return data(200, view(body.referenceData, ts(now), row), ctx.rid);}
-  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
+  if (typeof body.referenceData === "boolean") {return data(200, view(ctx.env, body.referenceData, ts(now), row), ctx.rid);}
+  return data(200, view(ctx.env, asBool(row?.reference_data), ts(row?.updated_at), row), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

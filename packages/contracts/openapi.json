@@ -713,6 +713,30 @@
           "company": {
             "type": "string"
           },
+          "companyConsent": {
+            "anyOf": [
+              {
+                "properties": {
+                  "agreedAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "version",
+                  "agreedAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere."
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -5375,7 +5399,16 @@
                 ],
                 "description": "Last time the user turned it on or off"
               },
+              "consentVersion": {
+                "description": "The wording to show now",
+                "type": "string"
+              },
+              "coversSavedMemories": {
+                "description": "Whether that wording also covers saved memories",
+                "type": "boolean"
+              },
               "enabled": {
+                "description": "False for an agreement to an older wording once coversSavedMemories is true",
                 "type": "boolean"
               },
               "version": {
@@ -5391,6 +5424,8 @@
             },
             "required": [
               "enabled",
+              "consentVersion",
+              "coversSavedMemories",
               "version",
               "at"
             ],
@@ -30370,7 +30405,7 @@
         "x-owner": "core"
       },
       "put": {
-        "description": "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.",
+        "description": "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them.",
         "operationId": "putMeConsents",
         "requestBody": {
           "content": {
@@ -30387,6 +30422,14 @@
                   },
                   "conversationMemory": {
                     "type": "boolean"
+                  },
+                  "conversationMemoryVersion": {
+                    "enum": [
+                      "1.0",
+                      "1.1",
+                      "2.0"
+                    ],
+                    "type": "string"
                   },
                   "referenceData": {
                     "type": "boolean"
@@ -34945,7 +34988,7 @@
     },
     "/api/v1/postings/{id}/apply": {
       "post": {
-        "description": "Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null.",
+        "description": "Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.",
         "operationId": "postPostingsByIdApply",
         "parameters": [
           {
@@ -34966,6 +35009,21 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "companyConsent": {
+                    "properties": {
+                      "agreed": {
+                        "type": "boolean"
+                      },
+                      "version": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "agreed",
+                      "version"
+                    ],
+                    "type": "object"
+                  },
                   "documentIds": {
                     "items": {
                       "format": "uuid",

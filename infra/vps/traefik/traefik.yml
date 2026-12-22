@@ -41,7 +41,7 @@ api:
 log:
   level: INFO
 
-# Access log on stdout, rotated by Docker (harden.sh: 5 x 20 MB per container).
+# Access log on stdout, kept by journald for 14 days (harden.sh).
 # The privacy policy says these logs keep no user IP: client address fields and all
 # headers (cf-connecting-ip, x-forwarded-for) are dropped; Traefik drops fields only in json format.
 # Rate limiting reads the rate_limits table, not this log.

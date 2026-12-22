@@ -1,5 +1,6 @@
 import logging
 import re
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -76,7 +77,7 @@ def preview(notice: Notice, audience: dict) -> dict:
             "body": notice.body, "target": notice.target, "mail": mail, **audience}
 
 
-Push = Callable[[list[dict]], Awaitable[int]]
+Push = Callable[[list[dict], Counter[str]], Awaitable[int]]
 Mail = Callable[[str, list[str], NoticeMail], Awaitable[int]]
 
 
@@ -124,21 +125,21 @@ def parse_notice(raw: object) -> Notice:
 
 async def broadcast(db, notice: Notice, now, push: Push | None, mail: Mail | None) -> dict | None:
     """Writes one NOTICE per live account in one transaction, then pushes every device and mails every
-    employer. None when the key was sent before. The notice must be dated."""
+    account that has an address. None when the key was sent before. The notice must be dated."""
     claimed = await db.claim_notice(notice, now)
     if claimed is None:
         return None
     recipients, devices, emails = claimed
     messages = [{"to": device["token"], "title": notice.title, "body": notice.body,
                  "data": data_for(device["app"], notice.target)} for device in devices]
-    pushed = 0
+    pushed, refused = 0, Counter()
     if push is not None:
         for start in range(0, len(messages), PUSH_BATCH):
-            pushed += await push(messages[start:start + PUSH_BATCH])
+            pushed += await push(messages[start:start + PUSH_BATCH], refused)
     emailed = await mail(notice.key, emails, notice.mail) if mail is not None and notice.mail is not None else 0
-    await db.finish_notice(notice.key, pushed, emailed, now)
+    await db.finish_notice(notice.key, pushed, dict(refused), emailed, now)
     return {"key": notice.key, "effectiveOn": notice.target["effectiveOn"], "recipients": recipients, "devices": len(messages), "pushed": pushed,
-            "emails": len(emails), "emailed": emailed}
+            "pushRefused": dict(refused), "emails": len(emails), "emailed": emailed}
 
 
 def resend_batch(client: httpx.AsyncClient, api_key: str, sender: str) -> Mail:

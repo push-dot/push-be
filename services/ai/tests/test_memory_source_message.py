@@ -22,6 +22,9 @@ class FakeDb:
     async def fetch(self, sql, *args):
         return []
 
+    async def fetchval(self, sql, *args):
+        return "user_consents" in sql
+
     async def fetchrow(self, sql, *args):
         return None
 

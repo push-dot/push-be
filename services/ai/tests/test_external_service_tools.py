@@ -155,6 +155,38 @@ async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monk
     assert "fill_form" in fixed_prompt()
 
 
+async def test_tasks_and_suggestions_are_off_on_production(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+
+    tasks = {"list_tasks", "upsert_task", "suggest", "offer_check"}
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("BOT_TASKS_ENABLED", raising=False)
+    assert not tasks & {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" in fixed_prompt()
+    monkeypatch.setenv("BOT_TASKS_ENABLED", "true")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" not in fixed_prompt()
+    monkeypatch.delenv("BOT_TASKS_ENABLED")
+    monkeypatch.setenv("APP_ENV", "development")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+
+
+async def test_the_bot_links_to_the_posting_when_applying_is_web_only(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+    from app.harness.personal.tools import APPLY_LINK
+
+    posting = "21212121-2121-4121-8121-212121212121"
+    monkeypatch.delenv("APPLY_ON_WEB_ONLY", raising=False)
+    names = {tool.name for tool in enabled_personal_tools()}
+    assert "apply_to_posting" in names and "apply_link" not in names
+    monkeypatch.setenv("APPLY_ON_WEB_ONLY", "true")
+    names = {tool.name for tool in enabled_personal_tools()}
+    assert "apply_link" in names and "apply_to_posting" not in names
+    assert "apply_link로 공고 링크를 받아" in fixed_prompt()
+    result = await APPLY_LINK.run(None, APPLY_LINK.args_model.model_validate({"posting_id": posting}))
+    assert result["link"] == f"https://push.devcyjoon.tech/postings/{posting}"
+
+
 async def test_code_is_off_on_production_for_every_plan(monkeypatch):
     from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 

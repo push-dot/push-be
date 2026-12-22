@@ -7,6 +7,7 @@ from uuid import uuid4
 from app.clock import utcnow
 from app.framework.provider_failure import RATE_LIMIT, UPSTREAM, category_of
 from app.harness.personal.memories import TEXT_MAX, _uid
+from app.harness.personal.memory_consent import switch_on
 
 MAX_FAILURES = 3
 MAX_OPERATIONS = 50
@@ -327,11 +328,15 @@ async def run_for_user(db, user_id, *, propose, now: datetime | None = None) -> 
 
 
 async def run_due(db, *, propose_factory, now: datetime | None = None, limit: int = 20) -> dict:
-    """Run one nightly pass for users whose last run is over 20 hours old."""
+    """One nightly pass for users whose last run is over 20 hours old. Skips a user who switched memory off, took
+    back the AI transfer agreement or asked to leave."""
     now = now or utcnow()
     rows = await db.q().fetch(
         "SELECT u.id FROM users u "
-        "WHERE EXISTS (SELECT 1 FROM user_memories m "
+        "WHERE u.deletion_requested_at IS NULL "
+        "AND EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = u.id AND c.ai_transfer_at IS NOT NULL "
+        f"AND {switch_on().replace('$1', 'u.id')}) "
+        "AND EXISTS (SELECT 1 FROM user_memories m "
         "              WHERE m.user_id = u.id AND m.archived_at IS NULL) "
         "AND NOT EXISTS (SELECT 1 FROM memory_tidy_state s WHERE s.user_id = u.id "
         "                AND (s.disabled_at IS NOT NULL "

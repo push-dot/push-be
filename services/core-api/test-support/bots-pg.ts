@@ -6,7 +6,7 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "../test/parity/pg.ts";
 
 const NOW = "2026-11-12T00:00:00.000Z";
-const env: CoreEnv = { APP_ENV: "production" };
+const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true" };
 
 export type Person = { id: string; plan: string; companyId?: string };
 type Answer = {
@@ -35,7 +35,7 @@ export const botsPg = async (url: string) => {
       return {
         rows: [{
           id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
-          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z",
+          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
           is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
         }],
         rowCount: 1,

@@ -84,11 +84,13 @@ async def test_purge_logs_and_swallows_db_errors(tmp_path, caplog):
 async def test_every_statement_gets_its_period_from_the_retention_table():
     pool = _Pool()
     await purge_deleted(pool, None)
-    assert len(pool.sql) == 20
+    assert len(pool.sql) == 22
     assert all("$1::text::interval" in sql for sql in pool.sql)
     assert {args[0] for args in pool.args} <= set(RETENTION.values())
     assert (RETENTION["payment"], SWEEP_BATCH) in pool.args and RETENTION["payment"] == "5 years"
     assert (RETENTION["conversation_memory"], SWEEP_BATCH) in pool.args
+    assert (RETENTION["memory_tombstone"], SWEEP_BATCH) in pool.args and RETENTION["memory_tombstone"] == "30 days"
+    assert (RETENTION["profile_change"], SWEEP_BATCH) in pool.args and RETENTION["profile_change"] == "30 days"
 
 
 async def test_a_sweep_repeats_full_batches_and_stops_at_a_short_one():

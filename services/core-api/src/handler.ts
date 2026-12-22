@@ -6,6 +6,7 @@ import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, re
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
+import { refuseSwitchedOff } from "./switches.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
@@ -293,6 +294,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
 
 export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const method = ctx.request.method;
+  refuseSwitchedOff(ctx.env, method, path);
   const authProvider = path.match(/^\/api\/v1\/auth\/([^/]+)\/(start|callback)$/);
   if (method === "GET" && authProvider?.[2] === "start") {return oauthStart(ctx);}
   if (method === "GET" && authProvider?.[2] === "callback") {

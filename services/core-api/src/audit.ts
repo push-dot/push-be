@@ -77,3 +77,9 @@ export const purgeExpiredAuditPartitions = async (
   const row = await one(q, "SELECT drop_expired_bot_audit_partitions($1) AS dropped", [retentionMonths]);
   return Number(row?.dropped ?? 0);
 };
+
+// Records of what a Bot did on an outside site are kept 1 year.
+export const purgeOldBrowserActions = async (q: Query): Promise<number> => {
+  const result = await q("DELETE FROM browser_actions WHERE id IN (SELECT id FROM browser_actions WHERE created_at < now() - interval '1 year' LIMIT 5000)");
+  return result.rowCount ?? 0;
+};
