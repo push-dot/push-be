@@ -9,14 +9,14 @@ import httpx
 from app.embedding.factory import get_embedder, get_reranker
 
 EMBED_TEXTS = (
-    "결제 시스템 장애 대응 시간을 40% 줄였습니다.",
-    "PostgreSQL 쿼리 튜닝으로 응답 속도를 개선했습니다.",
+    "결제 시스템 장애 대응 시간을 40% 줄였어요.",
+    "PostgreSQL 쿼리 튜닝으로 응답 속도를 개선했어요.",
 )
 RERANK_QUERY = "백엔드 개발자 채용 공고"
 RERANK_TEXTS = (
-    "Python과 PostgreSQL을 사용하는 백엔드 개발자를 찾습니다.",
-    "마케팅 콘텐츠 제작 경험이 필요합니다.",
-    "결제 시스템 운영 경험이 있습니다.",
+    "Python과 PostgreSQL을 사용하는 백엔드 개발자를 찾아요.",
+    "마케팅 콘텐츠 제작 경험이 필요해요.",
+    "결제 시스템 운영 경험이 있어요.",
 )
 
 
