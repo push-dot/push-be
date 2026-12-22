@@ -63,6 +63,8 @@ const appRedirect = (base: string, params: Record<string, string>, rid: string):
   new Response(null, { status: 302, headers: { location: `${base}?${new URLSearchParams(params)}`, "x-request-id": rid } });
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
+// Off unless the environment turns it on: production waits for the privacy policy that covers it.
+const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true";
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
 const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -88,12 +90,12 @@ const putIntegration = async (ctx: Ctx, gi: Row): Promise<void> => {
 const statusOf = (ctx: Ctx, gi: Integration | null) => {
   const beta = gmailBeta(ctx);
   if (!gi) {
-    return { enabled: configured(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
+    return { enabled: connectable(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
   }
   const needsReauth = gi.needs_reauth === true || gi.needs_reauth === "t";
   if (needsReauth) {
     return {
-      enabled: configured(ctx),
+      enabled: connectable(ctx),
       connected: false,
       scopes: gi.scopes,
       gmailStatus: "NEEDS_REAUTH",
@@ -103,7 +105,7 @@ const statusOf = (ctx: Ctx, gi: Integration | null) => {
     };
   }
   return {
-    enabled: configured(ctx),
+    enabled: connectable(ctx),
     connected: true,
     scopes: gi.scopes,
     gmailStatus: beta ? (gi.scopes.includes(SCOPE_GMAIL) ? "CONNECTED" : "DISCONNECTED") : "DISABLED",
@@ -317,6 +319,7 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
     redirectUri: { kind: "str", required: true },
   });
   routerCheck(ctx);
+  if (!connectable(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");}
   await cipher(ctx);
   if (values.codeChallengeMethod !== "S256") {throw fieldError("codeChallengeMethod", "must be S256");}
   if (!values.codeChallenge) {throw fieldError("codeChallenge", "required");}

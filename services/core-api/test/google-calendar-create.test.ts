@@ -128,13 +128,12 @@ test("the Bot cannot add a Google event without an approved card", async () => {
 type SentEvent = {
   id: string;
   summary: string;
-  description: string;
   start: { dateTime: string };
   end: { dateTime: string };
 };
 
 test("an approved card adds one event to Google and stores the synced copy", async () => {
-  const { res, calls, google } = await callCreate({ body: { ...validBody(), notes: "준비물 챙기기" } });
+  const { res, calls, google } = await callCreate({ body: validBody() });
   assert.equal(res.status, 201);
   const body = parseJson<{ data: { source: string; title: string; externalId: string } }>(await res.text());
   assert.equal(body.data.source, "GOOGLE");
@@ -144,7 +143,6 @@ test("an approved card adds one event to Google and stores the synced copy", asy
   assert.deepEqual(parseJson<SentEvent>(posts[0].body), {
     id: KEY.replaceAll("-", ""),
     summary: TITLE,
-    description: "준비물 챙기기",
     start: { dateTime: STARTS },
     end: { dateTime: ENDS },
   });
@@ -154,6 +152,14 @@ test("an approved card adds one event to Google and stores the synced copy", asy
   const audit = calls.find((c) => c.sql.includes("record_bot_audit_event"));
   assert.ok(audit);
   assert.equal(audit.params[1], "calendar.event.created");
+});
+
+test("the Bot sends Google the title and the time only: any other field is refused", async () => {
+  for (const extra of [{ notes: "준비물 챙기기" }, { location: "서울" }, { attendees: ["a@example.com"] }]) {
+    const { res, google } = await callCreate({ body: { ...validBody(), ...extra } });
+    assert.notEqual(res.status, 201);
+    assert.equal(google.requests.length, 0);
+  }
 });
 
 test("a card for another title is refused", async () => {
