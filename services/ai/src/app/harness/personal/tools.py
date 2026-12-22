@@ -44,6 +44,7 @@ from app.harness.personal.memories import LIMITS
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
+from app.harness.reply_lang import named_document_language
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -1275,6 +1276,9 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
         emit(choice)
         return {"choice": choice}
     state = {"status": "active", "phase": "mode_select"}
+    named = named_document_language(ctx.user_text or "")
+    if named is not None:
+        state["inputs"] = {"document_language": named}
     await drop_flow_notes(ctx.db, ctx.conversation_id)
     await ctx.db.q().execute(
         "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",

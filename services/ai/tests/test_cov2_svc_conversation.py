@@ -11,6 +11,7 @@ import pytest
 from app.domain.errors import FAILED_REPLY, feature_disabled
 from app.domain.services import conversation as conv_mod
 from app.domain.services.conversation import ConversationService, _wait
+from app.domain.ui_text import english_text
 from app.infrastructure.store_chat_jobs import user_message_id
 from app.jobs import get_job_scheduler, set_job_scheduler
 from tests.stubs import StubChatJobStore, StubConversationStore
@@ -347,7 +348,7 @@ async def test_run_job_failure_stores_one_fallback_reply():
     await svc._run_job(job)
     await svc._run_job(job)
     assert [(m.role, m.text) for m in svc.conversations.messages] == [
-        ("ASSISTANT", FAILED_REPLY)]
+        ("ASSISTANT", english_text(FAILED_REPLY))]
 
 
 async def test_run_job_failure_after_a_token_keeps_the_partial_reply_only():

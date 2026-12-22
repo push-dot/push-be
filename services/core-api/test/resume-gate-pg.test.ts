@@ -121,8 +121,8 @@ test("a RESUME_GATE answer by optionId approves the card and queues a resume job
   assert.ok(resume, "the answer returns the queued job id");
   assert.equal(resume.status, "PENDING");
   assert.deepEqual(resume.payload, {
-    text: "", accessMode: "AUTO", access_mode: "AUTO", resume: { approvalId: id, optionId: "continue" },
-  }, "access_mode carries from the last chat job; a null ai or intent is not carried");
+    lang: "ko", text: "", accessMode: "AUTO", access_mode: "AUTO", resume: { approvalId: id, optionId: "continue" },
+  }, "lang and access_mode carry from the last chat job; a null ai or intent is not carried");
 
   const again = await post(user, `/conversations/${conversation}/approvals/${id}`, { optionId: "stop" });
   assert.equal(again.status, 409);
