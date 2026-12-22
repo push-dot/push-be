@@ -90,3 +90,17 @@ test("a request property that becomes required is a break", () => {
   schema.required = ["a", "b"];
   assert.ok(breaks(before, after).includes("POST /y request /b now required"));
 });
+
+const withConsent = (required: Array<string>): Array<string> => {
+  const after = clone();
+  const post = asObj(asObj(asObj(after.paths)["/y"]).post);
+  const schema = asObj(asObj(asObj(asObj(post.requestBody).content)["application/json"]).schema);
+  asObj(schema.properties).consent = { type: "object", properties: { agreed: { type: "boolean" } }, required: ["agreed"] };
+  schema.required = required;
+  return breaks(before, after);
+};
+
+test("a new optional object may require its own fields, a new required one may not", () => {
+  assert.deepEqual(withConsent(["a"]), []);
+  assert.ok(withConsent(["a", "consent"]).includes("POST /y request /consent now required"));
+});
