@@ -7326,9 +7326,6 @@ export interface components {
         CareerApplicationEvent: {
             /** Format: uuid */
             applicationId: string;
-            /** @description The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
-            consentRequired: boolean;
-            consentVersion: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
@@ -8330,6 +8327,9 @@ export interface components {
         };
         DriveIntegration: {
             connected: boolean;
+            /** @description The user must agree first: PUT /me/consents/connections/drive with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
+            consentRequired: boolean;
+            consentVersion: string;
             enabled: boolean;
             files: components["schemas"]["DriveFile"][];
             needsReauth: boolean;
@@ -8651,6 +8651,9 @@ export interface components {
         };
         NotionIntegration: {
             connected: boolean;
+            /** @description The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
+            consentRequired: boolean;
+            consentVersion: string;
             enabled: boolean;
             needsReauth: boolean;
             pageIds: string[];

@@ -4063,13 +4063,6 @@
             "format": "uuid",
             "type": "string"
           },
-          "consentRequired": {
-            "description": "The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material.",
-            "type": "boolean"
-          },
-          "consentVersion": {
-            "type": "string"
-          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -4099,9 +4092,7 @@
           "applicationId",
           "type",
           "payload",
-          "createdAt",
-          "consentRequired",
-          "consentVersion"
+          "createdAt"
         ],
         "type": "object"
       },
@@ -8409,6 +8400,13 @@
           "connected": {
             "type": "boolean"
           },
+          "consentRequired": {
+            "description": "The user must agree first: PUT /me/consents/connections/drive with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material.",
+            "type": "boolean"
+          },
+          "consentVersion": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -8426,7 +8424,9 @@
           "enabled",
           "connected",
           "needsReauth",
-          "files"
+          "files",
+          "consentRequired",
+          "consentVersion"
         ],
         "type": "object"
       },
@@ -9755,6 +9755,13 @@
           "connected": {
             "type": "boolean"
           },
+          "consentRequired": {
+            "description": "The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material.",
+            "type": "boolean"
+          },
+          "consentVersion": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -9772,7 +9779,9 @@
           "enabled",
           "connected",
           "needsReauth",
-          "pageIds"
+          "pageIds",
+          "consentRequired",
+          "consentVersion"
         ],
         "type": "object"
       },
