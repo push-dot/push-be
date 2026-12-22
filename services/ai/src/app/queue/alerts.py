@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from datetime import datetime, timedelta
@@ -62,6 +63,7 @@ async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str
                 logger.warning("provider balance check %s answered %s", path, resp.status_code)
             elif path == "/credits":
                 left = float(data["total_credits"]) - float(data["total_usage"])
+                logger.info(json.dumps({"event": "ai_balance", "usd": round(left, 2)}))
                 out |= {f"ai_balance_{usd}": (left < usd, f"{left:.2f} USD left at OpenRouter")
                         for usd in BALANCE_LIMITS_USD}
             elif data.get("limit"):
@@ -133,6 +135,14 @@ class Alerts:
         if self.resend_key and self.email_to:
             await self._email(title, detail, now)
 
+    async def send_test(self, now) -> dict[str, bool]:
+        """One message to each channel, so an operator sees that both arrive."""
+        title, detail = "[테스트] alert_test", "운영 알림이 도착하는지 확인하는 테스트예요. 조치할 것은 없어요."
+        return {
+            "discord": bool(self.discord_url) and await self._discord(title, "alert_test", detail, now, True),
+            "mail": bool(self.resend_key and self.email_to) and await self._email(title, detail, now),
+        }
+
     async def _discord(self, title, name, detail, now, recovered) -> bool:
         embed = {
             "title": title,
@@ -147,15 +157,16 @@ class Alerts:
             return False
         return resp.is_success
 
-    async def _email(self, title, detail, now) -> None:
+    async def _email(self, title, detail, now) -> bool:
         try:
-            await self.client.post(
+            resp = await self.client.post(
                 "https://api.resend.com/emails",
                 headers={"authorization": "Bearer " + self.resend_key},
                 json={"from": self.email_from, "to": [self.email_to], "subject": title,
                       "text": f"{title}\n{detail}\n{now.isoformat()}"})
         except httpx.HTTPError:
-            return
+            return False
+        return resp.is_success
 
 
 def alerts_from_env(client: httpx.AsyncClient) -> Alerts | None:

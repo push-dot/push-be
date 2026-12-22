@@ -8517,6 +8517,8 @@ export interface components {
             mimeType: string;
             /** @enum {string} */
             origin: "UPLOAD" | "AI";
+            /** @description As on GET /sources. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
             pageCount: number | null;
             size: number;
             title: string;

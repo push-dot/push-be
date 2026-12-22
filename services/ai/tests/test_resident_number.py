@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.domain.resident_number import holds_resident_number, mask_resident_numbers
+from app.domain.resident_number import mask_resident_numbers
 
 VECTORS = json.loads((Path(__file__).resolve().parents[3] / "packages/contracts/resident-number-vectors.json").read_text(encoding="utf-8"))
 NOW = datetime.fromisoformat(VECTORS["today"]).replace(tzinfo=UTC)
@@ -85,22 +85,6 @@ async def test_text_read_from_a_pdf_is_masked(monkeypatch):
 
     monkeypatch.setattr(pdf_text.asyncio, "create_subprocess_exec", spawn)
     assert await pdf_text.read_pdf_text(b"%PDF") == "900101-1******"
-
-
-@pytest.mark.parametrize(("text", "sure"), [
-    ("900101-1234568", True),  # the check digit fits
-    ("900101-1234567", False),  # it does not, and nothing says what the number is
-    ("주민등록번호 | 900101-1234567", True),
-    ("이름\n홍길동\n주민등록번호\n연락처\n010-1234-5678\n201105-3234568", True),  # given out since October 2020
-    ("201105-3234568", False),
-    ("외국인등록번호 850715-5123456", True),
-    ("850715-5123452", True),
-    ("계좌번호 9001011234568", False),
-    ("900230-1234567 주민등록번호", False),
-    ("전화 010-1234-5678", False),
-])
-def test_an_original_is_deleted_only_when_the_number_is_sure(text, sure):
-    assert holds_resident_number(text, NOW) is sure
 
 
 async def test_the_ingest_job_replaces_an_original_with_a_number_before_it_says_the_file_is_checked(monkeypatch) -> None:

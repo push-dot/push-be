@@ -583,8 +583,8 @@ const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
   const details = { sourceId: String(refused.id) };
   if (refused.original_removed) {
     throw new HttpError(409, "FILE_ORIGINAL_REMOVED", language === "en"
-      ? "This file contained a resident registration number. Please upload a file with the number hidden."
-      : "주민등록번호가 있던 파일이에요. 번호를 가린 파일을 다시 올려 주세요.", details);
+      ? "We deleted the original file because it contained a resident registration number. Please upload a file with the number hidden."
+      : "주민등록번호가 있어서 원본 파일을 지웠어요. 번호를 가린 파일을 다시 올려 주세요.", details);
   }
   throw new HttpError(409, "FILE_NOT_CHECKED", language === "en"
     ? "We are still checking this file. Please try again in a moment." : "파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.", details);

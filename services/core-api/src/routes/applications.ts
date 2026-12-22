@@ -80,9 +80,11 @@ const appDto = (row: Row) => {
     appliedAt: ts(row.applied_at),
     nextActionAt: ts(row.next_action_at),
     imported: Boolean(row.imported),
-    ...(row.company_consent_version ? { companyConsent: { version: String(row.company_consent_version), agreedAt: ts(row.company_consented_at) } } : {}),
   };
-  const tail = { createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), stageEnteredAt: stageEnteredAt(row) };
+  const dates = { createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), stageEnteredAt: stageEnteredAt(row) };
+  const tail = row.company_consent_version
+    ? { ...dates, companyConsent: { version: String(row.company_consent_version), agreedAt: ts(row.company_consented_at) } }
+    : dates;
   if (row.fit_score === null || row.fit_score === undefined) {return { ...head, ...tail };}
   return { ...head, fitScore: Number(row.fit_score), ...tail };
 };

@@ -39,7 +39,7 @@ test("such a file is not sent to a company, nor one that is still being checked"
 
   const refused = await apply([fresh, gone]);
   assert.deepEqual([refused.status, refused.error?.code, refused.error?.details.sourceId], [409, "FILE_ORIGINAL_REMOVED", gone]);
-  assert.match(JSON.stringify((await apply([gone], { "accept-language": "en-US" })).body), /contained a resident registration number/);
+  assert.match(JSON.stringify((await apply([gone], { "accept-language": "en-US" })).body), /because it contained a resident registration number/);
   const early = await apply([fresh]);
   assert.deepEqual([early.status, early.error?.code], [409, "FILE_NOT_CHECKED"]);
   assert.equal((await db!.pg.query("SELECT 1 FROM applications WHERE user_id = $1::uuid", [user.id])).rows.length, 0);
