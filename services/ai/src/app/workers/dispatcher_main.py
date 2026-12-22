@@ -23,7 +23,7 @@ async def main() -> None:
 
     from app.queue.alerts import alerts_from_env
     from app.queue.notices import resend_batch
-    from app.workers.handlers.notify import expo_push
+    from app.workers.handlers.notify import expo_push, remember_tickets
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     init_observability("dispatcher", fastapi=False)
@@ -35,7 +35,8 @@ async def main() -> None:
     dispatcher = Dispatcher(
         StreamQueue(redis), open_db, os.environ.get("DISPATCH_SECRET", ""),
         admin_token=os.environ.get("ADMIN_TOKEN", ""), alerts=alerts_from_env(client),
-        push=expo_push(expo_token, client),
+        # The notify worker reads the receipts and drops the tokens that are gone.
+        push=expo_push(expo_token, client, remember=remember_tickets(redis)),
         mail=resend_batch(client, resend_key, mail_from) if resend_key and mail_from else None)
     try:
         await dispatcher.run_forever()

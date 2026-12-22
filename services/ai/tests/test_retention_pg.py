@@ -338,6 +338,12 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             uuid.uuid4(),
         )
         await ages(
+            f"INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, "
+            f"sent_at, purpose) VALUES ($1, $2, 'a@push.app', 'h', {at}, {at}, 'CONTACT')",
+            uuid.uuid4(),
+            user,
+        )
+        await ages(
             f"INSERT INTO idempotency_keys (id, user_id, method, path, key, request_hash, "
             f"created_at) VALUES ($1, $2, 'POST', '/x', $1, 'h', {at})",
             uuid.uuid4(),
@@ -406,7 +412,7 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
         "access_tokens": 1,
         "oauth_states": 1,
         "idempotency_keys": 1,
-        "contact_email_codes": 1,
+        "contact_email_codes": 2,
         "email_signups": 1,
         "billing_ledger": 1,
         "offer_reports": 1,
