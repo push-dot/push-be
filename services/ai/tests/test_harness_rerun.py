@@ -81,6 +81,7 @@ async def test_a_rerun_shows_the_user_once_and_the_first_runs_tool_results():
     stored = _tool_messages(messages, "read-1")
     assert len(stored) == 1
     assert _tool_result_json(stored[0].content) == {"items": []}
+    assert not [m for m in messages if isinstance(m, AIMessage) and "첫 답" in str(m.content)]
 
 
 async def test_a_rerun_answers_its_own_unfinished_write_with_result_unknown():
