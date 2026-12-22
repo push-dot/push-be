@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { OPENROUTER_MODEL } from "../src/agent.ts";
@@ -6,7 +7,7 @@ import { egressOf } from "../src/durable.ts";
 import { forwardToOpenRouter } from "../src/egress.ts";
 import { isJsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
-import { providerFor } from "../src/providers.ts";
+import { CODE_PROVIDERS, providerFor } from "../src/providers.ts";
 
 const KEY = "sk-or-v1-testkey";
 
@@ -85,7 +86,7 @@ test("a model call is pinned to approved US providers and the container's provid
   assert.deepEqual(body.messages, [{ role: "user", content: "hi" }]);
 });
 
-test("deepseek flash is pinned to together, fireworks and novita", async () => {
+test("deepseek flash is pinned to together and fireworks", async () => {
   const { seen, fetchImpl } = capture();
   const request = new Request("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
@@ -98,7 +99,7 @@ test("deepseek flash is pinned to together, fireworks and novita", async () => {
   assert.ok(sent);
   const body: unknown = await sent.json();
   assert.ok(isJsonObject(body));
-  assert.deepEqual(body.provider, { only: ["together", "fireworks", "novita"], allow_fallbacks: false, data_collection: "deny" });
+  assert.deepEqual(body.provider, { only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny" });
 });
 
 test("a model with no approved provider is refused and nothing is sent", async () => {
@@ -165,7 +166,7 @@ test("every Code tier model and its OpenRouter id has a provider pin", () => {
     assert.ok(providerFor(routed), `${routed} has no provider pin`);
   }
   assert.deepEqual(providerFor("deepseek/deepseek-v4.1-flash-1017:online"), {
-    only: ["together", "fireworks", "novita"], allow_fallbacks: false, data_collection: "deny",
+    only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny",
   });
   assert.equal(providerFor("meta/llama"), null);
 });
@@ -180,4 +181,10 @@ test("egressOf: on unless CODE_KEY_PROXY=0, with the key in props", () => {
   egressOf(state, { CODE_KEY_PROXY: "1" })?.(KEY);
   assert.deepEqual(calls, [KEY]);
   assert.throws(() => egressOf({ waitUntil: () => undefined }, {}));
+});
+
+test("Code sends only to the companies the policy names (문구와 버전을 먼저 고친다)", () => {
+  const named: unknown = JSON.parse(readFileSync(new URL("../../../packages/contracts/ai-providers.json", import.meta.url), "utf8"));
+  assert.ok(isJsonObject(named));
+  assert.deepEqual([...new Set(CODE_PROVIDERS.flatMap(([, only]) => [...only]))].sort(), named.code);
 });

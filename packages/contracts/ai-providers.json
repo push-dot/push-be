@@ -1,0 +1,7 @@
+{
+  "note": "The AI companies the consent text and the privacy policy name. Change the text and its version first, then this file, then the code.",
+  "chat": ["anthropic", "fireworks", "together"],
+  "scan": ["deepinfra"],
+  "code": ["anthropic", "fireworks", "openai", "together"],
+  "embedding": ["openai"]
+}

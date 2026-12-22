@@ -161,9 +161,19 @@ async function registerDevice(ctx: Ctx): Promise<Response> {
   return data(201, { token, platform: body.platform, app }, ctx.rid);
 }
 
-async function deleteDevice(ctx: Ctx, tokenRaw: string): Promise<Response> {
+async function unregisterDevice(ctx: Ctx): Promise<Response> {
+  const body = await readObject(ctx.request);
+  return deleteDevice(ctx, textOf(body.token, "token", 1, 4096));
+}
+
+// For apps released before POST /me/devices/unregister: a token in a path ends up in logs outside our control.
+async function deleteDeviceByPath(ctx: Ctx, tokenRaw: string): Promise<Response> {
   let token: string;
   try { token = decodeURIComponent(tokenRaw); } catch { throw fieldError("token", "invalid device token"); }
+  return deleteDevice(ctx, token);
+}
+
+async function deleteDevice(ctx: Ctx, token: string): Promise<Response> {
   await query(ctx.deps.query, "DELETE FROM user_devices WHERE user_id = $1 AND token = $2", [ctx.user.id, token]);
   return noContent(ctx.rid);
 }
@@ -658,8 +668,9 @@ export const dispatchMe = async (ctx: Ctx, path: string): Promise<Response | nul
   const restore = path.match(/^\/api\/v1\/me\/links\/([^/]+)\/restore$/);
   if (restore && method === "POST") {return restoreLink(ctx, restore[1]);}
   if (path === "/api/v1/me/devices" && method === "POST") {return registerDevice(ctx);}
+  if (path === "/api/v1/me/devices/unregister" && method === "POST") {return unregisterDevice(ctx);}
   const device = path.match(/^\/api\/v1\/me\/devices\/([^/]+)$/);
-  if (device && method === "DELETE") {return deleteDevice(ctx, device[1]);}
+  if (device && method === "DELETE") {return deleteDeviceByPath(ctx, device[1]);}
   if (path === "/api/v1/me/notice" && method === "GET") {return currentNotice(ctx);}
   if (path === "/api/v1/me/notifications/unread" && method === "GET") {return unreadNotifications(ctx);}
   if (path === "/api/v1/me/notifications" && method === "GET") {return listNotifications(ctx);}

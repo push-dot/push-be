@@ -30,6 +30,8 @@ export type CaptureError = (error: unknown, tags: Record<string, string>) => voi
 
 const DEFAULT_DD_SITE = "datadoghq.com";
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
+// Routes whose path carries a push, invite, reset or share token. The token must not reach a log, a trace or an error.
+const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 
 type ErrorDetail = { type: string; message: string; stack: string };
@@ -67,6 +69,11 @@ export function sentryOptions(config: ObservabilityConfig) {
         delete event.request.headers;
         delete event.request.data;
         delete event.request.query_string;
+        if (event.request.url) {event.request.url = redact(event.request.url);}
+      }
+      if (event.transaction) {event.transaction = redact(event.transaction);}
+      for (const crumb of event.breadcrumbs ?? []) {
+        if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url);}
       }
       return event;
     },
@@ -132,7 +139,7 @@ export function captureToSentry(error: unknown, tags: Record<string, string>): v
 }
 
 export function redact(value: string): string {
-  return value.replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
+  return value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
 }
 
 function errorDetail(error: unknown): ErrorDetail {
@@ -144,7 +151,7 @@ function errorDetail(error: unknown): ErrorDetail {
 
 function pathOf(request: Request): string {
   try {
-    return new URL(request.url).pathname;
+    return redact(new URL(request.url).pathname);
   } catch {
     return "";
   }

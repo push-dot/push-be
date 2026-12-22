@@ -171,7 +171,7 @@ async def vision_read_pdf(
         content.append(
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{encoded}"}}
         )
-    # Page images only go to the DeepInfra / Particle AI vision pin, never the plan's text model.
+    # Page images only go to the DeepInfra vision pin, never the plan's text model.
     levers = levers_for("PERSONAL", "FREE", config)
     model = chat_model_for(
         replace(levers, effort=""), streaming=False, config=config, temperature=0, vision=True

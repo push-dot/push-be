@@ -22,9 +22,9 @@ PRO = "anthropic/claude-sonnet-5-5"
 ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
-DEEPSEEK_US = {"only": ["together", "fireworks", "novita"], **PIN}
+DEEPSEEK_US = {"only": ["together", "fireworks"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
-VISION_US = {"only": ["deepinfra", "particle-ai"], "zdr": True, **PIN}
+VISION_US = {"only": ["deepinfra"], "zdr": True, **PIN}
 
 
 def _cfg():
@@ -193,3 +193,19 @@ async def test_vision_provider_refusal_fails_closed_without_an_unpinned_retry():
         await client.chat("sk", FREE, "", "hi", "low", vision=True)
     assert capture.calls == 1
     assert capture.body["provider"] == VISION_US
+
+
+def test_allowed_providers_equal_the_companies_the_policy_names():
+    """문구와 버전을 먼저 고친다: change the consent text and its version before this list."""
+    import json
+    from pathlib import Path
+
+    from app.domain.plan_levers import _US_PROVIDERS, _VISION_PROVIDERS
+
+    named = json.loads(
+        (Path(__file__).parents[3] / "packages/contracts/ai-providers.json").read_text(encoding="utf-8"))
+    chat = {name for model, only in _US_PROVIDERS if "embedding" not in model for name in only}
+    embedding = {name for model, only in _US_PROVIDERS if "embedding" in model for name in only}
+    assert sorted(chat) == named["chat"]
+    assert sorted(embedding) == named["embedding"]
+    assert sorted(_VISION_PROVIDERS) == named["scan"]

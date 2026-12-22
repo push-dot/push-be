@@ -4183,6 +4183,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/devices/unregister": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unregister a push device
+         * @description Deletes the caller's device with this push token. 204 also when there is none. Use this instead of DELETE /me/devices/{id}: the token stays out of the URL.
+         */
+        post: operations["postMeDevicesUnregister"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/devices/{id}": {
         parameters: {
             query?: never;
@@ -4193,7 +4213,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Unregister a push device */
+        /**
+         * Unregister a push device (old apps)
+         * @description Kept for apps released before POST /me/devices/unregister. Do not use it in new code: the push token is in the URL.
+         */
         delete: operations["deleteMeDevicesById"];
         options?: never;
         head?: never;
@@ -17881,6 +17904,34 @@ export interface operations {
                         data: components["schemas"]["Device"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postMeDevicesUnregister: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
