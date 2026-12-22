@@ -1,4 +1,5 @@
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
+import { aheadText, resolveLang, waitingText } from "../reply-lang.ts";
 import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
@@ -351,6 +352,7 @@ export const enqueueChatMessage = async (
   const guarded = scrubChatText(rawText);
   const text = guarded.text;
   const payload: JsonObject = typeof rawPayload.text === "string" ? { ...rawPayload, text: scrubChatText(rawPayload.text).text } : rawPayload;
+  const lang = resolveLang(text, payload.lang);
   const owned = await one(ctx.deps.query,
     "SELECT c.id, c.company_id, co.plan AS company_plan, u.plan AS user_plan FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2 WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (" + memberOfCaller("c.company_id", "$2") + "))",
     [conversationId, ctx.user.id]);
@@ -381,8 +383,8 @@ export const enqueueChatMessage = async (
   const inserted = await one(ctx.deps.query,
     "WITH conv AS (SELECT id FROM conversations WHERE id = $2 AND ((company_id IS NULL AND user_id = $1) OR (" + memberOfCaller("company_id", "$1") + "))), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $4, $1, conv.id, 'USER', $5, $6::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
-    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
-    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
+    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS("$7") + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
+    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
@@ -397,7 +399,7 @@ export const enqueueChatMessage = async (
     progress: pressure.ok ? null : {
       phase: "queued",
       ahead: pressure.ahead,
-      text: `앞에 ${pressure.ahead}개 대기`,
+      text: aheadText(lang, pressure.ahead),
     },
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
@@ -481,6 +483,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const guarded = scrubChatText(body.text);
   const text = guarded.text;
+  const lang = resolveLang(text, draft.lang);
   const payload = { ...draft, text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
@@ -489,7 +492,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     + "job AS (INSERT INTO chat_jobs (id, user_id, conversation_id, payload) SELECT $3, $1, conv.id, $4::jsonb FROM conv RETURNING id), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $6, $1, conv.id, 'USER', $7, '[]'::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT job.id, 'status', $5::jsonb FROM job RETURNING job_id) SELECT job.id FROM job JOIN ev ON ev.job_id = job.id LEFT JOIN msg ON true",
-    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, guarded.text]);
+    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: waitingText(lang) }), messageId, guarded.text]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   await scheduleChatJob(ctx, jobId, (owned.company_id === null || owned.company_id === undefined) ? undefined : String(owned.company_id));
