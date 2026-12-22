@@ -211,6 +211,22 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
     assert {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} <= names
 
 
+async def test_tasks_and_suggestions_are_off_on_production(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+
+    tasks = {"list_tasks", "upsert_task", "suggest", "offer_check"}
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("BOT_TASKS_ENABLED", raising=False)
+    assert not tasks & {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" in fixed_prompt()
+    monkeypatch.setenv("BOT_TASKS_ENABLED", "true")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" not in fixed_prompt()
+    monkeypatch.delenv("BOT_TASKS_ENABLED")
+    monkeypatch.setenv("APP_ENV", "development")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+
+
 async def test_code_is_off_on_production_for_every_plan(monkeypatch):
     from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 

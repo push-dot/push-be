@@ -41,6 +41,7 @@ from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 from app.harness.personal.memories import LIMITS
+from app.harness.personal.prompt import tasks_off
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
@@ -2031,8 +2032,12 @@ FLAG_TOOL_ENV = {
 }
 
 
+_TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
+
+
 def enabled_personal_tools() -> list[ToolSpec]:
     return [
         tool for tool in PERSONAL_TOOLS
-        if (flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag)
+        if not (tool.name in _TASK_TOOLS and tasks_off())
+        and ((flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag))
     ]

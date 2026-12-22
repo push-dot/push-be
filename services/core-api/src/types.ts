@@ -90,6 +90,11 @@ export interface CoreEnv {
   /** Shared HMAC secret for POST /internal/code/sessions. */
   CODE_HMAC_SECRET?: string;
   CODE_ENABLED?: string;
+  /** "true" turns the feature on outside development (switches.ts). */
+  BOT_CHECKS_ENABLED?: string;
+  MEMORY_TIDY_ENABLED?: string;
+  COMPANY_MAIL_ENABLED?: string;
+  PROJECT_RUNS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
   BROWSER_WORKER_ORIGIN?: string;

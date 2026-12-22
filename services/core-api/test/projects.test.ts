@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { ctxFor, readJson, recorder } from "../test-support/recorder.ts";
 
 const NOW = new Date("2026-10-21T00:00:00Z");
-const ENV = { APP_ENV: "production" };
+const ENV = { APP_ENV: "production", PROJECT_RUNS_ENABLED: "true" };
 
 const APP = "22222222-2222-4222-8222-222222222222";
 
