@@ -8,7 +8,8 @@
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CODE service binding (or CODE_ORIGIN).
   "workers_dev": false,
-  "observability": { "enabled": true },
+  // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
   // CodeSession: one object per session. The live run is the in-memory map

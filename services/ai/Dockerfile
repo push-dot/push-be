@@ -56,7 +56,7 @@ COPY eval/employer ./eval/employer
 
 USER 10001
 
-CMD ["python", "-m", "uvicorn", "push_agent.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "uvicorn", "push_agent.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]
 
 
 FROM deps AS push-bot
@@ -72,4 +72,4 @@ COPY eval/rag ./eval/rag
 
 USER 10001
 
-CMD ["python", "-m", "uvicorn", "push_bot.main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["python", "-m", "uvicorn", "push_bot.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log"]

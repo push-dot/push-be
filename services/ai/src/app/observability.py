@@ -213,6 +213,17 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         _httpx_instrumented = True
 
 
+def _mask_span_paths(span: Any, _scope: dict[str, Any]) -> None:
+    """A token in a request path, and the whole query string, stay out of the exported span."""
+    from app.api.errors import redact
+
+    for key, value in dict(getattr(span, "attributes", None) or {}).items():
+        if key in ("http.target", "http.url", "url.path", "url.full"):
+            span.set_attribute(key, redact(str(value)).partition("?")[0])
+        elif key == "url.query":
+            span.set_attribute(key, "")
+
+
 def instrument_fastapi_app(app: Any) -> None:
     """Traces FastAPI requests, except the health checks."""
     if _tracer_provider is None or getattr(app.state, "_otel_instrumented", False):
@@ -220,7 +231,8 @@ def instrument_fastapi_app(app: Any) -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     FastAPIInstrumentor.instrument_app(
-        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz,readyz"
+        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz,readyz",
+        server_request_hook=_mask_span_paths,
     )
     app.state._otel_instrumented = True
 
@@ -271,6 +283,8 @@ def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
     if isinstance(request, dict):
         request.pop("data", None)
         request.pop("query_string", None)
+        if isinstance(request.get("url"), str):
+            request["url"] = redact(request["url"])
         headers = request.get("headers")
         if isinstance(headers, dict):
             request["headers"] = {

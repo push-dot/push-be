@@ -22,6 +22,7 @@ from sentry_sdk.transport import Transport
 from app.api.errors import RequestIDMiddleware
 from app.observability import (
     _leave_model_errors_to_the_app,
+    _mask_span_paths,
     get_datadog_trace_context,
     init_observability,
     sanitize_event,
@@ -359,3 +360,27 @@ def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch
 
     assert "event" in sent
     assert not {"span", "transaction"} & set(sent)
+
+
+@pytest.mark.parametrize("path", [
+    "/api/v1/me/devices/", "/api/v1/auth/email/password-reset/", "/api/v1/companies/invites/",
+    "/api/v1/conversations/shared/", "/api/v1/documents/shared/"])
+def test_a_token_in_a_path_reaches_no_event_and_no_span(path: str) -> None:
+    url = f"https://ai.example{path}s3cret"
+    event = sanitize_event({"request": {"url": url}, "exception": {"values": [{"value": f"failed at {url}"}]}})
+    assert "s3cret" not in json.dumps(event)
+
+    class Span:
+        def __init__(self) -> None:
+            self.attributes: dict[str, str] = {
+                "http.target": f"{path}s3cret?code=hidden", "http.url": url, "url.path": f"{path}s3cret",
+                "url.full": url, "url.query": "code=hidden", "http.method": "GET"}
+
+        def set_attribute(self, key: str, value: str) -> None:
+            self.attributes[key] = value
+
+    span = Span()
+    _mask_span_paths(span, {})
+    assert "s3cret" not in str(span.attributes) and "hidden" not in str(span.attributes)
+    assert span.attributes["url.path"] == f"{path}***"
+    assert span.attributes["http.method"] == "GET"

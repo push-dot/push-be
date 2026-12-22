@@ -7,7 +7,8 @@
   "compatibility_flags": ["nodejs_compat"],
   // Internal only: core-api and the AI worker call it with BROWSER_HMAC_SECRET.
   "workers_dev": false,
-  "observability": { "enabled": true },
+  // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Browser Run (formerly Browser Rendering). launch() uses this binding.
   "browser": { "binding": "BROWSER" },
   // One BrowserSession object per user: requests for a user are serialized (J-30).
