@@ -406,10 +406,9 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const conversationId = requireUuid(String(body.conversationId ?? ""), "conversationId");
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const outcome = outcomeOf(body.outcome);
-  if (outcome !== "waiting") {
-    const suppress = await routineJobOutcome(ctx, jobId, outcome);
-    if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
-  }
+  // A run that ends with a card is over too: the answer to the card is a new job.
+  const suppress = await routineJobOutcome(ctx, jobId, outcome === "failed" ? "failed" : "done");
+  if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
   const row = await one(ctx.deps.query, THREAD, [conversationId, userId]);
   // A failure adds no message, so the read marker cannot tell whether the user saw it.
   const seen = outcome !== "failed" && alreadyRead(row?.unread);
