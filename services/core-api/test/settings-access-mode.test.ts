@@ -103,6 +103,50 @@ test("settings round-trip aiAccessMode and reject an unknown mode", async () => 
   assert.equal((await jsonOf<{ error: { code: string } }>(bad)).error.code, "VALIDATION_ERROR");
 });
 
+const chatMessage = (key: string, headers: Record<string, string> = {}) => new Request(
+  "https://core.example/api/v1/conversations/" + USER + "/messages",
+  {
+    method: "POST",
+    headers: {
+      authorization: "Bearer secret-token",
+      "content-type": "application/json",
+      "idempotency-key": key,
+      ...headers,
+    },
+    body: JSON.stringify({ text: "hi", accessMode: "AUTO" }),
+  },
+);
+
+const postChatMessage = async (request: Request, expectedLang: string): Promise<void> => {
+  const seen: Array<Call> = [];
+  const res = await handle(request, { ...env(), AI_ORIGIN: "https://ai.example.test" }, {
+    ...deps(authed(seen, async (sql) => {
+      if (sql.includes("chat_jobs")) {return { rows: [{ id: "job-1" }], rowCount: 1 };}
+      if (sql.includes("user_consents")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
+      if (sql.includes("co.verified_at")) {
+        return { rows: [{ company_id: null, plan: null, verified_at: null }], rowCount: 1 };
+      }
+      return empty;
+    })),
+    fetch: async () => new Response("ok"),
+  });
+  assert.equal(res.status, 202);
+  const insert = seen.find((call) => call.sql.includes("chat_jobs"));
+  const payload: unknown = JSON.parse(String(insert?.params[3]));
+  assert.ok(typeof payload === "object" && payload !== null && "lang" in payload);
+  assert.equal(payload.lang, expectedLang);
+};
+
+test("a message stores the reply language from the request header or user locale", async () => {
+  resetLimits();
+  await postChatMessage(chatMessage(
+    "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1", { "accept-language": "en-US" },
+  ), "en");
+
+  resetLimits();
+  await postChatMessage(chatMessage("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2"), "ko");
+});
+
 test("a message stores the canonical access mode in both keys", async () => {
   resetLimits();
   const seen: Array<Call> = [];

@@ -76,6 +76,7 @@ test("a personal message queues one PENDING chat_jobs row with text, context, ac
   assert.equal(queued.length, 1);
   assert.deepEqual([queued[0].status, queued[0].user_id], ["PENDING", user.id]);
   assert.deepEqual(queued[0].payload, {
+    lang: "ko",
     text,
     context: { documentId: null, versionId: null, evidenceIds: [evidence] },
     ai: null,

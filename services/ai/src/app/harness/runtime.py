@@ -225,6 +225,7 @@ def _state(payload: dict, conversation: dict) -> dict:
         "conversation_id": str(payload.get("conversation_id") or ""),
         "job_id": str(payload.get("job_id") or ""),
         "access_mode": mode.value,
+        "reply_lang": "en" if payload.get("lang") == "en" else "ko",
         "origin": str(payload.get("origin") or "user_turn"),
         "tool_calls_used": 0,
         "declines": 0,
