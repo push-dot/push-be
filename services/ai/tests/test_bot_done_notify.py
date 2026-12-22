@@ -268,7 +268,7 @@ class NotifyQuery:
 
     async def fetch(self, sql, *args):
         self.fetched = (sql, args)
-        return [{"token": "ExponentPushToken[abc]"}]
+        return [{"token": "ExponentPushToken[abc]", "app": "push"}]
 
     async def execute(self, sql, *args):
         return None
@@ -278,7 +278,7 @@ class NotifyQuery:
 async def test_notify_stores_the_preview_and_pushes_the_first_line():
     pushed = []
 
-    async def push(messages):
+    async def push(messages, refused):
         pushed.extend(messages)
         return len(messages)
 
@@ -300,6 +300,7 @@ async def test_notify_stores_the_preview_and_pushes_the_first_line():
     assert preview in args
     assert CONV in args
     assert pushed == [{
+        "app": "push",
         "to": "ExponentPushToken[abc]",
         "title": "Push Bot이 답했어요",
         "body": preview,
@@ -311,7 +312,7 @@ async def test_notify_stores_the_preview_and_pushes_the_first_line():
 
 @pytest.mark.asyncio
 async def test_notify_with_an_app_asks_only_for_that_apps_devices():
-    async def push(messages):
+    async def push(messages, refused):
         return len(messages)
 
     query = NotifyQuery()
@@ -332,7 +333,7 @@ class Gone(Exception):
 async def test_notify_drops_the_push_when_the_thread_is_gone():
     pushed = []
 
-    async def push(messages):
+    async def push(messages, refused):
         pushed.extend(messages)
         return len(messages)
 

@@ -38,7 +38,7 @@ const recording = (seen: Array<Call>, rows: (sql: string, params: Array<unknown>
       return { rows: [{ dedupe_key: String(params[0]) }], rowCount: 1 };
     }
     if (sql.includes("FROM user_settings") && !sql.includes("notification_dedupes")) {return { rows: [{ enabled: true }], rowCount: 1 };}
-    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]" }], rowCount: 1 };}
+    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push" }], rowCount: 1 };}
     const out = rows(sql, params);
     return { rows: out, rowCount: out.length };
   };
