@@ -155,6 +155,22 @@ async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monk
     assert "fill_form" in fixed_prompt()
 
 
+async def test_tasks_and_suggestions_are_off_on_production(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+
+    tasks = {"list_tasks", "upsert_task", "suggest", "offer_check"}
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("BOT_TASKS_ENABLED", raising=False)
+    assert not tasks & {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" in fixed_prompt()
+    monkeypatch.setenv("BOT_TASKS_ENABLED", "true")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+    assert "할 일 목록을 저장하거나" not in fixed_prompt()
+    monkeypatch.delenv("BOT_TASKS_ENABLED")
+    monkeypatch.setenv("APP_ENV", "development")
+    assert tasks <= {tool.name for tool in enabled_personal_tools()}
+
+
 async def test_code_is_off_on_production_for_every_plan(monkeypatch):
     from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
 

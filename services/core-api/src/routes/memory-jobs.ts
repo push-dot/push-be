@@ -1,11 +1,13 @@
 import { HttpError, data } from "../http.ts";
 import { asJsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
+import { switchedOff } from "../switches.ts";
 import { requireJob } from "./notification-jobs.ts";
 
 /** Daily cron entry: ask push-bot to tidy the memories of users who are due (O-45). */
 export const runMemoryTidy = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
+  if (switchedOff(ctx.env, "MEMORY_TIDY_ENABLED")) {return data(200, { status: "off", users: 0 }, ctx.rid);}
   const origin = (ctx.env.AI_ORIGIN || "").trim().replace(/\/+$/, "");
   if (!origin) {throw new HttpError(503, "NOT_CONFIGURED", "ai origin is not configured");}
   const headers = new Headers({
