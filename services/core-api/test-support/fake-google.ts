@@ -99,7 +99,13 @@ const calendarEvents = (fixtures: FakeGoogleFixtures, url: URL): Response => {
     const start = Date.parse(event.start.dateTime ?? event.start.date ?? "");
     return start >= timeMin && start <= timeMax;
   });
-  return json({ items, nextSyncToken: fixtures.calendar.nextSyncToken });
+  const max = Math.max(1, Math.min(100, Number(url.searchParams.get("maxResults") ?? 2500)));
+  const page = Math.max(0, Number(url.searchParams.get("pageToken") ?? 0));
+  const slice = items.slice(page * max, page * max + max);
+  const more = (page + 1) * max < items.length;
+  return json(more
+    ? { items: slice, nextPageToken: String(page + 1) }
+    : { items: slice, nextSyncToken: fixtures.calendar.nextSyncToken });
 };
 
 const fakeFetch = (

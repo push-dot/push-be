@@ -37,7 +37,7 @@ type NewIntegration = {
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
-type EventList = { events: Array<GoogleEvent>; next: string };
+type EventList = { events: Array<GoogleEvent>; next: string; page: string };
 type Integration = Row & { scopes: Array<string> };
 type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
@@ -266,13 +266,11 @@ const googleTime = (dateTime: string, date: string): string => {
   return formatJsonTimestamp(new Date(0));
 };
 
-const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<EventList> => {
-  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=100";
+const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken: string, timeMin: string): Promise<EventList> => {
+  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=2500&singleEvents=true";
   if (syncToken) {url += "&syncToken=" + encodeURIComponent(syncToken);}
-  else {
-    const since = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    url += "&singleEvents=true&timeMin=" + encodeURIComponent(since);
-  }
+  else {url += "&timeMin=" + encodeURIComponent(timeMin);}
+  if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
   const { status, body } = await getJson(ctx, token, url);
   if (status === 410) {throw new SyncTokenInvalid();}
   if (status !== 200) {throw new Error(`calendar list failed: status ${status}`);}
@@ -287,7 +285,7 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<E
       endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")),
     };
   });
-  return { events, next: String(body.nextSyncToken ?? "") };
+  return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? "") };
 };
 
 const revoke = async (ctx: Ctx, token: string): Promise<void> => {
@@ -499,17 +497,44 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
   let gmailPageToken = "";
   // A continuation call only pages Gmail; the first call of the session already synced the calendar.
   if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
-    let listed: EventList = { events: [], next: "" };
-    try {
-      spent += 1;
-      listed = await listEvents(ctx, token, syncToken ?? "");
-    } catch (error) {
-      if (!(error instanceof SyncTokenInvalid)) {await fail("PROVIDER_ERROR", "calendar event list failed");}
-      spent += 1;
-      try { listed = await listEvents(ctx, token, ""); } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
+    const timeMin = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const stored = syncToken;
+    let useSync = syncToken ?? "";
+    let pageToken = "";
+    let pages = 0;
+    let retried = false;
+    let complete = false;
+    let nextSync = "";
+    while (pages < 10) {
+      let listed: EventList;
+      try {
+        spent += 1;
+        listed = await listEvents(ctx, token, useSync, pageToken, timeMin);
+      } catch (error) {
+        if (!(error instanceof SyncTokenInvalid) || retried) {await fail("PROVIDER_ERROR", "calendar event list failed");}
+        retried = true;
+        useSync = "";
+        pageToken = "";
+        pages = 0;
+        events = [];
+        continue;
+      }
+      events.push(...listed.events);
+      pages += 1;
+      if (listed.page) {
+        pageToken = listed.page;
+        continue;
+      }
+      complete = true;
+      nextSync = listed.next;
+      break;
     }
-    events = listed.events;
-    if (listed.next) {syncToken = listed.next;}
+    // A walk cut off at ten pages keeps the stored token, so the next sync reads the same pages again.
+    if (complete) {
+      if (nextSync) {syncToken = nextSync;}
+    } else {
+      syncToken = stored;
+    }
   }
   if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
     gmailPageToken = continuation;
