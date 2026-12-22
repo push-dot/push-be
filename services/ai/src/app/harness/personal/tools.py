@@ -38,7 +38,7 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
-from app.harness.personal.prompt import site_writes_off, tasks_off
+from app.harness.personal.prompt import apply_on_web_only, site_writes_off, tasks_off
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
@@ -1902,9 +1902,19 @@ _SITE_WRITE_TOOLS = frozenset(tool.name for tool in SITE_TOOLS) - {"site_open", 
 _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
 
 
+async def _apply_link(_ctx: ToolContext, args: PostingId) -> dict[str, Any]:
+    link = f"https://push.devcyjoon.tech/postings/{args.posting_id}"
+    return {"link": link, "message": f"웹에서 지원해 주세요. {link}"}
+
+
+# Takes the place of apply_to_posting while APPLY_ON_WEB_ONLY is on.
+APPLY_LINK = _spec("apply_link", Tier.READ, PostingId, _apply_link, "지원할 공고 링크를 찾아요")
+
+
 def enabled_personal_tools() -> list[ToolSpec]:
     return [
-        tool for tool in PERSONAL_TOOLS
+        APPLY_LINK if tool.name == "apply_to_posting" and apply_on_web_only() else tool
+        for tool in PERSONAL_TOOLS
         if not (tool.name in _SITE_WRITE_TOOLS and site_writes_off())
         and not (tool.name in _TASK_TOOLS and tasks_off())
         and ((flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag))

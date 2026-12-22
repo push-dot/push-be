@@ -728,6 +728,7 @@ export const schemas = {
     appliedAt: nullable(dateTime),
     nextActionAt: nullable(dateTime),
     imported: bool,
+    companyConsent: { ...nullable(obj({ version: str, agreedAt: dateTime })), description: "POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere." },
     fitScore: { ...nullable(num), description: "Latest gap analysis fit score. Omitted when none on career application routes. POST /postings/{id}/apply always sends null." },
     fit: {
       ...obj({
