@@ -1,3 +1,4 @@
+import { hmacSha256Hex } from "../crypto.ts";
 import { errorInfo, isUnique, one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, data, fieldError, noContent, requireUuid } from "../http.ts";
@@ -54,7 +55,7 @@ const conflict = (current: JsonObject): HttpError =>
 const inTransaction = (ctx: Ctx) => ctx.deps.transaction ?? (<T,>(work: (q: Query) => Promise<T>): Promise<T> => work(ctx.deps.query));
 
 // Same normalization as the AI's _key: width/case/space/punctuation and a trailing particle do not
-// count. The tombstone also keeps the text, so pg_trgm catches a variant this key misses.
+// count.
 const PARTICLES = ["에서는", "에서", "으로", "에게", "한테", "은", "는", "이", "가", "을", "를", "에", "도", "로", "요"];
 export const memoryKey = (text: string): string => {
   const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -68,11 +69,16 @@ export const memoryKey = (text: string): string => {
   }).join("");
 };
 
-const rememberTombstones = async (q: Query, userId: string, rows: Array<Row>): Promise<void> => {
+// What stays of a deleted memory: a keyed hash, the same as the AI's tombstone_hash. Without the key (local runs) nothing stays.
+export const tombstoneHash = async (secret: string, userId: string, text: string): Promise<string> =>
+  hmacSha256Hex(secret, new TextEncoder().encode(`memory:${userId}:${memoryKey(text)}`));
+
+const rememberTombstones = async (ctx: Ctx, q: Query, rows: Array<Row>): Promise<void> => {
+  const secret = (ctx.env.AI_SHARED_SECRET ?? "").trim();
+  if (!secret) {return;}
   for (const row of rows) {
-    const text = String(row.text);
-    await query(q, "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key, text) VALUES ($1, $2, $3, $4)",
-      [userId, row.bot_id ?? null, memoryKey(text), text]);
+    await query(q, "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key) VALUES ($1, $2, $3)",
+      [ctx.user.id, row.bot_id ?? null, await tombstoneHash(secret, ctx.user.id, String(row.text))]);
   }
 };
 
@@ -121,7 +127,7 @@ const deleteMemory = async (ctx: Ctx, idRaw: string): Promise<Response> => {
     const deleted = await query(q, DELETE, [id, ctx.user.id]);
     const row = deleted.rows[0];
     if (!row) {return false;}
-    await rememberTombstones(q, ctx.user.id, [row]);
+    await rememberTombstones(ctx, q, [row]);
     return true;
   });
   if (!gone) {throw notFound();}
@@ -131,7 +137,7 @@ const deleteMemory = async (ctx: Ctx, idRaw: string): Promise<Response> => {
 const clearMemories = async (ctx: Ctx): Promise<Response> => {
   await inTransaction(ctx)(async (q) => {
     const deleted = await query(q, CLEAR, [ctx.user.id]);
-    await rememberTombstones(q, ctx.user.id, deleted.rows);
+    await rememberTombstones(ctx, q, deleted.rows);
   });
   return noContent(ctx.rid);
 };

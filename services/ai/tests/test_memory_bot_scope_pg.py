@@ -4,7 +4,7 @@ tombstones and pinned/rule archive protection."""
 from __future__ import annotations
 
 import os
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -72,6 +72,10 @@ async def person(db, made):
         "VALUES ($1, 'test', $2, 'memory')",
         user,
         str(user),
+    )
+    await db.q().execute(
+        "INSERT INTO user_consents (user_id, conversation_memory, ai_transfer_version, ai_transfer_at) "
+        "VALUES ($1, true, '1.0', now())", user
     )
     return user
 
@@ -155,7 +159,8 @@ async def test_cross_bot_read_needs_an_explicit_scope_and_writes_an_audit_row(db
     assert rows[0]["arg_keys"] == ["memory_id", "query", "scope", "target_bot_id"]
 
 
-async def test_forget_blocks_re_adding_a_particle_variant_in_the_same_scope(db):
+async def test_forget_blocks_re_adding_a_particle_variant_in_the_same_scope(db, monkeypatch):
+    monkeypatch.setenv("AI_SHARED_SECRET", "test-key")
     db, made = db
     user = await person(db, made)
     bot_a = await company_bot(db, user, "A")
@@ -164,6 +169,8 @@ async def test_forget_blocks_re_adding_a_particle_variant_in_the_same_scope(db):
 
     gone = await memories.forget(db, user, saved["memory_id"], bot_id=bot_a)
     assert gone == {"forgotten": True, "memory_id": saved["memory_id"]}
+    left = await db.q().fetchrow("SELECT norm_key, text FROM user_memory_tombstones WHERE user_id = $1", user)
+    assert left["text"] is None and len(left["norm_key"]) == 64 and "토스" not in left["norm_key"]
     blocked = await memories.remember(db, user, "토스에서 일하고 싶어", bot_id=bot_a)
     assert blocked["status"] == "blocked_tombstone"
     assert (
@@ -172,6 +179,60 @@ async def test_forget_blocks_re_adding_a_particle_variant_in_the_same_scope(db):
         )
         == 0
     )
+
+
+async def switch(db, user, on, version="1.0"):
+    await db.q().execute(
+        "UPDATE user_consents SET conversation_memory = $2, conversation_memory_version = $3 WHERE user_id = $1",
+        user, on, version)
+
+
+async def test_with_the_switch_off_nothing_is_saved_or_read_and_the_saved_ones_stay(db):
+    from app.harness.personal.memory_topics import read_topic, topic_titles, upsert_topic
+
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    kept = await memories.remember(db, user, "원격 근무를 원해요")
+    assert (await upsert_topic(db, user, "job", "이직", "본문"))["saved"] is True
+    await switch(db, user, False)
+
+    off = await memories.remember(db, user, "연봉은 6천 이상")
+    assert (off["saved"], off["reason"]) == (False, "MEMORY_OFF")
+    assert (await upsert_topic(db, user, "pay", "연봉", "본문"))["reason"] == "MEMORY_OFF"
+    assert await memories.memory_lines(db, user) == []
+    assert await memories.memory_lines(db, user, bot) == []
+    for scope in ("current", "all_bots"):
+        assert await memories.recall(db, user, scope=scope) == []
+    assert await topic_titles(db, user) == []
+    assert await read_topic(db, user, "job") is None
+    assert await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user) == 1
+
+    await switch(db, user, True)
+    assert await memories.memory_lines(db, user) == ["원격 근무를 원해요"]
+    await switch(db, user, False)
+    assert (await memories.forget(db, user, kept["memory_id"]))["forgotten"] is True
+
+
+async def test_only_the_new_wording_counts_once_it_is_required(db, monkeypatch):
+    db, made = db
+    user = await person(db, made)
+    await memories.remember(db, user, "원격 근무를 원해요")
+    monkeypatch.setenv("MEMORY_CONSENT_2_REQUIRED", "true")
+    await switch(db, user, True, "1.1")
+    assert await memories.memory_lines(db, user) == []
+    assert (await memories.remember(db, user, "연봉은 6천 이상"))["reason"] == "MEMORY_OFF"
+    await switch(db, user, True, "2.0")
+    assert await memories.memory_lines(db, user) == ["원격 근무를 원해요"]
+
+
+def test_the_hash_of_a_deleted_memory_is_the_same_in_core(monkeypatch):
+    # The same vector is in services/core-api/test/memory-bot-scope-pg.test.ts.
+    monkeypatch.setenv("AI_SHARED_SECRET", "test-key")
+    uid = UUID("00000000-0000-4000-8000-000000000009")
+    assert memories.tombstone_hash(uid, "토스에서 일하고 싶어요.") == "8c9ebe7b4ce4e61c0a756b6e19189a9fddf4675bf9090a2884d283e0336b12c9"
+    monkeypatch.delenv("AI_SHARED_SECRET")
+    assert memories.tombstone_hash(uid, "토스") is None
 
 
 async def test_another_bot_cannot_forget_or_read_a_memory_by_id(db):

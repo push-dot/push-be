@@ -312,6 +312,9 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             f"INSERT INTO search_queries (id, term, created_at) VALUES ($1, 't', {at})",
             uuid.uuid4(),
         )
+        await ages(
+            f"INSERT INTO user_memory_tombstones (user_id, norm_key, created_at) VALUES ($1, 'h', {at})", user
+        )
     for at in ("now() - interval '25 hours'", "now() - interval '23 hours'"):
         refresh = uuid.uuid4()
         await ages(
@@ -391,6 +394,7 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
             for t in (
                 "phone_codes",
                 "search_queries",
+                "user_memory_tombstones",
                 "refresh_tokens",
                 "access_tokens",
                 "oauth_states",
@@ -408,6 +412,7 @@ async def test_sweeps_delete_only_rows_past_their_period(db):
     assert {t: start[t] - after[t] for t in start} == {
         "phone_codes": 1,
         "search_queries": 1,
+        "user_memory_tombstones": 1,
         "refresh_tokens": 1,
         "access_tokens": 1,
         "oauth_states": 1,
