@@ -626,6 +626,23 @@ async def test_release_waives_a_blank_failed_turn(pg):
 
 
 @pytest.mark.asyncio
+async def test_settle_waives_a_silent_blank_background_run(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 30, status="DONE")
+    other = await job(pool, user, 20, 10, status="DONE")
+    await pool.execute(
+        "UPDATE ai_jobs SET result = $2::jsonb WHERE id = $1", jid, json.dumps({"cause": "EMPTY_REPLY"}))
+
+    await settle(pool, jid)
+    await settle(pool, other)
+
+    assert await write_offs(pool, "user_id", user) == [30]
+    assert await available(pool, user) == 90
+
+
+@pytest.mark.asyncio
 async def test_a_retried_blank_job_writes_off_only_the_new_usage(pg):
     pool, new_user, _ = pg
     user = await new_user()
@@ -677,3 +694,101 @@ async def test_release_waives_a_blank_failed_company_turn(pg):
 
     assert await write_offs(pool, "company_id", company) == [30]
     assert await available(pool, user, company) == 100
+
+
+@pytest.mark.asyncio
+async def test_three_blank_turns_a_day_are_free_and_the_fourth_is_charged(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 1000, user=user)
+    for _ in range(3):
+        jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+        await release_directly(pool, jid)
+    assert await write_offs(pool, "user_id", user) == [30, 30, 30]
+    assert await available(pool, user) == 1000
+
+    fourth = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, fourth)
+
+    assert await write_offs(pool, "user_id", user) == [30, 30, 30]
+    assert await available(pool, user) == 970
+
+
+@pytest.mark.asyncio
+async def test_blank_turns_from_yesterday_kst_do_not_use_todays_free_slots(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 1000, user=user)
+    yesterday = NOW - timedelta(days=1)
+    for _ in range(3):
+        jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+        async with pool.acquire() as conn:
+            await release_job(conn, jid, yesterday)
+
+    today = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, today)
+
+    assert await write_offs(pool, "user_id", user) == [30, 30, 30, 30]
+    assert await available(pool, user) == 1000
+
+
+@pytest.mark.asyncio
+async def test_the_free_blank_day_starts_at_kst_midnight(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 1000, user=user)
+    # 2026-11-09 01:00 KST: today in Korea, still 2026-11-08 in UTC.
+    kst_today = datetime(2026, 11, 8, 16, 0, tzinfo=timezone.utc)
+    for _ in range(3):
+        jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+        async with pool.acquire() as conn:
+            await release_job(conn, jid, kst_today)
+
+    fourth = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, fourth)
+
+    assert await write_offs(pool, "user_id", user) == [30, 30, 30]
+    assert await available(pool, user) == 970
+
+
+@pytest.mark.asyncio
+async def test_another_users_blank_turns_do_not_use_the_free_slots(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    other = await new_user()
+    await grant(pool, 1000, user=user)
+    await grant(pool, 1000, user=other)
+    for _ in range(3):
+        jid = await job(pool, other, 80, 30, status="FAILED", error=empty_reply_error())
+        await release_directly(pool, jid)
+
+    mine = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, mine)
+
+    assert await write_offs(pool, "user_id", user) == [30]
+    assert await available(pool, user) == 1000
+
+
+@pytest.mark.asyncio
+async def test_a_retried_blank_job_counts_once_toward_the_daily_free_limit(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 1000, user=user)
+    first = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, first)
+    async with pool.acquire() as conn:
+        assert await AdminJobs(conn).retry(first, NOW) is True
+    await use(pool, user, first, 20)
+    await pool.execute(
+        "UPDATE ai_jobs SET status = 'FAILED', error = $2::jsonb WHERE id = $1",
+        first, json.dumps(empty_reply_error()))
+    await release_directly(pool, first)
+    for _ in range(2):
+        jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+        await release_directly(pool, jid)
+
+    fourth = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, fourth)
+
+    assert await write_offs(pool, "user_id", user) == [30, 20, 30, 30]
+    assert await available(pool, user) == 970

@@ -49,8 +49,11 @@ export interface CoreRuns {
    * run and answers 409 to a second call. A failure has already released the reservation.
    */
   key(runId: string): Promise<string>;
-  /** `instance` is the container size the run used; core prices its time by it. */
-  settle(runId: string, usage: RunUsage, instance: Instance): Promise<void>;
+  /**
+   * `instance` is the container size the run used; core prices its time by it. `waive` asks core to
+   * make a run that ended without a reply free (up to the daily limit); false sends no such field.
+   */
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -126,8 +129,10 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       return key;
     },
-    async settle(runId, usage, instance) {
-      await post(`${BASE}/${runId}/settle`, { usage: { ...usage }, instance });
+    async settle(runId, usage, instance, waive = false) {
+      const body: JsonObject = { usage: { ...usage }, instance };
+      if (waive) {body.waive = true;}
+      await post(`${BASE}/${runId}/settle`, body);
     },
     async openPullRequest(runId, draft) {
       const answer = await post(`${BASE}/${runId}/pull-request`, { ...draft });
