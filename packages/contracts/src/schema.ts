@@ -1549,7 +1549,11 @@ export interface paths {
         get: operations["getCodeSessionsById"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a Code session
+         * @description Deletes the session with its messages, events, attached files and proposals. Nothing on GitHub changes. Works on every plan and while Code is off. 409 SESSION_BUSY while a run is active: stop it first.
+         */
+        delete: operations["deleteCodeSessionsById"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4376,7 +4380,10 @@ export interface paths {
         get: operations["getMeMemories"];
         put?: never;
         post?: never;
-        /** Forget everything */
+        /**
+         * Forget everything
+         * @description Deletes every memory and every topic note of the user.
+         */
         delete: operations["deleteMeMemories"];
         options?: never;
         head?: never;
@@ -4399,6 +4406,43 @@ export interface paths {
         head?: never;
         /** Correct a memory */
         patch: operations["patchMeMemoriesById"];
+        trace?: never;
+    };
+    "/api/v1/me/memory-topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the topic notes the bots keep about the user
+         * @description Longer notes the bots group memories into, newest change first, at most 200. botId is null for a note every bot reads. Listing and deleting work while the memory agreement is off.
+         */
+        get: operations["getMeMemoryTopics"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/memory-topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one topic note */
+        delete: operations["deleteMeMemoryTopicsById"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/me/message-reports": {
@@ -8550,6 +8594,17 @@ export interface components {
                 section: "doc" | "bookmark" | "link";
             }[];
         };
+        MemoryTopic: {
+            body: string;
+            botId: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
         Message: {
             attachments: components["schemas"]["ConversationsMessageAttachment"][];
             /** Format: uuid */
@@ -12638,6 +12693,41 @@ export interface operations {
                         data: components["schemas"]["CodeSessionDetail"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteCodeSessionsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SESSION_BUSY */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -18380,6 +18470,57 @@ export interface operations {
                         data: components["schemas"]["UserMemory"];
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getMeMemoryTopics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["MemoryTopic"][];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeMemoryTopicsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

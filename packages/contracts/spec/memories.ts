@@ -11,6 +11,7 @@ export const schemas = {
     id: uuid, text: str, createdAt: dateTime, updatedAt: dateTime,
     sourceConversationId: nullable(str), sourceMessageId: nullable(str), sourceBotId: nullable(str),
   }),
+  MemoryTopic: obj({ id: uuid, title: str, body: str, botId: nullable(str), createdAt: dateTime, updatedAt: dateTime }),
   UpdateUserMemoryBody: closed({ text, expectedUpdatedAt: dateTime }, ["text"]),
   CheckFeedbackBody: closed({
     itemKey: { ...str, minLength: 1, maxLength: 200 },
@@ -29,7 +30,20 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/me/memories", {
     tag: "me",
     summary: "Forget everything",
+    description: "Deletes every memory and every topic note of the user.",
     responses: { 204: noContent },
+  }),
+  get("core", "/api/v1/me/memory-topics", {
+    tag: "me",
+    summary: "List the topic notes the bots keep about the user",
+    description: "Longer notes the bots group memories into, newest change first, at most 200. botId is null for a note every bot reads. Listing and deleting work while the memory agreement is off.",
+    responses: { 200: ok(arr(ref("MemoryTopic"))) },
+  }),
+  del("core", "/api/v1/me/memory-topics/{id}", {
+    tag: "me",
+    summary: "Delete one topic note",
+    params: [id],
+    responses: { 204: noContent, 404: { description: "NOT_FOUND" } },
   }),
   del("core", "/api/v1/me/conversation-memories", {
     tag: "me",

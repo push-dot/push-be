@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 DEBOUNCE = timedelta(minutes=30)
 # A condition that is renamed or removed is never evaluated again, so its key must expire on its own.
-ALERT_TTL = timedelta(hours=48)
+ALERT_TTL = timedelta(hours=24)
 WAIT_LIMIT_S = 120
 DEAD_WINDOW = timedelta(minutes=10)
 SERVER_ERROR_WINDOW = timedelta(minutes=10)

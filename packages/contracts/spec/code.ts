@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
+import { get, post, del, noContent, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
 
 // The gateway checks the user and the plan (PRO or ULTRA), then proxies these to the code-api worker.
 const codeModel = enumOf(
@@ -50,6 +50,13 @@ export const routes: Array<Route> = [
     summary: "Read a Code session with its messages and events",
     params: [pathParam("id"), query("limit", int), query("after", int), query("before", int)],
     responses: { 200: ok(ref("CodeSessionDetail")) },
+  }),
+  del("core", "/api/v1/code/sessions/{id}", {
+    tag: "code",
+    summary: "Delete a Code session",
+    description: "Deletes the session with its messages, events, attached files and proposals. Nothing on GitHub changes. Works on every plan and while Code is off. 409 SESSION_BUSY while a run is active: stop it first.",
+    params: [pathParam("id")],
+    responses: { 204: noContent, 404: { description: "NOT_FOUND" }, 409: { description: "SESSION_BUSY" } },
   }),
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",

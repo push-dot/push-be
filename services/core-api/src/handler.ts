@@ -28,6 +28,7 @@ import { CODE_ACTIONS, dispatchCodeActions } from "./routes/code-actions.ts";
 import { CODE_SESSIONS, dispatchCodeEvidence } from "./routes/code-evidence.ts";
 import { CODE_NOTIFICATION, dispatchCodeNotification } from "./routes/code-notifications.ts";
 import { CODE_RUNS, dispatchCodeRuns } from "./routes/code-runs.ts";
+import { dispatchCodeSessions } from "./routes/code-sessions.ts";
 import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/github.ts";
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
@@ -425,6 +426,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (posts) {return posts;}
   const memories = await dispatchMemories(ctx, path);
   if (memories) {return memories;}
+  const codeSession = await dispatchCodeSessions(ctx, path);
+  if (codeSession) {return codeSession;}
   const feedback = await dispatchCheckFeedback(ctx, path);
   if (feedback) {return feedback;}
   const suggestionOutcomes = await dispatchSuggestionOutcomes(ctx, path);

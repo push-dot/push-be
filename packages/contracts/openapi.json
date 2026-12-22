@@ -9553,6 +9553,47 @@
         ],
         "type": "object"
       },
+      "MemoryTopic": {
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "botId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "body",
+          "botId",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
       "Message": {
         "properties": {
           "attachments": {
@@ -21754,6 +21795,40 @@
       }
     },
     "/api/v1/code/sessions/{id}": {
+      "delete": {
+        "description": "Deletes the session with its messages, events, attached files and proposals. Nothing on GitHub changes. Works on every plan and while Code is off. 409 SESSION_BUSY while a run is active: stop it first.",
+        "operationId": "deleteCodeSessionsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "description": "SESSION_BUSY"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete a Code session",
+        "tags": [
+          "code"
+        ],
+        "x-owner": "core"
+      },
       "get": {
         "operationId": "getCodeSessionsById",
         "parameters": [
@@ -35220,6 +35295,7 @@
     },
     "/api/v1/me/memories": {
       "delete": {
+        "description": "Deletes every memory and every topic note of the user.",
         "operationId": "deleteMeMemories",
         "responses": {
           "204": {
@@ -35346,6 +35422,75 @@
           }
         },
         "summary": "Correct a memory",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/memory-topics": {
+      "get": {
+        "description": "Longer notes the bots group memories into, newest change first, at most 200. botId is null for a note every bot reads. Listing and deleting work while the memory agreement is off.",
+        "operationId": "getMeMemoryTopics",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "items": {
+                        "$ref": "#/components/schemas/MemoryTopic"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "List the topic notes the bots keep about the user",
+        "tags": [
+          "me"
+        ],
+        "x-owner": "core"
+      }
+    },
+    "/api/v1/me/memory-topics/{id}": {
+      "delete": {
+        "operationId": "deleteMeMemoryTopicsById",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "404": {
+            "description": "NOT_FOUND"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "summary": "Delete one topic note",
         "tags": [
           "me"
         ],

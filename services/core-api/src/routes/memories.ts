@@ -36,6 +36,9 @@ const CURRENT = `SELECT ${COLS} FROM user_memories WHERE id = $1 AND user_id = $
 const DELETE = "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 RETURNING id, bot_id, text";
 const CLEAR = "DELETE FROM user_memories WHERE user_id = $1 RETURNING bot_id, text";
 const CLEAR_CONVERSATIONS = "DELETE FROM conversation_memories WHERE user_id = $1";
+const LIST_TOPICS = `SELECT id, title, body, bot_id, created_at, updated_at FROM user_memory_topics WHERE user_id = $1 ORDER BY updated_at DESC, id LIMIT ${LIST_LIMIT}`;
+const DELETE_TOPIC = "DELETE FROM user_memory_topics WHERE id = $1 AND user_id = $2 RETURNING id";
+const CLEAR_TOPICS = "DELETE FROM user_memory_topics WHERE user_id = $1";
 const INSERT_EVENT = "INSERT INTO user_memory_events (user_id, memory_id, kind, text) VALUES ($1, $2, 'updated', $3)";
 
 const memoryDto = (row: Row): JsonObject => ({
@@ -138,7 +141,25 @@ const clearMemories = async (ctx: Ctx): Promise<Response> => {
   await inTransaction(ctx)(async (q) => {
     const deleted = await query(q, CLEAR, [ctx.user.id]);
     await rememberTombstones(ctx, q, deleted.rows);
+    await query(q, CLEAR_TOPICS, [ctx.user.id]);
   });
+  return noContent(ctx.rid);
+};
+
+const listTopics = async (ctx: Ctx): Promise<Response> => {
+  const rows = await query(ctx.deps.query, LIST_TOPICS, [ctx.user.id]);
+  return data(200, rows.rows.map((row) => ({
+    id: String(row.id),
+    title: String(row.title),
+    body: String(row.body),
+    botId: row.bot_id ? String(row.bot_id) : null,
+    createdAt: ts(row.created_at),
+    updatedAt: ts(row.updated_at),
+  })), ctx.rid);
+};
+
+const deleteTopic = async (ctx: Ctx, idRaw: string): Promise<Response> => {
+  if (!(await one(ctx.deps.query, DELETE_TOPIC, [requireUuid(idRaw, "id"), ctx.user.id]))) {throw notFound();}
   return noContent(ctx.rid);
 };
 
@@ -152,6 +173,9 @@ export const dispatchMemories = async (ctx: Ctx, path: string): Promise<Response
   if (path === "/api/v1/me/memories" && method === "GET") {return listMemories(ctx);}
   if (path === "/api/v1/me/memories" && method === "DELETE") {return clearMemories(ctx);}
   if (path === "/api/v1/me/conversation-memories" && method === "DELETE") {return clearConversationMemories(ctx);}
+  if (path === "/api/v1/me/memory-topics" && method === "GET") {return listTopics(ctx);}
+  const topic = path.match(/^\/api\/v1\/me\/memory-topics\/([^/]+)$/);
+  if (topic && method === "DELETE") {return deleteTopic(ctx, topic[1]);}
   const item = path.match(/^\/api\/v1\/me\/memories\/([^/]+)$/);
   if (item && method === "PATCH") {return patchMemory(ctx, item[1]);}
   if (item && method === "DELETE") {return deleteMemory(ctx, item[1]);}

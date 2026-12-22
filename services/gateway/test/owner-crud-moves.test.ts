@@ -118,3 +118,10 @@ test("ownerOf sends the share routes to core", () => {
   assert.notEqual(ownerOf("GET", "/api/v1/documents/shared/tok"), "deny");
   assert.notEqual(ownerOf("GET", "/api/v1/documents/shared/tok"), "python");
 });
+
+test("deleting a Code session goes to core, and nothing else under it does", () => {
+  assert.equal(ownerOf("DELETE", `/api/v1/code/sessions/${ID}`), "core");
+  assert.equal(ownerOf("PATCH", `/api/v1/code/sessions/${ID}`), "deny");
+  assert.equal(ownerOf("DELETE", `/api/v1/code/sessions/${ID}/files`), "deny");
+  assert.equal(ownerOf("DELETE", `/api/v1/me/memory-topics/${ID}`), "core");
+});
