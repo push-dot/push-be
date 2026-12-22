@@ -188,3 +188,15 @@ test("Code sends only to the companies the policy names (문구와 버전을 먼
   assert.ok(isJsonObject(named));
   assert.deepEqual([...new Set(CODE_PROVIDERS.flatMap(([, only]) => [...only]))].sort(), named.code);
 });
+
+test("docs/ai-providers.json names the providers of every Code model on each plan", () => {
+  const table: unknown = JSON.parse(readFileSync(new URL("../../../docs/ai-providers.json", import.meta.url), "utf8"));
+  assert.ok(isJsonObject(table) && Array.isArray(table.uses));
+  const rows = table.uses.filter(isJsonObject).filter((row) => row.use === "Code");
+  for (const plan of ["PRO", "ULTRA"]) {
+    const listed = rows.flatMap((row) => Array.isArray(row.plans) && row.plans.includes(plan) && Array.isArray(row.models)
+      ? row.models.map((model) => [String(model), row.providers] as const) : []);
+    const code = allowedModels(plan).map((model) => [model, providerFor(model)?.only] as const);
+    assert.deepEqual(new Map(listed), new Map(code));
+  }
+});

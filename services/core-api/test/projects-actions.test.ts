@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { hmacSha256Hex } from "../src/crypto.ts";
@@ -46,7 +47,11 @@ let dispatchResponse: () => Response = () => Response.json({});
 let artifactResponse: () => Response = () => Response.json({ artifacts: [] });
 let zipResponse: (() => Response) | null = null;
 let secretDeleteStatus = 204;
-let guardrails: Array<unknown> = [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic"] }];
+// docs/ai-providers.json is what the privacy policy is written from.
+const providerTable: { uses: Array<{ use: string; providers: Array<string> }> } =
+  JSON.parse(readFileSync(new URL("../../../docs/ai-providers.json", import.meta.url), "utf8"));
+const projectProviders = providerTable.uses.find((row) => row.use === "project runs")?.providers;
+let guardrails: Array<unknown> = [{ id: "g1", name: "push-project-runs", allowed_providers: projectProviders }];
 let assignStatus = 200;
 const secretCalls: Array<{ method: string; url: string }> = [];
 const outbound: Array<{ method: string; url: string; body: unknown }> = [];
