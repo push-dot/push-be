@@ -322,14 +322,20 @@ def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch
 
 
 def test_logs_keep_request_urls_and_database_values_out():
-    import logging
-
-    from asyncpg.exceptions import UniqueViolationError
+    import types
 
     from app.observability import quiet_logs
 
-    quiet_logs()
+    # asyncpg is not installed in every CI job; its errors print DETAIL in __str__, as this one does.
+    class PostgresError(Exception):
+        detail = "Key (email)=(someone@mail.test) already exists."
+
+        def __str__(self):
+            return super().__str__() + "\nDETAIL:  " + self.detail
+
+    err = PostgresError("duplicate key value")
+    assert "someone@mail.test" in str(err)
+    with patch.dict(sys.modules, {"asyncpg": types.SimpleNamespace(PostgresError=PostgresError)}):
+        quiet_logs()
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
-    err = UniqueViolationError("duplicate key value")
-    err.detail = "Key (email)=(someone@mail.test) already exists."
     assert str(err) == "duplicate key value"
