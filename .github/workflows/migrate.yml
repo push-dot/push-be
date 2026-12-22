@@ -42,6 +42,10 @@ on:
         description: "Also apply files numbered below the newest applied migration."
         type: boolean
         default: false
+      dump_taken:
+        description: "Production only: an encrypted dump was just taken by hand, so skip the Neon backup branch."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,6 +67,13 @@ jobs:
       - name: Install dependencies
         working-directory: services/ai
         run: uv sync --locked --no-dev --extra migrate --python 3.12
+      # The copy expires after 7 days. A full project (no free branch place) stops the run here.
+      - name: Create the Neon backup branch
+        if: github.event_name == 'workflow_dispatch' && inputs.environment == 'production' && !inputs.dump_taken
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+        run: scripts/neon-backup-branch.sh
       - name: Apply or verify migrations
         working-directory: services/ai
         env:

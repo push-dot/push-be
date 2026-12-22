@@ -107,6 +107,8 @@ Neon 시점 복원(PITR)의 보존 기간은 요금제에 달렸다. 콘솔 **Se
 
 백업은 `scripts/db-backup.sh`가 한다. `DATABASE_URL`, age 공개 키 `AGE_RECIPIENT`, `BACKUP_DIR`를 env로 준다. `pg_dump -Fc` 출력을 곧바로 `age`로 암호화하므로 평문 덤프는 디스크에 닿지 않는다. 파일 이름은 `push-<UTC 시각>.dump.age`다. age 개인 키는 서버나 저장소에 두지 않는다. 볼트 마스터 키와 암호화 키는 백업과 같은 곳에 두지 않는다. 정기 백업은 아직 없다. cron도 워크플로 스케줄도 없다.
 
+운영 마이그레이션(`Migrate database`, production) 직전 사본은 `scripts/neon-backup-branch.sh`가 만든다. 이름은 `backup-<UTC 시각>`이고, 7일 뒤 Neon이 스스로 지운다. 만든 뒤 만료 시각을 다시 읽어서 다르면 실패로 끝난다. 브랜치가 이미 10개면 아무것도 만들지 않고 멈춘다. 이때는 `scripts/db-backup.sh`로 덤프를 먼저 뜬 다음 `dump_taken`을 켜고 다시 실행한다. production 환경에 secret `NEON_API_KEY`(프로젝트 범위 키)와 변수 `NEON_PROJECT_ID`가 필요하다.
+
 실제 복원 순서:
 
 1. 복원 시점 브랜치를 만든다. 연습 스크립트에 `REHEARSAL_AT`을 주거나 콘솔에서 만든다.
