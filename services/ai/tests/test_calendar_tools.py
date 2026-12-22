@@ -176,6 +176,18 @@ def test_the_google_event_card_holds_the_keys_core_checks():
         "endsAt": "2026-12-29T23:15:00+09:00"}
 
 
+async def test_list_offers_reads_the_received_box():
+    seen: list[tuple[str, str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.url.params.get("box")))
+        return httpx.Response(200, json={"data": []})
+
+    tool = _tool("list_offers")
+    await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert seen == [("GET", "/api/v1/me/offers", "received")]
+
+
 def test_create_google_event_is_absent_without_the_calendar_flag(monkeypatch):
     monkeypatch.delenv("GOOGLE_CALENDAR_ENABLED", raising=False)
     assert "create_google_event" not in {tool.name for tool in enabled_personal_tools()}

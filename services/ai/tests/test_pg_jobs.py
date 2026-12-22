@@ -28,7 +28,8 @@ async def test_pg_jobs_sql_round_trip():
             "user_id uuid NULL, company_id uuid NULL, "
             "status text NOT NULL, run_after timestamptz NOT NULL, "
             "attempts int NOT NULL DEFAULT 0, max_attempts int NOT NULL DEFAULT 2, "
-            "heartbeat_at timestamptz NULL, updated_at timestamptz NOT NULL)")
+            "heartbeat_at timestamptz NULL, updated_at timestamptz NOT NULL, "
+            "error jsonb NULL)")
         # settle_job takes the owner row lock first.
         await conn.execute("CREATE TABLE users (id uuid PRIMARY KEY)")
         await conn.execute("INSERT INTO users (id) VALUES ($1)", OWNER)

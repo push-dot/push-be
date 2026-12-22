@@ -1846,7 +1846,7 @@ PERSONAL_TOOLS = [
     _spec("list_documents", Tier.READ, EmptyArgs, _list_documents, "서류를 봐요"),
     _spec("get_document", Tier.READ, DocumentId, _get_document, "서류 내용을 봐요"),
     _core("list_offers", Tier.READ, EmptyArgs, "받은 제안을 봐요", "GET",
-          lambda _args: "/api/v1/me/offers"),
+          lambda _args: "/api/v1/me/offers?box=received"),
     _core("get_offer", Tier.READ, OfferId, "제안 내용을 봐요", "GET",
           lambda args: f"/api/v1/me/offers/{args.offer_id}", drop=("offer_id",)),
     _core("list_calendar_events", Tier.READ, CalendarRange, "일정을 봐요", "GET",
