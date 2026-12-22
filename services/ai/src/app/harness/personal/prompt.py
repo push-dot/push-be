@@ -55,7 +55,7 @@ def capability_block() -> str:
     else:
         lines.append("- Gmail과 외부 메일은 읽을 수 없어요.")
     if os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true":
-        lines.append("- Google 캘린더는 읽고 빈 시간을 찾아요. 캘린더 변경은 승인 카드로만 돼요.")
+        lines.append("- Google 캘린더는 읽고 빈 시간을 찾고 일정을 추가할 수 있어요. 사용자가 Google 캘린더에 넣어 달라고 하면 create_google_event를 써요. 추가하기 전에 승인 카드가 떠요. 이미 있는 Google 일정을 고치거나 지울 수는 없어요.")  # noqa: E501
     if os.environ.get("GOOGLE_DRIVE_ENABLED") == "true":
         lines.append("- Google Drive는 사용자가 고른 파일만 읽어요.")
     if os.environ.get("NOTION_ENABLED") == "true":

@@ -67,6 +67,7 @@
   "NOT_FOUND": {"status":[404],"ko":"찾는 내용이 없어요. 목록을 새로 고쳐 주세요.","en":"We couldn't find that. Refresh the list."},
   "NOT_INSTALLED": {"status":[409],"ko":"아직 설치되지 않았어요. 먼저 설치한 뒤 다시 해 주세요.","en":"It isn't installed yet. Install it first."},
   "NOT_RUNNING": {"status":[409],"ko":"지금 실행 중이 아니에요. 먼저 실행한 뒤 다시 해 주세요.","en":"It isn't running right now. Start it first."},
+  "NOTION_RECONNECT_REQUIRED": {"status":[409],"ko":"Notion 연결이 끊겼어요. 다시 연결해 주세요.","en":"Your Notion connection ended. Connect it again."},
   "NO_ACTIVE_STREAM": {"status":[409],"ko":"지금 이어지는 작업이 없어요. 새로 시작해 주세요.","en":"There's no active session. Start a new one."},
   "NO_PUBLISH": {"status":[404],"ko":"아직 공개된 내용이 없어요. 먼저 공개한 뒤 다시 해 주세요.","en":"Nothing has been published yet. Publish first."},
   "PAGE_NOT_SELECTED": {"status":[403],"ko":"페이지를 먼저 골라야 해요. 페이지를 선택한 뒤 다시 해 주세요.","en":"Choose a page first."},

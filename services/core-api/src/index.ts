@@ -14,6 +14,7 @@ import { purgeExpiredAuditPartitions, purgeOldAdminAccessLog, purgeOldBrowserAct
 import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
+import { retryRevocations } from "./oauth-revocations.ts";
 import {
   errorForLog, logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -143,6 +144,9 @@ const worker = {
     ));
     ctx.waitUntil(sweepPaymentRecords(deps.query).catch((error: unknown) => {
       console.error(`scheduled payment record sweep threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(retryRevocations(deps, env, new Date()).catch((error: unknown) => {
+      console.error(`scheduled oauth revocation retry threw: ${errorForLog(error)}`);
     }));
   },
 };

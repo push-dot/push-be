@@ -1,0 +1,115 @@
+import { bytesToBase64, masterKey } from "./crypto.ts";
+import { one, query } from "./db.ts";
+import { ts } from "./page.ts";
+import { open } from "./token-seal.ts";
+import type { CoreEnv, Deps } from "./types.ts";
+
+const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
+const NOTION_REVOKE_URL = "https://api.notion.com/v1/oauth/revoke";
+const RETRY_DELAY_MS = 60 * 60 * 1000;
+const MAX_ATTEMPTS = 48;
+const BATCH = 20;
+
+/** Google answers 200 for a revoked token and 400 invalid_token once it is already gone. */
+export const revokeGoogle = async (fetchImpl: typeof fetch, token: string): Promise<boolean> => {
+  try {
+    const res = await fetchImpl(REVOKE_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 200) {return true;}
+    if (res.status !== 400) {return false;}
+    const body: unknown = await res.json().catch(() => null);
+    return typeof body === "object" && body !== null && "error" in body && body.error === "invalid_token";
+  } catch {
+    return false;
+  }
+};
+
+/** Notion answers 200 for a revoked token, 401 when the client is not allowed, 400 invalid_grant once it is gone. */
+export const revokeNotion = async (
+  fetchImpl: typeof fetch,
+  clientId: string,
+  clientSecret: string,
+  token: string,
+): Promise<boolean> => {
+  try {
+    const basic = bytesToBase64(new TextEncoder().encode(`${clientId}:${clientSecret}`));
+    const res = await fetchImpl(NOTION_REVOKE_URL, {
+      method: "POST",
+      headers: {
+        authorization: "Basic " + basic,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.status === 200 || res.status === 401) {return true;}
+    if (res.status !== 400) {return false;}
+    const body: unknown = await res.json().catch(() => null);
+    return typeof body === "object" && body !== null && "error" in body && body.error === "invalid_grant";
+  } catch {
+    return false;
+  }
+};
+
+/** Hourly retry of the tokens a disconnect could not revoke. */
+export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Promise<void> => {
+  const due = await query(deps.query,
+    `SELECT id, user_id, provider, encode(token_ciphertext, 'base64') AS token_ciphertext,
+            encode(token_nonce, 'base64') AS token_nonce, attempts
+     FROM oauth_revocations
+     WHERE provider IN ('google', 'notion') AND next_attempt_at <= $1
+     ORDER BY next_attempt_at
+     LIMIT ${BATCH}`,
+    [ts(now)]);
+  if (due.rows.length === 0) {return;}
+  let key: CryptoKey | null;
+  try {
+    key = env.TOKEN_ENCRYPTION_KEY ? await masterKey(env.TOKEN_ENCRYPTION_KEY) : null;
+  } catch {
+    key = null;
+  }
+  for (const row of due.rows) {
+    const id = String(row.id);
+    const userId = String(row.user_id);
+    const provider = String(row.provider);
+    const connected = provider === "notion"
+      ? await one(deps.query, "SELECT 1 AS connected FROM notion_connections WHERE user_id = $1", [userId])
+      : await one(deps.query, "SELECT 1 AS connected FROM google_integrations WHERE user_id = $1", [userId]);
+    if (connected) {
+      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+      continue;
+    }
+    let revoked: boolean;
+    if (key) {
+      try {
+        const token = await open(key, row.token_ciphertext, row.token_nonce, userId, provider);
+        revoked = provider === "notion"
+          ? Boolean(env.NOTION_CLIENT_ID && env.NOTION_CLIENT_SECRET)
+            && await revokeNotion(deps.fetch ?? fetch, env.NOTION_CLIENT_ID ?? "", env.NOTION_CLIENT_SECRET ?? "", token)
+          : await revokeGoogle(deps.fetch ?? fetch, token);
+      } catch {
+        revoked = false;
+      }
+    } else {
+      revoked = false;
+    }
+    if (revoked) {
+      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+      continue;
+    }
+    const attempts = Number(row.attempts ?? 0) + 1;
+    if (attempts >= MAX_ATTEMPTS) {
+      await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
+      console.error(`oauth revocation ${id} dropped after ${MAX_ATTEMPTS} attempts`);
+      continue;
+    }
+    await query(deps.query,
+      "UPDATE oauth_revocations SET attempts = $2, next_attempt_at = $3 WHERE id = $1",
+      [id, attempts, ts(new Date(now.getTime() + RETRY_DELAY_MS))]);
+  }
+};

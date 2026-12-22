@@ -76,6 +76,7 @@ ALWAYS_ASK_TOOLS = frozenset(
         "change_applicant_stage",
         "propose_followup",
         "watch_calendar",
+        "create_google_event",
     }
 )
 
@@ -104,6 +105,7 @@ EXTERNAL_SEND_TOOLS = frozenset(
         "update_published_posting",
         "publish_posting",
         "close_posting",
+        "create_google_event",
         "site_submit",
         "submit_form",
         "fill_form",

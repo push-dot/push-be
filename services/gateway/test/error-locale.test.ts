@@ -48,6 +48,15 @@ test("localizeError gives English user messages and leaves Korean and success re
   assert.equal(await localizeError(ok, "en"), ok);
 });
 
+test("localizeError gives the Notion reconnect message in both languages", async () => {
+  const original = errorResponse(409, "NOTION_RECONNECT_REQUIRED", "notion connection was revoked or expired", "rid");
+  const korean = await readJson<{ error: { userMessage: string } }>(original.clone());
+  assert.equal(korean.error.userMessage, CODES.NOTION_RECONNECT_REQUIRED.ko);
+  const english = await localizeError(original, "en");
+  const body = await readJson<{ error: { userMessage: string } }>(english);
+  assert.equal(body.error.userMessage, CODES.NOTION_RECONNECT_REQUIRED.en);
+});
+
 test("handle localizes the gateway's own errors from Accept-Language", async () => {
   const env = { APP_ENV: "production" } as FrontEnv;
   const deps = { query: async () => [] } as Deps;

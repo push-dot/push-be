@@ -1,8 +1,11 @@
+import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
-import type { QueryResult } from "../db.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
+import { revokeGoogle } from "../oauth-revocations.ts";
+import type { Query, QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
@@ -36,7 +39,7 @@ type NewIntegration = {
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
-type EventList = { events: Array<GoogleEvent>; next: string };
+type EventList = { events: Array<GoogleEvent>; next: string; page: string };
 type Integration = Row & { scopes: Array<string> };
 type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
@@ -265,13 +268,11 @@ const googleTime = (dateTime: string, date: string): string => {
   return formatJsonTimestamp(new Date(0));
 };
 
-const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<EventList> => {
-  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=100";
+const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken: string, timeMin: string): Promise<EventList> => {
+  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=2500&singleEvents=true";
   if (syncToken) {url += "&syncToken=" + encodeURIComponent(syncToken);}
-  else {
-    const since = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    url += "&singleEvents=true&timeMin=" + encodeURIComponent(since);
-  }
+  else {url += "&timeMin=" + encodeURIComponent(timeMin);}
+  if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
   const { status, body } = await getJson(ctx, token, url);
   if (status === 410) {throw new SyncTokenInvalid();}
   if (status !== 200) {throw new Error(`calendar list failed: status ${status}`);}
@@ -286,12 +287,9 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<E
       endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")),
     };
   });
-  return { events, next: String(body.nextSyncToken ?? "") };
+  return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? "") };
 };
 
-const revoke = async (ctx: Ctx, token: string): Promise<void> => {
-  await http(ctx)("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST" });
-};
 
 /** Runs `task` over `items`, at most `size` at a time, keeping input order. */
 const inBatches = async <T, R>(items: Array<T>, size: number, task: (item: T) => Promise<R>): Promise<Array<R>> => {
@@ -347,7 +345,7 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const redirectUri = String(values.redirectUri);
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
   const state = randomToken();
-  const callbackUrl = ctx.url.origin + "/api/v1/integrations/google/callback";
+  const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'google',$2,$3,$4,$5,$6,$7,'GOOGLE')",
@@ -430,25 +428,38 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   await putIntegration(ctx, gi);
+  await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'", [ctx.user.id]);
   return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
 };
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {return noContent(ctx.rid);}
-  let key: CryptoKey | null;
-  try { key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null; } catch { key = null; }
+  const sealed = gi.refresh_ciphertext && gi.refresh_nonce
+    ? { ct: String(gi.refresh_ciphertext), nonce: String(gi.refresh_nonce) }
+    : { ct: String(gi.access_ciphertext), nonce: String(gi.access_nonce) };
+  const revocationId = crypto.randomUUID();
+  const work = async (q: Query): Promise<void> => {
+    await query(q,
+      "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, attempts, next_attempt_at, created_at) VALUES ($1,$2,'google',decode($3,'base64'),decode($4,'base64'),0,$5,$6)",
+      [revocationId, ctx.user.id, sealed.ct, sealed.nonce, addMs(ctx, 3_600_000), ts(ctx.now)]);
+    await query(q,
+      "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
+      [ctx.user.id]);
+    await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
+    await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+  };
+  await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+  let token: string | null = null;
   try {
-    if (!key) {throw new Error("no cipher");}
-    await revoke(ctx, await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE));
+    const key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null;
+    if (key) {token = await open(key, sealed.ct, sealed.nonce, ctx.user.id, PURPOSE);}
   } catch {
-    if (key && gi.refresh_ciphertext) {
-      try { await revoke(ctx, await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id, PURPOSE)); } catch { /* best effort, as in Python */ }
-    }
+    token = null;
   }
-  await query(ctx.deps.query,
-    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
-    [ctx.user.id]);
+  if (token !== null && await revokeGoogle(http(ctx), token)) {
+    await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
+  }
   return noContent(ctx.rid);
 };
 
@@ -498,17 +509,44 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
   let gmailPageToken = "";
   // A continuation call only pages Gmail; the first call of the session already synced the calendar.
   if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
-    let listed: EventList = { events: [], next: "" };
-    try {
-      spent += 1;
-      listed = await listEvents(ctx, token, syncToken ?? "");
-    } catch (error) {
-      if (!(error instanceof SyncTokenInvalid)) {await fail("PROVIDER_ERROR", "calendar event list failed");}
-      spent += 1;
-      try { listed = await listEvents(ctx, token, ""); } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
+    const timeMin = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const stored = syncToken;
+    let useSync = syncToken ?? "";
+    let pageToken = "";
+    let pages = 0;
+    let retried = false;
+    let complete = false;
+    let nextSync = "";
+    while (pages < 10) {
+      let listed: EventList;
+      try {
+        spent += 1;
+        listed = await listEvents(ctx, token, useSync, pageToken, timeMin);
+      } catch (error) {
+        if (!(error instanceof SyncTokenInvalid) || retried) {await fail("PROVIDER_ERROR", "calendar event list failed");}
+        retried = true;
+        useSync = "";
+        pageToken = "";
+        pages = 0;
+        events = [];
+        continue;
+      }
+      events.push(...listed.events);
+      pages += 1;
+      if (listed.page) {
+        pageToken = listed.page;
+        continue;
+      }
+      complete = true;
+      nextSync = listed.next;
+      break;
     }
-    events = listed.events;
-    if (listed.next) {syncToken = listed.next;}
+    // A walk cut off at ten pages keeps the stored token, so the next sync reads the same pages again.
+    if (complete) {
+      if (nextSync) {syncToken = nextSync;}
+    } else {
+      syncToken = stored;
+    }
   }
   if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
     gmailPageToken = continuation;
@@ -685,6 +723,85 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
   return listPage(ctx.deps.query, ctx.rid, EVENT_COLS, "calendar_events", where, params, page, eventDto);
 };
 
+const GOOGLE_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+
+export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true") {
+    throw new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");
+  }
+  routerCheck(ctx);
+  const { values } = await strictBody(ctx.request, {
+    title: { kind: "str", required: true },
+    startsAt: { kind: "str", required: true },
+    endsAt: { kind: "str", required: true },
+    notes: { kind: "str" },
+  });
+  const title = String(values.title);
+  if (title.length < 1 || title.length > 300) {throw fieldError("title", "must be 1 to 300 characters");}
+  const startsAt = parseTimeField(String(values.startsAt), "startsAt");
+  const endsAt = parseTimeField(String(values.endsAt), "endsAt");
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) {throw fieldError("endsAt", "must be after startsAt");}
+  const notes = values.notes === undefined ? "" : String(values.notes);
+  if (notes.length > 5000) {throw fieldError("notes", "must be at most 5000 characters");}
+  const gi = await requireConnection(ctx);
+  if (!gi.scopes.includes(SCOPE_CALENDAR)) {throw integrationRequired();}
+  const { token: accessToken } = await accessTokenFor(ctx, gi);
+  const key = parseUuid(ctx.request.headers.get("idempotency-key") || "");
+  const eventId = (key ?? crypto.randomUUID()).replaceAll("-", "").toLowerCase();
+  const requested = {
+    id: eventId,
+    summary: title,
+    description: notes,
+    start: { dateTime: startsAt },
+    end: { dateTime: endsAt },
+  };
+  const res = await http(ctx)(GOOGLE_EVENTS, {
+    method: "POST",
+    headers: { authorization: "Bearer " + accessToken, "content-type": "application/json" },
+    body: JSON.stringify(requested),
+  });
+  let body: Row;
+  if (res.status === 409) {
+    const existing = await getJson(ctx, accessToken, GOOGLE_EVENTS + "/" + eventId);
+    if (existing.status !== 200) {throw providerError("calendar event was not added");}
+    body = existing.body;
+  } else if (res.status >= 200 && res.status < 300) {
+    body = objectOf(await res.json().catch(() => ({})));
+  } else {
+    throw providerError("calendar event was not added");
+  }
+  const start = objectOf(body.start);
+  const end = objectOf(body.end);
+  const event: GoogleEvent = {
+    id: String(body.id ?? eventId),
+    status: String(body.status ?? "confirmed"),
+    summary: String(body.summary ?? title),
+    timeZone: String(start.timeZone ?? ""),
+    startsAt: start.dateTime || start.date
+      ? googleTime(String(start.dateTime ?? ""), String(start.date ?? ""))
+      : startsAt,
+    endsAt: end.dateTime || end.date
+      ? googleTime(String(end.dateTime ?? ""), String(end.date ?? ""))
+      : endsAt,
+  };
+  const now = ts(ctx.now);
+  await persistSync(ctx, [], [event], now);
+  const row = await one(ctx.deps.query,
+    `SELECT ${EVENT_COLS} FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE' AND external_id = $2`,
+    [ctx.user.id, event.id]);
+  if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const actor = auditActorFromRequest(ctx.request, ctx.user.id);
+  await recordAuditEvent(ctx.deps.query, {
+    eventCode: "calendar.event.created",
+    trigger: actor.kind === "bot_turn" ? "bot_turn" : "user",
+    step: "googleCreateEvent",
+    actor,
+    targetId: String(row.id),
+    args: { title, startsAt, endsAt },
+  });
+  return data(201, eventDto(row), ctx.rid);
+};
+
 export const googleLinkMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = parseUuid(idRaw);
   const { values } = await strictBody(ctx.request, { applicationId: { kind: "uuid", required: true } });
@@ -714,6 +831,7 @@ export const dispatchIntegrations = async (ctx: Ctx, path: string): Promise<Resp
   if (path === base + "/sync" && method === "POST") {return googleSync(ctx);}
   if (path === base + "/messages" && method === "GET") {return googleMessages(ctx);}
   if (path === base + "/events" && method === "GET") {return googleEvents(ctx);}
+  if (path === base + "/events" && method === "POST") {return googleCreateEvent(ctx);}
   const message = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)$/);
   if (message && method === "GET") {return googleMessage(ctx, message[1]);}
   const link = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)\/link$/);

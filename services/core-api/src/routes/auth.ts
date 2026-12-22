@@ -13,6 +13,7 @@ import { revokeAppleGrant } from "./apple-auth.ts";
 import { TERMS_VERSION } from "./consents.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
 
 const ACCESS_TTL = 900;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
@@ -249,7 +250,8 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
     throw new HttpError(400, "VALIDATION_ERROR", "not allowed", { field: "redirectUri" });
   }
   const state = randomToken();
-  const callback = new URL(ctx.request.url).origin + "/api/v1/auth/" + provider + "/callback";
+  const origin = provider === "google" ? callbackOrigin(ctx) : new URL(ctx.request.url).origin;
+  const callback = origin + "/api/v1/auth/" + provider + "/callback";
   const expires = new Date(ctx.now.getTime() + STATE_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose, account_type) VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,'LOGIN',$8)",

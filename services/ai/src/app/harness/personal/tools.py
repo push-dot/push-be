@@ -100,6 +100,12 @@ class CalendarCreate(_Camel):
     ends_at: str
 
 
+class GoogleEventCreate(_Camel):
+    title: str
+    starts_at: str
+    ends_at: str
+
+
 class CalendarUpdate(_Camel):
     event_id: UUID
     type: CalendarType | None = None
@@ -782,14 +788,19 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
 async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
     if not _flag_on("NOTION_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/notion/import",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json={"pageId": args.page_id},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-    )
+    try:
+        result = await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/notion/import",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"pageId": args.page_id},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED"}:
+            raise
+        return {"error": err.code}
     return {
         "text": as_data(str(result.get("text") or ""), "notion"),
         "sourceId": result.get("sourceId"),
@@ -1799,6 +1810,7 @@ CARD_LABEL = {
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",
+    "create_google_event": "Google 캘린더에 일정 추가",
     "update_calendar_event": "일정 수정",
     "edit_document": "이력서 수정",
     "start_document": "서류 작성",
@@ -1885,6 +1897,9 @@ PERSONAL_TOOLS = [
           write=True, drop=("posting_id",)),
     _core("create_calendar_event", Tier.SAFE_WRITE, CalendarCreate, "일정을 추가해요", "POST",
           lambda _args: "/api/v1/calendar/events", write=True),
+    _core("create_google_event", Tier.RISKY_WRITE, GoogleEventCreate,
+          "Google 캘린더에 일정을 추가해요", "POST",
+          lambda _args: "/api/v1/integrations/google/events", write=True),
     _core("update_calendar_event", Tier.SAFE_WRITE, CalendarUpdate, "일정을 수정해요", "PATCH",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
@@ -1956,6 +1971,7 @@ FLAG_TOOL_ENV = {
     "gmail_read": "GOOGLE_GMAIL_BETA_ENABLED",
     "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
     "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
+    "create_google_event": "GOOGLE_CALENDAR_ENABLED",
     "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
     "drive_import_file": "GOOGLE_DRIVE_ENABLED",
     "notion_import_page": "NOTION_ENABLED",
