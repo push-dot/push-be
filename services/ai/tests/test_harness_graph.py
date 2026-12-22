@@ -139,6 +139,38 @@ async def test_agent_messages_carry_kst_now_after_the_fixed_prompt():
     assert len(notes) == 1
 
 
+async def test_request_fills_a_tool_call_that_never_got_a_result():
+    runs = []
+    model = ScriptedChat([{"content": "done"}])
+    graph, _db = _graph(model, runs)
+    history = [
+        HumanMessage(content="earlier"),
+        AIMessage(
+            content="",
+            tool_calls=[_call("bookmark_posting", "c1"), _call("apply_to_posting", "c2")],
+        ),
+        ToolMessage(content="{}", tool_call_id="c1"),
+        AIMessage(content="answered"),
+        HumanMessage(content="next"),
+    ]
+    await _events(graph, {**_input("AUTO", "next"), "messages": history})
+    sent = model.seen[-1]
+    calls = [
+        call["id"] for message in sent if isinstance(message, AIMessage)
+        for call in message.tool_calls
+    ]
+    answered = {
+        message.tool_call_id for message in sent if isinstance(message, ToolMessage)
+    }
+    assert calls == ["c1", "c2"]
+    assert set(calls) <= answered
+    missing = [
+        message for message in sent
+        if isinstance(message, ToolMessage) and message.tool_call_id == "c2"
+    ]
+    assert [message.content for message in missing] == ['{"error": "NOT_RUN"}']
+
+
 async def test_resume_approve_executes_once():
     runs = []
     model = ScriptedChat([

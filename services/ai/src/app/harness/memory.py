@@ -21,6 +21,7 @@ from langgraph.types import Command
 
 from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data, page_text, truncate_text
+from app.harness.message_order import provider_order
 
 _SUMMARY_MODEL = "deepseek/deepseek-v4.1-flash-1214"
 _FACTS = "사용자의 결정, 문서 버전과 id, 공고, 적용한 것, 거절한 것"
@@ -325,7 +326,10 @@ async def _summary_text(
     log = logging.getLogger(__name__)
     try:
         async with asyncio.timeout(SUMMARY_DEADLINE_SECONDS):
-            reply = await _invoke(llm, [HumanMessage(content=_prompt(summary or "", prefix))])
+            reply = await _invoke(
+                llm,
+                [HumanMessage(content=_prompt(summary or "", provider_order(prefix)))],
+            )
     except TimeoutError:
         # Our own deadline: normal control flow, not an error.
         log.info("thread summary deadline")
@@ -442,10 +446,10 @@ async def recovery_messages(
     """B-37: one forced compact, then a full fold. Each item is one retry's messages."""
     first = await compact_for_retry(messages, summary, llm)
     if first is not None:
-        yield _apply_replacements(first, shorten_tool_results(first))
+        yield provider_order(_apply_replacements(first, shorten_tool_results(first)))
     second = await fold_for_retry(messages, summary, llm)
     if second is not None:
-        yield _apply_replacements(second, shorten_tool_results(second))
+        yield provider_order(_apply_replacements(second, shorten_tool_results(second)))
 
 
 def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> None:

@@ -50,6 +50,7 @@ from app.harness.memory import (
     recovery_messages,
     shorten_tool_results,
 )
+from app.harness.message_order import provider_order
 from app.harness.personal.prompt import fixed_system_message
 from app.harness.policy import (
     FLOW_STARTS,
@@ -592,17 +593,21 @@ def _tool_command(state: HarnessState, messages: list, answered: set[str], **upd
 def _open_calls(state: HarnessState) -> list:
     messages = state.get("messages") or []
     last_ai = None
+    last_with_calls = None
     for message in messages:
-        if isinstance(message, AIMessage) and message.tool_calls:
+        if isinstance(message, AIMessage):
             last_ai = message
-    if last_ai is None:
+            if message.tool_calls:
+                last_with_calls = message
+    if last_with_calls is None or last_ai is not last_with_calls:
+        # The agent has answered since: a closed card's other calls must not run after that answer.
         return []
     answered = {
         message.tool_call_id
         for message in messages
         if isinstance(message, ToolMessage)
     }
-    return [call for call in last_ai.tool_calls if call["id"] not in answered]
+    return [call for call in last_with_calls.tool_calls if call["id"] not in answered]
 
 
 def _utc_now() -> str:
@@ -935,6 +940,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             if messages and isinstance(messages[0], SystemMessage)
             else messages
         )
+        rest = provider_order(rest)
         facts_block = topics_block = past_block = attached_block = None
         if spec.id == "personal" and not background:
             from app.harness.personal.memories import memory_bot_id, memory_lines
@@ -1498,7 +1504,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 plan_reply,
             )
 
-            reply = next((m for m in reversed(state.get("messages") or [])
+            reply = next((m for m in reversed(provider_order(list(state.get("messages") or [])))
                           if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None)), None)
             _title, plan = plan_reply(
                 _content(reply) if reply is not None else "",
