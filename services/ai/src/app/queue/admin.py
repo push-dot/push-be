@@ -48,12 +48,17 @@ _NOTICE_MARKETING_USERS = (
     _NOTICE_USERS + " AND EXISTS (SELECT 1 FROM user_consents c "
     "WHERE c.user_id = u.id AND c.marketing)"
 )
+# The login address, else the confirmed contact address. The mail service refuses a whole batch over one
+# reserved test domain, so those are left out.
+_NOTICE_ADDRESS = (
+    "(SELECT a.email FROM (SELECT coalesce(u.email, u.contact_email) AS email) a WHERE lower(a.email) !~ "
+    r"'(@|\.)(example\.(com|net|org)|example|test|invalid|localhost)$')"
+)
 _NOTICE_AUDIENCE = (
     "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
     "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
-    "count(*) FILTER (WHERE u.is_employer AND u.email IS NOT NULL)::int AS emails, "
-    "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
-    + _NOTICE_USERS + ") AS devices "
+    "count(*) FILTER (WHERE " + _NOTICE_ADDRESS + " IS NOT NULL)::int AS emails, "
+    "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS + ") AS devices "
     "FROM users u WHERE " + _NOTICE_USERS
 )
 _AD_NOTICE_AUDIENCE = (
@@ -88,12 +93,13 @@ _AD_NOTICE_DEVICES = (
     + _NOTICE_MARKETING_USERS
 )
 _NOTICE_EMAILS = (
-    "SELECT u.email FROM users u WHERE u.is_employer AND u.email IS NOT NULL AND " + _NOTICE_USERS
+    "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS + " IS NOT NULL AND "
+    + _NOTICE_USERS + " ORDER BY 1"
 )
 _AD_NOTICE_EMAILS = (
     "SELECT u.email FROM users u WHERE u.email IS NOT NULL AND " + _NOTICE_MARKETING_USERS
 )
-_FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, emailed = $3, finished_at = $4 WHERE key = $1"
+_FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, push_refused = $3, emailed = $4, finished_at = $5 WHERE key = $1"
 _DUE_NOTICES = (
     "SELECT key FROM notice_broadcasts WHERE publish_at <= $1 "
     "AND finished_at IS NULL AND withdrawn_at IS NULL ORDER BY publish_at, key LIMIT $2"
@@ -312,8 +318,8 @@ class AdminJobs:
         row = await self.conn.fetchrow(_LOCK_DUE_NOTICE, key, now)
         return None if row is None else dict(row)
 
-    async def finish_notice(self, key, pushed, emailed, now) -> None:
-        await self.conn.execute(_FINISH_NOTICE, key, pushed, emailed, now)
+    async def finish_notice(self, key, pushed, refused, emailed, now) -> None:
+        await self.conn.execute(_FINISH_NOTICE, key, pushed, refused, emailed, now)
 
     async def sweep_orphan_checkpoints(self) -> int:
         """Erases the model memory of deleted threads that the delete's trigger could not see (0057).

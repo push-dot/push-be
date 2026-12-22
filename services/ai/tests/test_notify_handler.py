@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -167,24 +168,28 @@ async def test_expo_push_prunes_tokens_expo_says_are_gone():
             {"status": "ok", "id": "t1"},
             {"status": "error", "message": "gone", "details": {"error": "DeviceNotRegistered"}},
             {"status": "error", "message": "slow", "details": {"error": "MessageRateExceeded"}},
+            {"status": "error", "message": "ExponentPushToken[d] is odd", "details": {"error": "ExponentPushToken[d]"}},
         ]})
 
-    pruned = []
+    pruned, refused = [], Counter()
 
     async def prune(tokens):
         pruned.extend(tokens)
 
-    messages = [{"to": "a"}, {"to": "b"}, {"to": "c"}]
+    messages = [{"to": "a"}, {"to": "b"}, {"to": "c"}, {"to": "d"}]
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await expo_push("expo-secret", client, prune)(messages) == 1
+        assert await expo_push("expo-secret", client, prune)(messages, refused) == 1
     assert pruned == ["b"]
+    assert refused == {"DeviceNotRegistered": 1, "MessageRateExceeded": 1, "unknown": 1}
 
 
 @pytest.mark.asyncio
 async def test_expo_push_counts_nothing_when_expo_rejects_the_request():
     transport = httpx.MockTransport(lambda _r: httpx.Response(401, json={}))
     async with httpx.AsyncClient(transport=transport) as client:
-        assert await expo_push("bad", client)([{"to": "a"}]) == 0
+        refused = Counter()
+        assert await expo_push("bad", client)([{"to": "a"}], refused) == 0
+        assert refused == {"http_401": 1}
 
 
 @pytest.mark.asyncio

@@ -57,15 +57,16 @@ test("no application is made without the consent once it is required, or with on
   assert.equal(agreed.status, 201);
 });
 
+const refusal = (locale: string): string => {
+  try {
+    applyConsentOf(undefined, { APPLY_CONSENT_REQUIRED: "true" }, "p1", locale);
+  } catch (error) {
+    return error instanceof HttpError ? error.message : "";
+  }
+  return "";
+};
+
 test("the refusal names the posting page in the user's language", () => {
-  const refusal = (locale: string): string => {
-    try {
-      applyConsentOf(undefined, { APPLY_CONSENT_REQUIRED: "true" }, "p1", locale);
-    } catch (error) {
-      return error instanceof HttpError ? error.message : "";
-    }
-    return "";
-  };
   assert.equal(refusal("ko"), "웹에서 지원해 주세요. https://push.devcyjoon.tech/postings/p1");
   assert.equal(refusal("en"), "Please apply on the web. https://push.devcyjoon.tech/postings/p1");
 });

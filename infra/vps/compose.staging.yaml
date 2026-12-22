@@ -76,6 +76,8 @@ x-ai-env: &ai-env
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
+  # The Bot and Code link to the job page instead of applying.
+  APPLY_ON_WEB_ONLY: "true"
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
   # User file bytes in R2 bucket push-files-staging (app/infrastructure/files.py).

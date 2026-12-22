@@ -67,8 +67,8 @@ class FakeNoticeDb:
         devices = [{"token": f"ExponentPushToken[{i}]", "app": "push" if i else "push-bot"} for i in range(150)]
         return 3, devices, ["hr@company.example"]
 
-    async def finish_notice(self, key, pushed, emailed, now):
-        self.finished.append((key, pushed, emailed))
+    async def finish_notice(self, key, pushed, refused, emailed, now):
+        self.finished.append((key, pushed, refused, emailed))
 
 
 def test_effective_day_is_the_seoul_send_day_plus_30():
@@ -144,13 +144,14 @@ def test_quiet_hours_are_21_to_08_kst(now, quiet):
     assert in_quiet_hours(now) is quiet
 
 
-async def test_broadcast_pushes_in_batches_of_100_and_mails_employers():
+async def test_broadcast_pushes_in_batches_of_100_and_mails_the_addresses():
     db = FakeNoticeDb()
     batches, mails = [], []
 
-    async def push(messages):
+    async def push(messages, refused):
         batches.append(messages)
-        return len(messages)
+        refused["DeviceNotRegistered"] += 1
+        return len(messages) - 1
 
     async def mail(key, emails, notice_mail):
         mails.append((key, emails, notice_mail.subject))
@@ -158,12 +159,12 @@ async def test_broadcast_pushes_in_batches_of_100_and_mails_employers():
 
     sent = await broadcast(db, dated(parse_notice(BODY), NOW), NOW, push, mail)
     assert sent == {"key": "terms-1.1", "effectiveOn": "2027-01-06", "recipients": 3, "devices": 150,
-                    "pushed": 150, "emails": 1, "emailed": 1}
+                    "pushed": 148, "pushRefused": {"DeviceNotRegistered": 2}, "emails": 1, "emailed": 1}
     assert [len(batch) for batch in batches] == [100, 50]
     assert batches[0][0]["data"]["navigate"] == "/notification/notice/terms-1.1"
     assert "navigate" not in batches[0][1]["data"]
     assert mails == [("terms-1.1", ["hr@company.example"], "2027년 1월 6일 약관 변경 안내")]
-    assert db.finished == [("terms-1.1", 150, 1)]
+    assert db.finished == [("terms-1.1", 148, {"DeviceNotRegistered": 2}, 1)]
 
 
 async def test_broadcast_sends_nothing_for_a_key_sent_before():

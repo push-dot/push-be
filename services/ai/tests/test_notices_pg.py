@@ -63,13 +63,13 @@ async def db():
         await conn.close()
 
 
-async def user(db, *, employer=False, email=None, deleting=False, token=None, app="push",
+async def user(db, *, employer=False, email=None, contact=None, deleting=False, token=None, app="push",
                marketing=None):
     user_id = uuid.uuid4()
     await db.execute(
-        "INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email, deletion_requested_at) "
-        "VALUES ($1, 'test', md5(random()::text), 'u', $2, $3, CASE WHEN $4 THEN now() END)",
-        user_id, employer, email, deleting)
+        "INSERT INTO users (id, provider, provider_subject, display_name, is_employer, email, contact_email, deletion_requested_at) "
+        "VALUES ($1, 'test', md5(random()::text), 'u', $2, $3, $4, CASE WHEN $5 THEN now() END)",
+        user_id, employer, email, contact, deleting)
     if marketing is not None:
         await db.execute(
             "INSERT INTO user_consents (user_id, marketing) VALUES ($1, $2)", user_id, marketing)
@@ -102,35 +102,39 @@ def ad_notice(user_ids):
 
 
 async def test_claim_writes_one_notice_per_live_account_once(db):
-    person = await user(db, token="ExponentPushToken[a]", app="push-bot")
-    employer = await user(db, employer=True, email="hr@company.example", token="ExponentPushToken[b]")
-    leaving = await user(db, employer=True, email="gone@company.example", deleting=True)
-    jobs, sent = AdminJobs(db), notice([person, employer, leaving])
+    person = await user(db, contact="Person@mail.example.kr", token="ExponentPushToken[a]", app="push-bot")
+    employer = await user(db, employer=True, email="hr@company.kr", token="ExponentPushToken[b]")
+    leaving = await user(db, employer=True, email="gone@company.kr", deleting=True)
+    # A phone number only, and an address in a reserved test domain: the in-app notice, no mail.
+    phone, reserved = await user(db), await user(db, email="review@example.com")
+    everyone = [person, employer, leaving, phone, reserved]
+    jobs, sent = AdminJobs(db), notice(everyone)
 
-    assert await jobs.notice_audience(sent.user_ids) == {"personal": 1, "employer": 1, "emails": 1, "devices": 2}
+    assert await jobs.notice_audience(sent.user_ids) == {"personal": 3, "employer": 1, "emails": 2, "devices": 2}
     recipients, devices, emails = await jobs.claim_notice(sent, NOW)
-    assert recipients == 2
+    assert recipients == 4
     assert sorted(d["app"] for d in devices) == ["push", "push-bot"]
-    assert emails == ["hr@company.example"]
+    assert emails == ["hr@company.kr", "person@mail.example.kr"]
     rows = await db.fetch("SELECT user_id, type, source, body, target FROM notifications WHERE user_id = ANY($1::uuid[])",
-                          [person, employer, leaving])
-    assert {r["user_id"] for r in rows} == {person, employer}
+                          everyone)
+    assert {r["user_id"] for r in rows} == {person, employer, phone, reserved}
     assert {(r["type"], r["source"], r["body"]) for r in rows} == {("NOTICE", "push", "2027년 1월 5일부터 적용돼요")}
     assert rows[0]["target"]["effectiveOn"] == "2027-01-05"
 
     assert await jobs.claim_notice(sent, NOW) is None
-    await jobs.finish_notice(sent.key, 2, 1, NOW)
-    row = await db.fetchrow("SELECT recipients, pushed, emailed, effective_on, user_ids FROM notice_broadcasts WHERE key = $1",
+    await jobs.finish_notice(sent.key, 1, {"DeviceNotRegistered": 1}, 2, NOW)
+    row = await db.fetchrow("SELECT recipients, pushed, push_refused, emailed, effective_on, user_ids FROM notice_broadcasts WHERE key = $1",
                             sent.key)
-    assert (row["recipients"], row["pushed"], row["emailed"], str(row["effective_on"])) == (2, 2, 1, "2027-01-05")
-    assert len(row["user_ids"]) == 3
+    assert (row["recipients"], row["pushed"], row["push_refused"], row["emailed"], str(row["effective_on"])) == (
+        4, 1, {"DeviceNotRegistered": 1}, 2, "2027-01-05")
+    assert len(row["user_ids"]) == 5
 
 
 async def test_ad_reaches_only_marketing_consent_accounts(db):
     consenting = await user(
         db, email="person@example.com", token="ExponentPushToken[ad]", marketing=True)
     other = await user(
-        db, employer=True, email="hr@company.example", token="ExponentPushToken[notice]",
+        db, employer=True, email="hr@company.kr", token="ExponentPushToken[notice]",
         marketing=False)
     jobs = AdminJobs(db)
     ad = ad_notice([consenting, other])
@@ -153,7 +157,7 @@ async def test_ad_reaches_only_marketing_consent_accounts(db):
     assert recipients == 2
     assert sorted(d["token"] for d in devices) == [
         "ExponentPushToken[ad]", "ExponentPushToken[notice]"]
-    assert emails == ["hr@company.example"]
+    assert emails == ["hr@company.kr"]
     rows = await db.fetch("SELECT user_id FROM notifications WHERE target->>'id' = $1", regular.key)
     assert {r["user_id"] for r in rows} == {consenting, other}
 

@@ -78,6 +78,8 @@
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
         "STORAGE_SWEEP_QUEUE": "1",
         "MANAGED_AI": "1",
+        // Bots and Code link to the job page instead of applying.
+        "APPLY_ON_WEB_ONLY": "true",
         // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.
         "GOOGLE_GMAIL_BETA_ENABLED": "false",
         "GOOGLE_CALENDAR_ENABLED": "true",

@@ -1,8 +1,10 @@
 import asyncio
 import json
 import logging
+import re
 import time
-from collections.abc import Awaitable, Callable
+from collections import Counter
+from collections.abc import Awaitable, Callable, ValuesView
 from datetime import datetime
 from urllib.parse import quote
 from uuid import UUID
@@ -35,6 +37,16 @@ def dead_tokens(messages: list[dict], tickets: object) -> list[str]:
         message["to"] for message, ticket in zip(messages, tickets, strict=False)
         if isinstance(ticket, dict) and ticket.get("status") == "error"
         and (ticket.get("details") or {}).get("error") == "DeviceNotRegistered"]
+
+
+def refusal_codes(tickets: object) -> Counter[str]:
+    """How many tickets or receipts Expo refused, by its error code. Never its message: that names the token."""
+    codes: Counter[str] = Counter()
+    for ticket in tickets if isinstance(tickets, (list, ValuesView)) else ():
+        if isinstance(ticket, dict) and ticket.get("status") == "error":
+            code = (ticket.get("details") or {}).get("error")
+            codes[code if isinstance(code, str) and re.fullmatch(r"[A-Za-z]{1,40}", code) else "unknown"] += 1
+    return codes
 
 
 def ticket_ids(messages: list[dict], tickets: object) -> list[tuple[str, str]]:
@@ -95,6 +107,8 @@ async def check_receipts(token: str, client: httpx.AsyncClient, redis,
         tokens[ticket] for ticket, receipt in receipts.items()
         if ticket in tokens and isinstance(receipt, dict) and receipt.get("status") == "error"
         and (receipt.get("details") or {}).get("error") == "DeviceNotRegistered"})
+    if refused := refusal_codes(receipts.values()):
+        logger.warning("expo receipts refused: %s", dict(refused))
     if dead:
         await prune(dead)
     await redis.zrem(RECEIPTS_KEY, *due)
@@ -118,7 +132,9 @@ async def receipt_loop(token: str, client: httpx.AsyncClient, redis, prune, ever
 def expo_push(token: str, client: httpx.AsyncClient,
               prune: Callable[[list[str]], Awaitable[object]] | None = None,
               remember: Callable[[list[tuple[str, str]]], Awaitable[object]] | None = None):
-    async def push(messages: list[dict]) -> int:
+    async def push(messages: list[dict], refused: Counter[str] | None = None) -> int:
+        """Returns how many Expo took; adds the error codes of the others to `refused`."""
+        refused = Counter() if refused is None else refused
         trace_id = current_trace_id()
         if trace_id:
             logger.info(json.dumps(
@@ -139,11 +155,13 @@ def expo_push(token: str, client: httpx.AsyncClient,
         except httpx.HTTPError as err:
             raise ExpoUnavailable(type(err).__name__) from err
         except (ValueError, AttributeError):
+            refused["unreadable_answer"] += len(messages)
             return 0
         if res.status_code == 429 or res.status_code >= 500:
             raise ExpoUnavailable(str(res.status_code))
         if res.status_code != 200:
             logger.warning("expo push rejected: %s", res.status_code, extra={"trace_id": trace_id})
+            refused[f"http_{res.status_code}"] += len(messages)
             return 0
         dead = dead_tokens(messages, tickets)
         if dead and prune is not None:
@@ -157,9 +175,11 @@ def expo_push(token: str, client: httpx.AsyncClient,
                 await remember(pending)
             except Exception:
                 logger.exception("expo ticket save failed")
-        failed = sum(1 for t in tickets or [] if isinstance(t, dict) and t.get("status") == "error")
+        codes = refusal_codes(tickets)
+        failed = codes.total()
         if failed:
-            logger.warning("expo push: %d of %d tickets failed", failed, len(messages),
+            refused.update(codes)
+            logger.warning("expo push: %d of %d tickets failed: %s", failed, len(messages), dict(codes),
                            extra={"trace_id": trace_id})
         return len(messages) - failed
     return push
