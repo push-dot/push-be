@@ -2,6 +2,7 @@ import { recordAuditEvent } from "../audit.ts";
 import { strictBody } from "../body.ts";
 import { bytesToBase64 } from "../crypto.ts";
 import { one, query } from "../db.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, noContent, randomToken } from "../http.ts";
 import { asJsonObject } from "../json.ts";
@@ -89,7 +90,7 @@ export const notionConnect = async (ctx: Ctx): Promise<Response> => {
   if (!configured(ctx)) {throw notConfigured();}
   await cipher(ctx);
   const state = randomToken();
-  const callbackUrl = ctx.url.origin + CALLBACK_PATH;
+  const callbackUrl = callbackOrigin(ctx) + CALLBACK_PATH;
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'notion','',$2,'',$3,$4,$5,'NOTION')",

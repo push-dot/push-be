@@ -2,6 +2,7 @@ import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
 import type { QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
@@ -347,7 +348,7 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const redirectUri = String(values.redirectUri);
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
   const state = randomToken();
-  const callbackUrl = ctx.url.origin + "/api/v1/integrations/google/callback";
+  const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'google',$2,$3,$4,$5,$6,$7,'GOOGLE')",
