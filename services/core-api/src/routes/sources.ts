@@ -95,7 +95,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
-type LibraryItem = { id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
+type LibraryItem = { originalRemovedReason: string | null; id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
 
 const kindOf = (value: unknown): string | null => (value === null || value === undefined) || value === "" ? null : String(value);
 
@@ -103,13 +103,14 @@ export const sourceItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
   pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
   textQuality: row.text_quality === null || row.text_quality === undefined ? "UNKNOWN" : String(row.text_quality),
+  originalRemovedReason: kindOf(row.original_removed),
   createdAt: ts(row.created_at),
   origin: row.origin ? String(row.origin) : "UPLOAD", kind: kindOf(row.doc_kind), company: null, postingTitle: null,
 });
 
 export const documentLibraryItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.title), mimeType: "application/json", size: 0, pageCount: null,
-  textQuality: "READABLE", createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
+  textQuality: "READABLE", originalRemovedReason: null, createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
@@ -138,7 +139,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
   const tail = (a: string): string => `${page.cursor ? ` AND (${a}created_at, ${a}id) < ($2, $3)` : ""} ORDER BY ${a}created_at DESC, ${a}id DESC LIMIT $${params.length}`;
   const [uploads, documents] = await Promise.all([
     kind === "AI" ? null : query(ctx.deps.query,
-      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE user_id = $1" + tail(""), params),
+      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE user_id = $1" + tail(""), params),
     kind === "UPLOAD" ? null : query(ctx.deps.query,
       "SELECT d.id, d.title, d.created_at, to_jsonb(d)->>'kind' AS kind, a.company, a.title AS posting_title FROM documents d LEFT JOIN applications a ON a.id = d.application_id WHERE d.user_id = $1 AND d.status <> 'ARCHIVED'" + tail("d."), params),
   ]);
@@ -159,7 +160,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
 
 const loadSource = async (ctx: Ctx, id: string): Promise<Row> => {
   const row = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -169,16 +170,18 @@ export const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return data(200, {
     id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
     sha256: String(row.sha256), status: String(row.status),
-    textQuality: String(row.text_quality ?? "UNKNOWN"), createdAt: ts(row.created_at),
+    textQuality: String(row.text_quality ?? "UNKNOWN"), originalRemovedReason: kindOf(row.original_removed), createdAt: ts(row.created_at),
   }, ctx.rid);
 };
+
+const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed";
 
 export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
   const body = await readObject(ctx.request);
   const fileName = textOf(typeof body.fileName === "string" ? body.fileName.trim() : body.fileName, "fileName", 1, 200);
   const row = await one(ctx.deps.query,
-    "UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality",
+    `UPDATE sources SET file_name = $3 WHERE id = $1::uuid AND user_id = $2 RETURNING ${LIBRARY_COLS}`,
     [id, ctx.user.id, fileName]);
   if (!row) {throw notFound();}
   return data(200, sourceItem(row), ctx.rid);

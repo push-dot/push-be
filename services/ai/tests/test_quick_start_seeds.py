@@ -7,7 +7,7 @@ from app.domain.employer_chat import known_intent
 from app.domain.errors import DomainError
 from app.domain.quick_starts import TOOL_INTENTS, quick_start_seed
 from app.harness.graph import quick_start_resume, write_needs_approval
-from app.harness.policy import ALWAYS_ASK_TOOLS
+from app.harness.policy import ALWAYS_ASK_TOOLS, OFFER_FIRST
 
 _FIND = (
     "개발 · 백엔드 · 경력 4–6년 · 서울 · Kotlin · Spring Boot "
@@ -67,10 +67,10 @@ def test_each_sheet_seeds_inputs_and_asks_only_before_what_leaves_push():
         assert seed["read_tools"]
         assert seed["inputs"]
         direct = intent in _APPLIED_DIRECTLY
-        assert ("승인" not in seed["instruction"]) is (direct or not seed["write_tools"])
+        assert ("승인" not in seed["instruction"]) is (intent == "hub_profile" or not seed["write_tools"])
         for name in seed["write_tools"]:
             tier = "SAFE_WRITE" if name.endswith("_calendar_event") else "RISKY_WRITE"
-            expected = True if name in ALWAYS_ASK_TOOLS else not direct
+            expected = True if name in ALWAYS_ASK_TOOLS | OFFER_FIRST else not direct
             assert write_needs_approval(AccessMode.AUTO, tier, seed, name) is expected
             assert isinstance(name, str) and name
 

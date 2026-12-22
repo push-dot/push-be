@@ -49,7 +49,11 @@ export const directSource = (env: CoreEnv, phone: string, plan: unknown): Direct
   return isAccessOpen(env) ? "PUBLIC" : null;
 };
 
-export const inviteUrl = (code: string): string => `pushbot://invite/${code}`;
+/** The web page of an invite (it opens the app or the App Store). Without the setting, the app's own link. */
+export const inviteUrl = (env: CoreEnv, code: string): string => {
+  const origin = (env.BOT_INVITE_WEB_ORIGIN ?? "").trim().replace(/\/+$/, "");
+  return origin ? `${origin}/invite/${code}` : `pushbot://invite/${code}`;
+};
 
 export const newInviteCode = (): string => {
   const bytes = new Uint8Array(CODE_LENGTH);

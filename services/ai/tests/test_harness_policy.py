@@ -58,6 +58,12 @@ def test_always_ask_mode_still_asks_before_a_profile_edit():
     assert decide(AccessMode.ALWAYS_ASK, Tier.RISKY_WRITE, "update_my_profile") is Decision.ASK
 
 
+@pytest.mark.parametrize("mode", list(AccessMode))
+def test_a_calendar_entry_waits_for_a_yes_in_every_mode(mode):
+    assert decide(mode, Tier.SAFE_WRITE, "create_calendar_event") is Decision.ASK
+    assert not standing_options("create_calendar_event", Tier.SAFE_WRITE)
+
+
 def test_read_only_reads_but_never_writes():
     assert decide(AccessMode.READ_ONLY, Tier.READ) is Decision.EXECUTE
     assert decide(AccessMode.READ_ONLY, Tier.EXTERNAL_READ) is Decision.EXECUTE

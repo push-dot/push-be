@@ -70,7 +70,7 @@ def capability_block() -> str:
     if tasks_off():
         lines.append(
             "- 할 일 목록을 저장하거나, 정해진 시간에 먼저 확인하고 알려 줄 수 없어요. "
-            "날짜가 있는 일은 캘린더 일정으로 추가할 수 있어요.")
+            "날짜가 있는 일은 캘린더 일정으로 추가할 수 있어요. 추가하기 전에 승인 카드가 떠요.")
     if os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true":
         lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
     else:

@@ -815,9 +815,15 @@ export const routes: Array<Route> = [
 
 export const schemas = {
   RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
-  NotionIntegration: obj({ enabled: bool, connected: bool, needsReauth: bool, pageIds: arr(str) }),
+  NotionIntegration: obj({ enabled: bool, connected: bool, needsReauth: bool, pageIds: arr(str),
+    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
+    consentVersion: str,
+  }),
   NotionPage: obj({ id: str, title: str, untitled: bool, url: nullable(str), lastEditedAt: dateTime, picked: bool, sourceId: nullable(uuid) }),
-  DriveIntegration: obj({ enabled: bool, connected: bool, needsReauth: bool, files: arr(ref("DriveFile")) }),
+  DriveIntegration: obj({ enabled: bool, connected: bool, needsReauth: bool, files: arr(ref("DriveFile")),
+    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/drive with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
+    consentVersion: str,
+  }),
   DriveFile: obj({ id: str, name: str, mimeType: str, status: enumOf("IMPORTING", "READY", "FAILED"), sourceId: nullable(uuid), pickedAt: dateTime }),
   CareerAiOptions: {
     ...obj({
@@ -844,7 +850,7 @@ export const schemas = {
     appliedAt: nullable(dateTime),
     nextActionAt: nullable(dateTime),
     imported: bool,
-    companyConsent: { ...nullable(obj({ version: str, agreedAt: dateTime })), description: "POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere." },
+    companyConsent: { ...nullable(obj({ version: str, agreedAt: dateTime })), description: "The consent stored with the application. For an application made without it: null in the answer to POST /postings/{id}/apply, omitted on the other routes." },
     fitScore: { ...nullable(num), description: "Latest gap analysis fit score. Omitted when none on career application routes. POST /postings/{id}/apply always sends null." },
     fit: {
       ...obj({
@@ -872,10 +878,6 @@ export const schemas = {
     type: enumOf("STAGE_CHANGED", "IMPORTED", "SUBMISSION", "DOCUMENT_FINALIZED", "APPROVAL", "INTERVIEW"),
     payload: { type: "object", additionalProperties: true },
     createdAt: dateTime,
-    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/drive with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
-    consentVersion: str,
-    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
-    consentVersion: str,
   }),
   CareerApplicationChecklist: obj({
     items: arr(obj({ key: enumOf("evidence", "analysis", "document_finalized", "applied", "interview_prep"), label: str, completed: bool })),

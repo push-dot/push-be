@@ -25,7 +25,7 @@ _SECRET_ASSIGN: Final = re.compile(
     r"(?i)(password|secret|token|api_key|database_url)=([^\s,;]+)")
 # Routes whose path carries a push, invite, reset or share token.
 _SECRET_PATH: Final = re.compile(
-    r"(/me/devices/(?!unregister\b)|/auth/email/password-reset/|/companies/invites/"
+    r"(/me/devices/(?!unregister\b)|/auth/email/password-reset/|/companies/invites/|/invite/"
     r"|/(?:conversations|documents)/shared/)[^/?#\s\"']+")
 _AUTH_HEADER: Final = re.compile(
     r"(?i)\b(authorization|proxy-authorization|x-api-key|x-goog-api-key)(\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")

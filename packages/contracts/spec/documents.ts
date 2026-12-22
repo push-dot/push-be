@@ -636,6 +636,7 @@ export const schemas = {
     sha256: str,
     status: str,
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application." },
     createdAt: dateTime,
   }),
   DocumentsSourceUpload: obj({
@@ -655,6 +656,7 @@ export const schemas = {
     size: int,
     pageCount: nullable(int),
     textQuality: enumOf("UNKNOWN", "READABLE", "UNREADABLE"),
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application." },
     createdAt: dateTime,
     origin: { type: "string", description: "UPLOAD, AI, or the stored source origin" },
     kind: { ...nullable(str), description: "Document kind given at upload, or the document kind for an AI row. Null when that kind was not stored." },

@@ -124,10 +124,11 @@ const KINDS: Record<Kind, KindRule> = {
     at: "x.created_at",
     search: ["x.file_name"],
     maker: "x.created_by_bot_id",
-    cols: "x.file_name AS title, x.mime_type, x.size, x.page_count, x.origin",
+    cols: "x.file_name AS title, x.mime_type, x.size, x.page_count, x.origin, x.original_removed",
     dto: (row) => ({
       kind: "file", id: String(row.id), title: String(row.title), mimeType: String(row.mime_type), size: Number(row.size),
       pageCount: numberOrNull(row.page_count), origin: String(row.origin), createdBy: makerOf(row), updatedAt: ts(row.at),
+      originalRemovedReason: textOrNull(row.original_removed),
     }),
     remove: async (ctx, id) => {
       const row = await one(ctx.deps.query, BIN_FILE, [ctx.user.id, id, ctx.now.toISOString()]);

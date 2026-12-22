@@ -29,6 +29,12 @@ test("the consent is stored with the application, and an older client without it
   assert.deepEqual(row.at, row.applied_at);
   assert.deepEqual(applied.data.companyConsent, { version: "1.0", agreedAt: applied.data.appliedAt });
 
+  const inList = await db!.call(user, "GET", `/applications/${applied.data.id}`);
+  assert.deepEqual(inList.data.companyConsent, applied.data.companyConsent);
+  const noted = await db!.call(user, "PATCH", `/applications/${applied.data.id}`, { expectedRevision: 1, notes: "메모" });
+  assert.equal(noted.status, 200);
+  assert.deepEqual(noted.data.companyConsent, applied.data.companyConsent);
+
   // Applying again answers the stored application and writes no new consent.
   const again = await db!.call(user, "POST", `/postings/${first}/apply`, {}, {}, REQUIRED);
   assert.equal(again.status, 201);
@@ -64,6 +70,8 @@ test("an example posting says so and takes no application", { skip }, async () =
   const refused = await db!.call(user, "POST", `/postings/${sample}/apply`, { companyConsent: AGREED });
   assert.equal(refused.status, 409);
   assert.equal(refused.error?.code, "SAMPLE_POSTING");
+  const english = await db!.call(user, "POST", `/postings/${sample}/apply`, { companyConsent: AGREED }, {}, { headers: { "accept-language": "en-US" } });
+  assert.match(JSON.stringify(english.body), /This is a sample posting, so you can't apply/);
   assert.deepEqual(await applications(user), []);
   assert.equal((await db!.call(user, "GET", `/postings/${sample}`)).data.isSample, true);
   assert.equal((await db!.call(user, "GET", `/postings/${real}`)).data.isSample, false);

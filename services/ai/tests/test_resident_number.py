@@ -4,6 +4,7 @@ import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -56,7 +57,6 @@ async def test_a_tool_result_is_masked_before_the_bot_or_the_store_sees_it():
 
 
 async def test_text_read_from_a_file_is_masked(monkeypatch):
-    from uuid import uuid4
 
     from app.rag import readers
 
@@ -85,3 +85,63 @@ async def test_text_read_from_a_pdf_is_masked(monkeypatch):
 
     monkeypatch.setattr(pdf_text.asyncio, "create_subprocess_exec", spawn)
     assert await pdf_text.read_pdf_text(b"%PDF") == "900101-1******"
+
+
+async def test_the_ingest_job_replaces_an_original_with_a_number_before_it_says_the_file_is_checked(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.rag import readers
+    from app.workers.handlers import ingest as handler
+
+    user, source = uuid4(), uuid4()
+    done: list[tuple] = []
+    page = "경력을 적은 줄이에요. " * 20
+
+    class Db:
+        raw = ""
+
+        async def fetchrow(self, sql, *_args):
+            return {"id": source, "user_id": user, "mime_type": "application/pdf", "file_name": "a.pdf",
+                    "path": "db://x", "object_key": "k", "ocr_text": ""}
+
+    class Sources:
+        async def drop_original(self, *args):
+            done.append(("drop", *args))
+
+        async def set_text_quality(self, _user, _id, quality):
+            done.append(("quality", quality))
+
+    async def stored(_row):
+        return b"%PDF"
+
+    async def raw_text(_data):
+        return Db.raw
+
+    async def ingest_text(*args, **_kw):
+        done.append(("index", args[-1]))
+        return 1
+
+    async def no_scan(*_args, **_kw):
+        raise AssertionError("a page with a number found in its text is not sent to the vision model")
+
+    monkeypatch.setattr(readers, "stored_bytes", stored)
+    monkeypatch.setattr(readers, "read_pdf_raw", raw_text)
+    monkeypatch.setattr(handler, "_sources", lambda _query: Sources())
+    monkeypatch.setattr(handler, "_ocr_or_consent", no_scan)
+    run = handler.make_ingest(lambda: Db(), None, SimpleNamespace(ingest_text=ingest_text), config=None)
+    job = {"user_id": user, "company_id": None, "payload": {"sourceId": str(source)}}
+
+    Db.raw = "900101-1234568\n" + page
+    await run(SimpleNamespace(job=job))
+    masked = "900101-1******\n" + page
+    assert done == [("drop", user, source, masked), ("quality", "READABLE"), ("index", masked)]
+
+    done.clear()
+    Db.raw = "900101-1234568"
+    await run(SimpleNamespace(job=job))
+    assert done[0] == ("drop", user, source, "900101-1******")
+
+    done.clear()
+    Db.raw = page
+    await run(SimpleNamespace(job=job))
+    assert [step[0] for step in done] == ["quality", "index"]

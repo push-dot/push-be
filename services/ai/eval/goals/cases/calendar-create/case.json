@@ -3,7 +3,7 @@
  "name": "calendar-create",
  "domain": "일정",
  "text": "면접 일정 잡아 줘",
- "max_turns": 3,
+ "max_turns": 4,
  "world": {},
  "script": {
   "": [

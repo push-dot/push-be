@@ -363,7 +363,7 @@ def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch
 
 
 @pytest.mark.parametrize("path", [
-    "/api/v1/me/devices/", "/api/v1/auth/email/password-reset/", "/api/v1/companies/invites/",
+    "/api/v1/me/devices/", "/api/v1/auth/email/password-reset/", "/api/v1/companies/invites/", "https://web.example/invite/",
     "/api/v1/conversations/shared/", "/api/v1/documents/shared/"])
 def test_a_token_in_a_path_reaches_no_event_and_no_span(path: str) -> None:
     url = f"https://ai.example{path}s3cret"

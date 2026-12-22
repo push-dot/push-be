@@ -88,3 +88,19 @@ def test_the_server_error_route_needs_the_dispatch_secret():
     client = TestClient(kick_app(Dispatcher(queue, None, SECRET)))
     assert client.post("/internal/server-error").status_code == 401
     assert client.post("/internal/server-error", headers={"x-push-dispatch-secret": SECRET}).status_code == 200
+
+
+async def test_the_operators_test_message_goes_to_both_channels_and_says_which_one_failed():
+    sent = []
+
+    def answer(request):
+        sent.append((request.url.host, request.content.decode()))
+        return httpx.Response(422 if request.url.host == "api.resend.com" else 204)
+
+    async with _client(answer) as client:
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test", email_to="b@test")
+        assert await alerts.send_test(NOW) == {"discord": True, "mail": False}
+        assert await Alerts(client, discord_url="", resend_key="", email_from="", email_to="").send_test(NOW) == {
+            "discord": False, "mail": False}
+    assert [host for host, _ in sent] == ["discord.test", "api.resend.com"]
+    assert all("alert_test" in body for _, body in sent)
