@@ -594,3 +594,22 @@ async def test_the_30_day_purge_keeps_a_bots_turns_and_deletes_every_other_old_j
     left = {row["id"] for row in await db.fetch("SELECT id FROM ai_jobs WHERE user_id = $1", user)}
     assert left == {ids["bot turn"]}
     assert await db.fetchval("SELECT count(*) FROM chat_events WHERE job_id = $1", ids["bot turn"]) == 1
+
+
+async def test_a_toss_key_alert_reaches_the_operator_after_a_week_and_other_alerts_at_once(db):
+    from app.queue.admin import AdminJobs
+
+    async def alert(kind, age):
+        company = await db.fetchval("INSERT INTO companies (id, name) VALUES ($1, 'Alert Co') RETURNING id", uuid.uuid4())
+        await db.execute(
+            "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) "
+            "VALUES ($1, $2, $3, $4, 'x', now() - $5::text::interval)",
+            uuid.uuid4(), company, kind, str(company), age)
+
+    jobs = AdminJobs(db)
+    before = await jobs.open_billing_alerts()
+    await alert("TOSS_KEY_DELETE", "6 days")
+    assert await jobs.open_billing_alerts() == before
+    await alert("TOSS_KEY_DELETE", "8 days")
+    await alert("TOSS_STUCK", "1 minute")
+    assert await jobs.open_billing_alerts() == before + 2

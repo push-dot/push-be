@@ -30,6 +30,10 @@ const bill = async (companyId: string) =>
 const openAlerts = async (companyId: string) =>
   (await db!.pg.query("SELECT 1 FROM billing_alerts WHERE kind = 'TOSS_KEY_DELETE' AND reference_id = $1 AND resolved_at IS NULL", [companyId])).rowCount;
 
+const cancel = (companyId: string) => db!.pg.query("UPDATE toss_billing SET canceled_at = now() WHERE company_id = $1", [companyId]);
+const alertAge = async (companyId: string) =>
+  (await db!.pg.query("SELECT detail, extract(day FROM now() - created_at)::int AS days FROM billing_alerts WHERE kind = 'TOSS_KEY_DELETE' AND reference_id = $1", [companyId])).rows[0];
+
 const toss = (status: number) => {
   const calls: Array<string> = [];
   const fetch_: typeof fetch = async (input, init) => {
@@ -69,4 +73,79 @@ test("while Toss does not answer nothing is charged, the job tries again and an 
   assert.deepEqual(gone.calls, ["DELETE /v1/billing/bk_plain"]);
   assert.equal((await bill(admin.companyId))?.has_key, false);
   assert.equal(await openAlerts(admin.companyId), 0);
+});
+
+test("a normally cancelled plan ends with its period, and its card key goes with the same retry and alert", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { companyId } = await paying(new Date(Date.now() - 1000));
+  await cancel(companyId);
+  const down = toss(500);
+  assert.equal((await renewals(down.fetch, new Date())).status, 200);
+  assert.deepEqual(down.calls, ["DELETE /v1/billing/bk_plain"]);
+  assert.deepEqual(await bill(companyId), { plan: null, has_key: true, canceled: true }, "the key stays until Toss has deleted it");
+  assert.equal(await openAlerts(companyId), 1);
+
+  // The age counts from the first failure, not from the last one: the operator is told after a week.
+  await db.pg.query("UPDATE billing_alerts SET created_at = now() - interval '8 days' WHERE reference_id = $1", [companyId]);
+  assert.equal((await renewals(down.fetch, new Date())).status, 200);
+  const { rows: [row] } = await db.pg.query("SELECT customer_key FROM toss_billing WHERE company_id = $1", [companyId]);
+  const alert = await alertAge(companyId);
+  assert.equal(alert?.days, 8);
+  assert.ok(String(alert?.detail).includes(String(row?.customer_key)), "the alert names the customer to look up in the Toss console");
+
+  const answer = toss(200);
+  assert.equal((await renewals(answer.fetch, new Date())).status, 200);
+  assert.deepEqual(answer.calls, ["DELETE /v1/billing/bk_plain"]);
+  assert.equal((await bill(companyId))?.has_key, false);
+  assert.equal(await openAlerts(companyId), 0);
+});
+
+for (const [name, leave] of [
+  ["the last admin leaves", (admin: Awaited<ReturnType<typeof paying>>) => db!.call(admin, "DELETE", "/me", undefined, { fetch: toss(500).fetch }, { env: SETTINGS })],
+  ["the plan is cancelled", (admin: Awaited<ReturnType<typeof paying>>) => cancel(admin.companyId)],
+] as const) {
+  test(`${name} after the job read its list and before the charge: nothing is charged`, async (t) => {
+    if (!db) {return t.skip(SKIP);}
+    const admin = await paying(new Date(Date.now() - 1000));
+    const answer = toss(200);
+    const { query } = db.pg;
+    let left = false;
+    const res = await handle(
+      new Request("https://core.example/api/v1/internal/billing/toss-renew", { method: "POST", headers: { authorization: "Bearer job-token" } }),
+      { APP_ENV: "production", ...SETTINGS },
+      {
+        query: async (sql, params) => {
+          const result = await query(sql, params);
+          if (!left && sql.includes("FROM toss_billing WHERE next_charge_at")) {
+            left = true;
+            assert.ok(result.rows.some((row) => row.company_id === admin.companyId), "the job has the company on its list");
+            await leave(admin);
+          }
+          return result;
+        },
+        transaction: db.pg.transaction, fetch: answer.fetch,
+      });
+    assert.equal(res.status, 200);
+    assert.equal(left, true);
+    assert.equal(answer.calls.some((call) => call.startsWith("POST")), false);
+    assert.equal((await db.pg.query("SELECT 1 FROM toss_orders WHERE company_id = $1", [admin.companyId])).rowCount, 0, "no order stays open for it");
+  });
+}
+
+test("an account deletion waits for a charge that is already at Toss", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const admin = await paying(new Date(Date.now() - 1000));
+  const order: Array<string> = [];
+  let deletion: Promise<unknown> = Promise.resolve();
+  await renewals(async (_input, init) => {
+    if (init?.method !== "POST") {return new Response("");}
+    order.push("charge sent");
+    deletion = db!.call(admin, "DELETE", "/me", undefined, { fetch: toss(200).fetch }, { env: SETTINGS }).then(() => order.push("deletion done"));
+    await new Promise((resolve) => {setTimeout(resolve, 300);});
+    order.push("charge answered");
+    return Response.json({ status: "DONE", paymentKey: "pk_" + crypto.randomUUID(), receipt: { url: "https://toss.example/r" } });
+  }, new Date());
+  await deletion;
+  assert.deepEqual(order, ["charge sent", "charge answered", "deletion done"]);
+  assert.deepEqual(await bill(admin.companyId), { plan: "PRO", has_key: false, canceled: true });
 });

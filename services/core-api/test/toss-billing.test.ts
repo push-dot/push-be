@@ -37,6 +37,7 @@ const world = {
   companyPlan: null as string | null,
   companyPeriod: null as string | null,
   fetched: [] as Array<Fetched>,
+  deletedKeys: [] as Array<string>,
   chargeStatus: "DONE",
   confirmStatus: "DONE",
   failSettle: false,
@@ -54,6 +55,7 @@ beforeEach(() => {
   world.companyPlan = null;
   world.companyPeriod = null;
   world.fetched.length = 0;
+  world.deletedKeys.length = 0;
   world.chargeStatus = "DONE";
   world.confirmStatus = "DONE";
   world.failSettle = false;
@@ -97,7 +99,13 @@ const database = (employer: boolean, role: string | null): Deps["query"] => asyn
     return empty;
   }
   // No company here is leaving; toss-leave-pg.test.ts covers those.
-  if (sql.includes("FROM toss_billing WHERE billing_key_enc IS NOT NULL")) {return empty;}
+  if (sql.includes("FROM toss_billing WHERE billing_key_enc IS NOT NULL")) {
+    return rowOf(world.bill?.billing_key_enc && world.bill.plan === null ? [{ company_id: COMPANY, ...world.bill }] : []);
+  }
+  if (sql.startsWith("UPDATE toss_billing SET billing_key_enc = NULL") && world.bill) {
+    world.bill.billing_key_enc = null;
+    return empty;
+  }
   if (sql.includes("FROM toss_billing WHERE next_charge_at")) {
     const due = world.bill?.plan && world.bill.next_charge_at && world.bill.next_charge_at <= String(params[0]);
     return rowOf(due ? [{ company_id: COMPANY, ...world.bill }] : []);
@@ -119,7 +127,7 @@ const database = (employer: boolean, role: string | null): Deps["query"] => asyn
     return empty;
   }
   if (sql.startsWith("UPDATE toss_billing SET plan = NULL") && world.bill) {
-    Object.assign(world.bill, { plan: null, billing_key_enc: null, next_charge_at: null, failures: 0 });
+    Object.assign(world.bill, { plan: null, next_charge_at: null, failures: 0 });
     return empty;
   }
   if (sql.startsWith("INSERT INTO toss_orders")) {
@@ -217,6 +225,10 @@ const tossFetch = (): typeof fetch => (async (input, init) => {
   const url = String(input);
   const parsed: unknown = JSON.parse(String(init?.body ?? "{}"));
   const body: Row = isRow(parsed) ? parsed : {};
+  if (init?.method === "DELETE") {
+    world.deletedKeys.push(url.split("/").at(-1) ?? "");
+    return new Response("");
+  }
   world.fetched.push({ url, headers: Object.fromEntries(new Headers(init?.headers)), body });
   if (url.endsWith("/v1/billing/authorizations/issue")) {return json({ billingKey: "bk_plain_secret" });}
   if (url.includes("/v1/payments/orders/")) {
@@ -468,6 +480,8 @@ test("a canceled subscription loses its plan at the period end without a charge"
   assert.equal(world.fetched.length, chargesBefore);
   assert.equal(world.companyPlan, null);
   assert.equal(world.bill?.next_charge_at, null);
+  assert.deepEqual(world.deletedKeys, ["bk_plain_secret"]);
+  assert.equal(world.bill?.billing_key_enc, null);
 });
 
 test("the renewal job needs the internal token", async () => {

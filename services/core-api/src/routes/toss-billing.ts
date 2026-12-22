@@ -131,9 +131,10 @@ const creditTopup = async (tx: Ctx, input: { companyId: string; orderId: string;
   });
 };
 
+// The billing key stays until endBillingKeys has deleted it at Toss.
 const drop = (ctx: Ctx, companyId: string): Promise<void> => settle(ctx, companyId, async (tx) => {
   await query(tx.deps.query,
-    "UPDATE toss_billing SET plan = NULL, billing_key_enc = NULL, next_charge_at = NULL, failures = 0, updated_at = $2 WHERE company_id = $1",
+    "UPDATE toss_billing SET plan = NULL, next_charge_at = NULL, failures = 0, updated_at = $2 WHERE company_id = $1",
     [companyId, tx.now.toISOString()]);
   await query(tx.deps.query, "UPDATE companies SET plan = NULL, credit_period_start = NULL WHERE id = $1", [companyId]);
 });
@@ -278,39 +279,38 @@ export const tossCancel = async (ctx: Ctx): Promise<Response> => {
   return noContent(ctx.rid);
 };
 
-// A company whose last admin asked to leave. The plan it paid for runs to its end, in case the admin comes back.
-const LEAVING = "EXISTS (SELECT 1 FROM companies c WHERE c.id = toss_billing.company_id AND c.deletion_requested_at IS NOT NULL)";
-
-/** Part of the account deletion: from here on nothing is charged. */
+/** Part of the account deletion: from here on nothing is charged. The paid plan runs to its end, in case the admin comes back. */
 export const stopTossRenewal = (q: Query, companyId: string, now: Date): Promise<QueryResult> => query(q,
   "UPDATE toss_billing SET canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1", [companyId, now.toISOString()]);
 
+const LEAVING = "EXISTS (SELECT 1 FROM companies c WHERE c.id = toss_billing.company_id AND c.deletion_requested_at IS NOT NULL)";
+
 /**
- * Deletes the billing keys of leaving companies at Toss, then here. The account deletion calls it for one company; the
- * hourly job repeats it for every key that is left, and raises an alert while Toss does not answer.
+ * Deletes billing keys nobody may charge again, at Toss and then here: the plan has ended or the company is leaving.
+ * The account deletion calls it for one company; the hourly job repeats it for every key that is left and keeps an
+ * alert open meanwhile. The dispatcher reports that alert to the operator once it is a week old.
  */
-export const endLeavingBillingKeys = async (ctx: Ctx, companyId: string | null = null): Promise<void> => {
+export const endBillingKeys = async (ctx: Ctx, companyId: string | null = null): Promise<void> => {
   if (!ctx.env.TOSS_SECRET_KEY) {return;}
   const { rows } = await query(ctx.deps.query,
-    `SELECT company_id, billing_key_enc FROM toss_billing WHERE billing_key_enc IS NOT NULL AND ($1::uuid IS NULL OR company_id = $1::uuid) AND ${LEAVING} ORDER BY updated_at LIMIT ${RENEW_BATCH}`,
+    `SELECT company_id, customer_key, billing_key_enc FROM toss_billing WHERE billing_key_enc IS NOT NULL AND ($1::uuid IS NULL OR company_id = $1::uuid) AND (plan IS NULL OR ${LEAVING}) ORDER BY updated_at LIMIT ${RENEW_BATCH}`,
     [companyId]);
   for (const row of rows) {
     const id = String(row.company_id);
     const now = ctx.now.toISOString();
     try {
       await deleteBillingKey(ctx, await unseal(ctx, id, String(row.billing_key_enc)));
-      await query(ctx.deps.query,
-        "UPDATE toss_billing SET billing_key_enc = NULL, canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1 AND billing_key_enc = $3",
-        [id, now, String(row.billing_key_enc)]);
+      await query(ctx.deps.query, "UPDATE toss_billing SET billing_key_enc = NULL, updated_at = $2 WHERE company_id = $1 AND billing_key_enc = $3", [id, now, String(row.billing_key_enc)]);
       await query(ctx.deps.query, "UPDATE billing_alerts SET resolved_at = $2 WHERE kind = 'TOSS_KEY_DELETE' AND reference_id = $1 AND resolved_at IS NULL", [id, now]);
     } catch (error) {
       console.error(JSON.stringify({ tossKeyDeleteError: id, code: error instanceof TossError ? error.code : "INTERNAL" }));
       // Last in line for the next run, so a key that keeps failing cannot hold up the others.
-      await query(ctx.deps.query, "UPDATE toss_billing SET canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1", [id, now]);
+      await query(ctx.deps.query, "UPDATE toss_billing SET updated_at = $2 WHERE company_id = $1", [id, now]);
       if (companyId === null) {
+        // The customer key is how a person finds the card in the Toss console.
         await query(ctx.deps.query,
-          "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_KEY_DELETE', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET resolved_at = NULL",
-          [crypto.randomUUID(), id, id, "toss did not delete the billing key of a leaving company; the job tries again every hour", now]);
+          "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_KEY_DELETE', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET resolved_at = NULL, created_at = CASE WHEN billing_alerts.resolved_at IS NULL THEN billing_alerts.created_at ELSE EXCLUDED.created_at END",
+          [crypto.randomUUID(), id, id, `toss did not delete the billing key of customer ${String(row.customer_key)}; the job tries again every hour`, now]);
       }
     }
   }
@@ -318,7 +318,20 @@ export const endLeavingBillingKeys = async (ctx: Ctx, companyId: string | null =
 
 type Due = { companyId: string; customerKey: string; sealedKey: string | null; plan: TossPlan | null; periodEnd: Date; canceled: boolean; failures: number };
 
-const renewOne = async (ctx: Ctx, due: Due): Promise<"renewed" | "failed" | "dropped"> => {
+// The list of due companies is older than the charge. Under the company lock, which a cancel or an account deletion
+// also waits for, the row must still be chargeable; the lock is held until Toss has answered.
+const whileChargeable = (ctx: Ctx, due: Due, charge: () => Promise<void>): Promise<void> => inTransactionOf(ctx)(async (q) => {
+  await boundTransaction(q, "15s");
+  await lockOwner(q, "EMPLOYER", due.companyId);
+  const row = await one(q,
+    `SELECT 1 FROM toss_billing WHERE company_id = $1 AND canceled_at IS NULL AND plan = $2 AND billing_key_enc = $3 AND next_charge_at <= $4 AND NOT ${LEAVING} FOR NO KEY UPDATE`,
+    [due.companyId, due.plan, due.sealedKey, ctx.now.toISOString()]);
+  if (row) {await charge();}
+});
+
+type ChargeState = { ordered: boolean; payment: TossPayment | null; error: unknown };
+
+const renewOne = async (ctx: Ctx, due: Due): Promise<"renewed" | "failed" | "dropped" | "skipped"> => {
   const { companyId, plan } = due;
   if (due.canceled || !plan || !due.sealedKey) {
     await drop(ctx, companyId);
@@ -329,15 +342,27 @@ const renewOne = async (ctx: Ctx, due: Due): Promise<"renewed" | "failed" | "dro
   const orderId = await uuid5Url(idempotencyKey);
   const amount = TOSS_PRICES[plan];
   const start = addMonth(due.periodEnd) > ctx.now ? due.periodEnd : ctx.now;
-  await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount, periodStart: start, sealedKey: null });
-  let payment: TossPayment | null = null;
+  const sealedKey = due.sealedKey;
+  const charge: ChargeState = { ordered: false, payment: null, error: null };
   try {
-    const billingKey = await unseal(ctx, companyId, due.sealedKey);
-    payment = await chargeBillingKey(ctx, { billingKey, customerKey: due.customerKey, amount, orderId, orderName: planDescription(plan), idempotencyKey });
+    await whileChargeable(ctx, due, async () => {
+      // Outside the transaction, so the order is on record before Toss is asked.
+      await addOrder(ctx, { orderId, companyId, kind: "PLAN", plan, packs: null, amount, periodStart: start, sealedKey: null });
+      charge.ordered = true;
+      try {
+        charge.payment = await chargeBillingKey(ctx, { billingKey: await unseal(ctx, companyId, sealedKey), customerKey: due.customerKey, amount, orderId, orderName: planDescription(plan), idempotencyKey });
+      } catch (error) {
+        charge.error = error;
+      }
+    });
   } catch (error) {
-    // The order stays pending: the next run retries it under the same key, or the lookup settles it.
-    if (isUnsettled(error)) {return "failed";}
+    // The transaction only holds the lock: once Toss has answered, that answer counts.
+    if (!charge.payment && !charge.error) {throw error;}
   }
+  if (!charge.ordered) {return "skipped";}
+  // The order stays pending: the next run retries it under the same key, or the lookup settles it.
+  if (isUnsettled(charge.error)) {return "failed";}
+  const { payment } = charge;
   if (payment?.status === "DONE") {
     await paidOrder(ctx, orderId, payment);
     await settlePlan(ctx, { companyId, plan, orderId, payment, start, sealedKey: null });
@@ -451,7 +476,6 @@ export const runTossRenewals = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   if (!ctx.env.TOSS_SECRET_KEY) {return data(200, { renewed: 0, failed: 0, dropped: 0 }, ctx.rid);}
   await settleUnsettled(ctx);
-  await endLeavingBillingKeys(ctx).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: "batch" })));
   const rows = await query(ctx.deps.query,
     `SELECT company_id, customer_key, billing_key_enc, plan, period_end, canceled_at, failures FROM toss_billing WHERE next_charge_at <= $1 AND plan IS NOT NULL AND NOT (billing_key_enc IS NOT NULL AND ${LEAVING}) ORDER BY next_charge_at LIMIT ${RENEW_BATCH}`,
     [ctx.now.toISOString()]);
@@ -467,11 +491,12 @@ export const runTossRenewals = async (ctx: Ctx): Promise<Response> => {
         canceled: (row.canceled_at !== null && row.canceled_at !== undefined),
         failures: Number(row.failures),
       });
-      tally[outcome] += 1;
+      if (outcome !== "skipped") {tally[outcome] += 1;}
     } catch {
       console.error(JSON.stringify({ tossRenewalError: String(row.company_id) }));
     }
   }
+  await endBillingKeys(ctx).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: "batch" })));
   return data(200, tally, ctx.rid);
 };
 
