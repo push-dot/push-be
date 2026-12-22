@@ -36,6 +36,10 @@ async def person(db, made):
         user,
         str(user),
     )
+    await db.q().execute(
+        "INSERT INTO user_consents (user_id, conversation_memory, ai_transfer_version, ai_transfer_at) "
+        "VALUES ($1, true, '1.0', now())", user
+    )
     return user
 
 

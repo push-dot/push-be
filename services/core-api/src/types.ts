@@ -92,6 +92,8 @@ export interface CoreEnv {
   APPLY_ON_WEB_ONLY?: string;
   /** "true": an application without companyConsent is refused. */
   APPLY_CONSENT_REQUIRED?: string;
+  /** "true": only the 2.0 memory agreement counts. The AI service has the same setting. */
+  MEMORY_CONSENT_2_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */

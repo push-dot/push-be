@@ -3433,7 +3433,7 @@ export interface paths {
         get: operations["getMeConsents"];
         /**
          * Update data consents
-         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. Bots save and recall past turns only while it is true.
+         * @description Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them.
          */
         put: operations["putMeConsents"];
         post?: never;
@@ -6823,6 +6823,11 @@ export interface components {
             conversationMemory: {
                 /** @description Last time the user turned it on or off */
                 at: string | null;
+                /** @description The wording to show now */
+                consentVersion: string;
+                /** @description Whether that wording also covers saved memories */
+                coversSavedMemories: boolean;
+                /** @description False for an agreement to an older wording once coversSavedMemories is true */
                 enabled: boolean;
                 version: string | null;
             };
@@ -15443,6 +15448,8 @@ export interface operations {
                     aiTransfer?: boolean;
                     aiTransferVersion?: string;
                     conversationMemory?: boolean;
+                    /** @enum {string} */
+                    conversationMemoryVersion?: "1.0" | "1.1" | "2.0";
                     referenceData?: boolean;
                 };
             };

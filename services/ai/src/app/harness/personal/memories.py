@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
+import os
 import re
 import unicodedata
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
 from app.harness.memory import SUMMARY_MAX, estimate_tokens
+from app.harness.personal.memory_consent import is_on, switch_on
 
 # What every personal turn reads, newest change first. The app shows up to 200
 # (core GET /me/memories).
@@ -48,11 +52,11 @@ _PARTICLES = (
 
 _LIST_PUBLIC = (
     "SELECT text FROM user_memories WHERE user_id = $1 AND archived_at IS NULL "
-    "AND bot_id IS NULL ORDER BY updated_at DESC, id LIMIT $2"
+    "AND bot_id IS NULL AND {on} ORDER BY updated_at DESC, id LIMIT $2"
 )
 _LIST_SCOPED = (
     "SELECT text FROM user_memories WHERE user_id = $1 AND archived_at IS NULL "
-    "AND (bot_id IS NULL OR bot_id = $2) ORDER BY updated_at DESC, id LIMIT $3"
+    "AND (bot_id IS NULL OR bot_id = $2) AND {on} ORDER BY updated_at DESC, id LIMIT $3"
 )
 _SAME = (
     "SELECT id, archived_at FROM user_memories "
@@ -79,17 +83,23 @@ _ARCHIVE = (
     "ORDER BY (pinned OR kind = 'rule') DESC, updated_at DESC, id LIMIT $2) "
     "RETURNING id, text"
 )
+MEMORY_OFF = {
+    "saved": False,
+    "status": "off",
+    "reason": "MEMORY_OFF",
+    "hint": "사용자가 메모리를 꺼 두었어요. 저장하지 않았다고 말하고, 마이에서 켤 수 있다고 알려 줘요.",
+}
 _EVENT = "INSERT INTO user_memory_events (user_id, memory_id, kind, text) VALUES ($1, $2, $3, $4)"
-_TOMBSTONES = (
-    "SELECT text, norm_key, similarity(text, $3) AS sim FROM user_memory_tombstones "
-    "WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $2"
+_TOMBSTONE = (
+    "SELECT EXISTS (SELECT 1 FROM user_memory_tombstones "
+    "WHERE user_id = $1 AND bot_id IS NOT DISTINCT FROM $2 AND norm_key = $3)"
 )
 _FORGET = (
     "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 "
     "AND (bot_id IS NULL{bot}) RETURNING id, bot_id, text"
 )
 _FORGET_TOMBSTONE = (
-    "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key, text) VALUES ($1, $2, $3, $4)"
+    "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key) VALUES ($1, $2, $3)"
 )
 
 
@@ -106,6 +116,15 @@ def _key(text: str) -> str:
                 break
         out.append(word)
     return "".join(out)
+
+
+def tombstone_hash(uid: UUID, text: str) -> str | None:
+    """What stays of a deleted memory: a keyed hash, the same as core-api routes/memories.ts. None without
+    the key (local runs), so nothing is kept."""
+    secret = os.environ.get("AI_SHARED_SECRET", "").strip()
+    if not secret:
+        return None
+    return hmac.new(secret.encode(), f"memory:{uid}:{_key(text)}".encode(), hashlib.sha256).hexdigest()
 
 
 def memory_bot_id(bot) -> UUID | None:
@@ -136,9 +155,9 @@ async def memory_lines(db, user_id, bot_id=None) -> list[str]:
     if db is None or uid is None:
         return []
     if bid is None:
-        rows = await db.q().fetch(_LIST_PUBLIC, uid, PROMPT_LIMIT)
+        rows = await db.q().fetch(_LIST_PUBLIC.format(on=switch_on()), uid, PROMPT_LIMIT)
     else:
-        rows = await db.q().fetch(_LIST_SCOPED, uid, bid, PROMPT_LIMIT)
+        rows = await db.q().fetch(_LIST_SCOPED.format(on=switch_on()), uid, bid, PROMPT_LIMIT)
     kept, used = [], 0
     for row in rows or []:
         text = str(row["text"])
@@ -150,13 +169,8 @@ async def memory_lines(db, user_id, bot_id=None) -> list[str]:
 
 
 async def _blocked_tombstone(q, uid: UUID, bot_id: UUID | None, fact: str) -> bool:
-    key = _key(fact)
-    for row in await q.fetch(_TOMBSTONES, uid, bot_id, fact) or []:
-        if str(row["norm_key"]) == key or _key(str(row["text"])) == key:
-            return True
-        if float(row["sim"] or 0) >= SIMILAR:
-            return True
-    return False
+    kept = tombstone_hash(uid, fact)
+    return kept is not None and bool(await q.fetchval(_TOMBSTONE, uid, bot_id, kept))
 
 
 async def _save(
@@ -175,6 +189,8 @@ async def _save(
     model: str | None,
 ) -> tuple[str, UUID, str]:
     q = db.q()
+    if not await is_on(q, uid, " FOR SHARE"):
+        return "off", uuid4(), fact
     if await _blocked_tombstone(q, uid, bot_id, fact):
         return "blocked_tombstone", uuid4(), fact
     same = await q.fetchrow(_SAME, uid, bot_id, fact)
@@ -232,7 +248,7 @@ async def remember(
 ) -> dict:
     """Store one user-stated fact in the caller's Bot scope.
 
-    Returns a status the tool can show: added, refreshed, blocked_tombstone,
+    Returns a status the tool can show: added, refreshed, off, blocked_tombstone,
     rejected_schedule, or truncated. Invalid/secret input keeps the historical shape.
     """
     uid = _uid(user_id)
@@ -272,6 +288,8 @@ async def remember(
             model=(str(model)[:200] if model else None),
         )
     )
+    if status == "off":
+        return MEMORY_OFF
     if status == "blocked_tombstone":
         return {"saved": False, "status": "blocked_tombstone", "reason": "TOMBSTONE"}
     log_event(MEMORY_SAVED, user_id=str(uid), count=1)
@@ -313,7 +331,7 @@ async def recall(
     bid = _uid(bot_id)
     target = _uid(target_bot_id)
     params: list = [uid]
-    where = ["user_id = $1", "archived_at IS NULL"]
+    where = ["user_id = $1", "archived_at IS NULL", switch_on()]
     if scope == "current":
         if bid is None:
             where.append("bot_id IS NULL")
@@ -344,7 +362,7 @@ async def recall(
 
 
 async def forget(db, user_id, memory_id, *, bot_id=None) -> dict:
-    """Delete one memory by id inside the current Bot scope and leave a tombstone."""
+    """Delete one memory by id inside the current Bot scope and leave its keyed hash."""
     uid = _uid(user_id)
     mid = _uid(memory_id)
     bid = _uid(bot_id)
@@ -356,9 +374,9 @@ async def forget(db, user_id, memory_id, *, bot_id=None) -> dict:
     async def work():
         row = await db.q().fetchrow(_FORGET.format(bot=bot_clause), *params)
         if row is not None:
-            await db.q().execute(
-                _FORGET_TOMBSTONE, uid, row["bot_id"], _key(str(row["text"])), str(row["text"])
-            )
+            kept = tombstone_hash(uid, str(row["text"]))
+            if kept is not None:
+                await db.q().execute(_FORGET_TOMBSTONE, uid, row["bot_id"], kept)
         return row
 
     row = await db.do(work)
