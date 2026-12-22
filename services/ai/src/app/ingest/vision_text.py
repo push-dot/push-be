@@ -205,8 +205,8 @@ async def ensure_ocr_text(
 
     row = await db.q().fetchrow(
         "SELECT s.object_key, s.mime_type, s.ocr_text, c.ai_transfer_at IS NOT NULL AS agreed, "
-        "ai_transfer_needs(c.ai_transfer_version) AS needs "
-        "FROM sources s LEFT JOIN user_consents c ON c.user_id = s.user_id "
+        "ai_transfer_needs(c.ai_transfer_version) AS needs, u.is_employer "
+        "FROM sources s JOIN users u ON u.id = s.user_id LEFT JOIN user_consents c ON c.user_id = s.user_id "
         "WHERE s.id = $1 AND s.user_id = $2",
         source_id,
         user_id,
@@ -216,7 +216,8 @@ async def ensure_ocr_text(
     # An empty stored text is a finished reading that found nothing: it is not sent again.
     if row["ocr_text"] is not None:
         return str(row["ocr_text"])
-    if (row["mime_type"] or "") != "application/pdf":
+    # The policy names DeepInfra for personal accounts only: a company account's scan stays unread.
+    if (row["mime_type"] or "") != "application/pdf" or row["is_employer"]:
         return ""
     data = await stored_bytes(row)
     if not data:

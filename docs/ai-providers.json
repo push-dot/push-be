@@ -11,7 +11,7 @@
     { "use": "reading and sorting material", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1214"], "providers": ["together", "fireworks"] },
     { "use": "conversation summary", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1214"], "providers": ["together", "fireworks"] },
     { "use": "web search and company research", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["together", "fireworks"], "search": ["exa"] },
-    { "use": "scanned documents", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["deepinfra"] },
+    { "use": "scanned documents", "audience": "PERSONAL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["deepinfra"] },
     { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["together", "fireworks"] },
     { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5"], "providers": ["anthropic"] },
     { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["openai/gpt-6-luna"], "providers": ["openai"] },
