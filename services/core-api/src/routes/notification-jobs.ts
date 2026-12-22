@@ -10,6 +10,7 @@ import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
 import { runRoutines } from "./routines.ts";
+import { switchedOff } from "../switches.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -512,22 +513,23 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
   }
+  const checks = !switchedOff(ctx.env, "BOT_CHECKS_ENABLED");
   let taskReminders = 0;
   try {
-    taskReminders = await runTaskReminders(ctx);
+    if (checks) {taskReminders = await runTaskReminders(ctx);}
   } catch (error) {
     // Before migration 0130 the table is absent; the rest of the hourly run still counts.
     console.error(JSON.stringify({ taskReminderError: String(error instanceof Error ? error.message : error) }));
   }
   let routines = 0;
   try {
-    routines = await runRoutines(ctx);
+    if (checks) {routines = await runRoutines(ctx);}
   } catch (error) {
     console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
   }
   let eventWakes = 0;
   try {
-    eventWakes = await runEventTriggers(ctx);
+    if (checks) {eventWakes = await runEventTriggers(ctx);}
   } catch (error) {
     console.error(JSON.stringify({ eventTriggerError: String(error instanceof Error ? error.message : error) }));
   }

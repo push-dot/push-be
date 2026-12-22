@@ -33,6 +33,12 @@ def site_writes_off() -> bool:
     return os.environ.get("APP_ENV", "production") != "development"
 
 
+def tasks_off() -> bool:
+    """Tasks and suggestions are off on production until BOT_TASKS_ENABLED=true."""
+    return (os.environ.get("APP_ENV", "production") != "development"
+            and os.environ.get("BOT_TASKS_ENABLED") != "true")
+
+
 def capability_block() -> str:
     """A-03: what this run cannot do, fixed by feature flags instead of a tool list."""
     lines = [
@@ -46,6 +52,10 @@ def capability_block() -> str:
         lines.append(
             "- 외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요. site_open과 view_page로 읽기만 해요. "
             "지원과 제출은 사용자가 사이트에서 직접 해요.")
+    if tasks_off():
+        lines.append(
+            "- 할 일 목록을 저장하거나, 정해진 시간에 먼저 확인하고 알려 줄 수 없어요. "
+            "날짜가 있는 일은 캘린더 일정으로 추가할 수 있어요.")
     if os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true":
         lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
     else:

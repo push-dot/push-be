@@ -62,3 +62,23 @@ async def test_deleted_links_files_and_bookmarks_are_erased_after_30_days(db):
     assert {row["id"] for row in kept_links} == {links["recent"], links["live"]}
     kept_bin = await db.fetch("SELECT id FROM material_bin WHERE user_id = $1", user)
     assert [row["id"] for row in kept_bin] == [binned["recent"]]
+
+
+async def test_replaced_profile_values_are_erased_after_30_days(db):
+    user, old, recent = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    await db.execute(
+        "INSERT INTO users (id, provider, provider_subject, display_name) "
+        "VALUES ($1, 'test', md5(random()::text), 'u')",
+        user,
+    )
+    for change, made in ((old, OLD), (recent, RECENT)):
+        await db.execute(
+            f"INSERT INTO profile_changes (user_id, id, before, created_at) VALUES ($1, $2, '{{}}', {made})",
+            user,
+            change,
+        )
+
+    await purge_deleted(db, None)
+
+    kept = await db.fetch("SELECT id FROM profile_changes WHERE user_id = $1", user)
+    assert [row["id"] for row in kept] == [recent]
