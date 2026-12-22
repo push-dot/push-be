@@ -62,6 +62,8 @@ def test_always_ask_mode_still_asks_before_a_profile_edit():
 def test_a_calendar_entry_waits_for_a_yes_in_every_mode(mode):
     assert decide(mode, Tier.SAFE_WRITE, "create_calendar_event") is Decision.ASK
     assert not standing_options("create_calendar_event", Tier.SAFE_WRITE)
+    assert decide(mode, Tier.SAFE_WRITE, "open_code_session") is Decision.ASK
+    assert not standing_options("open_code_session", Tier.SAFE_WRITE)
 
 
 def test_read_only_reads_but_never_writes():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -269,5 +270,6 @@ async def test_code_is_off_on_production_for_every_plan(monkeypatch):
 
     monkeypatch.delenv("APP_ENV", raising=False)
     monkeypatch.delenv("CODE_ENABLED", raising=False)
-    result = await open_code_session(None, OpenCodeSessionArgs())
+    nothing = SimpleNamespace(db=None, user_id="", conversation_id="", job_id="")
+    result = await open_code_session(nothing, OpenCodeSessionArgs())
     assert result["error"] == "CODE_UNAVAILABLE"

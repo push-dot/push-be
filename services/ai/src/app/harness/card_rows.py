@@ -62,6 +62,9 @@ LABELS = {
     "requirements": "자격 요건",
     "preferred": "우대 사항",
     "page_id": "Notion 페이지",
+    "repo_full_name": "GitHub 저장소",
+    "ref": "브랜치",
+    "prompt": "Code에 보낼 내용",
 }
 _TOOL_LABELS = {
     ("create_calendar_event", "title"): "일정",

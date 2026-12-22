@@ -41,7 +41,7 @@ from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.site_tools import SITE_TOOLS
@@ -1858,6 +1858,7 @@ def _spec(
 # What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
 # 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
 CARD_LABEL = {
+    "open_code_session": "Code에 보내기",
     "site_open": "사이트 열기",
     "site_click": "사이트에서 누르기",
     "site_type": "사이트에 입력",
@@ -1925,7 +1926,8 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/posts"),
     _spec("get_fit_score", Tier.READ, FitArgs, _get_fit_score, "공고와 얼마나 맞는지 봐요"),
     _spec("search_career_context", Tier.READ, CareerQuery, _search_career, "내 경력 자료를 찾아요"),
-    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
+    ToolSpec("open_code_session", Tier.SAFE_WRITE, OpenCodeSessionArgs, open_code_session,
+             lambda _args: "이 내용을 Code에 보내요", display=code_card),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),

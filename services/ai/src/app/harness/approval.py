@@ -56,6 +56,7 @@ APPROVE_LABELS = {
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "알림 켜기",
     "propose_followup": "예약하기",
+    "open_code_session": "Code에 보내기",
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "저장 취소",
     "update_application_stage": "단계 변경",

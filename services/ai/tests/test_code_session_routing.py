@@ -32,6 +32,8 @@ _BOT = uuid4()
 _SESSION_ID = "99999999-9999-4999-8999-999999999999"
 _FIRST_JOB = "2804a3f6-3a84-47ec-b8c5-147fc75b5754"
 _SECOND_JOB = "836e3f37-d601-40a2-b8c8-e52ba02fb96d"
+# Longer than the 2,000 characters an ordinary card row shows.
+_LONG_TASK = "Create a file notes.txt\n" + "one more line of the task\n" * 200 + "the end"
 
 
 class _CodeRows(Rows):
@@ -111,17 +113,31 @@ def _code_sessions(items) -> list[dict]:
     return [event for event in _events(items) if event.get("type") == "codeSession"]
 
 
+async def _approved(runtime, items, *, job_id: str = _FIRST_JOB):
+    """The card shows the whole text and nothing has left yet; the tap sends it."""
+    (card,) = [event for event in _events(items) if event.get("type") == "approval"]
+    assert card["toolName"] == "open_code_session"
+    assert [option["id"] for option in card["options"]] == ["approve", "reject"]
+    assert card["rows"][-1]["value"] == card["args"]["prompt"]
+    assert _FakeCode.opened == []
+    assert _code_sessions(items) == []
+    return items + await run(runtime, _payload(
+        "", ai=managed_ai(), resume={"approvalId": card["id"], "optionId": "approve"}, job_id=job_id))
+
+
 async def _code_turn(monkeypatch, resume: dict | None, text: str, *, job_id: str = _FIRST_JOB):
     monkeypatch.setattr(
         "app.harness.personal.code_session.code_from_env", lambda: _FakeCode()
     )
     _script_code_session()
+    _FakeCode.opened = []
     rows = _CodeRows({"company_id": None, "resume_state": resume})
     runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
     items = await run(
         runtime,
         _payload(text, ai=managed_ai(), context={"evidenceIds": ["src-1"]}, job_id=job_id),
     )
+    items = await _approved(runtime, items, job_id=job_id)
     return items, _saved(rows)
 
 
@@ -242,6 +258,7 @@ async def test_code_turn_does_not_capture_the_next_turn(monkeypatch):
     rows = _CodeRows({"company_id": None, "resume_state": _drafted()})
     runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
     _script_code_session()
+    _FakeCode.opened = []
     first = await run(
         runtime,
         _payload(
@@ -251,7 +268,7 @@ async def test_code_turn_does_not_capture_the_next_turn(monkeypatch):
             job_id=_FIRST_JOB,
         ),
     )
-    assert _code_sessions(first)
+    assert _code_sessions(await _approved(runtime, first))
     second = await run(
         runtime,
         _payload(
@@ -281,20 +298,21 @@ async def test_model_open_code_session_prompt_is_not_given_a_heading(monkeypatch
             "name": "open_code_session",
             "id": "c1",
             "type": "tool_call",
-            "args": {"title": "Code", "prompt": "Create a file notes.txt"},
+            "args": {"title": "Code", "prompt": _LONG_TASK},
         }]},
         {"content": "코드 세션을 열었어요."},
     ]
     ScriptedLC.bound = []
     rows = _CodeRows({"company_id": None, "resume_state": None})
     runtime = HarnessRuntime(service(rows), model_cls=ScriptedLC)
-    await run(
+    items = await run(
         runtime,
         _payload("포트폴리오 웹사이트를 코드로 만들어 줘", ai=managed_ai(),
                  context={"evidenceIds": ["src-1"]}, job_id=_FIRST_JOB),
     )
+    await _approved(runtime, items)
     (opened,) = _FakeCode.opened
-    assert opened["prompt"] == "Create a file notes.txt"
+    assert opened["prompt"] == _LONG_TASK
     assert not opened["prompt"].startswith("#")
 
 

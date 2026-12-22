@@ -85,9 +85,10 @@ ALWAYS_ASK_TOOLS = frozenset(
 BROWSER_SUBMIT_TOOLS = frozenset({"site_submit", "submit_form"})
 
 
-# Asks in every mode too: the Bot may put an entry in the calendar in place of something it cannot do, and that needs
+# Asks in every mode too. open_code_session: the whole task text leaves the chat, so the user reads it first.
+# create_calendar_event: the Bot may put an entry in the calendar in place of something it cannot do, and that needs
 # the user's yes. Not in ALWAYS_ASK_TOOLS: core has no approval route for it, the app adds entries itself.
-OFFER_FIRST = frozenset({"create_calendar_event"})
+OFFER_FIRST = frozenset({"create_calendar_event", "open_code_session"})
 
 
 # Own-data writes that still show a card in every mode except BYPASS, which turns cards off.

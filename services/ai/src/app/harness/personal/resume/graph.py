@@ -2322,9 +2322,10 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             project = _chosen_project(merged)
             if project:
-                await ask_open_code(
-                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
-                )
+                brief = blueprint_brief(project)
+                # The card asks about this text, so the user sees all of it first.
+                emit({"token": brief})
+                await ask_open_code(db, {**merged, "job_id": job_of(merged)}, brief)
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):

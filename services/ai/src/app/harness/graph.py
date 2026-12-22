@@ -1629,6 +1629,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
+            if tool.name == "open_code_session":
+                from app.harness.personal.code_session import code_refusal
+
+                # No card for a session that cannot open. After a tap the tool checks again itself.
+                refused = await code_refusal(
+                    db, str(state.get("user_id")), str(state.get("conversation_id")), str(job_of(state)))
+                if refused is not None:
+                    return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
             try:
                 event, created = await create_tool_approval(
                     db,

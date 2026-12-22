@@ -18,6 +18,7 @@ from app.harness.personal.code_session import (
     OpenCodeSessionArgs,
     _event_status,
     _repo_payload,
+    code_refusal,
     open_code_session,
 )
 from app.harness.tools import ToolContext
@@ -257,3 +258,19 @@ def test_code_session_contract_covers_stream_transcript_and_bot_chat():
     assert "codeSession" in bot_events
     assert "codeSession" in json.dumps(SPEC["components"]["schemas"]["ConversationTurn"])
     assert "codeSession" in json.dumps(SPEC["components"]["schemas"]["BotTurn"])
+
+@pytest.mark.asyncio
+async def test_no_card_is_asked_for_a_session_that_cannot_open(monkeypatch):
+    user, thread, job = (str(uuid4()) for _ in range(3))
+
+    async def why(**rows):
+        refused = await code_refusal(_FakeDb({"bot_id": uuid4(), **rows}), user, thread, job)
+        return refused and refused["error"]
+
+    assert await why() is None
+    assert await why(plan="FREE") == "PLAN_REQUIRED"
+    assert await why(bot_id=None) == "NOT_BOT_THREAD"
+    assert await why(already_code={"?column?": 1}) == "ALREADY_OPENED"
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("CODE_ENABLED", raising=False)
+    assert await why() == "CODE_UNAVAILABLE"
