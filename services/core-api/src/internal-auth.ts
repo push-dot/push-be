@@ -25,6 +25,7 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/me\/offers\/[^/]+$/, new Set(["GET"])],
   [/^\/api\/v1\/me\/offers\/[^/]+\/(accept|decline|messages)$/, new Set(["POST"])],
   [/^\/api\/v1\/me\/profile$/, new Set(["GET", "PATCH"])],
+  [/^\/api\/v1\/me\/agenda$/, new Set(["GET"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
   // Gmail/Calendar read tools: search/read synced mail, refresh and read calendar events.

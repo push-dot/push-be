@@ -8,6 +8,8 @@ from typing import Any
 
 from langchain_core.messages import SystemMessage
 
+from app.domain.app_screens import SCREENS, screens_note
+
 _REFERENCES = Path(__file__).resolve().parents[2] / "resources" / "super-resume" / "references"
 
 WEB_IDENTITY = "당신은 Push에서 구직자의 커리어를 돕는 에이전트예요."
@@ -19,8 +21,9 @@ BILLING_WEB = (
     f"마이 {_ARROW} 설정에서 할 수 있어요."
 )
 BILLING_APP = (
-    "결제, 플랜 변경, 동의 변경, 계정 삭제, 회사 인증은 하지 않아요. "
-    f"마이 {_ARROW} 설정에서 할 수 있어요."
+    "결제, 플랜 변경, 동의 변경, 회원 탈퇴, 회사 인증은 대신 하지 않아요. "
+    f"결제와 플랜은 {SCREENS['plan'].ko}, 동의는 {SCREENS['account'].ko}, "
+    f"회원 탈퇴는 {SCREENS['delete_account'].ko}에서 사용자가 해요."
 )
 GUIDE_NOTE = (
     "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
@@ -46,7 +49,7 @@ def capability_block() -> str:
     lines = [
         "지금 이 대화에서 할 수 없는 일이에요.",
         "- 결제, 이용 등급 변경, 동의 변경, 계정 삭제, 회사 인증은 할 수 없어요. "
-        f"마이 {_ARROW} 설정에서 할 수 있어요.",
+        "사용자가 앱 화면에서 해요.",
         "- 메일 보내기와 외부 사이트의 되돌릴 수 없는 실행은 사용자 승인 없이는 할 수 없어요.",
         "- 비밀번호, 인증 코드, 주민등록번호, 카드 번호는 채팅으로 받지 않아요.",
     ]
@@ -112,7 +115,7 @@ def identity_prompt(bot: dict[str, Any] | None) -> str:
         title = quote(bot.get("postingTitle") or "제목 없음")
         line += f" 기준 공고: {title} (posting_id {bot['postingId']})."
     line += f" 자신을 말할 때는 {quote(name)}이나 Bot이라고 하고, 에이전트라고 하지 않아요."
-    return f"{line}\n{PLAN_APP}\n{BILLING_APP}"
+    return f"{line}\n{PLAN_APP}\n{BILLING_APP}\n{screens_note()}"
 
 
 def fixed_system_message(prompt: str, *, cache: bool = False) -> SystemMessage:
