@@ -9,7 +9,7 @@ from langchain_core.tools import StructuredTool
 
 from app.domain import entities as ent
 from app.domain.errors import DomainError, provider_error
-from app.domain.plan_levers import PlanLevers
+from app.domain.plan_levers import PlanLevers, provider_for
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
 from app.framework.provider_failure import provider_failure
@@ -43,7 +43,7 @@ def _is_first_chunk_timeout(err: BaseException) -> bool:
 
 
 def _worth_fallback(err: BaseException) -> bool:
-    """Silent first chunk, or provider 429/5xx: one retry on MODEL_FALLBACK."""
+    """Silent first chunk, or provider 429/5xx: one retry (GateModel._fallback_model)."""
     from app.framework.provider_failure import _status_of
 
     return _is_first_chunk_timeout(err) or _status_of(err) in (429, 502, 503, 504)
@@ -103,7 +103,13 @@ class GateModel:
         return Config()
 
     def _fallback_model(self) -> str:
-        return str(getattr(self._config(), "model_fallback", "") or "") or self.ai.model
+        """MODEL_FALLBACK only when it stays with the providers of the turn's own model, else that model again.
+        The privacy policy names the providers of each plan, so a FREE request never moves to Anthropic."""
+        fallback = str(getattr(self._config(), "model_fallback", "") or "")
+        if not fallback or fallback == self.ai.model:
+            return self.ai.model
+        own = set(provider_for(self.ai.model)["only"])
+        return fallback if set(provider_for(fallback)["only"]) <= own else self.ai.model
 
     async def _open(self, messages, *, tools: bool = True, hold: bool = True,
                     model: str | None = None):
@@ -148,7 +154,7 @@ class GateModel:
             raise provider_failure(err, self.ai.provider, self.ai.model) from None
 
     async def _on_fallback(self, messages, *, tools: bool = True):
-        """One retry on MODEL_FALLBACK after a silent first chunk; billed on the answering model."""
+        """One retry after a silent first chunk (see _fallback_model); billed on the answering model."""
         model = self._fallback_model()
         self.turn["model"] = model
         return await self._open(messages, tools=tools, model=model)

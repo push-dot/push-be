@@ -538,6 +538,29 @@ async def test_gate_model_retries_first_chunk_timeout_on_fallback_model():
     assert gate.settled == [("anthropic/claude-haiku-5-5", 3, 2)]
 
 
+@pytest.mark.parametrize("model_name", [
+    "deepseek/deepseek-v4.1-flash-1017",  # FREE
+    "deepseek/deepseek-v4.1-flash-1214",  # the light model
+])
+async def test_a_retry_never_moves_to_a_provider_outside_the_models_own(model_name):
+    """Privacy policy: a FREE request is not passed to Anthropic, which serves the paid plans."""
+    _TimeoutThenAnswer.models = []
+    _TimeoutThenAnswer.failures = 1
+    gate = _FallbackGate("anthropic/claude-haiku-5-5")
+
+    async def plan_model(_user_id, ai):
+        ai.model = model_name
+
+    gate.check = plan_model
+    turn: dict = {}
+    model = GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", turn,
+                      cls=_TimeoutThenAnswer)
+    parts = [chunk.content async for chunk in model.astream([HumanMessage("hi")])]
+    assert parts == ["답"]
+    assert _TimeoutThenAnswer.models == [model_name] * 2
+    assert turn["model"] == model_name
+
+
 async def test_gate_model_retries_on_the_same_model_when_fallback_is_empty():
     _TimeoutThenAnswer.models = []
     _TimeoutThenAnswer.failures = 1
