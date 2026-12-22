@@ -14,7 +14,7 @@ after(async () => { await db?.close(); });
 
 const broadcast = async (
   key: string, effectiveOn: string, userIds: Array<string> | null,
-  createdAt = "now()", publishAt = "now()", withdrawnAt = "NULL",
+  createdAt = "now()", publishAt = "now() - interval '1 second'", withdrawnAt = "NULL",
 ) => {
   await db!.pg.query(
     `INSERT INTO notice_broadcasts (key, title, body, target, effective_on, user_ids, created_at, publish_at, withdrawn_at)
