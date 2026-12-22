@@ -131,13 +131,23 @@ type NotionConnection = {
   needs_reauth?: unknown;
 };
 
+type NotionSearch = {
+  filter: { property: string; value: string };
+  sort: { timestamp: string; direction: string };
+  page_size: number;
+  query?: string;
+  start_cursor?: string;
+};
+
 const CONNECTION_COLS = "encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, needs_reauth";
 
 const loadConnection = async (ctx: Ctx): Promise<NotionConnection | null> =>
   one(ctx.deps.query, `SELECT ${CONNECTION_COLS} FROM notion_connections WHERE user_id = $1`, [ctx.user.id]);
 
-const markNeedsReauth = async (ctx: Ctx): Promise<void> => {
-  await query(ctx.deps.query, "UPDATE notion_connections SET needs_reauth = true WHERE user_id = $1", [ctx.user.id]);
+const markNeedsReauth = async (ctx: Ctx, accessCiphertext: unknown): Promise<void> => {
+  await query(ctx.deps.query,
+    "UPDATE notion_connections SET needs_reauth = true WHERE user_id = $1 AND access_ciphertext = decode($2, 'base64')",
+    [ctx.user.id, accessCiphertext]);
 };
 
 /**
@@ -158,7 +168,7 @@ export const notionFetch = async (
   const res = await notionRequest(ctx, token, method, path, body);
   if (res.status !== 401) {return res;}
   if (!connection.refresh_ciphertext || !connection.refresh_nonce) {
-    await markNeedsReauth(ctx);
+    await markNeedsReauth(ctx, connection.access_ciphertext);
     throw reconnectRequired();
   }
   const refresh = await open(key, connection.refresh_ciphertext, connection.refresh_nonce, ctx.user.id, TOKEN_PURPOSE);
@@ -178,7 +188,20 @@ export const notionFetch = async (
     throw providerError();
   }
   if (refreshed.status === 400 || refreshed.status === 401) {
-    await markNeedsReauth(ctx);
+    const latest = await loadConnection(ctx);
+    if (!latest) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
+    if (!needsReauth(latest.needs_reauth) && latest.access_ciphertext !== connection.access_ciphertext) {
+      connection.access_ciphertext = latest.access_ciphertext;
+      connection.access_nonce = latest.access_nonce;
+      connection.refresh_ciphertext = latest.refresh_ciphertext;
+      connection.refresh_nonce = latest.refresh_nonce;
+      connection.needs_reauth = latest.needs_reauth;
+      const retryToken = await open(key, connection.access_ciphertext, connection.access_nonce, ctx.user.id, TOKEN_PURPOSE);
+      const retry = await notionRequest(ctx, retryToken, method, path, body);
+      if (retry.status === 401) {throw reconnectRequired();}
+      return retry;
+    }
+    await markNeedsReauth(ctx, connection.access_ciphertext);
     throw reconnectRequired();
   }
   if (!refreshed.ok) {throw providerError();}
@@ -188,11 +211,12 @@ export const notionFetch = async (
   if (!accessToken || !refreshToken) {throw providerError();}
   const sealedAccess = await seal(key, accessToken, ctx.user.id, TOKEN_PURPOSE);
   const sealedRefresh = await seal(key, refreshToken, ctx.user.id, TOKEN_PURPOSE);
+  const usedAccess = connection.access_ciphertext;
   await query(ctx.deps.query,
     `UPDATE notion_connections SET access_ciphertext = decode($2, 'base64'), access_nonce = decode($3, 'base64'),
        refresh_ciphertext = decode($4, 'base64'), refresh_nonce = decode($5, 'base64'), needs_reauth = false
-     WHERE user_id = $1`,
-    [ctx.user.id, sealedAccess.ct, sealedAccess.nonce, sealedRefresh.ct, sealedRefresh.nonce]);
+     WHERE user_id = $1 AND access_ciphertext = decode($6, 'base64')`,
+    [ctx.user.id, sealedAccess.ct, sealedAccess.nonce, sealedRefresh.ct, sealedRefresh.nonce, usedAccess]);
   connection.access_ciphertext = sealedAccess.ct;
   connection.access_nonce = sealedAccess.nonce;
   connection.refresh_ciphertext = sealedRefresh.ct;
@@ -409,15 +433,7 @@ export const notionSearch = async (ctx: Ctx): Promise<Response> => {
   const { limit } = pageOf(limitUrl);
   const connection = await loadConnection(ctx);
   if (!connection) {throw new HttpError(403, "NOT_CONNECTED", "connect Notion first");}
-  type NotionSearch = {
-  filter: { property: string; value: string };
-  sort: { timestamp: string; direction: string };
-  page_size: number;
-  query?: string;
-  start_cursor?: string;
-};
-
-const search: NotionSearch = {
+  const search: NotionSearch = {
     filter: { property: "object", value: "page" },
     sort: { timestamp: "last_edited_time", direction: "descending" },
     page_size: limit,

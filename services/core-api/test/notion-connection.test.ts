@@ -118,19 +118,49 @@ test("a 401 refreshes both tokens and repeats the read once", async () => {
   assert.equal(connection.access_ciphertext !== undefined, true);
 });
 
+test("a rejected refresh adopts the tokens a concurrent call stored", async () => {
+  const connection = await connectionRow();
+  const storedAccess = await sealed("new-access");
+  const storedRefresh = await sealed("new-refresh");
+  const stored = {
+    access_ciphertext: storedAccess.ct,
+    access_nonce: storedAccess.nonce,
+    refresh_ciphertext: storedRefresh.ct,
+    refresh_nonce: storedRefresh.nonce,
+    needs_reauth: false,
+  };
+  const fake = notionFake((call) => {
+    if (call.url === TOKEN_URL) {return Response.json({ error: "invalid_grant" }, { status: 400 });}
+    if (call.headers.get("authorization") === "Bearer new-access") {return Response.json({ id: PAGE });}
+    return new Response("{}", { status: 401 });
+  });
+  const { calls, query } = recorder((sql) => (sql.includes("FROM notion_connections") ? [stored] : null));
+  const ctx = ctxFor({ query, fetch: fake.fetch }, env(), NOW);
+  const res = await notionFetch(ctx, connection, "GET", `/pages/${PAGE}`);
+  assert.equal(res.status, 200);
+  const apiCalls = fake.calls.filter((call) => call.path === `/v1/pages/${PAGE}`);
+  assert.equal(apiCalls.length, 2);
+  assert.equal(apiCalls[1].headers.get("authorization"), "Bearer new-access");
+  assert.equal(calls.some((call) => call.sql.includes("UPDATE notion_connections")), false);
+  assert.equal(connection.access_ciphertext, stored.access_ciphertext);
+});
+
 test("a rejected refresh marks needs_reauth and answers 409", async () => {
   const connection = await connectionRow();
   const fake = notionFake((call) => {
     if (call.url === TOKEN_URL) {return Response.json({ error: "invalid_grant" }, { status: 400 });}
     return new Response("{}", { status: 401 });
   });
-  const { calls, query } = recorder();
+  const { calls, query } = recorder((sql) => (sql.includes("FROM notion_connections") ? [connection] : null));
   const ctx = ctxFor({ query, fetch: fake.fetch }, env(), NOW);
   await assert.rejects(
     () => notionFetch(ctx, connection, "GET", `/pages/${PAGE}`),
     (error: unknown) => error instanceof HttpError && error.code === "NOTION_RECONNECT_REQUIRED",
   );
-  assert.ok(calls.some((call) => call.sql.includes("UPDATE notion_connections SET needs_reauth = true")));
+  const marked = calls.find((call) => call.sql.includes("UPDATE notion_connections SET needs_reauth = true"));
+  assert.ok(marked);
+  assert.match(marked.sql, /AND access_ciphertext = decode\(\$2, 'base64'\)/);
+  assert.deepEqual(marked.params, [USER, connection.access_ciphertext]);
 });
 
 test("a refresh 5xx is a provider error and changes nothing", async () => {
