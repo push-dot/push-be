@@ -19,8 +19,8 @@ const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUI
 export const AI_TRANSFER_VERSION = "1.0";
 /** The reference data text a client must have shown. */
 export const REFERENCE_VERSION = "2.0";
-/** False means nobody is asked and nothing is turned on. The 2.0 text promises that no sentence of a document is stored or used. */
-export const REFERENCE_AVAILABLE = true;
+/** False means nobody is asked, nothing is turned on and an earlier agreement counts as off (AI: store_jobs.py). The 2.0 text promises that no sentence of a document is stored or used. */
+export const REFERENCE_AVAILABLE: boolean = false;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
@@ -101,7 +101,7 @@ const referenceOf = (row: Row | null) => ({
   version: textOrNull(row?.reference_version),
   at: ts(row?.reference_at),
   // Only someone whose earlier agreement was cancelled is asked again, and only until they answer.
-  askAgain: ts(row?.reference_cancelled_at) !== null && textOrNull(row?.reference_version) === null,
+  askAgain: REFERENCE_AVAILABLE && ts(row?.reference_cancelled_at) !== null && textOrNull(row?.reference_version) === null,
 });
 
 const memoryOf = (env: Ctx["env"], row: Row | null) => ({
@@ -114,7 +114,7 @@ const memoryOf = (env: Ctx["env"], row: Row | null) => ({
 });
 
 const view = (row: Row | null, ctx: Ctx) => ({
-  referenceData: asBool(row?.reference_data),
+  referenceData: REFERENCE_AVAILABLE && asBool(row?.reference_data),
   updatedAt: ts(row?.updated_at),
   referenceConsent: referenceOf(row),
   terms: termsOf(row, ctx),

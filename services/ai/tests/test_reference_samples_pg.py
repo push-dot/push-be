@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.infrastructure import store_jobs
 from app.infrastructure.store_jobs import ReferenceSampleStore
 
 asyncpg = pytest.importorskip("asyncpg")
@@ -35,7 +36,12 @@ async def person(db, version):
     return user
 
 
-async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered(db):
+async def test_no_agreement_counts_while_the_feature_is_not_offered(db):
+    assert (await ReferenceSampleStore(db).context(await person(db, "2.0")))["reference_data"] is False
+
+
+async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered(db, monkeypatch):
+    monkeypatch.setattr(store_jobs, "REFERENCE_AVAILABLE", True)
     store = ReferenceSampleStore(db)
     old = await store.context(await person(db, None))
     assert old["reference_data"] is False

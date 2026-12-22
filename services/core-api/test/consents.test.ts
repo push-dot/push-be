@@ -29,7 +29,7 @@ type AiTransfer = { version: string | null; at: string | null; aiTransferValid: 
 type Memory = { enabled: boolean; consentVersion: string; coversSavedMemories: boolean; version: string | null; at: string | null };
 type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; aiTransfer: AiTransfer; conversationMemory: Memory } };
 const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false };
-const NO_REFERENCE = { available: true, version: null, at: null, askAgain: false };
+const NO_REFERENCE = { available: false, version: null, at: null, askAgain: false };
 const NO_MEMORY: Memory = { enabled: false, consentVersion: "1.1", coversSavedMemories: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
   version: null,
@@ -97,7 +97,7 @@ test("missing consent row is false and does not insert", async () => {
   assert.equal(consentSql(seen, "DELETE").length, 0);
 });
 
-test("existing consent returns the stored choice", async () => {
+test("a stored reference agreement counts as off while the feature is not offered", async () => {
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(get(), env(), deps(authed(seen, async (sql) => {
@@ -108,7 +108,7 @@ test("existing consent returns the stored choice", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.deepEqual(body.data, { referenceData: true, updatedAt: "2026-10-21T03:04:05Z", referenceConsent: NO_REFERENCE, terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
+  assert.deepEqual(body.data, { referenceData: false, updatedAt: "2026-10-21T03:04:05Z", referenceConsent: NO_REFERENCE, terms: EMPTY_TERMS, aiTransfer: EMPTY_AI, conversationMemory: NO_MEMORY });
   assert.equal(consentSql(seen, "INSERT").length, 0);
 });
 
@@ -125,7 +125,7 @@ test("an older app that sends only referenceData true agrees to the AI transfer 
   const body = await read(res);
   assert.deepEqual(Object.keys(body.data), ["referenceData", "updatedAt", "referenceConsent", "terms", "aiTransfer", "conversationMemory"]);
   assert.deepEqual(body.data, {
-    referenceData: true,
+    referenceData: false,
     updatedAt: "2026-10-21T00:00:00Z",
     referenceConsent: NO_REFERENCE,
     terms: EMPTY_TERMS,
@@ -166,7 +166,7 @@ test("aiTransfer true alone leaves reference data alone", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upserts = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.equal(upserts.length, 1);
@@ -338,7 +338,7 @@ test("marketing can change without restating the required terms", async () => {
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.terms.marketing, false);
   assert.equal(body.data.terms.version, null);
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
@@ -446,7 +446,7 @@ test("conversation memory on stores the time and wording version and leaves refe
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.deepEqual(body.data.conversationMemory, { enabled: true, consentVersion: "1.1", coversSavedMemories: false, version: CONVERSATION_MEMORY_VERSION, at: "2026-10-21T00:00:00Z" });
-  assert.equal(body.data.referenceData, true);
+  assert.equal(body.data.referenceData, false);
   assert.equal(body.data.updatedAt, "2026-10-21T03:04:05Z");
   const upsert = seen.find((call) => call.sql.includes("conversation_memory_version"));
   assert.deepEqual(upsert?.params, [USER, true, NOW, CONVERSATION_MEMORY_VERSION]);
