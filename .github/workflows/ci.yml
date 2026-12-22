@@ -986,6 +986,7 @@ jobs:
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
+          DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           # Optional: empty values are skipped below.
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           DD_API_KEY: ${{ secrets.DD_API_KEY }}
@@ -993,7 +994,7 @@ jobs:
           set -euo pipefail
           umask 077
           file="$RUNNER_TEMP/secrets-gateway.json"
-          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, SENTRY_DSN, DD_API_KEY}
+          jq -n 'env | {DATABASE_URL, AI_SHARED_SECRET, INTERNAL_API_SECRET, CODE_HMAC_SECRET, DEV_AUTH_TOKEN, DISPATCH_SECRET, SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"

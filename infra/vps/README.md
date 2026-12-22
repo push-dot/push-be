@@ -59,11 +59,11 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `AI_SHARED_SECRET` | VPS, `push-be-core`, `push-be` |
 | `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be`. AI 서비스가 act-as 요청에 HMAC 서명을 붙이는 키다. AI는 값을 보내지 않고 게이트웨이가 서명을 확인한 뒤 서비스 바인딩으로 core에 넘긴다 |
 | `INTERNAL_JOB_TOKEN` | VPS, `push-be-core`. AI 서비스가 core `/api/v1/internal/notifications/*`를 부를 때 쓰는 Bearer 토큰 |
-| `DISPATCH_SECRET` | VPS, `push-be-core`. `sms-api`도 이 값(`SMS_API_SECRET`)으로 core 요청을 확인한다 |
+| `DISPATCH_SECRET` | VPS, `push-be-core`, `push-be`(게이트웨이가 5xx 응답을 디스패처에 알릴 때). `sms-api`도 이 값(`SMS_API_SECRET`)으로 core 요청을 확인한다 |
 | `ADMIN_TOKEN` | VPS 디스패처 `/admin/*` (`owner` 운영자) |
 | `ADMIN_TOKENS` | VPS 디스패처 `/admin/*` 운영자별 토큰(선택). `이름:토큰`의 쉼표 목록 |
 | `TOKEN_ENCRYPTION_KEY` | `push-be-core`만. Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키 암호화 키. VPS(Chromium이 도는 컨테이너)에는 넣지 않는다 |
-| `OPENROUTER_API_KEY` | VPS |
+| `OPENROUTER_API_KEY` | VPS. 디스패처도 이 키로 남은 잔액과 키 한도를 10분마다 읽는다 |
 | `GOOGLE_CLIENT_SECRET` | `push-be-core` |
 | `GH_OAUTH_CLIENT_SECRET` | `push-be-core` (`GITHUB_CLIENT_SECRET`으로 들어간다) |
 

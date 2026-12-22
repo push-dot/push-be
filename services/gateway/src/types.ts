@@ -31,6 +31,9 @@ export interface FrontEnv {
   SENTRY_RELEASE?: string;
   DD_API_KEY?: string;
   DD_SITE?: string;
+  /** The VPS dispatcher that alerts the operators about 5xx answers. Empty sends nothing. */
+  DISPATCH_ORIGIN?: string;
+  DISPATCH_SECRET?: string;
   DEV_AUTH_TOKEN?: string;
   DEV_USER_ID?: string;
   MANAGED_AI?: string;

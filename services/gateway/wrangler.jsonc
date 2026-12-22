@@ -35,6 +35,7 @@
     "MODEL_CACHE_TTL": "600",
     "JOB_SITES_CACHE_TTL": "3600",
     "AUTH_CACHE_TTL": "5",
+    "DISPATCH_ORIGIN": "https://dispatch.187-127-112-169.sslip.io",
     "INTERNAL_ALLOWED_IPS": "",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
     "DD_SITE": "datadoghq.com",
@@ -56,6 +57,7 @@
         "BOT_MIN_APP_VERSION": "",
         // The AI service seeds this user at startup when DEV_AUTH_TOKEN is set.
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",
+        "DISPATCH_ORIGIN": "https://dispatch-staging.187-127-112-169.sslip.io",
         "MANAGED_AI": "1",
         "SSE_MAX_POLLS": "20",
         "MODEL_CACHE_TTL": "600",

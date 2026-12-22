@@ -6,7 +6,7 @@ import { handle } from './handler.ts';
 import type { Deps, FrontEnv, Query } from './handler.ts';
 import { requestIdOf } from './http.ts';
 import {
-  logRequest, observabilityConfig, reportError, sentryOptions,
+  logRequest, observabilityConfig, reportError, reportServerError, sentryOptions,
 } from './observability.ts';
 
 // OID 1114 timestamp, 1184 timestamptz. Leave the wire text alone so
@@ -50,6 +50,7 @@ const worker = {
       );
     }
     logRequest(config, request, response, rid, startedAt, later);
+    reportServerError(env, response.status, later);
     return response;
   },
 };
