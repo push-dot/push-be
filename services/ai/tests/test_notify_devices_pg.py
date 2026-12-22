@@ -45,7 +45,7 @@ async def pg():
 async def run(pool, uid: UUID, kind: str, **extra) -> tuple[list[str], str]:
     sent: list[str] = []
 
-    async def push(messages):
+    async def push(messages, refused):
         sent.extend(m["to"] for m in messages)
         return len(messages)
 
