@@ -403,6 +403,7 @@ function blankReply(prompt: string, files: number, actions: number): string {
   if (files === 0 && actions > 0) {
     return english ? "I've added an action for you to review." : "확인할 작업을 올려 두었어요.";
   }
+  if (files === 0) {return english ? "Please review the changes." : "변경 내용을 확인해 주세요.";}
   return english ? `Please review the ${files} changed files.` : `변경한 파일 ${files}개를 확인해 주세요.`;
 }
 
