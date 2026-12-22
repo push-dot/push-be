@@ -80,6 +80,57 @@ async def test_drive_and_notion_imports_wrap_text(monkeypatch):
     assert "결제 시스템" in notion_out["text"]
 
 
+async def test_drive_list_files_wraps_names(monkeypatch):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/integrations/drive"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "enabled": True,
+                    "connected": True,
+                    "needsReauth": False,
+                    "files": [
+                        {
+                            "id": "file123",
+                            "name": "이력서",
+                            "mimeType": "text/plain",
+                            "status": "READY",
+                            "sourceId": "s1",
+                            "pickedAt": "2026-12-22T00:00:00Z",
+                        }
+                    ],
+                }
+            },
+        )
+
+    tool = _tool("drive_list_files")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert result["connected"] is True
+    assert result["needsReauth"] is False
+    assert result["files"][0]["id"] == "file123"
+    assert result["files"][0]["name"].startswith('<data source="google_drive">')
+    assert "이력서" in result["files"][0]["name"]
+    assert result["files"][0]["mimeType"] == "text/plain"
+    assert result["files"][0]["status"] == "READY"
+
+
+@pytest.mark.parametrize("code", ["NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH"])
+async def test_drive_import_surfaces_connection_errors(monkeypatch, code):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": {"code": code, "message": "no"}})
+
+    drive = _tool("drive_import_file")
+    result = await drive.run(
+        _ctx(handler), drive.args_model.model_validate({"file_id": "file123"})
+    )
+    assert result == {"error": code}
+
+
 async def test_github_tools_wrap_repository_text(monkeypatch):
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
 
@@ -145,11 +196,16 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
         _ctx(lambda _request: httpx.Response(500)),
         drive.args_model.model_validate({"file_id": "file123"}),
     ) == {"error": "FEATURE_DISABLED"}
+    drive_list = _tool("drive_list_files")
+    assert await drive_list.run(
+        _ctx(lambda _request: httpx.Response(500)),
+        drive_list.args_model.model_validate({}),
+    ) == {"error": "FEATURE_DISABLED"}
     names = {tool.name for tool in enabled_personal_tools()}
-    assert not {"drive_import_file", "notion_import_page", "github_read_file"} & names
+    assert not {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} & names
 
     monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
     monkeypatch.setenv("NOTION_ENABLED", "true")
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
     names = {tool.name for tool in enabled_personal_tools()}
-    assert {"drive_import_file", "notion_import_page", "github_read_file"} <= names
+    assert {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} <= names
