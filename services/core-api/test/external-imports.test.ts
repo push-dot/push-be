@@ -78,6 +78,7 @@ test("a picked Drive file is imported as a RAG source and never touches memory",
   const { calls, query } = recorder((sql) => {
     if (sql.includes("FROM google_integrations")) {return [integration];}
     if (sql.includes("INSERT INTO sources")) {return [{ id: "source-drive" }];}
+    if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: "job-ingest", queue: "q:ingest" }];}
     return null;
   });
   const env: CoreEnv = {
@@ -109,6 +110,8 @@ test("a picked Drive file is imported as a RAG source and never touches memory",
   assert.ok(insert);
   assert.equal(insert.params[6], "GOOGLE_DRIVE");
   assert.equal(insert.params[9], "file123");
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO ai_jobs") && call.params[1] === "ingest"
+    && call.params.includes(JSON.stringify({ sourceId: "source-drive" }))));
   assert.ok(calls.some((call) => call.sql.includes("record_bot_audit_event")));
 });
 
@@ -163,6 +166,7 @@ test("a picked Notion page is imported with the caller's token, and disconnect d
     }
     if (sql.startsWith("SELECT 1 FROM notion_page_selections")) {return [{ "?column?": 1 }];}
     if (sql.includes("INSERT INTO sources")) {return [{ id: "source-notion" }];}
+    if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: "job-ingest", queue: "q:ingest" }];}
     if (sql.startsWith("DELETE FROM sources")) {return [{ id: "source-notion" }];}
     return null;
   });
@@ -180,6 +184,8 @@ test("a picked Notion page is imported with the caller's token, and disconnect d
   assert.ok(insert);
   assert.equal(insert.params[6], "NOTION");
   assert.equal(insert.params[9], NOTION_PAGE);
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO ai_jobs") && call.params[1] === "ingest"
+    && call.params.includes(JSON.stringify({ sourceId: "source-notion" }))));
 
   const disconnect = await handle(
     new Request("https://core.example/api/v1/integrations/notion", {
@@ -351,6 +357,71 @@ test("the Notion callback exchanges the code and stores a sealed per-user token"
   assert.equal(insert.params[2], "bot-1");
   assert.notEqual(insert.params[3], "plain-notion-token");
   assert.equal(await open(key, insert.params[3], insert.params[4], USER, "notion"), "plain-notion-token");
+});
+
+const googleCallbackEnv = (master: string): CoreEnv => ({
+  APP_ENV: "production",
+  GOOGLE_CLIENT_ID: "google-client",
+  GOOGLE_CLIENT_SECRET: "google-secret",
+  TOKEN_ENCRYPTION_KEY: master,
+});
+
+const googleStateRow = (finalUri: string) => (sql: string) => (sql.startsWith("DELETE FROM oauth_states") ? [{
+  state: "state-1",
+  provider: "google",
+  code_challenge: "challenge",
+  redirect_uri: "https://core.example/api/v1/integrations/google/callback",
+  final_uri: finalUri,
+  expires_at: "2026-12-19T00:10:00Z",
+  created_at: "2026-12-19T00:00:00Z",
+  user_id: USER,
+  purpose: "GOOGLE",
+}] : null);
+
+test("the Google callback returns to the app when consent is denied or no code arrives", async () => {
+  for (const path of [
+    "/api/v1/integrations/google/callback?state=state-1&error=access_denied",
+    "/api/v1/integrations/google/callback?state=state-1",
+  ]) {
+    const { calls, query } = recorder(googleStateRow(""));
+    const res = await handle(new Request("https://core.example" + path), googleCallbackEnv("test-master-key"), {
+      query, now: () => NOW, fetch: async () => { throw new Error("must not call Google"); },
+    });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get("location"), "push://integrations/google/callback?status=error&reason=authorization_denied");
+    assert.equal(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")), false);
+  }
+});
+
+test("the Google callback returns to the app when the token exchange fails", async () => {
+  const { calls, query } = recorder(googleStateRow("http://localhost:5174/integrations/google/callback"));
+  const res = await handle(
+    new Request("https://core.example/api/v1/integrations/google/callback?state=state-1&code=code-1"),
+    googleCallbackEnv("test-master-key"),
+    { query, now: () => NOW, fetch: async () => new Response("{}", { status: 500 }) },
+  );
+  assert.equal(res.status, 302);
+  assert.equal(
+    res.headers.get("location"),
+    "http://localhost:5174/integrations/google/callback?status=error&reason=exchange_failed",
+  );
+  assert.equal(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")), false);
+});
+
+test("the Google callback still redirects with an integration code", async () => {
+  const { calls, query } = recorder(googleStateRow(""));
+  const res = await handle(
+    new Request("https://core.example/api/v1/integrations/google/callback?state=state-1&code=code-1"),
+    googleCallbackEnv("test-master-key"),
+    {
+      query,
+      now: () => NOW,
+      fetch: async () => Response.json({ access_token: "at", refresh_token: "rt", expires_in: 3600, scope: GMAIL }),
+    },
+  );
+  assert.equal(res.status, 302);
+  assert.match(res.headers.get("location") ?? "", /^push:\/\/integrations\/google\/callback\?code=[A-Za-z0-9_-]+$/);
+  assert.ok(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")));
 });
 
 test("GitHub file reads use an installation token and return the file text", async () => {

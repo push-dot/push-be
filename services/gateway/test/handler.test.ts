@@ -1238,6 +1238,16 @@ test("billing top-up, iap, and store webhooks are owned by core", () => {
   assert.equal(ownerOf("GET", "/api/v1/billing/topup"), "deny");
 });
 
+// Every internal path the AI service calls (grep "/api/v1/internal/" services/ai/src) must get through.
+test("the AI service's internal calls reach core", () => {
+  for (const path of ["bots/push/followups", `bots/${USER}/followups`, "browser/viewer-token",
+    "ingest", "notifications/ai-done", "notifications/doc-done", "vault/requests"]) {
+    assert.equal(ownerOf("POST", `/api/v1/internal/${path}`), "core", path);
+    assert.equal(ownerOf("GET", `/api/v1/internal/${path}`), "deny", path);
+  }
+  assert.equal(ownerOf("POST", "/api/v1/internal/bots/push/followups/extra"), "deny");
+});
+
 test("internal vault routes are owned by core", () => {
   assert.equal(ownerOf("POST", "/api/v1/internal/vault/requests"), "core");
   assert.equal(ownerOf("GET", `/api/v1/internal/vault/secrets/${USER}/status`), "core");

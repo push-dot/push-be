@@ -191,7 +191,7 @@ class FakeSandbox implements Sandbox {
 
 class FakeCore implements CoreRuns {
   started: Array<{ runId: string; sessionId: string; model: string; repoFullName: string | null }> = [];
-  settled: Array<{ runId: string; usage: RunUsage; instance: Instance }> = [];
+  settled: Array<{ runId: string; usage: RunUsage; instance: Instance; waive?: boolean }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
   timing: JsonObject | null = null;
@@ -221,9 +221,9 @@ class FakeCore implements CoreRuns {
     return OR_KEY;
   }
 
-  settle(runId: string, usage: RunUsage, instance: Instance) {
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean) {
     this.calls.push("settle");
-    this.settled.push({ runId, usage: { ...usage }, instance });
+    this.settled.push({ runId, usage: { ...usage }, instance, waive });
     return Promise.resolve();
   }
 
@@ -305,6 +305,7 @@ test("a run clones the repo, streams the agent, commits, keeps the commits for a
   });
   assert.deepEqual(core.started, [{ runId: core.settled[0]?.runId, sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" }]);
   assert.deepEqual(core.settled[0]?.usage, { input: 2000, output: 500, reasoning: 50, cacheRead: 4000, cacheWrite: 100 });
+  assert.equal(core.settled[0]?.waive, false);
   const done = events.at(-1)?.payload ?? {};
   assert.equal(done.prUrl, undefined);
   assert.equal(done.publishId, "pub-1");
@@ -374,6 +375,60 @@ test("an agent error ends failed with AGENT_FAILED and settles", async () => {
   assert.equal(error?.payload.code, "AGENT_FAILED");
   assert.match(String(error?.payload.message), /rate limited for \[redacted\]/);
   assert.equal(core.settled.length, 1);
+});
+
+test("an agent that ends with no text and no changes fails EMPTY_REPLY and settles with waive", async () => {
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  sandbox.diff = [];
+  sandbox.ahead = 0;
+  const core = new FakeCore();
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  const error = events.at(-1);
+  assert.equal(error?.kind, "error");
+  assert.equal(error?.payload.code, "EMPTY_REPLY");
+  assert.equal(events.some((event) => event.kind === "token" || event.kind === "done"), false);
+  assert.equal(core.settled.length, 1);
+  assert.equal(core.settled[0]?.waive, true);
+});
+
+test("an agent that ends with no text but a diff stores the fixed line and completes", async () => {
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  const core = new FakeCore();
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "completed");
+  assert.deepEqual(events.filter((event) => event.kind === "token").map((event) => event.payload.text), [
+    "Please review the 1 changed files.",
+  ]);
+  assert.equal(events.at(-1)?.kind, "done");
+  assert.equal(events.at(-1)?.payload.summary, "Please review the 1 changed files.");
+  assert.equal(core.settled[0]?.waive, false);
+
+  const korean = await run(new FakeSandbox([step(1, 1)]), new FakeCore(), { prompt: "플래그 이름을 바꿔 줘" });
+  const tokens = korean.events.filter((event) => event.kind === "token").map((event) => event.payload.text);
+  assert.deepEqual(tokens, ["변경한 파일 1개를 확인해 주세요."]);
+  assert.equal(korean.events.at(-1)?.payload.summary, "변경한 파일 1개를 확인해 주세요.");
+});
+
+test("no text and no diff but a proposed action stores the action line", async () => {
+  const sandbox = new FakeSandbox([step(1, 1)]);
+  sandbox.diff = [];
+  sandbox.ahead = 0;
+  sandbox.proposals = [line({ type: "issue", title: "Flaky test", body: null, target: null })];
+  const action: Action = {
+    id: "act-1", sessionId: SESSION, type: "issue", status: "PENDING", repo: "ada/app",
+    target: { kind: "repo", number: null, url: null }, title: "Flaky test", body: null, merge: null,
+    result: null, actedAs: null, error: null, idempotencyKey: null,
+    createdAt: "2026-12-16T00:00:00.000Z", decidedAt: null,
+  };
+  const { outcome, events } = await run(sandbox, new FakeCore(), {
+    proposeAction: () => Promise.resolve({ action, created: true }),
+  });
+  assert.equal(outcome, "completed");
+  assert.deepEqual(events.filter((event) => event.kind === "token").map((event) => event.payload.text), [
+    "I've added an action for you to review.",
+  ]);
+  assert.equal(events.at(-1)?.payload.summary, "I've added an action for you to review.");
 });
 
 test("no credits: the run fails with the core error and nothing starts in the sandbox", async () => {
@@ -1083,6 +1138,24 @@ test("core's start answer gives the run its repository token and only the number
   // An answer without a key fails the run: it never runs keyless.
   keyAnswer = { runId: "r" };
   await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
+});
+
+test("core settle sends waive only for a run that ended without a reply", async () => {
+  const sent: Array<string> = [];
+  const binding = {
+    fetch: async (request: Request) => {
+      sent.push(await request.text());
+      return Response.json({ data: {} });
+    },
+  };
+  const core = coreRuns({ secret: "test-secret", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
+  const usage = { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5 };
+  await core.settle("r", usage, "standard-1");
+  await core.settle("r", usage, "standard-1", true);
+  assert.deepEqual(sent.map((body) => JSON.parse(body) as unknown), [
+    { usage, instance: "standard-1" },
+    { usage, instance: "standard-1", waive: true },
+  ]);
 });
 
 /** A checkpoint store that remembers what was done to it. */

@@ -1876,6 +1876,97 @@ async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text
     assert [payload["text"] for kind, payload in ctx.events if kind == "token"] == [expected]
 
 
+@pytest.mark.parametrize("origin", ["check", "briefing", "routine"])
+async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, caplog, origin):
+    from app.queue.worker import _outcome
+
+    model = ScriptedChat([{"content": ""}, {"content": ""}])
+    svc, runtime = _blank_runtime(monkeypatch, _scripted_read_graph(model), model)
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["payload"].update(origin=origin, system_note=True)
+
+    with caplog.at_level("INFO"):
+        result = await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert result == {"cause": "EMPTY_REPLY"}
+    assert _outcome(result) is None  # no push
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert [kind for kind, _ in ctx.events][-1] == "done"
+    assert svc.messages == []
+    assert svc.ops_created == []
+    assert "turn.empty_reply" in caplog.text
+
+
+@pytest.mark.parametrize(("error", "attempts", "retried"), [
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 0, True),
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 1, False),
+    (DomainError(502, "PROVIDER_ERROR", "no credit", {"cause": "credit"}), 0, False),
+    (DomainError(503, "NOT_CONFIGURED", "off"), 0, False),
+    (DomainError(402, "INSUFFICIENT_CREDITS", "low"), 0, False),
+])
+async def test_a_failed_background_run_tells_the_user_nothing_and_retries_once(
+        caplog, error, attempts, retried):
+    class Failing:
+        async def astream(self, state, **_kwargs):
+            raise error
+            yield
+
+    svc = service(Rows({"company_id": None, "resume_state": None}))
+    svc.graph = Failing()
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["attempts"] = attempts
+    ctx.job["payload"].update(origin="routine", system_note=True)
+
+    with pytest.raises(jobs.BackgroundRetry if retried else JobFailed):
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+
+    assert ctx.events == []
+    assert svc.messages == []
+    assert "turn.background_failed" in caplog.text
+
+
+async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
+    svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
+    ctx = _blank_ctx("")
+    ctx.job["payload"].update(
+        origin="routine", resume={"approvalId": str(UUID(int=7)), "optionId": "approve"})
+
+    async def stored_card(_approval_id):
+        return "EVIDENCE_DRAFT", {}
+
+    monkeypatch.setattr(runtime, "_stored_card", stored_card)
+    ctx.job["payload"]["resume"]["optionId"] = "add"
+
+    with pytest.raises(JobFailed):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, _not_cancelled)
+
+    assert [m.text for m in svc.messages if m.role == "ASSISTANT"] == [FAILED_REPLY]
+
+
+async def test_a_stopped_turn_gets_no_fallback(monkeypatch):
+    class Stopped(_BlankGraph):
+        stopped = False
+
+        async def astream(self, state, config, stream_mode=None, subgraphs=False):
+            async for item in super().astream(state, config, stream_mode, subgraphs):
+                yield item
+            self.stopped = True
+
+    graph = Stopped()
+    svc, runtime = _blank_runtime(monkeypatch, graph)
+    ctx = _blank_ctx("안녕")
+
+    async def cancelled(_job_id):
+        return graph.stopped
+
+    with pytest.raises(JobCancelled):
+        await jobs.run_queue_turn(SimpleNamespace(graph=runtime), ctx, cancelled)
+
+    assert [kind for kind, _ in ctx.events if kind in ("token", "error")] == []
+    assert svc.messages == []
+    assert svc.ops_created == []
+
+
 async def test_a_resume_flow_that_ends_blank_fails_the_same_way(monkeypatch):
     svc, runtime = _blank_runtime(monkeypatch, _BlankGraph(resume={"status": "done"}))
     ctx = _blank_ctx("안녕")

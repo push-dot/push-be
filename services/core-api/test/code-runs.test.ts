@@ -12,6 +12,7 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { readJson } from "../test-support/recorder.ts";
 
 const USER = "12345678-1234-5678-1234-567812345678";
+const OTHER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
 const RUN = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 const SECRET = "[REDACTED-SECRET-5d3f1d20]";
@@ -49,6 +50,8 @@ interface World {
   tokenStatus?: number;
   /** A stored GitHub user token row; with USER_ENV the publish routes act as the user. */
   userToken?: Row;
+  /** Rows the free-blank-run count sees (status, settled_micro, input_tokens, updated_at, user_id). */
+  zeroRows?: Array<Row>;
   env?: CoreEnv;
 }
 
@@ -80,6 +83,14 @@ const answer = (world: World, calls: Array<Call>) => async (sql: string, params:
   if (sql.startsWith("SELECT installation_id")) {return rows(world.installation === false ? [] : [{ installation_id: "42" }]);}
   if (sql.startsWith("SELECT github_login")) {return rows(world.userToken ? [world.userToken] : []);}
   if (sql.startsWith("SELECT run_id, model, managed_key_hash FROM code_run_credits")) {return rows(world.stale ?? []);}
+  if (sql.includes("FROM code_run_credits") && sql.includes("settled_micro = 0")) {
+    const userId = String(params[0]);
+    const since = String(params[1]);
+    const n = (world.zeroRows ?? []).filter((row) => row.user_id === userId
+      && row.status === "SETTLED" && Number(row.settled_micro) === 0 && row.input_tokens !== null
+      && String(row.updated_at) >= since).length;
+    return rows([{ n }]);
+  }
   if (sql.includes("FROM billing_ledger")) {return rows([{ balance_after: String(world.balance ?? 50_000_000) }]);}
   if (sql.includes("FROM ai_usage")) {return rows([{ settled: "0" }]);}
   if (sql.includes("AS reserved")) {return rows([{ reserved: "0" }]);}
@@ -87,7 +98,10 @@ const answer = (world: World, calls: Array<Call>) => async (sql: string, params:
   if (sql.includes("FROM code_run_credits r JOIN code.code_sessions")) {return rows(world.run ? [world.run] : []);}
   if (sql.startsWith("UPDATE code_run_credits SET managed_key_hash = $2") && world.storeFails) {throw new Error("db down");}
   if (sql.includes("SET managed_key_hash = ''")) {return rows(world.claim === false ? [] : [{ amount_micro: "15000000" }]);}
-  if (sql.includes("UPDATE code_run_credits") && sql.includes("'SETTLED'")) {return rows([{ settled_micro: String(params[1]) }]);}
+  if (sql.includes("UPDATE code_run_credits") && sql.includes("'SETTLED'")) {
+    // A stale settle has no world.run; a settle of a run already SETTLED claims nothing.
+    return rows(world.run === undefined || world.run?.status === "RESERVED" ? [{ settled_micro: String(params[1]) }] : []);
+  }
   return rows([]);
 };
 
@@ -297,7 +311,7 @@ test("settle charges the tokens at the model's price, records ai_usage, and revo
   assert.equal(res.status, 200);
   // Tokens 1000 x 2 + 10000 x 0.2 + 600 x 10 = 10,000 micro-USD, plus 600 s of standard-2 at 35.84 = 21,504; x2.5.
   assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "78760" });
-  const update = calls.find((item) => item.sql.includes("'SETTLED'"));
+  const update = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits") && item.sql.includes("'SETTLED'"));
   assert.deepEqual(update?.params.slice(0, 7), [RUN, "78760", 1000, 600, 10_000, 0, NOW]);
   const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
   assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "78760"]);
@@ -321,6 +335,81 @@ test("settle prices container time by the instance the run used; none means stan
   const unknown = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, instance: "standard-4" }, { run });
   assert.equal(unknown.res.status, 400);
   assert.equal(unknown.calls.some((item) => item.sql.includes("'SETTLED'")), false);
+});
+
+const reserved = () => ({
+  model: "anthropic/claude-sonnet-5-5", status: "RESERVED", settled_micro: null, managed_key_hash: "hash-1",
+  key_revoked: false, created_at: "2026-12-15T23:50:00.000Z", repo_full_name: "ada/app",
+});
+const usage = { input: 1000, output: 500, reasoning: 100, cacheRead: 10_000, cacheWrite: 0 };
+const zero = (userId: string, updatedAt: string, inputTokens: number | null = 10) => ({
+  user_id: userId, status: "SETTLED", settled_micro: "0", input_tokens: inputTokens, updated_at: updatedAt,
+});
+const TODAY = "2026-12-15T16:00:00.000Z";
+const YESTERDAY = "2026-12-15T14:59:59.999Z";
+
+test("settle with waive charges 0, keeps the token counts, and a second settle changes nothing", async () => {
+  const world = { run: reserved(), zeroRows: [] as Array<Row> };
+  const { res, json, calls } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true }, world);
+  assert.equal(res.status, 200);
+  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "0" });
+  const update = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits") && item.sql.includes("'SETTLED'"));
+  assert.deepEqual(update?.params.slice(0, 7), [RUN, "0", 1000, 600, 10_000, 0, NOW]);
+  const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
+  assert.deepEqual(row?.params.slice(1, 6), [USER, "anthropic/claude-sonnet-5-5", 1000, 600, "0"]);
+  assert.ok(calls.some((item) => item.sql.includes("FROM users WHERE id = $1 FOR NO KEY UPDATE")));
+  const count = calls.find((item) => item.sql.includes("settled_micro = 0"));
+  assert.deepEqual(count?.params, [USER, "2026-12-15T15:00:00.000Z"]);
+  assert.ok(count?.sql.includes("input_tokens IS NOT NULL"));
+
+  // The run is already settled: the second call claims nothing and writes no usage.
+  const again = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true },
+    { run: { ...reserved(), status: "SETTLED", settled_micro: "0" }, zeroRows: [] });
+  assert.equal(again.res.status, 200);
+  assert.deepEqual(again.json.data, { runId: RUN, status: "SETTLED", chargedMicro: "0" });
+  assert.equal(again.calls.some((item) => item.sql.startsWith("INSERT INTO ai_usage")), false);
+
+  const bad = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: "yes" }, world);
+  assert.equal(bad.res.status, 400);
+});
+
+test("a waived settle stores zero input tokens as 0, never NULL", async () => {
+  const empty = { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+  const { calls } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage: empty, waive: true },
+    { run: reserved(), zeroRows: [] });
+  const update = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits") && item.sql.includes("'SETTLED'"));
+  assert.equal(update?.params[2], 0);
+  const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
+  assert.equal(row?.params[3], 0);
+});
+
+test("the fourth waived run of a KST day is charged normally", async () => {
+  const zeroRows = [zero(USER, TODAY), zero(USER, TODAY), zero(USER, TODAY)];
+  const { res, json, calls } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true },
+    { run: reserved(), zeroRows });
+  assert.equal(res.status, 200);
+  // Tokens 10,000 micro-USD plus 600 s of standard-2, x2.5.
+  assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "78760" });
+  const update = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits") && item.sql.includes("'SETTLED'"));
+  assert.equal(update?.params[1], "78760");
+});
+
+test("a waived run from yesterday KST and another user's runs do not use today's free slots", async () => {
+  const yesterday = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true },
+    { run: reserved(), zeroRows: [zero(USER, TODAY), zero(USER, TODAY), zero(USER, YESTERDAY)] });
+  assert.equal(yesterday.json.data?.chargedMicro, "0");
+
+  const other = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true },
+    { run: reserved(), zeroRows: [zero(OTHER, TODAY), zero(OTHER, TODAY), zero(OTHER, TODAY), zero(USER, TODAY)] });
+  assert.equal(other.json.data?.chargedMicro, "0");
+});
+
+test("a stale zero-spend settle has no input tokens, so it does not use a free slot", async () => {
+  const { json } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true }, {
+    run: reserved(),
+    zeroRows: [zero(USER, TODAY), zero(USER, TODAY), zero(USER, TODAY, null)],
+  });
+  assert.equal(json.data?.chargedMicro, "0");
 });
 
 test("pull-request opens the run's branch against the base, or returns the one already open", async () => {

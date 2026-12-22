@@ -177,7 +177,11 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/calendar\/events\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
   // notifications/run is the in-process cron's (core-api/src/index.ts), never the public's.
   if (method === "POST" && path === "/api/v1/internal/notifications/ai-done") {return true;}
+  if (method === "POST" && path === "/api/v1/internal/notifications/doc-done") {return true;}
   if (method === "POST" && path === "/api/v1/internal/ingest") {return true;}
+  // The AI service writes an approved follow-up, and opens the live view of its browser.
+  if (method === "POST" && /^\/api\/v1\/internal\/bots\/[^/]+\/followups$/.test(path)) {return true;}
+  if (method === "POST" && path === "/api/v1/internal/browser/viewer-token") {return true;}
   if (method === "POST" && path === "/api/v1/internal/vault/requests") {return true;}
   if (method === "GET" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path)) {return true;}

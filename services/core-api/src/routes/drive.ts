@@ -3,6 +3,7 @@ import { strictBody } from "../body.ts";
 import { HttpError, data, fieldError } from "../http.ts";
 import { asJsonObject } from "../json.ts";
 import { storeImportedSource } from "../imported-sources.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import type { Ctx } from "../types.ts";
 import { googleDriveToken } from "./integrations.ts";
 
@@ -56,6 +57,7 @@ export const importDriveFile = async (ctx: Ctx): Promise<Response> => {
     url,
     now: ctx.now,
   });
+  await enqueueIngest(ctx, { sourceId });
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "drive.imported",
     trigger: "bot_turn",
