@@ -1,5 +1,6 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
 import { objectKeyOf, readFile } from "../files.ts";
+import { applyConsentOf } from "../apply-consent.ts";
 import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
@@ -503,16 +504,17 @@ function applicationDto(row: Row) {
     updatedAt: ts(row.updated_at),
     fitScore: (row.fit_score === null || row.fit_score === undefined) || row.fit_score === "" ? null : Number(row.fit_score),
     stageEnteredAt: stageEnteredAt(row),
+    companyConsent: row.company_consent_version ? { version: String(row.company_consent_version), agreedAt: ts(row.company_consented_at) } : null,
   };
 }
 
 const companyApplicationDto = (row: Row) => {
   // notes, nextActionAt and fitScore are the applicant's own tracking: never the company's.
-  const { postingId: _postingId, sourceUrl: _sourceUrl, notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, ...dto } = applicationDto(row);
+  const { postingId: _postingId, sourceUrl: _sourceUrl, notes: _notes, stageEnteredAt: _stageEnteredAt, nextActionAt: _nextActionAt, fitScore: _fitScore, companyConsent: _companyConsent, ...dto } = applicationDto(row);
   return dto;
 };
 
-const APPLICATION_COLS = "a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at, j.source_posting_id AS posting_id, j.source_url AS source_url";
+const APPLICATION_COLS = "a.id, a.revision, a.job_id, a.company, a.title, a.stage, a.notes, a.applied_at, a.next_action_at, a.imported, a.created_at, a.updated_at, to_jsonb(a) -> 'stage_entered_at' AS stage_entered_at, a.company_consent_version, a.company_consented_at, j.source_posting_id AS posting_id, j.source_url AS source_url";
 
 const existingApplication = (ctx: Ctx, postingId: string) => one(ctx.deps.query,
   `SELECT ${APPLICATION_COLS}
@@ -541,8 +543,8 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     WHERE NOT EXISTS (SELECT 1 FROM applications a JOIN jobs j ON j.id = a.job_id WHERE a.user_id = $2 AND j.source_posting_id = $3)
     RETURNING id
   ), app AS (
-    INSERT INTO applications (id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at${stamp ? ", stage_entered_at" : ""}${snapshot ? ", applicant_snapshot" : ""})
-    SELECT $12, $2, 1, job.id, $4, $5, 'APPLIED', '', $9, NULL, false, $9, $9${stamp ? ", jsonb_build_object('APPLIED', $9::timestamptz)" : ""}${snapshot ? `, (
+    INSERT INTO applications (id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at, company_consent_version, company_consented_at${stamp ? ", stage_entered_at" : ""}${snapshot ? ", applicant_snapshot" : ""})
+    SELECT $12, $2, 1, job.id, $4, $5, 'APPLIED', '', $9, NULL, false, $9, $9, $16::text, CASE WHEN $16::text IS NOT NULL THEN $9::timestamptz END${stamp ? ", jsonb_build_object('APPLIED', $9::timestamptz)" : ""}${snapshot ? `, (
       SELECT jsonb_build_object(
         'headline', p.headline,
         'jobCategory', p.job_category,
@@ -603,6 +605,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const ownedSources = new Set((sources?.rows ?? []).map((row) => String(row.id)));
   if (sourceIds.some((sourceId) => !ownedSources.has(sourceId))) {throw notFound();}
   if (existing) {return data(201, applicationDto(existing), ctx.rid);}
+  const consent = applyConsentOf(body.companyConsent, ctx.env, id, ctx.user.locale);
   const fields = searchFields(`${String(posting.title)} ${String(posting.company)}`);
   const now = ctx.now.toISOString();
   const jobId = crypto.randomUUID();
@@ -616,7 +619,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   const applyParams = [
     jobId, ctx.user.id, id, posting.company, posting.title, posting.description, JSON.stringify(jsonList(posting.requirements)),
     posting.deadline, now, fields.choseong, fields.jamo, applicationId,
-    JSON.stringify({ postingId: id, documentIds }), JSON.stringify(snapshots), JSON.stringify(sourceIds),
+    JSON.stringify({ postingId: id, documentIds }), JSON.stringify(snapshots), JSON.stringify(sourceIds), consent,
   ];
   const runApply = async (sql: string): Promise<Row | null> => {
     try {
@@ -650,7 +653,7 @@ async function applyPosting(ctx: Ctx, idRaw: string): Promise<Response> {
   return data(201, applicationDto({
     id: applicationId, revision: 1, job_id: jobId, posting_id: id, source_url: null, company: posting.company, title: posting.title,
     stage: "APPLIED", notes: "", applied_at: now, next_action_at: null, imported: false, created_at: now, updated_at: now,
-    stage_entered_at: { APPLIED: now },
+    stage_entered_at: { APPLIED: now }, company_consent_version: consent, company_consented_at: consent ? now : null,
   }), ctx.rid);
 }
 
