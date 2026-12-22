@@ -42,10 +42,16 @@ _DROP_ROWS = "DELETE FROM chat_events WHERE id = ANY($1::bigint[])"
 
 # A notice goes to every account that is not being deleted, or only to the listed ones.
 _NOTICE_USERS = "u.deletion_requested_at IS NULL AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[]))"
+# The login address, else the confirmed contact address. The mail service refuses a whole batch over one
+# reserved test domain, so those are left out.
+_NOTICE_ADDRESS = (
+    "(SELECT a.email FROM (SELECT coalesce(u.email, u.contact_email) AS email) a WHERE lower(a.email) !~ "
+    r"'(@|\.)(example\.(com|net|org)|example|test|invalid|localhost)$')"
+)
 _NOTICE_AUDIENCE = (
     "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
     "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
-    "count(*) FILTER (WHERE u.is_employer AND u.email IS NOT NULL)::int AS emails, "
+    "count(*) FILTER (WHERE " + _NOTICE_ADDRESS + " IS NOT NULL)::int AS emails, "
     "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS + ") AS devices "
     "FROM users u WHERE " + _NOTICE_USERS
 )
@@ -58,8 +64,11 @@ _WRITE_NOTICES = (
     "SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' FROM users u WHERE " + _NOTICE_USERS
 )
 _NOTICE_DEVICES = "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS
-_NOTICE_EMAILS = "SELECT u.email FROM users u WHERE u.is_employer AND u.email IS NOT NULL AND " + _NOTICE_USERS
-_FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, emailed = $3, finished_at = $4 WHERE key = $1"
+_NOTICE_EMAILS = (
+    "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS + " IS NOT NULL AND "
+    + _NOTICE_USERS + " ORDER BY 1"
+)
+_FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, push_refused = $3, emailed = $4, finished_at = $5 WHERE key = $1"
 
 
 def _iso(value):
@@ -195,8 +204,8 @@ class AdminJobs:
             emails = [row["email"] for row in await self.conn.fetch(_NOTICE_EMAILS, notice.user_ids)]
         return recipients, devices, emails
 
-    async def finish_notice(self, key, pushed, emailed, now) -> None:
-        await self.conn.execute(_FINISH_NOTICE, key, pushed, emailed, now)
+    async def finish_notice(self, key, pushed, refused, emailed, now) -> None:
+        await self.conn.execute(_FINISH_NOTICE, key, pushed, refused, emailed, now)
 
     async def sweep_orphan_checkpoints(self) -> int:
         """Erases the model memory of deleted threads that the delete's trigger could not see (0057).

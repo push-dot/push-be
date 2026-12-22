@@ -77,6 +77,8 @@
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
         "STORAGE_SWEEP_QUEUE": "1",
         "MANAGED_AI": "1",
+        // Bots and Code link to the job page instead of applying.
+        "APPLY_ON_WEB_ONLY": "true",
         // X-01/N-67: Gmail read/sync is on for staging. Production vars above stay untouched.
         "GOOGLE_GMAIL_BETA_ENABLED": "true",
         // F-36: Email Routing -> this worker. EMAIL_INBOUND_SECRET is a wrangler secret.
