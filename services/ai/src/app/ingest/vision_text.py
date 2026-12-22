@@ -194,6 +194,7 @@ async def ensure_ocr_text(
     Without the user's AI transfer consent nothing leaves the server: CONSENT_REQUIRED, file kept.
     """
     from app.domain.errors import DomainError
+    from app.domain.resident_number import mask_resident_numbers
     from app.harness.consent import CONSENT_REQUIRED
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
@@ -229,7 +230,7 @@ async def ensure_ocr_text(
         text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:
         return ""
-    text = text[:VISION_MAX_CHARS]
+    text = mask_resident_numbers(text[:VISION_MAX_CHARS])
     if assess_text_quality(text) == UNREADABLE:
         return ""
     store = SourceStore(db)

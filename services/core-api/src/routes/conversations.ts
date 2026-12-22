@@ -1,3 +1,4 @@
+import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
 import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
@@ -542,7 +543,7 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
   try {
     await query(ctx.deps.query,
       "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-      [id, conversationId, String(row.company_id), file.name, mime, key, content.byteLength, ctx.user.id]);
+      [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
   } catch (error) {
     await bucket.delete(key).catch(() => undefined);
     throw error;

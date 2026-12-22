@@ -6,6 +6,7 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
+from app.domain.resident_number import mask_resident_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import assess_text_quality
@@ -47,9 +48,9 @@ async def read_source(query, source_id: UUID) -> dict | None:
         if mime == "application/pdf":
             text = await read_pdf_text(data)
         elif mime == DOCX:
-            text = await asyncio.to_thread(docx_text, data)
+            text = mask_resident_numbers(await asyncio.to_thread(docx_text, data))
         else:
-            text = data.decode("utf-8", errors="replace")
+            text = mask_resident_numbers(data.decode("utf-8", errors="replace"))
     except Exception:
         text = ""
     return {"user_id": row["user_id"], "text": text,

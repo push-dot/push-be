@@ -1,3 +1,4 @@
+import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
 import { objectKeyOf, readFile, requireFilesBucket, sourceKey } from "../files.ts";
 import { HttpError, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
@@ -37,11 +38,20 @@ const readRaw = async (request: Request): Promise<SourceUpload> => {
   return { kind, fileName, mime: rawMimeType(request), bytes: await readCapped(request, DOCUMENT_MAX_BYTES) };
 };
 
+/** The stored text file itself holds no registration number. A PDF or DOCX keeps its bytes; only the text read from it is masked. */
+const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuffer> | null => {
+  if (bytes === null) {return null;}
+  const text = new TextDecoder().decode(bytes);
+  const masked = maskResidentNumbers(text);
+  return masked === text ? bytes : new TextEncoder().encode(masked);
+};
+
 export const createSource = async (ctx: Ctx): Promise<Response> => {
-  const { kind, fileName, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const { kind, fileName: name, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const fileName = maskResidentNumbers(name);
   const mime = sniffDocument(bytes, declared);
   if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
-  const payload = mime === "text/plain" || mime === "text/markdown" ? normalizeText(bytes) : bytes;
+  const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(bytes)) : bytes;
   if (payload === null) {throw fieldError("file", "unsupported file type " + declared);}
   await assertStorageRoom(ctx.deps.query, ctx.user.id, payload.length);
   const sha = hex(await crypto.subtle.digest("SHA-256", payload));

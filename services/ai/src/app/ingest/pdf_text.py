@@ -49,7 +49,10 @@ async def read_pdf_text(data: bytes) -> str:
                 await asyncio.shield(child.wait())
     if child.returncode != 0:
         raise ValueError("the PDF cannot be read")
-    return out.decode()
+    # Imported here: the child runs this file as a script and has no app package.
+    from app.domain.resident_number import mask_resident_numbers
+
+    return mask_resident_numbers(out.decode())
 
 
 def _child_main(cpu_seconds: int) -> None:

@@ -86,6 +86,17 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO credit_reservations")), false);
 });
 
+test("a text file and its name are stored without a registration number", async () => {
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  resetLimits();
+  const res = await handle(upload(new File(["생년 900101-1234567"], "이력서 900101-1234567.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+  assert.equal(res.status, 201);
+  const [stored] = [...bucket.objects.keys()];
+  assert.equal(await new Response(await (await bucket.get(stored))!.arrayBuffer()).text(), "생년 900101-1******");
+  assert.doesNotMatch(JSON.stringify(seen), /900101-1234567/);
+});
+
 test("source upload retries without doc_kind when the column is missing", async () => {
   resetLimits();
   const seen: Array<Call> = [];
