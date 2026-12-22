@@ -106,6 +106,15 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   const needsInput = itemsOf(needsMe).find((item) => item.source === "operation");
   assert.equal(needsInput?.title, "Need a human");
 
+  const titles = [needsMe, inProgress, doneToday].flatMap((section) =>
+    itemsOf(section).map((item) => String(item.title)));
+  assert.ok(titles.length > 0);
+  for (const title of titles) {
+    assert.doesNotMatch(title, /^[A-Z_]+$/);
+  }
+  const doneOperation = itemsOf(doneToday).find((item) => item.source === "operation");
+  assert.equal(doneOperation?.title, "봇과 대화하기");
+
   const serialized = JSON.stringify(res.body);
   assert.equal(serialized.includes("TOPSECRET-123"), false);
   for (const absent of [otherTask, doneYesterday, expired]) {

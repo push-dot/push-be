@@ -31936,7 +31936,7 @@
     },
     "/api/v1/me/agenda": {
       "get": {
-        "description": "Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey.",
+        "description": "Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey. Every item title is a Korean sentence for the user, never a type code; an operation item's title names its type (operation.type keeps the code).",
         "operationId": "getMeAgenda",
         "parameters": [
           {

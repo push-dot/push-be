@@ -50,6 +50,23 @@ const CHECK_TITLES = new Map([
   ["interview_prep", "면접 준비하기"],
 ]);
 
+export const OPERATION_TITLES = new Map([
+  ["EVIDENCE_IMPORT", "경력 자료 가져오기"],
+  ["JOB_ANALYSIS", "공고 분석하기"],
+  ["DOCUMENT_GENERATE", "지원 문서 만들기"],
+  ["DOCUMENT_REVISE", "지원 문서 고치기"],
+  ["PROJECT_BLUEPRINTS", "프로젝트 설계안 만들기"],
+  ["PROJECT_VERIFY", "프로젝트 검증하기"],
+  ["INTERVIEW_PREPARE", "면접 준비하기"],
+  ["RESUME_WORKFLOW", "이력서 만들기"],
+  ["AI_GENERATE", "AI로 만들기"],
+  ["CHAT_MESSAGE", "봇과 대화하기"],
+  ["GOOGLE_SYNC", "Google 계정 동기화하기"],
+  ["APPLICATION_SUBMIT", "지원서 제출하기"],
+  ["BROWSER_HANDOVER", "브라우저에서 직접 진행하기"],
+]);
+const OPERATION_TITLE_FALLBACK = "작업";
+
 const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
   FROM applications a
   CROSS JOIN LATERAL (VALUES
@@ -190,10 +207,10 @@ const inputMessage = (row: Row): string | null => {
   return isJsonObject(raw) && typeof raw.message === "string" ? raw.message : null;
 };
 
-const operationTitle = (row: Row): string => {
-  const type = String(row.type);
-  if (String(row.status) !== "NEEDS_INPUT") {return type;}
-  return inputMessage(row) ?? type;
+export const operationTitle = (row: Row): string => {
+  const typeTitle = OPERATION_TITLES.get(String(row.type)) ?? OPERATION_TITLE_FALLBACK;
+  if (String(row.status) !== "NEEDS_INPUT") {return typeTitle;}
+  return inputMessage(row) ?? typeTitle;
 };
 
 const operationDto = (row: Row) => {
