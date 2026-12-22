@@ -3562,7 +3562,7 @@ export interface paths {
         };
         /**
          * What needs me, what is running, what finished today
-         * @description Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey.
+         * @description Reads bot tasks, operations, open vault requests, application checklists and active bot suggestions; stores nothing. tab=all gives the first 5 of each section with no cursor; a section tab pages that section. done_today is the Asia/Seoul day. Answer or dismiss an item through its own route (operations input/cancel, vault secrets/secrets cancel/secret-use, me/tasks status). application_check items are read-only. suggestion items are in needs_me while active; their actions (done, dismiss) are the suggestion routes, and once done or dismissed they leave the agenda. Record accepted or started with POST /api/v1/me/suggestion-outcomes using suggestion.itemKey. Every item title is text for the user, never a type code: Korean by default, English when Accept-Language starts with en (or, with no Accept-Language, when the user's locale is en). Chat turns (CHAT_MESSAGE operations) are never listed or counted; the chat shows their progress.
          */
         get: operations["getMeAgenda"];
         put?: never;
@@ -8026,7 +8026,7 @@ export interface components {
                 /** @description Developer text in English. Not for display. */
                 message: string;
                 requestId: string;
-                /** @description A sentence the app may show (Korean by default). Set by the gateway on every error. */
+                /** @description A sentence the app may show. Korean by default; English when Accept-Language starts with en, or with no Accept-Language when the signed-in user's locale is en. Set by the gateway on every error. */
                 userMessage: string;
             };
         };

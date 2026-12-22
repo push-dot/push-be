@@ -8,8 +8,34 @@ import { pyJson } from "./time.ts";
 import { weakEtag } from "./middleware/cache.ts";
 import type { FrontEnv, Query } from "./types.ts";
 
-const CODES: Record<string, { ko: string }> = errorCodes;
+const CODES: Record<string, { ko: string; en: string }> = errorCodes;
 export const userMessageOf = (code: string): string => (CODES[code] ?? CODES.INTERNAL).ko;
+
+export type Lang = "ko" | "en";
+export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
+  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+  if (first.startsWith("en")) {return "en";}
+  if (first.startsWith("ko")) {return "ko";}
+  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+};
+const localeOfRequest = new WeakMap<Request, string>();
+export const rememberLocale = (request: Request, locale: string): void => { localeOfRequest.set(request, locale); };
+export const requestLang = (request: Request): Lang =>
+  langOf(request.headers.get("accept-language"), localeOfRequest.get(request));
+/** English requests get the en sentence; every other error body is returned unchanged. */
+export async function localizeError(response: Response, lang: Lang): Promise<Response> {
+  if (lang === "ko" || response.status < 400) {return response;}
+  if (!(response.headers.get("content-type") || "").includes("application/json")) {return response;}
+  const body: unknown = await response.clone().json().catch(() => null);
+  if (typeof body !== "object" || body === null || !("error" in body)) {return response;}
+  const err: unknown = body.error;
+  if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {return response;}
+  const entry = CODES[err.code] ?? CODES.INTERNAL;
+  const text = JSON.stringify({ ...body, error: { ...err, userMessage: entry.en } });
+  const headers = new Headers(response.headers);
+  headers.set("content-length", String(new TextEncoder().encode(text).byteLength));
+  return new Response(text, { status: response.status, headers });
+}
 
 type Row = Awaited<ReturnType<Query>>[number];
 const isRow = (item: unknown): item is Row => typeof item === "object" && item !== null;
