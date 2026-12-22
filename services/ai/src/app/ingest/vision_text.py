@@ -195,7 +195,7 @@ async def ensure_ocr_text(
     CONSENT_REQUIRED (never agreed) or AI_TRANSFER_UPDATE_REQUIRED (an older notice).
     """
     from app.domain.errors import DomainError
-    from app.domain.resident_number import mask_resident_numbers
+    from app.domain.resident_number import holds_resident_number, mask_resident_numbers
     from app.harness.consent import transfer_error
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
@@ -231,12 +231,14 @@ async def ensure_ocr_text(
     raw = text[:VISION_MAX_CHARS]
     text = mask_resident_numbers(raw)
     store = SourceStore(db)
+    if holds_resident_number(raw):
+        await store.drop_original(user_id, source_id, text)
+        await store.set_text_quality(user_id, source_id, READABLE)
+        return text
     if assess_text_quality(text) == UNREADABLE:
         await store.set_ocr_text(user_id, source_id, "")
         return ""
     await store.set_ocr_text(user_id, source_id, text)
-    if text != raw:
-        await store.mark_resident_number(user_id, source_id, text)
     await store.set_text_quality(user_id, source_id, READABLE)
     return text
 

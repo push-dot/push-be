@@ -95,7 +95,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
 
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
 
-type LibraryItem = { residentNumberFound: boolean; id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
+type LibraryItem = { originalRemovedReason: string | null; id: string; fileName: string; mimeType: string; size: number; pageCount: number | null; textQuality: string; createdAt: string | null; origin: string; kind: string | null; company: string | null; postingTitle: string | null };
 
 const kindOf = (value: unknown): string | null => (value === null || value === undefined) || value === "" ? null : String(value);
 
@@ -103,14 +103,14 @@ export const sourceItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
   pageCount: row.page_count === null || row.page_count === undefined ? null : Number(row.page_count),
   textQuality: row.text_quality === null || row.text_quality === undefined ? "UNKNOWN" : String(row.text_quality),
-  residentNumberFound: row.resident_number === "FOUND",
+  originalRemovedReason: kindOf(row.original_removed),
   createdAt: ts(row.created_at),
   origin: row.origin ? String(row.origin) : "UPLOAD", kind: kindOf(row.doc_kind), company: null, postingTitle: null,
 });
 
 export const documentLibraryItem = (row: Row): LibraryItem => ({
   id: String(row.id), fileName: String(row.title), mimeType: "application/json", size: 0, pageCount: null,
-  textQuality: "READABLE", residentNumberFound: false, createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
+  textQuality: "READABLE", originalRemovedReason: null, createdAt: ts(row.created_at), origin: "AI", kind: kindOf(row.kind),
   company: row.company === null || row.company === undefined ? null : String(row.company), postingTitle: row.posting_title === null || row.posting_title === undefined ? null : String(row.posting_title),
 });
 
@@ -139,7 +139,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
   const tail = (a: string): string => `${page.cursor ? ` AND (${a}created_at, ${a}id) < ($2, $3)` : ""} ORDER BY ${a}created_at DESC, ${a}id DESC LIMIT $${params.length}`;
   const [uploads, documents] = await Promise.all([
     kind === "AI" ? null : query(ctx.deps.query,
-      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, resident_number FROM sources WHERE user_id = $1" + tail(""), params),
+      "SELECT id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE user_id = $1" + tail(""), params),
     kind === "UPLOAD" ? null : query(ctx.deps.query,
       "SELECT d.id, d.title, d.created_at, to_jsonb(d)->>'kind' AS kind, a.company, a.title AS posting_title FROM documents d LEFT JOIN applications a ON a.id = d.application_id WHERE d.user_id = $1 AND d.status <> 'ARCHIVED'" + tail("d."), params),
   ]);
@@ -160,7 +160,7 @@ export const listSources = async (ctx: Ctx): Promise<Response> => {
 
 const loadSource = async (ctx: Ctx, id: string): Promise<Row> => {
   const row = await one(ctx.deps.query,
-    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, resident_number FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
+    "SELECT id, file_name, mime_type, size, sha256, status, created_at, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
   if (!row) {throw notFound();}
   return row;
 };
@@ -170,48 +170,11 @@ export const getSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return data(200, {
     id: String(row.id), fileName: String(row.file_name), mimeType: String(row.mime_type), size: Number(row.size),
     sha256: String(row.sha256), status: String(row.status),
-    textQuality: String(row.text_quality ?? "UNKNOWN"), residentNumberFound: row.resident_number === "FOUND", createdAt: ts(row.created_at),
+    textQuality: String(row.text_quality ?? "UNKNOWN"), originalRemovedReason: kindOf(row.original_removed), createdAt: ts(row.created_at),
   }, ctx.rid);
 };
 
-const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, resident_number";
-
-const KEEP_ORIGINAL = "UPDATE sources SET resident_number = 'KEPT' WHERE user_id = $1 AND sha256 = $2 AND resident_number <> 'NONE'";
-
-/**
- * Every row of the user that holds this original now holds its masked text, and the original goes to the purge
- * queue. Ids stay, so evidence, the profile and the search index keep pointing at the file.
- */
-const REPLACE_ORIGINAL = `WITH changed AS (UPDATE sources SET object_key = $3, sha256 = $4, size = $5, mime_type = 'text/plain',
-    file_name = regexp_replace(file_name, '[.][^.]{1,5}$', '') || '.txt', page_count = NULL, ocr_text = NULL, resident_number = 'NONE'
-    WHERE user_id = $1 AND sha256 = $2 AND resident_number <> 'NONE' RETURNING id),
-  queued AS (INSERT INTO file_purges (object_key) SELECT $6::text WHERE EXISTS (SELECT 1 FROM changed)
-    ON CONFLICT (object_key) DO NOTHING)
-  SELECT count(*)::int AS n FROM changed`;
-
-/** The user's answer about an upload whose original holds a registration number: keep it, or keep only the masked text. */
-export const answerResidentNumber = async (ctx: Ctx, idRaw: string): Promise<Response> => {
-  const id = requireUuid(idRaw, "id");
-  const { original } = await readObject(ctx.request);
-  if (original !== "KEEP" && original !== "DELETE") {throw fieldError("original", "must be KEEP or DELETE");}
-  const row = await one(ctx.deps.query,
-    "SELECT sha256, object_key, ocr_text, resident_number FROM sources WHERE id = $1 AND user_id = $2", [id, ctx.user.id]);
-  if (!row) {throw notFound();}
-  if (row.resident_number === "NONE" || !row.ocr_text) {throw new HttpError(409, "INVALID_TRANSITION", "nothing to answer for this file");}
-  if (original === "KEEP") {
-    await query(ctx.deps.query, KEEP_ORIGINAL, [ctx.user.id, row.sha256]);
-  } else {
-    const text = new TextEncoder().encode(String(row.ocr_text));
-    const sha = hex(await crypto.subtle.digest("SHA-256", text));
-    const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
-    await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
-    await requireFilesBucket(ctx.env.FILES).put(objectKey, text, { httpMetadata: { contentType: "text/plain" } });
-    await query(ctx.deps.query, REPLACE_ORIGINAL, [ctx.user.id, row.sha256, objectKey, sha, text.length, row.object_key]);
-  }
-  const item = await one(ctx.deps.query, `SELECT ${LIBRARY_COLS} FROM sources WHERE id = $1 AND user_id = $2`, [id, ctx.user.id]);
-  if (!item) {throw notFound();}
-  return data(200, sourceItem(item), ctx.rid);
-};
+const LIBRARY_COLS = "id, file_name, mime_type, size, page_count, origin, created_at, to_jsonb(sources)->>'doc_kind' AS doc_kind, COALESCE(to_jsonb(sources)->>'text_quality', 'UNKNOWN') AS text_quality, original_removed";
 
 export const renameSource = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = requireUuid(idRaw, "id");
@@ -281,8 +244,6 @@ export const dispatchSources = async (ctx: Ctx, path: string): Promise<Response 
     if (method === "POST") {return createSource(ctx);}
     return null;
   }
-  const answer = path.match(/^\/api\/v1\/sources\/([^/]+)\/resident-number$/);
-  if (answer) {return method === "POST" ? answerResidentNumber(ctx, answer[1]) : null;}
   const m = path.match(/^\/api\/v1\/sources\/([^/]+)(\/content)?$/);
   if (!m) {return null;}
   if (m[2] && method === "GET") {return getSourceContent(ctx, m[1]);}

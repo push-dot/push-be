@@ -14,7 +14,7 @@ const MANUAL = "MANUAL_RECORD";
 const ADAPTER = "ADAPTER";
 
 const APP_COLS = "id, user_id, revision, job_id, company, title, stage, notes, applied_at, next_action_at, imported, created_at, updated_at";
-const APP_SELECT = APP_COLS + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at, (SELECT j.source_posting_id FROM jobs j WHERE j.id = applications.job_id) AS posting_id, (SELECT j.source_url FROM jobs j WHERE j.id = applications.job_id) AS source_url";
+const APP_SELECT = APP_COLS + ", (SELECT g.fit_score FROM gap_analyses g WHERE g.application_id = applications.id ORDER BY g.created_at DESC, g.id DESC LIMIT 1) AS fit_score, to_jsonb(applications) -> 'stage_entered_at' AS stage_entered_at, (SELECT j.source_posting_id FROM jobs j WHERE j.id = applications.job_id) AS posting_id, (SELECT j.source_url FROM jobs j WHERE j.id = applications.job_id) AS source_url, company_consent_version, company_consented_at";
 const EVENT_COLS = "id, user_id, application_id, type, payload, created_at";
 const DRAFT_COLS = "id, user_id, application_id, application_revision, mode, adapter, document_version_ids, confirmed_submitted, payload_hash, created_at";
 const SUB_COLS = "id, user_id, application_id, mode, adapter, status, document_version_ids, approval_id, receipt_url, error_code, created_at, updated_at";
@@ -80,6 +80,7 @@ const appDto = (row: Row) => {
     appliedAt: ts(row.applied_at),
     nextActionAt: ts(row.next_action_at),
     imported: Boolean(row.imported),
+    ...(row.company_consent_version ? { companyConsent: { version: String(row.company_consent_version), agreedAt: ts(row.company_consented_at) } } : {}),
   };
   const tail = { createdAt: ts(row.created_at), updatedAt: ts(row.updated_at), stageEnteredAt: stageEnteredAt(row) };
   if (row.fit_score === null || row.fit_score === undefined) {return { ...head, ...tail };}

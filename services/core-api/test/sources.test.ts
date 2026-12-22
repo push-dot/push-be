@@ -323,7 +323,7 @@ test("renaming a source trims the name, updates only the caller's upload and ret
   assert.equal(res.status, 200);
   assert.deepEqual((await readJson<{ data: unknown }>(res)).data, {
     id: E1, fileName: "김서준_이력서.pdf", mimeType: "application/pdf", size: 9, pageCount: 2,
-    textQuality: "UNKNOWN", residentNumberFound: false, createdAt: "2026-10-04T00:00:00Z",
+    textQuality: "UNKNOWN", originalRemovedReason: null, createdAt: "2026-10-04T00:00:00Z",
     origin: "UPLOAD", kind: "RESUME", company: null, postingTitle: null,
   });
   const update = calls.find((c) => c.sql.startsWith("UPDATE sources SET file_name"))!;

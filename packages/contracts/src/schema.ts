@@ -5259,7 +5259,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to a posting
-         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 SAMPLE_POSTING on an example posting (isSample). 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
+         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 409 SAMPLE_POSTING on an example posting (isSample). 409 FILE_ORIGINAL_REMOVED (details.sourceId) for a file with originalRemovedReason; 409 FILE_NOT_CHECKED (details.sourceId) while a file uploaded in the last two minutes still has textQuality UNKNOWN: try again. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
          */
         post: operations["postPostingsByIdApply"];
         delete?: never;
@@ -5989,26 +5989,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sources/{id}/resident-number": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Keep or delete an original that holds a registration number
-         * @description The answer to residentNumberFound. KEEP leaves the original as it is. DELETE replaces the original with its masked text: the same id, mimeType text/plain, a file name ending in .txt. The original is deleted from storage within two hours, except a copy already sent with an application. One answer covers every copy of the same file, and a later upload of a kept file is not asked again. The user may still choose DELETE after KEEP. 409 INVALID_TRANSITION when nothing was found in the file or the original is already gone.
-         */
-        post: operations["postSourcesByIdResidentNumber"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/uploads/images": {
         parameters: {
             query?: never;
@@ -6518,7 +6498,7 @@ export interface components {
         Application: {
             appliedAt: string | null;
             company: string;
-            /** @description POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere. */
+            /** @description The consent stored with the application. For an application made without it: null in the answer to POST /postings/{id}/apply, omitted on the other routes. */
             companyConsent?: {
                 /** Format: date-time */
                 agreedAt: string;
@@ -8281,11 +8261,11 @@ export interface components {
             mimeType: string;
             /** @description UPLOAD, AI, or the stored source origin */
             origin: string;
+            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
             pageCount: number | null;
             /** @description Title of the application the AI document belongs to. Null for uploads. */
             postingTitle: string | null;
-            /** @description True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already. */
-            residentNumberFound: boolean;
             size: number;
             /** @enum {string} */
             textQuality: "UNKNOWN" | "READABLE" | "UNREADABLE";
@@ -9136,8 +9116,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             mimeType: string;
-            /** @description True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already. */
-            residentNumberFound: boolean;
+            /** @description RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
             sha256: string;
             size: number;
             status: string;
@@ -21687,41 +21667,6 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["DocumentsProfileDraft"];
-                    };
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    postSourcesByIdResidentNumber: {
-        parameters: {
-            query?: never;
-            header: {
-                /** @description UUID. Required on authenticated POST routes except those ending in /stream. The same key and body replays the first response. A different body, or a key still in flight, is 409 IDEMPOTENCY_CONFLICT. A missing or non-UUID key is 400 VALIDATION_ERROR. */
-                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    /** @enum {string} */
-                    original: "KEEP" | "DELETE";
-                };
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        data: components["schemas"]["DocumentsLibraryItem"];
                     };
                 };
             };
