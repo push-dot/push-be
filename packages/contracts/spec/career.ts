@@ -666,14 +666,14 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/notion", {
     tag: "integrations",
     summary: "Get Notion connection status",
-    description: "Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set.",
+    description: "Never 403: enabled false means the app hides Notion. enabled is NOTION_ENABLED with the client credentials and token cipher set. pageIds is the picked pages, [] when none or not connected. needsReauth true (with connected false) means Notion refused the stored connection: offer to connect again.",
     planned: true,
     responses: { 200: ok(ref("NotionIntegration")) },
   }),
   get("core", "/api/v1/integrations/notion/search", {
     tag: "integrations",
     summary: "List Notion pages the user's connection can read",
-    description: "For the page picker. Notion search, pages only. picked: the page is in the selection. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 502 PROVIDER_ERROR.",
+    description: "For the page picker. Pages only, newest edit first; without q every page the connection can read. Nothing found is 200 with data []. untitled true: the page has no title and title is a fallback in the request language. picked: the page is in the selection. sourceId: the imported copy, null when not imported. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 409 NOTION_RECONNECT_REQUIRED, 502 PROVIDER_ERROR.",
     planned: true,
     params: [query("q", { type: "string", maxLength: 200 }), ...pageParams],
     responses: { 200: okPage(ref("NotionPage")) },
@@ -695,7 +695,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/notion/import", {
     tag: "integrations",
     summary: "Import a user-picked Notion page into RAG",
-    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page.",
+    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page. Importing the same page again replaces the earlier copy and keeps its sourceId. 409 NOTION_RECONNECT_REQUIRED when Notion refuses the stored connection.",
     body: body(closed({ pageId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
@@ -711,6 +711,14 @@ export const routes: Array<Route> = [
     description: "K-07: stores 0 to 100 page ids, replacing the previous selection, and returns the sorted unique list. 400 VALIDATION_ERROR when an id is not a Notion page id or there are more than 100. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
     body: body(closed({ pageIds: { type: "array", items: str, maxItems: 100 } })),
     responses: { 200: ok(obj({ pageIds: arr(str) })) },
+  }),
+  del("core", "/api/v1/integrations/notion/pages/{pageId}", {
+    tag: "integrations",
+    summary: "Remove one imported Notion page",
+    description: "Deletes the imported copy of this page and takes it out of the selection. The connection and other pages stay. 204 also when the page was not imported. Works while Notion is disabled. 400 VALIDATION_ERROR when the id is not a Notion page id.",
+    planned: true,
+    params: [pathParam("pageId", str)],
+    responses: { 204: noContent },
   }),
   del("core", "/api/v1/integrations/notion", {
     tag: "integrations",
@@ -758,8 +766,8 @@ export const routes: Array<Route> = [
 
 export const schemas = {
   RepoFile: obj({ path: str, kind: enumOf("file", "dir") }),
-  NotionIntegration: obj({ enabled: bool, connected: bool, pageIds: arr(str) }),
-  NotionPage: obj({ id: str, title: str, url: nullable(str), lastEditedAt: dateTime, picked: bool }),
+  NotionIntegration: obj({ enabled: bool, connected: bool, needsReauth: bool, pageIds: arr(str) }),
+  NotionPage: obj({ id: str, title: str, untitled: bool, url: nullable(str), lastEditedAt: dateTime, picked: bool, sourceId: nullable(uuid) }),
   CareerAiOptions: {
     ...obj({
       provider: str,
