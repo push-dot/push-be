@@ -6,7 +6,7 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
-from app.domain.resident_number import holds_resident_number, mask_resident_numbers
+from app.domain.resident_number import mask_resident_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
@@ -56,7 +56,7 @@ async def read_source(query, source_id: UUID) -> dict | None:
         raw = ""
     text = mask_resident_numbers(raw)
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text), "resident_number": holds_resident_number(raw)}
+            "text_quality": assess_text_quality(text), "resident_number": text != raw}
 
 
 async def read_posting(query, posting_id: UUID) -> dict | None:

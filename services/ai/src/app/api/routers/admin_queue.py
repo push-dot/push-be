@@ -40,6 +40,12 @@ def admin_router(dispatcher) -> APIRouter:
             raise HTTPException(status_code=404)
         return name
 
+    @router.post("/alerts/test")
+    async def alerts_test():
+        if dispatcher.alerts is None:
+            return ok({"discord": False, "mail": False})
+        return ok(await dispatcher.alerts.send_test(dispatcher.now()))
+
     @router.get("/queue/stats")
     async def stats():
         now = dispatcher.now()

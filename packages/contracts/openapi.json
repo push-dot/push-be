@@ -8015,6 +8015,20 @@
                 ],
                 "type": "string"
               },
+              "originalRemovedReason": {
+                "anyOf": [
+                  {
+                    "enum": [
+                      "RESIDENT_NUMBER"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "As on GET /sources."
+              },
               "pageCount": {
                 "anyOf": [
                   {
@@ -8046,6 +8060,7 @@
               "pageCount",
               "origin",
               "createdBy",
+              "originalRemovedReason",
               "updatedAt"
             ],
             "type": "object"

@@ -12,6 +12,7 @@ const material = {
   oneOf: [
     obj({
       kind: tag("file"), id: uuid, title: str, mimeType: str, size: int, pageCount: nullable(int), origin, createdBy,
+      originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." },
       updatedAt: { ...dateTime, description: "When the file was saved." },
     }),
     obj({
