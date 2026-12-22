@@ -921,10 +921,12 @@ jobs:
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          NOTION_CLIENT_SECRET: ${{ secrets.NOTION_CLIENT_SECRET }}
           GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          NOTION_CLIENT_ID: ${{ vars.NOTION_CLIENT_ID }}
           GH_OAUTH_CLIENT_ID: ${{ vars.GH_OAUTH_CLIENT_ID }}
           NTS_SERVICE_KEY: ${{ secrets.NTS_SERVICE_KEY }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
@@ -943,6 +945,7 @@ jobs:
                     CODE_HMAC_SECRET, INTERNAL_JOB_TOKEN,
                     GOOGLE_CLIENT_SECRET,
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
+                    NOTION_CLIENT_SECRET, NOTION_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
                     DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, BOT_STAFF_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
                     SENTRY_DSN, DD_API_KEY}

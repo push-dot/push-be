@@ -13,7 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import PERSONAL_TOOLS, calendar_window, now_note
+from app.harness.personal.tools import FLAG_TOOL_ENV, PERSONAL_TOOLS, calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -65,6 +65,7 @@ _TIERS = {
     "bookmark_posting": Tier.SAFE_WRITE,
     "unbookmark_posting": Tier.SAFE_WRITE,
     "create_calendar_event": Tier.SAFE_WRITE,
+    "create_google_event": Tier.RISKY_WRITE,
     "update_calendar_event": Tier.SAFE_WRITE,
     "update_application_stage": Tier.SAFE_WRITE,
     "edit_document": Tier.SAFE_WRITE,
@@ -161,6 +162,10 @@ _CORE = {
     "send_offer": ({"profile_id": U, "message": "커피챗 하실래요?"}, ("POST", f"/api/v1/profiles/{U}/offer")),
     "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events?from=")),
     "create_calendar_event": ({"type": "INTERVIEW", "title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"}, ("POST", "/api/v1/calendar/events")),
+    "create_google_event": (
+        {"title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"},
+        ("POST", "/api/v1/integrations/google/events"),
+    ),
     "update_calendar_event": ({"event_id": E, "title": "면접"}, ("PATCH", f"/api/v1/calendar/events/{E}")),
     "delete_calendar_event": ({"event_id": E}, ("DELETE", f"/api/v1/calendar/events/{E}")),
     "list_posts": ({}, ("GET", "/api/v1/posts")),
@@ -208,7 +213,7 @@ async def test_core_tool_paths(name):
         return httpx.Response(200, json={"data": {}})
 
     core = CoreClient("http://core.test", "secret", httpx.MockTransport(handler))
-    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == name)
+    tool = next(tool for tool in PERSONAL_TOOLS if tool.name == name)
     ctx = ToolContext(
         user_id="user-1",
         company_id=None,
@@ -397,7 +402,7 @@ async def test_core_ids_cannot_rewrite_the_path():
 
 def test_core_paths_cover_non_python_tools():
     names = {tool.name for tool in REGISTRY["personal"].tools}
-    assert set(_CORE) == names - _PYTHON
+    assert set(_CORE) - set(FLAG_TOOL_ENV) == names - _PYTHON
 
 
 def test_router():

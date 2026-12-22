@@ -213,7 +213,7 @@ _SPECS = {
     },
     "calendar": {
         "read_tools": ("list_calendar_events", "list_bookmarks", "list_applications"),
-        "write_tools": ("create_calendar_event", "update_calendar_event"),
+        "write_tools": ("create_calendar_event", "update_calendar_event", "create_google_event"),
         "instruction": (
             "빠른 시작은 캘린더 관리예요. "
             "list_calendar_events로 이번 주 지원, 면접, 마감, 커피챗을 봐요. "

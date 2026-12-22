@@ -31,7 +31,7 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/integrations\/google$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/google\/sync$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/messages(\/[^/]+)?$/, new Set(["GET"])],
-  [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET"])],
+  [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/integrations\/google\/calendar\/watch$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
@@ -88,6 +88,7 @@ export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
   [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/google\/events$/, new Set(["POST"])],
   [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["POST"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
@@ -181,6 +182,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
   { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
+  { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/events$/, need: fixed("create_google_event", [], ["title", "startsAt", "endsAt"]) },
   { method: "POST", pattern: /^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/, need: fixed("propose_followup", [], ["at", "note"]) },
 ];
 

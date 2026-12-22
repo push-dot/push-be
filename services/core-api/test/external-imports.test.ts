@@ -15,7 +15,7 @@ const NOW = new Date("2026-12-19T00:00:00Z");
 const GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const CALENDAR = "https://www.googleapis.com/auth/calendar.events";
 const DRIVE = "https://www.googleapis.com/auth/drive.file";
-const NOTION_PAGE = "0123456789abcdef0123456789abcdef";
+const NOTION_PAGE = "01234567-89ab-cdef-0123-456789abcdef";
 
 const driveFetch: typeof fetch = async (input) => {
   const url = String(input);
@@ -37,7 +37,7 @@ const notionFetch: typeof fetch = async (input) => {
       properties: { Name: { type: "title", title: [{ plain_text: "포트폴리오" }] } },
     });
   }
-  if (url.endsWith(`/blocks/${NOTION_PAGE}/children`)) {
+  if (url.includes(`/blocks/${NOTION_PAGE}/children?`)) {
     return Response.json({ results: [
       { type: "paragraph", paragraph: { rich_text: [{ plain_text: "원격 근무 경험" }] } },
       { type: "heading_2", heading_2: { rich_text: [{ plain_text: "결제 시스템" }] } },
@@ -173,7 +173,7 @@ test("a picked Notion page is imported with the caller's token, and disconnect d
   assert.match(body.data.text, /원격 근무 경험\n결제 시스템/);
   assert.deepEqual(seen.map((call) => call.url), [
     `https://api.notion.com/v1/pages/${NOTION_PAGE}`,
-    `https://api.notion.com/v1/blocks/${NOTION_PAGE}/children`,
+    `https://api.notion.com/v1/blocks/${NOTION_PAGE}/children?page_size=100`,
   ]);
   assert.ok(seen.every((call) => call.authorization === "Bearer notion-token"));
   const insert = calls.find((call) => call.sql.includes("INSERT INTO sources"));
@@ -266,7 +266,7 @@ test("notion page selection needs the feature flag", async () => {
 });
 
 test("a PUT replaces the picked Notion pages and GET returns them sorted unique", async () => {
-  const other = "fedcba9876543210fedcba9876543210";
+  const other = "fedcba98-7654-3210-fedc-ba9876543210";
   const stored = new Set<string>();
   const { query } = recorder((sql, params) => {
     if (sql.startsWith("SELECT 1 FROM notion_connections")) {return [{ "?column?": 1 }];}

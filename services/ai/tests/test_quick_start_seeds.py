@@ -7,6 +7,7 @@ from app.domain.employer_chat import known_intent
 from app.domain.errors import DomainError
 from app.domain.quick_starts import TOOL_INTENTS, quick_start_seed
 from app.harness.graph import quick_start_resume, write_needs_approval
+from app.harness.policy import ALWAYS_ASK_TOOLS
 
 _FIND = (
     "개발 · 백엔드 · 경력 4–6년 · 서울 · Kotlin · Spring Boot "
@@ -69,7 +70,8 @@ def test_each_sheet_seeds_inputs_and_asks_only_before_what_leaves_push():
         assert ("승인" not in seed["instruction"]) is (direct or not seed["write_tools"])
         for name in seed["write_tools"]:
             tier = "SAFE_WRITE" if name.endswith("_calendar_event") else "RISKY_WRITE"
-            assert write_needs_approval(AccessMode.AUTO, tier, seed, name) is (not direct)
+            expected = True if name in ALWAYS_ASK_TOOLS else not direct
+            assert write_needs_approval(AccessMode.AUTO, tier, seed, name) is expected
             assert isinstance(name, str) and name
 
 
@@ -110,6 +112,7 @@ def test_sheet_fields_land_in_the_other_seeds():
     assert calendar["inputs"]["task"] == "마감일 넣기"
     assert "list_calendar_events" in calendar["read_tools"]
     assert "create_calendar_event" in calendar["write_tools"]
+    assert "create_google_event" in calendar["write_tools"]
 
     hub = quick_start_seed(
         "hub_profile",

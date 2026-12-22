@@ -78,8 +78,10 @@
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
         "STORAGE_SWEEP_QUEUE": "1",
         "MANAGED_AI": "1",
-        // X-01/N-67: Gmail read/sync is on for staging. Production vars above stay untouched.
-        "GOOGLE_GMAIL_BETA_ENABLED": "true",
+        // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.
+        "GOOGLE_GMAIL_BETA_ENABLED": "false",
+        "GOOGLE_CALENDAR_ENABLED": "true",
+        "NOTION_ENABLED": "true",
         // F-36: Email Routing -> this worker. EMAIL_INBOUND_SECRET is a wrangler secret.
         "EMAIL_INBOUND_ENABLED": "true",
         "INBOUND_EMAIL_DOMAIN": "inbound-staging.push.app",

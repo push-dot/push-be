@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 
 from app.harness.core_client import CoreClient
 from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools
@@ -120,6 +121,20 @@ async def test_github_tools_wrap_repository_text(monkeypatch):
     )
     assert read_out["text"].startswith('<data source="github">')
     assert "hello" in read_out["text"]
+
+
+@pytest.mark.parametrize("code", ["NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED"])
+async def test_notion_import_surfaces_reconnect_errors(monkeypatch, code):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": {"code": code, "message": "no"}})
+
+    notion = _tool("notion_import_page")
+    result = await notion.run(
+        _ctx(handler), notion.args_model.model_validate({"page_id": "page-1234"})
+    )
+    assert result == {"error": code}
 
 
 async def test_external_service_tools_are_off_without_flags(monkeypatch):
