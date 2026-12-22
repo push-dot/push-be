@@ -7,6 +7,7 @@ import { HttpError, data, fieldError, noContent, pageBody, parseUuid, randomToke
 import { asJsonObject } from "../json.ts";
 import type { JsonObject } from "../json.ts";
 import { deleteImportedSources, storeImportedSource } from "../imported-sources.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
 import { revokeNotion } from "../oauth-revocations.ts";
 import { pageOf, ts } from "../page.ts";
@@ -383,6 +384,7 @@ export const importNotionPage = async (ctx: Ctx): Promise<Response> => {
     return sourceId;
   };
   const sourceId = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+  await enqueueIngest(ctx, { sourceId });
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "notion.imported",
     trigger: "bot_turn",

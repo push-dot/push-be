@@ -325,6 +325,7 @@ const importHarness = async (fake: ReturnType<typeof notionFake>, texts: { title
   const { calls, query } = recorder((sql, params) => {
     if (sql.includes("FROM notion_connections")) {return [connection];}
     if (sql.startsWith("SELECT 1 FROM notion_page_selections")) {return [{ "?column?": 1 }];}
+    if (sql.includes("INSERT INTO ai_jobs")) {return [{ id: "job-ingest", queue: "q:ingest" }];}
     if (sql.includes("INSERT INTO sources")) {
       inserts.push(params);
       return [{ id: "source-1" }];
