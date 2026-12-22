@@ -142,6 +142,36 @@ async def test_pages_newest_turn_first_and_each_turn_carries_its_messages(db):
         await db.q().execute("DELETE FROM users WHERE id = $1", user)
 
 
+async def test_a_scan_carries_why_it_is_not_read_until_it_is(db):
+    user = await person(db)
+    try:
+        bot, thread = await bot_with_thread(db, user)
+        scan = uuid4()
+        await db.q().execute(
+            "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, object_key, text_quality) "
+            "VALUES ($1, $2, 'scan.pdf', 'application/pdf', 4, $3, 'p', 'STORED', 'k/' || $3, 'UNREADABLE')",
+            scan, user, str(scan))
+        file = {"kind": "file", "id": str(scan), "title": "scan.pdf"}
+        await turn(db, user, thread, "DONE", NOW, ANSWERED, "이력서 봐 줘", [file])
+        http = client(db, user)
+
+        async def shown() -> dict:
+            return (await http.get(f"/api/v1/bots/{bot}/transcript")).json()["data"][0]["user"]["attachments"][0]
+
+        assert await shown() == {**file, "unreadReason": "AI_TRANSFER_UPDATE_REQUIRED"}
+        await db.q().execute("UPDATE user_consents SET ai_transfer_version = '2.0' WHERE user_id = $1", user)
+        assert (await shown())["unreadReason"] == "TRY_AGAIN"
+        await db.q().execute(
+            "UPDATE user_consents SET ai_transfer_version = NULL, ai_transfer_at = NULL WHERE user_id = $1", user)
+        assert (await shown())["unreadReason"] == "CONSENT_REQUIRED"
+        await db.q().execute("UPDATE sources SET ocr_text = '' WHERE id = $1", scan)
+        assert (await shown())["unreadReason"] == "UNREADABLE_SOURCE"
+        await db.q().execute("UPDATE sources SET ocr_text = '읽은 글', text_quality = 'READABLE' WHERE id = $1", scan)
+        assert await shown() == file
+    finally:
+        await db.q().execute("DELETE FROM users WHERE id = $1", user)
+
+
 async def test_a_running_turn_replays_its_status_and_names_the_seq_to_reattach_after(db):
     user = await person(db)
     try:

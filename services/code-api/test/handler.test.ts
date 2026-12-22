@@ -5,6 +5,7 @@ import { handle } from "../src/handler.ts";
 import type { CodeDeps } from "../src/handler.ts";
 import { toolEnv } from "../src/durable.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
+import type { TransferState } from "../src/transfer.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
@@ -255,6 +256,35 @@ test("a bad percent-encoding in a plugin id is a 404", async () => {
   const api = app();
   const res = await api.call(await signedRequest("POST", "/api/v1/code/plugins/%/install", "{}"));
   assert.equal(res.status, 404);
+});
+
+test("a GPT model needs the current AI transfer notice, on create and on a follow-up; other models do not", async () => {
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
+  let transfer: TransferState = { agreed: true, needs: "2.0" };
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(),
+    transferOf: () => Promise.resolve(transfer), nonces: new MemoryNonceStore(),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const send = async (path: string, body: { title?: string; model?: string; text?: string }) => handle(await signedRequest("POST", path, JSON.stringify(body)), env, deps);
+  const gpt = { title: "GPT", model: "openai/gpt-6-luna" };
+  type Refused = { error: { code: string; details: { version?: string } | null } };
+
+  const old = await send("/api/v1/code/sessions", gpt);
+  assert.equal(old.status, 403);
+  const refused = await read<Refused>(old);
+  assert.deepEqual([refused.error.code, refused.error.details?.version], ["AI_TRANSFER_UPDATE_REQUIRED", "2.0"]);
+  assert.equal((await send("/api/v1/code/sessions", { title: "Claude", model: "anthropic/claude-haiku-5-5" })).status, 201);
+
+  transfer = { agreed: true, needs: null };
+  const made = await send("/api/v1/code/sessions", gpt);
+  assert.equal(made.status, 201);
+  const { data: session } = await read<{ data: { id: string } }>(made);
+  transfer = { agreed: false, needs: "2.0" };
+  const follow = await send(`/api/v1/code/sessions/${session.id}/messages/stream`, { text: "go on" });
+  assert.equal(follow.status, 403);
+  assert.equal((await read<Refused>(follow)).error.code, "CONSENT_REQUIRED");
 });
 
 test("a live BASIC plan is refused when the signature still says PRO", async () => {

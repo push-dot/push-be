@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.harness.source_text import read_source_text
+from app.harness.source_text import UNREAD_NOTES, read_source_text
 from tests.r2_fake import object_key
 
 USER = "88888888-8888-4888-8888-888888888888"
@@ -20,8 +20,8 @@ class _Db:
         return self.row
 
 
-def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None) -> dict:
-    row = {"file_name": name, "mime_type": mime, "object_key": object_key(text.encode())}
+def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None, unread=None) -> dict:
+    row = {"file_name": name, "mime_type": mime, "object_key": object_key(text.encode()), "unread": unread}
     if ocr_text is not None:
         row["ocr_text"] = ocr_text
     return row
@@ -57,6 +57,17 @@ async def test_an_image_only_pdf_without_ocr_text_stays_unreadable(monkeypatch):
     found = await read_source_text(
         _Db(_row("", mime="application/pdf", name="cv.pdf")), USER, SOURCE)
     assert found == {"error": "UNREADABLE_SOURCE"}
+
+
+@pytest.mark.parametrize("code", ["CONSENT_REQUIRED", "AI_TRANSFER_UPDATE_REQUIRED", "TRY_AGAIN"])
+async def test_an_unread_scan_names_the_reason_and_what_to_tell_the_user(monkeypatch, code):
+    async def empty(_data):
+        return ""
+
+    monkeypatch.setattr("app.harness.source_text.read_pdf_text", empty)
+    found = await read_source_text(
+        _Db(_row("", mime="application/pdf", name="cv.pdf", unread=code)), USER, SOURCE)
+    assert found == {"error": code, "note": UNREAD_NOTES[code]}
 
 
 async def test_an_unsupported_type_is_an_error():

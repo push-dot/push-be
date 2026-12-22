@@ -109,7 +109,7 @@ export const createEmployer = async (ctx: Ctx, row: Row, passwordHash: string): 
     await query(ctx.deps.query, CREATE_EMPLOYER, [
       userId, email, String(row.display_name), now, passwordHash, String(row.phone),
       crypto.randomUUID(), String(row.b_no), String(row.company_name), row.legal_name ?? null, row.representative_name ?? null,
-      row.consent_reference === true, row.terms_version ?? TERMS_VERSION, row.created_at,
+      false, row.terms_version ?? TERMS_VERSION, row.created_at,
     ]);
   } catch (error) {
     if (!isUnique(error)) {throw error;}

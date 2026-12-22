@@ -5,6 +5,7 @@ from uuid import UUID
 from app.db import DB
 from app.domain.pagination import PageRequest
 from app.infrastructure.store_chat_jobs import assistant_message_id, user_message_id
+from app.infrastructure.unread_files import add_unread_reasons
 
 _JOBS = (
     "SELECT j.id, j.status, j.created_at, j.payload->'resume' AS resume FROM chat_jobs j "
@@ -95,5 +96,6 @@ class TurnStore:
         wanted = [make(job) for job in job_ids for make in (user_message_id, assistant_message_id)]
         if not wanted:
             return {}
-        rows = await self.db.q().fetch(_TURN_MESSAGES, conversation_id, wanted)
-        return {_uuid(row["id"]): dict(row) for row in rows}
+        rows = [dict(row) for row in await self.db.q().fetch(_TURN_MESSAGES, conversation_id, wanted)]
+        await add_unread_reasons(self.db.q(), rows)
+        return {_uuid(row["id"]): row for row in rows}

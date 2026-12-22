@@ -86,16 +86,16 @@ async def test_parse_attachment_reads_evidence_then_conversation_pdfs():
 
 async def test_parse_attachment_reads_uploaded_sources_and_rejects_unreadable_ones():
     pytest.importorskip("reportlab")
-    pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf",
+    pdf = {"file_name": "cv.pdf", "mime_type": "application/pdf", "unread": None,
            "object_key": object_key(_pdf("Kotlin backend engineer with Spring"))}
     result = await _call("parse_attachment", _ctx(_Rows(source=pdf)), {"attachment_id": str(uuid4())})
     assert result["title"] == "cv.pdf"
     assert "Kotlin backend" in result["text"]
-    text = {"file_name": "cv.txt", "mime_type": "text/plain",
+    text = {"file_name": "cv.txt", "mime_type": "text/plain", "unread": None,
             "object_key": object_key(("가" * 20).encode())}
     assert await _call("parse_attachment", _ctx(_Rows(source=text)), {"attachment_id": str(uuid4())}) == {
         "title": "cv.txt", "text": "가" * 20}
-    short = {"file_name": "cv.pdf", "mime_type": "application/pdf",
+    short = {"file_name": "cv.pdf", "mime_type": "application/pdf", "unread": None,
              "object_key": object_key(_pdf("short"))}
     assert await _call("parse_attachment", _ctx(_Rows(source=short)), {"attachment_id": str(uuid4())}) == {
         "error": "UNREADABLE_SOURCE"}

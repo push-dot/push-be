@@ -25,6 +25,7 @@
   "COMPANY_EXISTS": {"status":[409],"ko":"이미 등록된 회사예요. 기존 회사에서 이어서 해 주세요.","en":"This company is already registered. Continue from the existing one."},
   "COMPANY_NOT_VERIFIED": {"status":[403],"ko":"회사 확인이 끝나야 쓸 수 있어요. 확인을 마친 뒤 다시 해 주세요.","en":"Company verification is required. Finish verification and try again."},
   "CONFLICT": {"status":[409],"ko":"다른 변경과 겹쳤어요. 새로 고친 뒤 다시 해 주세요.","en":"This conflicts with another change. Refresh and try again."},
+  "AI_TRANSFER_UPDATE_REQUIRED": {"status":[403],"ko":"AI 처리를 위한 국외 이전 안내가 바뀌었어요. 새 안내를 확인해 주세요.","en":"The overseas transfer notice for AI processing has changed. Please review the new notice."},
   "CONNECTION_CONSENT_REQUIRED": {"status":[403],"ko":"연결하기 전에 자료 이용에 동의해 주세요.","en":"Agree to how we use this connection's data first."},
   "CONSENT_REQUIRED": {"status":[403],"ko":"AI 처리를 위한 국외 이전 안내에 동의해 주세요.","en":"Please accept the overseas transfer notice for AI processing."},
   "CONTACT_REQUIRED": {"status":[403],"ko":"연락처를 먼저 등록해야 해요. 등록한 뒤 다시 해 주세요.","en":"Add your contact details first."},

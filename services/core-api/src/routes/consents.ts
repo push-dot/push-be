@@ -12,20 +12,31 @@ const PATH = "/api/v1/me/consents";
 const TERMS_PATH = "/api/v1/me/consents/terms";
 // The wording of the optional Bot 대화 기억 consent; a new wording is a new version.
 export const CONVERSATION_MEMORY_VERSION = "1.0";
-/** Matches push-bot `AI_TRANSFER_VERSION` when the client omits `aiTransferVersion`. */
+/** Stored when a client names no version: it did not say that it showed the current notice. The current one is ai_transfer_needs() in SQL. */
 export const AI_TRANSFER_VERSION = "1.0";
+/** The reference data text a client must have shown. */
+export const REFERENCE_VERSION = "2.0";
+/** True only on a server that neither stores nor uses sentences of a document. Until then nobody is asked and nothing is turned on. */
+export const REFERENCE_AVAILABLE = false;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
-const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version FROM user_consents WHERE user_id = $1";
+const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "
   + "VALUES ($1, $2::boolean, $3::timestamptz, $4::text) ON CONFLICT (user_id) DO UPDATE SET "
   + "conversation_memory = EXCLUDED.conversation_memory, conversation_memory_at = EXCLUDED.conversation_memory_at, "
   + "conversation_memory_version = EXCLUDED.conversation_memory_version";
 // After the consent row is off: the AI's insert holds that row FOR SHARE, so a turn saved meanwhile is gone too.
 const MEMORY_CLEAR = "DELETE FROM conversation_memories WHERE user_id = $1";
-const REFERENCE_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at) VALUES ($1,$2,$3) "
-  + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at";
+// $4 is the version of an answer to the current question; null turns it off without answering.
+const REFERENCE_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, reference_version, reference_at) "
+  + "VALUES ($1, $2, $3::timestamptz, $4::text, CASE WHEN $4::text IS NULL THEN NULL ELSE $3::timestamptz END) "
+  + "ON CONFLICT (user_id) DO UPDATE SET reference_data = EXCLUDED.reference_data, updated_at = EXCLUDED.updated_at, "
+  + "reference_version = COALESCE(EXCLUDED.reference_version, user_consents.reference_version), "
+  + "reference_at = COALESCE(EXCLUDED.reference_at, user_consents.reference_at)";
 const AI_TRANSFER_GRANT = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,$2,$3) "
-  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at";
+  + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = EXCLUDED.ai_transfer_version, ai_transfer_at = EXCLUDED.ai_transfer_at "
+  // An older app never replaces an agreement to the current notice.
+  + "WHERE user_consents.ai_transfer_at IS NULL OR ai_transfer_needs(user_consents.ai_transfer_version) IS NOT NULL "
+  + "OR ai_transfer_needs(EXCLUDED.ai_transfer_version) IS NULL";
 const AI_TRANSFER_CLEAR = "INSERT INTO user_consents (user_id, ai_transfer_version, ai_transfer_at) VALUES ($1,NULL,NULL) "
   + "ON CONFLICT (user_id) DO UPDATE SET ai_transfer_version = NULL, ai_transfer_at = NULL";
 const MARKETING_UPSERT = "INSERT INTO user_consents (user_id, reference_data, updated_at, marketing, marketing_at) "
@@ -71,9 +82,23 @@ const termsOf = (row: Row | null, ctx: Ctx) => {
   };
 };
 
+const textOrNull = (value: unknown): string | null => (value === null || value === undefined ? null : String(value));
+
+/** Whether the user confirmed the current notice. */
+const transferValid = (row: Row | null): boolean => ts(row?.ai_transfer_at) !== null && row?.ai_transfer_needs === null;
+
 const aiTransferOf = (row: Row | null) => ({
-  version: row?.ai_transfer_version === null || row?.ai_transfer_version === undefined ? null : String(row.ai_transfer_version),
+  version: textOrNull(row?.ai_transfer_version),
   at: ts(row?.ai_transfer_at),
+  aiTransferValid: transferValid(row),
+});
+
+const referenceOf = (row: Row | null) => ({
+  available: REFERENCE_AVAILABLE,
+  version: textOrNull(row?.reference_version),
+  at: ts(row?.reference_at),
+  // Only someone whose earlier agreement was cancelled is asked again, and only until they answer.
+  askAgain: ts(row?.reference_cancelled_at) !== null && textOrNull(row?.reference_version) === null,
 });
 
 const memoryOf = (row: Row | null) => ({
@@ -82,9 +107,10 @@ const memoryOf = (row: Row | null) => ({
   at: ts(row?.conversation_memory_at),
 });
 
-const view = (referenceData: boolean, updatedAt: string | null, row: Row | null, ctx: Ctx) => ({
-  referenceData,
-  updatedAt,
+const view = (row: Row | null, ctx: Ctx) => ({
+  referenceData: asBool(row?.reference_data),
+  updatedAt: ts(row?.updated_at),
+  referenceConsent: referenceOf(row),
   terms: termsOf(row, ctx),
   aiTransfer: aiTransferOf(row),
   conversationMemory: memoryOf(row),
@@ -95,8 +121,7 @@ const load = async (ctx: Ctx): Promise<Row | null> =>
 
 const getConsents = async (ctx: Ctx): Promise<Response> => {
   const row = await load(ctx);
-  if (!row) {return data(200, view(false, null, null, ctx), ctx.rid);}
-  return data(200, view(asBool(row.reference_data), ts(row.updated_at), row, ctx), ctx.rid);
+  return data(200, view(row, ctx), ctx.rid);
 };
 
 /** Scanned files uploaded before the AI transfer consent were kept unread; the new consent reads them. */
@@ -122,12 +147,17 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
   }
+  const referenceVersion = body.referenceDataVersion;
+  if (referenceVersion !== undefined && (!referenceSet || referenceVersion !== REFERENCE_VERSION)) {
+    throw fieldError("referenceDataVersion", `must be ${REFERENCE_VERSION}, together with referenceData`);
+  }
   // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
   const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
   if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
   const now = ctx.now.toISOString();
-  if (referenceSet) {
-    await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, body.referenceData, now]);
+  // referenceData true without the version is an older app that means the AI transfer only.
+  if (referenceSet && (body.referenceData !== true || (REFERENCE_AVAILABLE && referenceVersion === REFERENCE_VERSION))) {
+    await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, body.referenceData, now, referenceVersion ?? null]);
     if (!body.referenceData) {
       await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
     }
@@ -135,7 +165,7 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (grantAi) {
     const before = await load(ctx);
     await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION, now]);
-    if (!ts(before?.ai_transfer_at)) {await readScansNow(ctx);}
+    if (!transferValid(before) && transferValid(await load(ctx))) {await readScansNow(ctx);}
   } else if (aiSet) {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
   }
@@ -148,8 +178,7 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, MARKETING_EVENT, [crypto.randomUUID(), ctx.user.id, body.marketing, "consents", now]);
   }
   const row = await load(ctx);
-  if (referenceSet) {return data(200, view(body.referenceData === true, ts(now), row, ctx), ctx.rid);}
-  return data(200, view(asBool(row?.reference_data), ts(row?.updated_at), row, ctx), ctx.rid);
+  return data(200, view(row, ctx), ctx.rid);
 };
 
 const putTerms = async (ctx: Ctx): Promise<Response> => {

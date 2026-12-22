@@ -11,7 +11,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, Field
 
-from app.domain.errors import unreadable_source
+from app.domain.errors import DomainError, unreadable_source
 from app.framework.fit_judge import judge_fit
 from app.harness.approval import site_host
 from app.harness.evidence_loop.workspace import put_body
@@ -327,6 +327,8 @@ async def _fit_document(ctx: ToolContext, args: FitArgs) -> str:
             return ""
         if found.get("error") == "UNREADABLE_SOURCE":
             raise unreadable_source()
+        if found.get("note"):
+            raise DomainError(403, found["error"], found["note"])
         if found.get("error"):
             return ""
         return str(found.get("text") or "")

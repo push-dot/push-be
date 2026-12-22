@@ -28,7 +28,7 @@ class Query:
             hit = self.sources.get(args[0])
             return None if hit is None else {
                 "id": args[0], "user_id": hit[0], "mime_type": "text/plain", "file_name": "a.txt",
-                "path": "p", "object_key": object_key(hit[1].encode())}
+                "ocr_text": None, "path": "p", "object_key": object_key(hit[1].encode())}
         if "FROM job_postings" in sql:
             if args[0] not in self.postings:
                 return None

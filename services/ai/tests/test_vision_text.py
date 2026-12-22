@@ -290,18 +290,19 @@ class _Db:
         return "UPDATE 1"
 
 
-def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text="", content=b"%PDF", ai_transfer=True):
+def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text=None, content=b"%PDF", agreed=True, needs=None):
     return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text,
-            "ai_transfer": ai_transfer}
+            "agreed": agreed, "needs": needs}
 
 
-async def test_a_scan_is_not_sent_without_the_ai_transfer_consent(monkeypatch):
+@pytest.mark.parametrize("agreed,code", [(False, "CONSENT_REQUIRED"), (True, "AI_TRANSFER_UPDATE_REQUIRED")])
+async def test_a_scan_is_not_sent_without_the_current_ai_transfer_notice(monkeypatch, agreed, code):
     monkeypatch.setattr(vision_text, "render_pdf_pages", _raises(AssertionError("no render")))
     monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
-    db = _Db(_row(ai_transfer=False))
+    db = _Db(_row(agreed=agreed, needs="2.0"))
     with pytest.raises(DomainError) as err:
         await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE")
-    assert (err.value.status, err.value.code) == (403, "CONSENT_REQUIRED")
+    assert (err.value.status, err.value.code) == (403, code)
     assert db.executed == []
 
 
@@ -332,11 +333,13 @@ async def test_ensure_ocr_text_persists_text_and_readable_quality(monkeypatch):
     assert db.executed[1][1] == (SOURCE, USER, READABLE)
 
 
-async def test_ensure_ocr_text_quality_failure_returns_empty_without_writing(monkeypatch):
+async def test_a_reading_that_finds_nothing_is_stored_empty_and_not_sent_again(monkeypatch):
     monkeypatch.setattr(vision_text, "vision_read_pdf", _returns("짧음"))
     db = _Db(_row())
     assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == ""
-    assert db.executed == []
+    assert [args[-1] for _sql, args in db.executed] == [""]
+    monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no second OCR call")))
+    assert await ensure_ocr_text(_Db(_row(ocr_text="")), USER, SOURCE, config=None, plan="FREE") == ""
 
 
 async def test_ensure_ocr_text_render_failure_is_a_quality_failure(monkeypatch):

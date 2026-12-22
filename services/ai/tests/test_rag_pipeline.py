@@ -67,7 +67,7 @@ class SourceQuery:
     async def fetchrow(self, sql, *args):
         if "FROM sources" in sql:
             return {"id": args[0], "user_id": self.owner, "mime_type": "text/plain",
-                    "file_name": "a.txt", "path": "db://sources/x",
+                    "file_name": "a.txt", "ocr_text": None, "path": "db://sources/x",
                     "object_key": object_key(self.text.encode())}
         return None
 

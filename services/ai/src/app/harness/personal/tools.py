@@ -1098,7 +1098,7 @@ async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     if found.get("error") == "UNREADABLE_SOURCE":
         raise unreadable_source()
     if found.get("error"):
-        return {"error": found["error"]}
+        return found
     return _paged_document(
         {
             "id": str(args.document_id),

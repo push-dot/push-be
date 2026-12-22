@@ -198,7 +198,7 @@ class _Sources:
         return {
             "content": body,
             "mime_type": source.mime_type,
-            "ocr_text": self.ocr.get((args[1], args[0]), ""),
+            "ocr_text": self.ocr.get((args[1], args[0])),
         }
 
     async def execute(self, sql, *args):

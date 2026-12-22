@@ -42,7 +42,15 @@ const turnEvents: Array<Schema> = [
   { ...cancelled, required: [...stringList(cancelled.required), "resumable"] },
 ].map(stored);
 
-const attachment = obj({ kind: enumOf("file", "document", "posting", "link"), id: uuid, title: str });
+const attachment = obj({
+  kind: enumOf("file", "document", "posting", "link"),
+  id: uuid,
+  title: str,
+  unreadReason: {
+    ...enumOf("CONSENT_REQUIRED", "AI_TRANSFER_UPDATE_REQUIRED", "TRY_AGAIN", "UNREADABLE_SOURCE"),
+    description: "Only on a scanned file whose text is not read, as it is at this request; it goes away once the file is read. CONSENT_REQUIRED: the user never agreed to the AI transfer notice. AI_TRANSFER_UPDATE_REQUIRED: they agreed to an older one. TRY_AGAIN: not read yet. UNREADABLE_SOURCE: reading finished and found no text.",
+  },
+}, ["kind", "id", "title"]);
 
 export const schemas = {
   BotTurn: obj({
