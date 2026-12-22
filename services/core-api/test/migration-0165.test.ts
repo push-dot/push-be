@@ -5,10 +5,10 @@ import { test } from "node:test";
 
 const sql = readFileSync(resolve(
   import.meta.dirname,
-  "../../../db/migrations/0163_google_drive.sql",
+  "../../../db/migrations/0165_google_drive.sql",
 ), "utf8");
 
-test("migration 0163 creates the Google Drive connection and picked files", () => {
+test("migration 0165 creates the Google Drive connection and picked files", () => {
   assert.match(sql, /-- Revert:/);
   assert.match(sql, /CREATE TABLE IF NOT EXISTS google_drive_connections/);
   assert.match(sql, /user_id uuid PRIMARY KEY REFERENCES users\(id\) ON DELETE CASCADE/);

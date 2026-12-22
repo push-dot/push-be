@@ -1,4 +1,4 @@
-import { recordAuditEvent } from "../audit.ts";
+import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { masterKey } from "../crypto.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
@@ -120,13 +120,14 @@ const markFailed = async (ctx: Ctx, fileId: string, name: string | null, mimeTyp
   await query(ctx.deps.query,
     `UPDATE google_drive_files SET status = 'FAILED', name = COALESCE($3, name),
        mime_type = COALESCE($4, mime_type), updated_at = $5
-     WHERE user_id = $1 AND file_id = $2`,
+     WHERE user_id = $1 AND file_id = $2 AND status = 'IMPORTING'`,
     [ctx.user.id, fileId, name, mimeType, ts(ctx.now)]);
 };
 
 /**
  * Read one picked file and store it as a RAG source. Returns null when the user removed the
- * row while the read was in flight. Any other failure marks the row FAILED and rethrows.
+ * row while the read was in flight. Any other failure rethrows and marks a first read FAILED; a file
+ * read before stays READY, because its text is still there.
  */
 export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<ImportedDriveFile | null> => {
   let name: string | null = null;
@@ -180,11 +181,12 @@ export const importOneDriveFile = async (ctx: Ctx, fileId: string): Promise<Impo
     const sourceId = await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
     if (sourceId === null) {return null;}
     await enqueueIngest(ctx, { sourceId });
+    const actor = auditActorFromRequest(ctx.request, ctx.user.id);
     await recordAuditEvent(ctx.deps.query, {
       eventCode: "drive.imported",
-      trigger: "bot_turn",
+      trigger: actor.kind,
       step: "importDriveFile",
-      actor: { kind: "bot_turn", userId: ctx.user.id },
+      actor,
       targetId: sourceId,
       args: {},
     });

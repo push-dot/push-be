@@ -665,8 +665,8 @@ async def test_apply_card_lists_attachment_names_and_keeps_their_ids_in_tool_arg
         "sourceIds": [str(source_id)],
     }
     assert event["rows"] == [
-        {"label": "첨부 서류", "value": "백엔드 이력서"},
-        {"label": "첨부 파일", "value": "portfolio.pdf"},
+        {"label": "첨부 서류", "value": "백엔드 이력서", "verbatim": True},
+        {"label": "첨부 파일", "value": "portfolio.pdf", "verbatim": True},
     ]
 
 
