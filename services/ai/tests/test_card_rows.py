@@ -1,0 +1,212 @@
+import re
+from uuid import uuid4
+
+import pytest
+
+from app.domain.a2ui import to_a2ui
+from app.domain.ui_text import english_text
+from app.harness import card_rows as cards
+from app.harness.approval import APPROVE_LABELS, CARDS, create_tool_approval
+from app.harness.personal.tools import PERSONAL_TOOLS
+from app.harness.policy import Tier
+from app.harness.reply_lang import turn_lang
+from app.harness.status import waiting_text
+from push_agent.harness.tools import EMPLOYER_TOOLS
+
+HANGUL = re.compile("[가-힣]")
+# read_page asks with the whole address in its summary; edit_document is a diff card.
+OWN_CARD = {"read_page", "edit_document"}
+ASKING = [
+    tool for tool in [*PERSONAL_TOOLS, *EMPLOYER_TOOLS]
+    if tool.tier is not Tier.READ and tool.name not in OWN_CARD
+]
+ID = "00000000-0000-4000-8000-00000000000a"
+EVENT = {"title": "일정을 추가해요", "startsAt": "2026-12-29T23:00:00+09:00",
+         "endsAt": "2026-12-29T23:15:00+09:00"}
+
+
+class Db:
+    """No approval stored yet; names come from `row`."""
+
+    def __init__(self, row=None):
+        self.row, self.written = row, []
+
+    def q(self):
+        return self
+
+    async def fetchrow(self, sql, *args):
+        return None if "FROM approvals" in sql else self.row
+
+    async def fetch(self, *_args):
+        return []
+
+    async def fetchval(self, *_args):
+        return None
+
+    async def execute(self, *args):
+        self.written.append(args)
+
+
+def _sample(tool):
+    """Arguments for any tool, filled from its own JSON schema."""
+    schema = tool.args_model.model_json_schema()
+
+    def value(spec, name):
+        if "$ref" in spec:
+            spec = schema["$defs"][spec["$ref"].rsplit("/", 1)[1]]
+        if "anyOf" in spec:
+            spec = next(one for one in spec["anyOf"] if one.get("type") != "null")
+        if "enum" in spec:
+            return spec["enum"][0]
+        if "const" in spec:
+            return spec["const"]
+        if spec.get("format") == "uuid" or name.endswith("Id") or name.endswith("_id"):
+            return ID
+        if spec.get("format") == "date-time" or name.lower().endswith("at"):
+            return "2026-12-29T23:00:00+09:00"
+        if spec.get("type") == "integer":
+            return 1
+        if spec.get("type") == "boolean":
+            return True
+        if spec.get("type") == "array":
+            return [value(spec["items"], name)]
+        if spec.get("type") == "object":
+            return {key: value(one, key) for key, one in spec["properties"].items()} if (
+                "properties" in spec) else {"이름": "값"}
+        if name == "url":
+            return "https://example.com/a"
+        if name == "slug":
+            return "note"
+        return "a" * 64 if name == "form_hash" else "example.com" if name == "site" else "문장 하나"
+
+    return {key: value(spec, key) for key, spec in schema.get("properties", {}).items()}
+
+
+async def _card(tool, args, db=None, **kwargs):
+    model = tool.args_model.model_construct(**args) if kwargs.pop("raw", False) else (
+        tool.args_model.model_validate(args))
+    event, _created = await create_tool_approval(
+        db or Db(), user_id=ID, conversation_id=str(uuid4()), job_id=str(uuid4()),
+        tool=tool, args=model, tool_call_id="call", **kwargs)
+    return event
+
+
+def _drawn(event, lang="ko"):
+    surface = to_a2ui("approval", {**event, "lang": lang}, None, "v0.9.1")
+    update = next(m["updateComponents"] for m in surface["messages"] if "updateComponents" in m)
+    return [c["text"] for c in update["components"] if c["component"] == "Text"]
+
+
+def _tool(name, tools=PERSONAL_TOOLS):
+    return next(tool for tool in tools if tool.name == name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ASKING, ids=lambda tool: tool.name)
+async def test_no_approval_card_is_without_detail_rows(tool):
+    event = await _card(tool, _sample(tool))
+    assert event["rows"], tool.name
+    assert len(_drawn(event)) >= 2
+
+
+@pytest.mark.parametrize("tool", ASKING, ids=lambda tool: tool.name)
+def test_every_argument_and_button_has_words(tool):
+    assert [f for f in tool.args_model.model_fields if not cards.shows(f)] == []
+    assert tool.name in APPROVE_LABELS or tool.name in CARDS
+
+
+def test_every_word_of_a_card_is_in_the_english_table():
+    words = [
+        cards.UNKNOWN, *cards.LABELS.values(), *cards.VALUES.values(),
+        *cards._TOOL_LABELS.values(), *APPROVE_LABELS.values(),
+        *(label for label, _sql in cards._NAMES.values()),
+        *(word for rows in cards._FIXED.values() for row in rows for word in row),
+        "날짜", "시간", "시작", "끝", "예", "아니요", "파일 ID", "비어 있음",
+        "첨부 서류", "첨부 파일", "메모",
+    ]
+    assert sorted({word for word in words if HANGUL.search(english_text(word))}) == []
+
+
+@pytest.mark.asyncio
+async def test_a_google_event_card_says_exactly_what_is_sent():
+    event = await _card(_tool("create_google_event"), EVENT)
+    # The user's title equals a sentence of the English table and still stays as it is.
+    assert _drawn(event) == [
+        "Google 캘린더에 일정을 추가해요",
+        "일정 · 일정을 추가해요",
+        "날짜 · 2026년 12월 29일 (화)",
+        "시간 · 오후 11:00 ~ 오후 11:15 (한국 시간, UTC+9)",
+        "캘린더 · 연결한 Google 계정의 기본 캘린더",
+    ]
+    assert [o["label"] for o in event["options"]] == ["일정 추가", "닫기"]
+    token = turn_lang.set("en")
+    try:
+        event = await _card(_tool("create_google_event"), EVENT)
+    finally:
+        turn_lang.reset(token)
+    assert _drawn(event, "en") == [
+        "Add an event to Google Calendar",
+        "Event · 일정을 추가해요",
+        "Date · Tue, Dec 29, 2026",
+        "Time · 11:00 PM ~ 11:15 PM (Korea time, UTC+9)",
+        "Calendar · Main calendar of the connected Google account",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_place_and_guests_are_shown_when_a_tool_sends_them():
+    rows = await cards.argument_rows(
+        "create_google_event", {**EVENT, "location": "강남역", "attendees": ["a@x.kr", "b@x.kr"]},
+        Db(), ID)
+    said = {row["label"]: row["value"] for row in rows}
+    assert said["장소"] == "강남역" and said["참석자"] == "a@x.kr, b@x.kr"
+
+
+@pytest.mark.parametrize(("starts", "ends", "rows"), [
+    ("2026-12-29T23:00:00-05:00", "2026-12-29T23:30:00-05:00",
+     [("날짜", "2026년 12월 29일 (화)"), ("시간", "오후 11:00 ~ 오후 11:30 (UTC-5)")]),
+    ("2026-12-29T14:00:00Z", "2026-12-29T14:15:00Z",
+     [("날짜", "2026년 12월 29일 (화)"), ("시간", "오후 11:00 ~ 오후 11:15 (한국 시간, UTC+9)")]),
+    ("2026-12-29T23:00:00+09:00", "2026-12-30T01:00:00+09:00",
+     [("시작", "2026년 12월 29일 (화) 오후 11:00 (한국 시간, UTC+9)"),
+      ("끝", "2026년 12월 30일 (수) 오전 1:00 (한국 시간, UTC+9)")]),
+    ("내일", None, [("시작", "내일")]),
+])
+def test_times_keep_their_zone(starts, ends, rows):
+    assert [(row["label"], row["value"]) for row in cards.when_rows(starts, ends)] == rows
+
+
+@pytest.mark.asyncio
+async def test_an_id_is_said_by_name_and_a_foreign_one_as_unknown():
+    from datetime import UTC, datetime
+
+    row = {"name": "결제팀 면접", "starts_at": datetime(2026, 12, 24, 1, tzinfo=UTC),
+           "ends_at": datetime(2026, 12, 24, 2, tzinfo=UTC)}
+    tool = _tool("delete_calendar_event")
+    known = await _card(tool, {"event_id": ID}, Db(row))
+    assert _drawn(known)[1:] == [
+        "일정 · 결제팀 면접", "날짜 · 2026년 12월 24일 (목)",
+        "시간 · 오전 10:00 ~ 오전 11:00 (한국 시간, UTC+9)"]
+    assert _drawn(await _card(tool, {"event_id": ID}))[1:] == ["일정 · 찾지 못한 항목이에요"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_display_hook_still_shows_the_arguments():
+    async def broken():
+        raise RuntimeError("db")
+
+    rows = await cards.card_rows("update_my_profile", {"headline": "개발자"}, Db(), ID, own=broken)
+    assert rows == [{"label": "헤드라인", "value": "개발자", "verbatim": True}]
+
+
+def test_a_profile_change_keeps_the_users_words_in_an_english_turn():
+    row = {"name": "헤드라인", "from": "비어 있음", "to": "마케팅"}
+    drawn = _drawn({"id": ID, "title": "t", "rows": [row], "options": []}, "en")
+    assert drawn[1].startswith("Headline · ") and drawn[1].endswith(" → 마케팅")
+    assert "비어 있음" not in drawn[1]
+
+
+def test_the_waiting_row_does_not_say_it_is_running():
+    assert waiting_text("confirm", "Google 캘린더에 일정 추가") == (
+        "Google 캘린더에 일정 추가 · 확인을 기다리는 중")
+    assert set(CARDS) == {"apply_to_posting", "read_page"}

@@ -770,10 +770,10 @@ async def test_site_submit_tier_and_card_rows():
     assert await spec.display(args, None) == [
         {"label": "사이트", "value": args.url},
         {"label": "누를 버튼", "value": args.label},
-        {"label": "이름", "value": "김철수"},
-        {"label": "지역", "value": "서울"},
-        {"label": "이력서", "value": "resume.pdf"},
-        {"label": "비밀번호", "value": "••••"},
+        {"label": "이름", "value": "김철수", "verbatim": True},
+        {"label": "지역", "value": "서울", "verbatim": True},
+        {"label": "이력서", "value": "resume.pdf", "verbatim": True},
+        {"label": "비밀번호", "value": "••••", "verbatim": True},
         {
             "label": "되돌릴 수 없어요",
             "value": "누르면 사이트에 바로 보내져요. 보낸 뒤에는 여기서 취소할 수 없어요.",
@@ -1033,8 +1033,8 @@ async def test_site_submit_card_shows_the_users_file_name_for_a_source_id():
     finally:
         approval_conversation_id.reset(token)
 
-    assert rows[2] == {"label": "이력서", "value": "resume.pdf"}
-    assert rows[3] == {"label": "다른 파일", "value": OTHER_REF}
+    assert rows[2] == {"label": "이력서", "value": "resume.pdf", "verbatim": True}
+    assert rows[3] == {"label": "다른 파일", "value": OTHER_REF, "verbatim": True}
     assert all("content" not in sql for sql, _args in db.queries)
 
 

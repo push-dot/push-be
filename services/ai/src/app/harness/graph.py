@@ -75,6 +75,7 @@ from app.harness.status import (
     thinking,
     tool_status,
     waiting,
+    waiting_text,
     working,
 )
 from app.harness.tense import finished_summary
@@ -803,7 +804,8 @@ def _safe_result(result) -> dict | None:
 
 
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
-                retried: bool = False, started_at: str | None = None) -> dict:
+                retried: bool = False, started_at: str | None = None,
+                label: str | None = None) -> dict:
     now = _utc_now()
     text = finished_summary(summary) if state == "ok" else summary
     event = {
@@ -812,7 +814,7 @@ def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | N
         "state": state,
         "summary": text if len(text) <= 80 else text[:79] + "…",
         "tier": tier,
-        "label": tool_status(name),
+        "label": label or tool_status(name),
         "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
         "startedAt": started_at or now,
     }
@@ -1606,8 +1608,10 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
             )
             if created:
-                emit(_tool_event(tool.name, "wait", summary, tier))
-                waiting(event["id"], "confirm", labels.get(tool.name))
+                asked = labels.get(tool.name)
+                emit(_tool_event(
+                    tool.name, "wait", summary, tier, label=waiting_text("confirm", asked)))
+                waiting(event["id"], "confirm", asked)
                 emit(event)
             answer = interrupt({
                 "approval_id": event["id"],

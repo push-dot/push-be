@@ -622,7 +622,7 @@ async def _site_submit_rows(args: SiteSubmitArgs, _db: Any) -> list[dict[str, st
         value = field.value
         if field.kind == "file" and _uuid_value(value):
             value = await _card_file_name(_db, value) or value
-        rows.append({"label": field.label, "value": value})
+        rows.append({"label": field.label, "value": value, "verbatim": True})
     rows.append(
         {
             "label": "되돌릴 수 없어요",
@@ -720,7 +720,7 @@ async def _submit_form_rows(args: SubmitFormArgs, db: Any) -> list[dict[str, str
     if session is not None:
         form = sanitize_form(await session.form_state())
         for field in form["fields"]:
-            rows.append({"label": field["label"], "value": field["value"]})
+            rows.append({"label": field["label"], "value": field["value"], "verbatim": True})
     rows.append(
         {
             "label": "되돌릴 수 없어요",

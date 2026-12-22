@@ -272,13 +272,17 @@ def working(text: str) -> None:
     _send("working", text)
 
 
+def waiting_text(card_for: CardFor, label: str | None = None) -> str:
+    return f"{label} · 확인을 기다리는 중" if label else WAITING[card_for]
+
+
 def waiting(card_id: object, card_for: CardFor, label: str | None = None) -> None:
     """Sent once per card, just before its `approval` or `choice`. `since` is its asking time.
     A write's card says what it waits on by its label (personal/tools.py CARD_LABEL)."""
     run = current_run.get()
     if run is None or not run.announce:
         return
-    text = f"{label} · 확인을 기다리는 중" if label else WAITING[card_for]
+    text = waiting_text(card_for, label)
     run.last = ("waiting", text)
     emit(
         {

@@ -74,7 +74,7 @@ async def test_stage_change_approval_names_the_applicant():
     assert "rows" not in db.options
 
 
-async def test_stage_change_without_a_company_row_adds_no_rows():
+async def test_stage_change_without_a_company_row_names_nobody():
     db = _Db(None)
     tool = _tool()
     args = tool.args_model.model_validate({
@@ -84,10 +84,11 @@ async def test_stage_change_without_a_company_row_adds_no_rows():
         db, user_id=uuid4(), conversation_id=CONV, job_id=uuid4(),
         tool=tool, args=args, tool_call_id="call-2",
     )
-    assert "rows" not in event
+    assert {"label": "단계", "value": "서류 심사"} in event["rows"]
+    assert {"label": "지원", "value": "찾지 못한 항목이에요"} in event["rows"]
 
 
-async def test_a_failed_rows_read_still_asks_without_rows():
+async def test_a_failed_rows_read_still_shows_the_stage_it_sends():
     class Broken(_Db):
         async def fetchrow(self, sql, *args):
             if "FROM approvals" in sql:
@@ -103,7 +104,8 @@ async def test_a_failed_rows_read_still_asks_without_rows():
         tool=tool, args=args, tool_call_id="call-3",
     )
     assert created is True
-    assert "rows" not in event
+    assert {"label": "단계", "value": "서류 심사"} in event["rows"]
+    assert {"label": "지원", "value": "찾지 못한 항목이에요"} in event["rows"]
     assert event["kind"] == "TOOL_ACTION"
 
 
