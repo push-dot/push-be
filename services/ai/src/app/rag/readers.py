@@ -6,7 +6,7 @@ from typing import Final
 from uuid import UUID
 from xml.etree import ElementTree
 
-from app.domain.resident_number import mask_resident_numbers
+from app.domain.resident_number import holds_resident_number, mask_resident_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import assess_text_quality
@@ -29,7 +29,7 @@ def docx_text(data: bytes) -> str:
 
 
 async def read_source(query, source_id: UUID) -> dict | None:
-    """The source's masked text. resident_number: the stored original holds a number that the text no longer shows."""
+    """The source's masked text. resident_number: the stored original holds one and must go."""
     row = await query.fetchrow(
         "SELECT id, user_id, mime_type, file_name, path, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
@@ -56,7 +56,7 @@ async def read_source(query, source_id: UUID) -> dict | None:
         raw = ""
     text = mask_resident_numbers(raw)
     return {"user_id": row["user_id"], "text": text,
-            "text_quality": assess_text_quality(text), "resident_number": text != raw}
+            "text_quality": assess_text_quality(text), "resident_number": holds_resident_number(raw)}
 
 
 async def read_posting(query, posting_id: UUID) -> dict | None:

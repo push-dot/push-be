@@ -5,6 +5,7 @@ The TypeScript twin is packages/contracts/src/resident-number.ts; both pass resi
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -16,6 +17,9 @@ _OTHER_NUMBER = re.compile(
 _RESIDENT = re.compile(r"주민|외국인|resident|rrn", re.IGNORECASE)
 # How far before a number a word may stand that says what the number is.
 _CONTEXT = 12
+# The same for a label that lets an original be deleted: a table puts other cells in between.
+_LABEL = 40
+_WEIGHTS = (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5)
 _LETTER_BEFORE = re.compile(r"[A-Za-z_]\Z")
 _LETTER_AFTER = re.compile(r"[A-Za-z_]")
 
@@ -29,28 +33,48 @@ def _is_birthday(yy: str, mm: str, dd: str, seventh: str, now: datetime) -> bool
         return False
 
 
-def mask_resident_numbers(text: str, now: datetime | None = None) -> str:
-    """`900101-1234567` becomes `900101-1******`. The check digit is not used: numbers given out since 2020 have none."""
+def _numbers(text: str, now: datetime | None) -> Iterator[re.Match[str]]:
     moment = now or datetime.now(UTC)
-
-    def mask(match: re.Match[str]) -> str:
-        found = match.group()
+    for match in _NUMBER.finditer(text):
         yy, mm, dd, gap, seventh = match.groups()
         if yy is None or not _is_birthday(yy, mm, dd, seventh, moment):
-            return found
+            continue
         before = text[max(0, match.start() - _CONTEXT):match.start()]
         if _OTHER_NUMBER.search(before) and not _RESIDENT.search(before):
-            return found
+            continue
         # 13 bare digits are also part of a file name or what a millisecond clock reads.
         if gap is None and (
             _LETTER_BEFORE.search(before)
             or _LETTER_AFTER.match(text, match.end())
-            or abs(int(found) / 1000 - moment.timestamp()) < 400 * 86_400
+            or abs(int(match.group()) / 1000 - moment.timestamp()) < 400 * 86_400
         ):
-            return found
-        return found[:-6] + "******"
+            continue
+        yield match
 
-    return _NUMBER.sub(mask, text)
+
+def mask_resident_numbers(text: str, now: datetime | None = None) -> str:
+    """`900101-1234567` becomes `900101-1******`. The check digit is not used: numbers given out since 2020 have none."""
+    parts, at = [], 0
+    for match in _numbers(text, now):
+        parts += [text[at:match.end() - 6], "******"]
+        at = match.end()
+    return "".join([*parts, text[at:]])
+
+
+def _has_check_digit(digits: str) -> bool:
+    left = sum(int(digit) * weight for digit, weight in zip(digits, _WEIGHTS, strict=False)) % 11
+    return int(digits[12]) == ((13 if digits[6] in "5678" else 11) - left) % 10
+
+
+def holds_resident_number(text: str, now: datetime | None = None) -> bool:
+    """Sure enough to delete an original: the check digit fits, or a word before the number says what it is.
+
+    A number given out since October 2020 has no check digit, so without such a word it is masked and no more.
+    """
+    return any(
+        _has_check_digit(re.sub(r"[^0-9]", "", match.group()))
+        or _RESIDENT.search(text, max(0, match.start() - _LABEL), match.start())
+        for match in _numbers(text, now))
 
 
 def mask_resident_numbers_in(value: Any) -> Any:

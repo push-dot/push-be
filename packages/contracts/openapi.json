@@ -735,7 +735,7 @@
                 "type": "null"
               }
             ],
-            "description": "POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere."
+            "description": "The consent stored with the application. For an application made without it: null in the answer to POST /postings/{id}/apply, omitted on the other routes."
           },
           "createdAt": {
             "format": "date-time",
@@ -7060,6 +7060,20 @@
             "description": "UPLOAD, AI, or the stored source origin",
             "type": "string"
           },
+          "originalRemovedReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RESIDENT_NUMBER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application."
+          },
           "pageCount": {
             "anyOf": [
               {
@@ -7081,10 +7095,6 @@
             ],
             "description": "Title of the application the AI document belongs to. Null for uploads."
           },
-          "residentNumberFound": {
-            "description": "True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already.",
-            "type": "boolean"
-          },
           "size": {
             "type": "integer"
           },
@@ -7104,7 +7114,7 @@
           "size",
           "pageCount",
           "textQuality",
-          "residentNumberFound",
+          "originalRemovedReason",
           "createdAt",
           "origin",
           "kind",
@@ -10821,9 +10831,19 @@
           "mimeType": {
             "type": "string"
           },
-          "residentNumberFound": {
-            "description": "True when the uploaded original holds a resident registration number and the user has not answered yet. The text the server uses is masked already.",
-            "type": "boolean"
+          "originalRemovedReason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "RESIDENT_NUMBER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "RESIDENT_NUMBER: the text read from the upload held a resident or foreigner registration number, so the original was deleted. The file now is its masked text: same id, mimeType text/plain, a name ending in .txt. Known once textQuality is no longer UNKNOWN. Such a file cannot be sent with an application."
           },
           "sha256": {
             "type": "string"
@@ -10851,7 +10871,7 @@
           "sha256",
           "status",
           "textQuality",
-          "residentNumberFound",
+          "originalRemovedReason",
           "createdAt"
         ],
         "type": "object"
@@ -38406,77 +38426,6 @@
           "sources"
         ],
         "x-owner": "ai"
-      }
-    },
-    "/api/v1/sources/{id}/resident-number": {
-      "post": {
-        "description": "The answer to residentNumberFound. KEEP leaves the original as it is. DELETE replaces the original with its masked text: the same id, mimeType text/plain, a file name ending in .txt. The original is deleted from storage within two hours, except a copy already sent with an application. One answer covers every copy of the same file, and a later upload of a kept file is not asked again. The user may still choose DELETE after KEEP. 409 INVALID_TRANSITION when nothing was found in the file or the original is already gone.",
-        "operationId": "postSourcesByIdResidentNumber",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "type": "string"
-            }
-          },
-          {
-            "$ref": "#/components/parameters/IdempotencyKey"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "additionalProperties": false,
-                "properties": {
-                  "original": {
-                    "enum": [
-                      "KEEP",
-                      "DELETE"
-                    ],
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "original"
-                ],
-                "type": "object"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "data": {
-                      "$ref": "#/components/schemas/DocumentsLibraryItem"
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          },
-          "default": {
-            "$ref": "#/components/responses/Error"
-          }
-        },
-        "summary": "Keep or delete an original that holds a registration number",
-        "tags": [
-          "sources"
-        ],
-        "x-owner": "core"
       }
     },
     "/api/v1/uploads/images": {
