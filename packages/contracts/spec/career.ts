@@ -627,7 +627,6 @@ export const routes: Array<Route> = [
       title: { type: "string", minLength: 1, maxLength: 300 },
       startsAt: rfc3339,
       endsAt: rfc3339,
-      notes: { type: "string", maxLength: 5000 },
     }, ["title", "startsAt", "endsAt"])),
     responses: { 201: ok(ref("CareerGoogleCalendarEvent")) },
   }),

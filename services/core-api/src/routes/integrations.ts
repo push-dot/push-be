@@ -415,7 +415,7 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   await putIntegration(ctx, gi);
   // The new connection may be another account; the next sync names it.
   await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = NULL WHERE user_id = $1", [ctx.user.id]);
-  return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+  return googleStatus(ctx);
 };
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
@@ -734,15 +734,12 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
     title: { kind: "str", required: true },
     startsAt: { kind: "str", required: true },
     endsAt: { kind: "str", required: true },
-    notes: { kind: "str" },
   });
   const title = String(values.title);
   if (title.length < 1 || title.length > 300) {throw fieldError("title", "must be 1 to 300 characters");}
   const startsAt = parseTimeField(String(values.startsAt), "startsAt");
   const endsAt = parseTimeField(String(values.endsAt), "endsAt");
   if (Date.parse(endsAt) <= Date.parse(startsAt)) {throw fieldError("endsAt", "must be after startsAt");}
-  const notes = values.notes === undefined ? "" : String(values.notes);
-  if (notes.length > 5000) {throw fieldError("notes", "must be at most 5000 characters");}
   const gi = await requireConnection(ctx);
   if (!gi.scopes.includes(SCOPE_CALENDAR)) {throw integrationRequired();}
   const { token: accessToken } = await accessTokenFor(ctx, gi);
@@ -751,7 +748,6 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
   const requested = {
     id: eventId,
     summary: title,
-    description: notes,
     start: { dateTime: startsAt },
     end: { dateTime: endsAt },
   };

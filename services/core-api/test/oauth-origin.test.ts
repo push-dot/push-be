@@ -24,6 +24,7 @@ test("google connect builds its callback on the configured origin", async () => 
     APP_ENV: "production",
     GOOGLE_CLIENT_ID: "c",
     GOOGLE_CLIENT_SECRET: "s",
+    GOOGLE_CALENDAR_ENABLED: "true",
     TOKEN_ENCRYPTION_KEY: MASTER,
     OAUTH_CALLBACK_ORIGIN: "https://staging.example/",
   }, NOW);

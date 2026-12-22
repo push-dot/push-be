@@ -181,3 +181,35 @@ test("every marketing choice from either consent endpoint is recorded with its t
   const gone = await pg.query("SELECT count(*)::int AS n FROM marketing_consent_events WHERE user_id = $1::uuid", [user]);
   assert.equal(gone.rows[0].n, 0);
 });
+
+test("the first AI transfer consent queues the scans kept unread, once", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'scan fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  const scan = crypto.randomUUID();
+  for (const [id, quality] of [[scan, "UNREADABLE"], [crypto.randomUUID(), "READABLE"]]) {
+    await pg.query(
+      `INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, text_quality)
+       VALUES ($1::uuid, $2::uuid, 'cv.pdf', 'application/pdf', 4, $1::uuid::text, 'p', 'STORED', $3::timestamptz, 'k/' || $1::uuid::text, $4)`,
+      [id, user, EARLIER, quality]);
+  }
+  const put = async (referenceData: boolean) => {
+    resetLimits();
+    const res = await handle(new Request("https://core.example/api/v1/me/consents", {
+      method: "PUT",
+      headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
+      body: JSON.stringify({ referenceData }),
+    }), env, { query: dbFor(user), now: () => new Date(NOW), fetch: async () => new Response("{}") });
+    assert.equal(res.status, 200, await res.text());
+  };
+  const queued = async (): Promise<Array<string>> =>
+    (await pg!.query("SELECT payload->>'sourceId' AS source_id FROM ai_jobs WHERE user_id = $1::uuid AND type = 'ingest'", [user])).rows.map((row) => String(row.source_id));
+  await put(false);
+  assert.deepEqual(await queued(), []);
+  await put(true);
+  assert.deepEqual(await queued(), [scan]);
+  await put(true);
+  assert.deepEqual(await queued(), [scan], "agreeing again queues nothing");
+});

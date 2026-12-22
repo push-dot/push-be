@@ -47,21 +47,22 @@ test("an agreement to 1.4 is taken from its publish day, and to 1.3 until 1.4 ta
   assert.equal(agreedTermsVersion(undefined, ENV, kst("2027-04-01")), null);
 });
 
+const legalAt = async (now: Date) => {
+  resetLimits();
+  const res = await handle(new Request("https://core.example/api/v1/legal"), { APP_ENV: "production", ...ENV },
+    { query: async (sql) => ({ rows: sql.includes("rate_limits") ? [{ hits: 1 }] : [], rowCount: 1 }), now: () => now });
+  assert.equal(res.status, 200);
+  return (await readJson<{ data: ReturnType<typeof legalDocuments> }>(res)).data;
+};
+
 test("GET /api/v1/legal is public and names the current and the previous documents", async () => {
-  const at = async (now: Date) => {
-    resetLimits();
-    const res = await handle(new Request("https://core.example/api/v1/legal"), { APP_ENV: "production", ...ENV },
-      { query: async (sql) => ({ rows: sql.includes("rate_limits") ? [{ hits: 1 }] : [], rowCount: 1 }), now: () => now });
-    assert.equal(res.status, 200);
-    return (await readJson<{ data: ReturnType<typeof legalDocuments> }>(res)).data;
-  };
-  const before = await at(kst("2026-12-22"));
+  const before = await legalAt(kst("2026-12-22"));
   assert.equal(before.version, "1.3");
   assert.equal(before.effectiveOn, "2027-01-20");
   assert.equal(before.previous, null);
   assert.equal(before.documents.privacyConsent.url, "https://push.devcyjoon.tech/privacy-consent/1.3");
 
-  const announced = await at(kst("2027-03-02"));
+  const announced = await legalAt(kst("2027-03-02"));
   assert.deepEqual(announced, {
     version: "1.4",
     effectiveOn: "2027-04-01",
@@ -79,5 +80,5 @@ test("GET /api/v1/legal is public and names the current and the previous documen
       privacyPolicyUrl: "https://push.devcyjoon.tech/privacy/1.3",
     },
   });
-  assert.equal((await at(kst("2027-04-01"))).previous, null);
+  assert.equal((await legalAt(kst("2027-04-01"))).previous, null);
 });

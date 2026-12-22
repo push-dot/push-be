@@ -670,7 +670,7 @@ export const routes: Array<Route> = [
     tag: "consents",
     summary: "Agree to a connection",
     description: "Before connecting Calendar, Drive or Notion. service is calendar, drive or notion. Agreeing again returns the first record. Disconnecting withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).",
-    params: [pathParam("service", enumOf("calendar", "drive", "notion"))],
+    params: [pathParam("service", { ...enumOf("calendar", "drive", "notion"), example: "calendar" })],
     body: body(closed({ version: str, language: enumOf("ko", "en") })),
     responses: { 200: ok(ref("ConnectionConsent")) },
   }),

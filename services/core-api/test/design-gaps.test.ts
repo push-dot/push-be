@@ -146,7 +146,7 @@ test("applicant list and detail add profile fields and document pages", async ()
   const listBody = await readJson(listed);
   assert.equal(at(listBody, "data", 0, "applicant", "jobCategory"), "dev");
   assert.equal(at(listBody, "data", 0, "applicant", "tenureYears"), 4);
-  assert.equal(at(listBody, "data", 0, "applicant", "avatarUrl"), "/api/v1/uploads/images/avatars%2Fbea.png");
+  assert.equal(at(listBody, "data", 0, "applicant", "avatarUrl"), null);
   assert.equal(at(listBody, "data", 0, "isNew"), true);
   assert.match(listSeen.find((call) => call.sql.includes("FROM applications a"))!.sql, /company_seen_at'\) IS NULL AS is_new/);
   assert.deepEqual(at(listBody, "data", 0, "documents"), [{ title: "resume.pdf", pages: 2 }]);

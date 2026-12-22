@@ -70,6 +70,7 @@ test("start_code opens a signed code session and does not resume the bot", async
   const seen: Array<Request> = [];
   const env: CoreEnv = {
     APP_ENV: "production",
+    CODE_ENABLED: "true",
     CODE_HMAC_SECRET: SECRET,
     CODE: {
       fetch: async (input) => {
@@ -108,6 +109,7 @@ test("FREE cannot start a code session and the card stays pending", async () => 
   let called = 0;
   const env: CoreEnv = {
     APP_ENV: "production",
+    CODE_ENABLED: "true",
     CODE_HMAC_SECRET: SECRET,
     CODE: { fetch: async () => { called += 1; return new Response("{}", { status: 201 }); } },
   };
@@ -123,8 +125,23 @@ test("FREE cannot start a code session and the card stays pending", async () => 
 test("a missing code-api rolls the approval back", async () => {
   resetLimits();
   const db = fake("ULTRA");
-  const res = await handle(request(), { APP_ENV: "production" }, { query: db.query, now: () => NOW });
+  const res = await handle(request(), { APP_ENV: "production", CODE_ENABLED: "true" }, { query: db.query, now: () => NOW });
   assert.equal(res.status, 503);
   assert.equal(db.state.status, "PENDING");
   assert.equal(db.state.jobs, 0);
+});
+
+test("on production Code is off for every plan until CODE_ENABLED, and the card stays pending", async () => {
+  for (const plan of ["FREE", "PRO"]) {
+    resetLimits();
+    const db = fake(plan);
+    let called = 0;
+    const res = await handle(request(), {
+      APP_ENV: "production", CODE_HMAC_SECRET: SECRET,
+      CODE: { fetch: async () => { called += 1; return new Response("{}", { status: 201 }); } },
+    }, { query: db.query, now: () => NOW });
+    assert.equal(res.status, 403);
+    assert.match(await res.text(), /CODE_UNAVAILABLE/);
+    assert.equal(called, 0);
+  }
 });

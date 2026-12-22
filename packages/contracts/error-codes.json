@@ -21,6 +21,7 @@
   "BYOK_DAILY_LIMIT": {"status":[429],"ko":"오늘 쓸 수 있는 만큼 다 썼어요. 내일 다시 해 주세요.","en":"You've reached today's limit. Try again tomorrow."},
   "CHECKS_FAILING": {"status":[409],"ko":"확인이 끝나지 않아 합칠 수 없어요. 확인을 통과시킨 뒤 다시 해 주세요.","en":"The checks haven't passed. Fix them and try again."},
   "CODE_BUSY": {"status":[429],"retry":true,"ko":"지금 코드를 실행 중이에요. 끝난 뒤 다시 해 주세요.","en":"Code is running right now. Try again when it finishes."},
+  "CODE_UNAVAILABLE": {"status":[403],"ko":"지금은 Code를 쓸 수 없어요. 준비되면 알려 드릴게요.","en":"Code isn't available right now. We'll let you know when it is."},
   "COMPANY_EXISTS": {"status":[409],"ko":"이미 등록된 회사예요. 기존 회사에서 이어서 해 주세요.","en":"This company is already registered. Continue from the existing one."},
   "COMPANY_NOT_VERIFIED": {"status":[403],"ko":"회사 확인이 끝나야 쓸 수 있어요. 확인을 마친 뒤 다시 해 주세요.","en":"Company verification is required. Finish verification and try again."},
   "CONFLICT": {"status":[409],"ko":"다른 변경과 겹쳤어요. 새로 고친 뒤 다시 해 주세요.","en":"This conflicts with another change. Refresh and try again."},

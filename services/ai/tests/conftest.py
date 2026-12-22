@@ -4,7 +4,12 @@ push-agent registers its harness when it starts; the suite registers it once her
 a company conversation the way push-agent would.
 """
 
-from push_agent.harness.spec import register
+import os
+
+# Code and the site tools are off on production, which is the default; their own tests turn them off again.
+os.environ.setdefault("CODE_ENABLED", "true")
+
+from push_agent.harness.spec import register  # noqa: E402
 
 register()
 

@@ -417,3 +417,19 @@ def test_a_store_outage_is_still_500():
         f"/api/v1/sources/{SOURCE_ID}/profile-draft")
     assert res.status_code == 500
     assert res.json()["error"]["code"] == "INTERNAL"
+
+
+def test_profile_draft_of_a_scan_without_consent_names_the_consent(monkeypatch):
+    from app.domain.errors import DomainError
+    from app.infrastructure.doc_render import render_pdf
+
+    async def refused(*_args, **_kwargs):
+        raise DomainError(403, "CONSENT_REQUIRED", "no AI transfer consent")
+
+    monkeypatch.setattr("app.api.routers.evidence.ensure_ocr_text", refused)
+    res = _draft(_client({(USER_ID, SOURCE_ID): (
+        _source(USER_ID, b"", "application/pdf", "cv.pdf"),
+        render_pdf([""]),
+    )}))
+    assert res.status_code == 403
+    assert res.json()["error"]["code"] == "CONSENT_REQUIRED"

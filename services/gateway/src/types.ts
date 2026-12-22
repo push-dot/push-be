@@ -27,7 +27,6 @@ export interface FrontEnv {
   BOT_MIN_APP_VERSION?: string;
   // Optional observability. Empty leaves Sentry and Datadog off.
   SENTRY_DSN?: string;
-  SENTRY_TRACES_SAMPLE_RATE?: string;
   SENTRY_ENVIRONMENT?: string;
   SENTRY_RELEASE?: string;
   DD_API_KEY?: string;

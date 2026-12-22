@@ -209,3 +209,12 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
     names = {tool.name for tool in enabled_personal_tools()}
     assert {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} <= names
+
+
+async def test_code_is_off_on_production_for_every_plan(monkeypatch):
+    from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("CODE_ENABLED", raising=False)
+    result = await open_code_session(None, OpenCodeSessionArgs())
+    assert result["error"] == "CODE_UNAVAILABLE"

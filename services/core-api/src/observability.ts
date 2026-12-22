@@ -14,13 +14,11 @@ export type AppCrashEvent = {
   breadcrumbs: Array<string>;
   tags: Record<string, string>;
   occurredAt: string;
-  userId: string;
 };
 
 export interface ObservabilityEnv {
   APP_ENV?: string;
   SENTRY_DSN?: string;
-  SENTRY_TRACES_SAMPLE_RATE?: string;
   SENTRY_ENVIRONMENT?: string;
   SENTRY_RELEASE?: string;
   DD_API_KEY?: string;
@@ -32,7 +30,6 @@ export interface ObservabilityConfig {
   environment: string;
   release: string;
   sentryDsn: string;
-  sentryTracesSampleRate: number;
   ddApiKey: string;
   ddSite: string;
 }
@@ -50,25 +47,22 @@ type LogFields = { [key: string]: string | number | ErrorDetail };
 const text = (value: string | undefined): string => (value || "").trim();
 
 export function observabilityConfig(env: ObservabilityEnv, service: string): ObservabilityConfig {
-  const rate = Number.parseFloat(text(env.SENTRY_TRACES_SAMPLE_RATE));
   return {
     service,
     environment: text(env.SENTRY_ENVIRONMENT) || text(env.APP_ENV) || "production",
     release: text(env.SENTRY_RELEASE),
     sentryDsn: text(env.SENTRY_DSN),
-    sentryTracesSampleRate: Number.isFinite(rate) ? Math.min(Math.max(rate, 0), 1) : 0.1,
     ddApiKey: text(env.DD_API_KEY),
     ddSite: text(env.DD_SITE) || DEFAULT_DD_SITE,
   };
 }
 
-/** Options for Sentry.withSentry. Request bodies, cookies, headers and query strings stay out. */
+/** Options for Sentry.withSentry: errors only. Without tracesSampleRate no span is made, not even for a caller that asks (0 would still follow it). Request bodies, cookies, headers and query strings stay out. */
 export function sentryOptions(config: ObservabilityConfig) {
   return {
     dsn: config.sentryDsn || undefined,
     environment: config.environment,
     release: config.release || undefined,
-    tracesSampleRate: config.sentryTracesSampleRate,
     dataCollection: {
       userInfo: false,
       cookies: false,
@@ -148,7 +142,6 @@ export function captureAppCrash(report: AppCrashEvent): void {
   withScope((scope) => {
     scope.setTag("source", "app");
     for (const [key, value] of Object.entries(report.tags)) {scope.setTag(key, value);}
-    scope.setUser({ id: report.userId });
     scope.setExtra("stack", report.stack);
     for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
     captureMessage(report.message, "error");

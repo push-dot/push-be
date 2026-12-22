@@ -1,7 +1,9 @@
 from uuid import UUID, uuid4
 
+from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.framework.profile_draft_llm import parse_profile_draft_llm
+from app.harness.consent import CONSENT_REQUIRED
 from app.infrastructure.store_evidence import SourceStore
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
@@ -22,6 +24,16 @@ class _QueryDB:
 
 def _sources(query) -> SourceStore:
     return SourceStore(_QueryDB(query))
+
+
+async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None]:
+    """The scan's text and, when it was not read for want of the AI transfer consent, that code."""
+    try:
+        return await ensure_ocr_text(db, user_id, source_id, **kw), None
+    except DomainError as err:
+        if err.code != CONSENT_REQUIRED:
+            raise
+        return "", CONSENT_REQUIRED
 
 
 def _uuid(value) -> UUID | None:
@@ -59,7 +71,7 @@ async def reindex_all(query, store, ingestor, heartbeat, config=None) -> int:
             text = source["text"]
             quality = source["text_quality"]
             if quality == UNREADABLE:
-                recovered = await ensure_ocr_text(
+                recovered, _ = await _ocr_or_consent(
                     _QueryDB(query), _uuid(row["user_id"]), row["id"],
                     config=config, plan="FREE")
                 if recovered:
@@ -133,7 +145,12 @@ async def _fill_profile_document(
     plan = None
     if quality == UNREADABLE:
         plan = await _plan_of(conn, user_id)
-        text = await ensure_ocr_text(_QueryDB(query), user_id, source_id, config=config, plan=plan)
+        text, blocked = await _ocr_or_consent(
+            _QueryDB(query), user_id, source_id, config=config, plan=plan)
+        if blocked:
+            raise JobFailed({
+                "code": blocked,
+                "message": "this scanned file cannot be read without the AI transfer consent"})
         quality = assess_text_quality(text) if text else UNREADABLE
     await _sources(query).set_text_quality(user_id, source_id, quality)
     if quality == UNREADABLE:
@@ -188,15 +205,17 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
                 raise _missing()
             quality = source["text_quality"]
             text = source["text"]
+            blocked = None
             if quality == UNREADABLE:
-                text = await ensure_ocr_text(
+                text, blocked = await _ocr_or_consent(
                     sources, user_id, source_id, config=config, plan="FREE")
                 quality = assess_text_quality(text) if text else UNREADABLE
             await sources.set_text_quality(user_id, source_id, quality)
             if quality == UNREADABLE:
                 await ingestor.ingest_text(
                     Tenant(user_id=user_id, company_id=company_id), "source", source_id, "")
-                return {"nodes": 0, "textQuality": UNREADABLE}
+                return {"nodes": 0, "textQuality": UNREADABLE,
+                        **({"reason": blocked} if blocked else {})}
             nodes = await ingestor.ingest_text(
                 Tenant(user_id=user_id, company_id=company_id), "source", source_id, text)
             return {"nodes": nodes}

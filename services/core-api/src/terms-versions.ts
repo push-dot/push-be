@@ -73,7 +73,7 @@ export const legalDocuments = (env: CoreEnv, now: Date) => {
   const document = (path: string, release: Release) =>
     ({ version: release.version, effectiveOn: release.effectiveOn, url: `${SITE}/${path}/${release.version}` });
   // The paid terms did not change in 1.4.
-  const paid = FIXED[FIXED.length - 1];
+  const paid = FIXED.at(-1) ?? FIXED[0];
   // 1.1 has no page of its own, so 1.3 names no previous version.
   const before = list.find((release) => release.version === TERMS_VERSION);
   const previous = before && before !== current && startOf(current.effectiveOn) > now.getTime() ? {

@@ -1,5 +1,6 @@
 import { one, query } from "../db.ts";
 import { HttpError, asBool, data, fieldError } from "../http.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
 import { agreedTermsVersion, compareVersions, termsValid } from "../terms-versions.ts";
 import type { Ctx } from "../types.ts";
@@ -98,6 +99,14 @@ const getConsents = async (ctx: Ctx): Promise<Response> => {
   return data(200, view(asBool(row.reference_data), ts(row.updated_at), row, ctx), ctx.rid);
 };
 
+/** Scanned files uploaded before the AI transfer consent were kept unread; the new consent reads them. */
+const readScansNow = async (ctx: Ctx): Promise<void> => {
+  const { rows } = await query(ctx.deps.query,
+    "SELECT id FROM sources WHERE user_id = $1 AND mime_type = 'application/pdf' AND text_quality = 'UNREADABLE' AND ocr_text IS NULL ORDER BY created_at DESC LIMIT 20",
+    [ctx.user.id]);
+  for (const row of rows) {await enqueueIngest(ctx, { sourceId: String(row.id) });}
+};
+
 const putConsents = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const referenceSet = "referenceData" in body;
@@ -113,9 +122,9 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
   if (aiVersion !== undefined && (typeof aiVersion !== "string" || aiVersion.length < 1 || aiVersion.length > 64)) {
     throw fieldError("aiTransferVersion", "must be 1-64 characters");
   }
-  if (aiVersion !== undefined && body.aiTransfer !== true && !(body.aiTransfer === undefined && body.referenceData === true)) {
-    throw fieldError("aiTransferVersion", "send it only with aiTransfer true");
-  }
+  // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
+  const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
+  if (aiVersion !== undefined && !grantAi) {throw fieldError("aiTransferVersion", "send it only with aiTransfer true");}
   const now = ctx.now.toISOString();
   if (referenceSet) {
     await query(ctx.deps.query, REFERENCE_UPSERT, [ctx.user.id, body.referenceData, now]);
@@ -123,17 +132,14 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
       await query(ctx.deps.query, "DELETE FROM reference_samples WHERE source_user_id = $1", [ctx.user.id]);
     }
   }
-  // An older app sends only referenceData: true for the AI overseas transfer, so it still grants it.
-  const grantAi = aiSet ? body.aiTransfer === true : body.referenceData === true;
-  if (aiSet || body.referenceData === true) {
-    if (grantAi) {
-      const version = typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION;
-      await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, version, now]);
-    } else {
-      await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
-    }
+  if (grantAi) {
+    const before = await load(ctx);
+    await query(ctx.deps.query, AI_TRANSFER_GRANT, [ctx.user.id, typeof aiVersion === "string" ? aiVersion : AI_TRANSFER_VERSION, now]);
+    if (!ts(before?.ai_transfer_at)) {await readScansNow(ctx);}
+  } else if (aiSet) {
+    await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
   }
-  if (memorySet) {
+  if (typeof body.conversationMemory === "boolean") {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, CONVERSATION_MEMORY_VERSION]);
     if (!body.conversationMemory) {await query(ctx.deps.query, MEMORY_CLEAR, [ctx.user.id]);}
   }
