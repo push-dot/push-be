@@ -38,6 +38,8 @@
   "EMAIL_NOT_VERIFIED": {"status":[400,403],"ko":"메일 확인이 끝나지 않았어요. 메일의 안내를 따라 확인해 주세요.","en":"Your email isn't verified yet. Follow the link in the email."},
   "EMAIL_TAKEN": {"status":[409],"ko":"이미 가입된 메일이에요. 다른 메일로 해 주세요.","en":"This email is already registered. Use another one."},
   "FEATURE_DISABLED": {"status":[403],"ko":"지금은 쓸 수 없는 기능이에요. 나중에 다시 확인해 주세요.","en":"This feature is unavailable right now. Check back later."},
+  "FILE_NOT_CHECKED": {"status":[409],"retry":true,"ko":"파일을 확인하고 있어요. 잠시 뒤에 다시 해 주세요.","en":"We are still checking this file. Please try again in a moment."},
+  "FILE_ORIGINAL_REMOVED": {"status":[409],"ko":"주민등록번호가 있어서 원본 파일을 지웠어요. 번호를 가린 파일을 다시 올려 주세요.","en":"We deleted the original file because it contained a resident registration number. Please upload a file with the number hidden."},
   "FILES_UNAVAILABLE": {"status":[503],"ko":"파일을 지금 가져올 수 없어요. 조금 뒤에 다시 해 주세요.","en":"Files can't be loaded right now. Please try again later."},
   "FOLLOWUP_LIMIT": {"status":[409],"ko":"예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.","en":"You can have 5 scheduled checks at a time and make 10 a day."},
   "FORBIDDEN": {"status":[403],"ko":"이 작업을 할 권한이 없어요. 권한을 확인해 주세요.","en":"You don't have permission for this. Check your access."},
