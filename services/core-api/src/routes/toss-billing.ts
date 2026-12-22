@@ -1,11 +1,11 @@
 import { boundTransaction, grantPeriod, lockOwner } from "../billing/credits.ts";
 import {
-  TOSS_PACK_CREDITS, TOSS_PRICES, TossError, chargeBillingKey, confirmPayment, isUnsettled, issueBillingKey, paymentByOrder,
+  TOSS_PACK_CREDITS, TOSS_PRICES, TossError, chargeBillingKey, confirmPayment, deleteBillingKey, isUnsettled, issueBillingKey, paymentByOrder,
 } from '../billing/toss.ts';
 import type { TossPayment, TossPlan } from '../billing/toss.ts';
 import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey } from "../crypto.ts";
 import { one, query } from "../db.ts";
-import type { QueryResult, Row } from "../db.ts";
+import type { Query, QueryResult, Row } from "../db.ts";
 import { HttpError, data, noContent, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import {
@@ -115,7 +115,7 @@ const activate = async (tx: Ctx, input: { companyId: string; plan: TossPlan; ord
   const amount = TOSS_PRICES[input.plan];
   // Only a first charge (it carries a new billing key) starts a subscription; a late renewal keeps a cancel made meanwhile.
   await query(tx.deps.query,
-    "UPDATE toss_billing SET billing_key_enc = COALESCE($2, billing_key_enc), plan = $3, period_start = $4, period_end = $5, next_charge_at = $5, canceled_at = CASE WHEN $2::text IS NULL THEN canceled_at END, failures = 0, updated_at = $4 WHERE company_id = $1",
+    "UPDATE toss_billing SET billing_key_enc = COALESCE($2, billing_key_enc), plan = $3, period_start = $4, period_end = $5, next_charge_at = $5, canceled_at = CASE WHEN $2::text IS NULL THEN canceled_at ELSE (SELECT c.deletion_requested_at FROM companies c WHERE c.id = $1) END, failures = 0, updated_at = $4 WHERE company_id = $1",
     [input.companyId, input.sealedKey, input.plan, input.start.toISOString(), end.toISOString()]);
   await query(tx.deps.query, "UPDATE companies SET plan = $2, credit_period_start = $3 WHERE id = $1", [input.companyId, input.plan, input.start.toISOString()]);
   await companyLedger(tx, input.companyId, 0, input.orderId, {
@@ -278,6 +278,44 @@ export const tossCancel = async (ctx: Ctx): Promise<Response> => {
   return noContent(ctx.rid);
 };
 
+// A company whose last admin asked to leave. The plan it paid for runs to its end, in case the admin comes back.
+const LEAVING = "EXISTS (SELECT 1 FROM companies c WHERE c.id = toss_billing.company_id AND c.deletion_requested_at IS NOT NULL)";
+
+/** Part of the account deletion: from here on nothing is charged. */
+export const stopTossRenewal = (q: Query, companyId: string, now: Date): Promise<QueryResult> => query(q,
+  "UPDATE toss_billing SET canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1", [companyId, now.toISOString()]);
+
+/**
+ * Deletes the billing keys of leaving companies at Toss, then here. The account deletion calls it for one company; the
+ * hourly job repeats it for every key that is left, and raises an alert while Toss does not answer.
+ */
+export const endLeavingBillingKeys = async (ctx: Ctx, companyId: string | null = null): Promise<void> => {
+  if (!ctx.env.TOSS_SECRET_KEY) {return;}
+  const { rows } = await query(ctx.deps.query,
+    `SELECT company_id, billing_key_enc FROM toss_billing WHERE billing_key_enc IS NOT NULL AND ($1::uuid IS NULL OR company_id = $1::uuid) AND ${LEAVING} ORDER BY updated_at LIMIT ${RENEW_BATCH}`,
+    [companyId]);
+  for (const row of rows) {
+    const id = String(row.company_id);
+    const now = ctx.now.toISOString();
+    try {
+      await deleteBillingKey(ctx, await unseal(ctx, id, String(row.billing_key_enc)));
+      await query(ctx.deps.query,
+        "UPDATE toss_billing SET billing_key_enc = NULL, canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1 AND billing_key_enc = $3",
+        [id, now, String(row.billing_key_enc)]);
+      await query(ctx.deps.query, "UPDATE billing_alerts SET resolved_at = $2 WHERE kind = 'TOSS_KEY_DELETE' AND reference_id = $1 AND resolved_at IS NULL", [id, now]);
+    } catch (error) {
+      console.error(JSON.stringify({ tossKeyDeleteError: id, code: error instanceof TossError ? error.code : "INTERNAL" }));
+      // Last in line for the next run, so a key that keeps failing cannot hold up the others.
+      await query(ctx.deps.query, "UPDATE toss_billing SET canceled_at = COALESCE(canceled_at, $2), updated_at = $2 WHERE company_id = $1", [id, now]);
+      if (companyId === null) {
+        await query(ctx.deps.query,
+          "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_KEY_DELETE', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET resolved_at = NULL",
+          [crypto.randomUUID(), id, id, "toss did not delete the billing key of a leaving company; the job tries again every hour", now]);
+      }
+    }
+  }
+};
+
 type Due = { companyId: string; customerKey: string; sealedKey: string | null; plan: TossPlan | null; periodEnd: Date; canceled: boolean; failures: number };
 
 const renewOne = async (ctx: Ctx, due: Due): Promise<"renewed" | "failed" | "dropped"> => {
@@ -413,8 +451,9 @@ export const runTossRenewals = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   if (!ctx.env.TOSS_SECRET_KEY) {return data(200, { renewed: 0, failed: 0, dropped: 0 }, ctx.rid);}
   await settleUnsettled(ctx);
+  await endLeavingBillingKeys(ctx).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: "batch" })));
   const rows = await query(ctx.deps.query,
-    "SELECT company_id, customer_key, billing_key_enc, plan, period_end, canceled_at, failures FROM toss_billing WHERE next_charge_at <= $1 AND plan IS NOT NULL ORDER BY next_charge_at LIMIT " + RENEW_BATCH,
+    `SELECT company_id, customer_key, billing_key_enc, plan, period_end, canceled_at, failures FROM toss_billing WHERE next_charge_at <= $1 AND plan IS NOT NULL AND NOT (billing_key_enc IS NOT NULL AND ${LEAVING}) ORDER BY next_charge_at LIMIT ${RENEW_BATCH}`,
     [ctx.now.toISOString()]);
   const tally = { renewed: 0, failed: 0, dropped: 0 };
   for (const row of rows.rows) {

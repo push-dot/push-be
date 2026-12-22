@@ -35,7 +35,7 @@ export const botsPg = async (url: string) => {
       return {
         rows: [{
           id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
-          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z",
+          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
           is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
         }],
         rowCount: 1,
