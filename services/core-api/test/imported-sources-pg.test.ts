@@ -25,7 +25,7 @@ test("an imported Drive document stays out of memory and leaves RAG on disconnec
     provider: "GOOGLE_DRIVE",
     externalId: "drive-file-1",
     title: "이력서",
-    text: "원격 근무와 결제 시스템 경력이 있어요",
+    text: "원격 근무와 결제 시스템 경력이 있어요 900101-1234567",
     url: "https://drive.google.com/file/d/drive-file-1",
     now,
   });
@@ -35,7 +35,7 @@ test("an imported Drive document stays out of memory and leaves RAG on disconnec
   assert.equal(source.rows[0]?.origin, "GOOGLE_DRIVE");
   assert.equal(source.rows[0]?.external_id, "drive-file-1");
   assert.equal(source.rows[0]?.text_quality, "READABLE");
-  assert.match(String(source.rows[0]?.ocr_text), /결제 시스템/);
+  assert.match(String(source.rows[0]?.ocr_text), /결제 시스템 경력이 있어요 900101-1\*{6}$/);
   assert.equal(
     Number((await db.pg.query("SELECT count(*)::int AS n FROM user_memories WHERE user_id = $1", [user.id])).rows[0]?.n),
     0,

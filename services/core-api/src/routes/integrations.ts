@@ -1,3 +1,4 @@
+import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
 import { masterKey, verifyPkce } from "../crypto.ts";
@@ -301,11 +302,11 @@ const SYNC_SQL = `WITH msg AS (
 /** Every synced message and event in one round trip instead of one per row. `whole`: stored Google events that are not in `events` go. */
 const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null, whole: boolean): Promise<void> => {
   const rows = lastById(messages).map((m) => ({
-    id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: m.subject, snippet: m.snippet, received_at: m.receivedAt,
+    id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: maskResidentNumbers(m.subject), snippet: maskResidentNumbers(m.snippet), received_at: m.receivedAt,
   }));
   const latest = lastById(events);
   const upserts = latest.filter((ev) => ev.status !== "cancelled").map((ev) => ({
-    id: crypto.randomUUID(), title: ev.summary, starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
+    id: crypto.randomUUID(), title: maskResidentNumbers(ev.summary), starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
     ends_at: Date.parse(ev.endsAt) <= Date.parse(ev.startsAt) ? formatJsonTimestamp(new Date(Date.parse(ev.startsAt) + 3_600_000)) : ev.endsAt,
   }));
   await query(ctx.deps.query, SYNC_SQL, [ctx.user.id, now, JSON.stringify(rows), whole, JSON.stringify(upserts)]);

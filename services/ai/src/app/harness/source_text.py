@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from app.domain.resident_number import mask_resident_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
@@ -69,7 +70,7 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
         except Exception:
             return {"error": "UNREADABLE_SOURCE"}
     elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):
-        text = content.decode("utf-8", errors="replace")
+        text = mask_resident_numbers(content.decode("utf-8", errors="replace"))
     else:
         return {"error": "UNSUPPORTED_TYPE"}
     if assess_text_quality(text) == UNREADABLE:

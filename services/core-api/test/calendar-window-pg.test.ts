@@ -75,3 +75,9 @@ test("the hourly pass drops events past the window and all of them 30 days after
   await purgeOldGoogleEvents(db!.pg.query);
   assert.deepEqual((await stored(user)).map((row) => row.external_id), ["kept", "own"]);
 });
+
+test("a registration number in an event title is masked before it is stored", { skip }, async () => {
+  const user = await connected();
+  await sync(user, [event("id", 1, "서류 제출 900101-1234567")]);
+  assert.equal((await stored(user))[0].title, "서류 제출 900101-1******");
+});

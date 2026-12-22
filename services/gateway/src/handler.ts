@@ -7,6 +7,7 @@
 
 import type { Deps, FrontEnv } from "./types.ts";
 import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors } from "./http.ts";
+import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
 import { health, liveness } from "./routes/health.ts";
@@ -56,7 +57,8 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
   }
 }
 
-async function route(request: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
+async function route(received: Request, env: FrontEnv, deps: Deps, url: URL, path: string, rid: string): Promise<Response> {
+  const request = await maskResidentNumbersInBody(received, path);
   const now = deps.now ?? (() => new Date());
   const limits = deps.limits ?? { user: 600, public: 60, windowMs: 60_000 };
   if ((request.method === "GET" || request.method === "HEAD")
