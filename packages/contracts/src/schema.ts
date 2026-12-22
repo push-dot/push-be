@@ -3035,7 +3035,7 @@ export interface paths {
         };
         /**
          * Google OAuth callback
-         * @description Google redirects here. Redirects to the client redirectUri with ?code=<integrationCode> (valid 60 seconds). 503 NOT_CONFIGURED when Google is not configured. Token exchange failure is 502 PROVIDER_ERROR.
+         * @description Google redirects here. Redirects to the client redirectUri with ?code=<integrationCode> (valid 60 seconds). When the user cancels or sends no code it redirects with status=error&reason=authorization_denied. A failed token exchange redirects with status=error&reason=exchange_failed. 503 NOT_CONFIGURED when Google is not configured.
          */
         get: operations["getIntegrationsGoogleCallback"];
         put?: never;
