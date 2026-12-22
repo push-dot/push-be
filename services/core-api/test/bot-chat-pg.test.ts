@@ -198,6 +198,86 @@ test("a queued job starts with one status row that carries its phase, its start 
   assert.deepEqual(status.map((row) => row.payload), [{ text: "대기 중", phase: "queued", ahead: 3, since: status[0].queued_at }]);
 });
 
+test("the same request key and text is the same send", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "SameKey");
+  const key = crypto.randomUUID();
+
+  const first = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "같은 질문" }, db.pg.query, key);
+  const again = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "같은 질문" }, db.pg.query, key);
+
+  assert.deepEqual([first.status, again.status], [202, 202]);
+  assert.equal(jobIdOf(again), jobIdOf(first));
+  const [thread] = await threadsOf(bot.id);
+  assert.equal((await rows("SELECT 1 FROM messages WHERE conversation_id = $1::uuid", [thread.id])).length, 1);
+});
+
+test("a used request key with another text is refused and stores nothing", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "OtherText");
+  const key = crypto.randomUUID();
+  const first = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "처음 질문" }, db.pg.query, key);
+  assert.equal(first.status, 202);
+
+  const conflict = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "다른 질문" }, db.pg.query, key);
+
+  assert.deepEqual([conflict.status, conflict.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
+  const [thread] = await threadsOf(bot.id);
+  assert.equal((await rows("SELECT id FROM ai_jobs WHERE user_id = $1::uuid", [user.id])).length, 1);
+  assert.deepEqual(await rows("SELECT text FROM messages WHERE conversation_id = $1::uuid", [thread.id]), [{ text: "처음 질문" }]);
+});
+
+test("a used request key on another bot's thread is refused", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const firstBot = await companyBot(user, "FirstThread");
+  const otherBot = await companyBot(user, "OtherThread");
+  const key = crypto.randomUUID();
+  assert.equal((await call(user, "POST", `/bots/${firstBot.id}/messages/stream`, { text: "안녕" }, db.pg.query, key)).status, 202);
+
+  const conflict = await call(user, "POST", `/bots/${otherBot.id}/messages/stream`, { text: "안녕" }, db.pg.query, key);
+
+  assert.deepEqual([conflict.status, conflict.error?.code], [409, "IDEMPOTENCY_CONFLICT"]);
+  assert.equal((await rows("SELECT id FROM ai_jobs WHERE user_id = $1::uuid", [user.id])).length, 1);
+});
+
+test("two sends at once with one request key make one job and one message", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "AtOnce");
+  const key = crypto.randomUUID();
+  const { pg } = db;
+
+  const sends = await Promise.all(["하나", "둘"].map((text) =>
+    call(user, "POST", `/bots/${bot.id}/messages/stream`, { text }, pg.query, key)));
+
+  assert.deepEqual(sends.map((send) => send.status).sort((a, b) => a - b), [202, 409]);
+  const [thread] = await threadsOf(bot.id);
+  const messages = await rows("SELECT text FROM messages WHERE conversation_id = $1::uuid", [thread.id]);
+  assert.equal(messages.length, 1);
+  assert.ok(["하나", "둘"].includes(String(messages[0].text)));
+  const [job] = await rows("SELECT payload->>'text' AS text FROM ai_jobs WHERE user_id = $1::uuid", [user.id]);
+  assert.equal(job.text, messages[0].text);
+});
+
+test("two sends at once with one key and one text share one job", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await companyBot(user, "AtOnceSame");
+  const key = crypto.randomUUID();
+  const { pg } = db;
+
+  const sends = await Promise.all([0, 1].map(() =>
+    call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "같은 질문" }, pg.query, key)));
+
+  assert.deepEqual(sends.map((send) => send.status), [202, 202]);
+  assert.equal(jobIdOf(sends[0]), jobIdOf(sends[1]));
+  const [thread] = await threadsOf(bot.id);
+  assert.equal((await rows("SELECT 1 FROM messages WHERE conversation_id = $1::uuid", [thread.id])).length, 1);
+});
+
 test("without consent a send creates no thread and a card answer starts no run", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const stranger = await db.person("PRO", false);
