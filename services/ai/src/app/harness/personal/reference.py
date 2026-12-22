@@ -4,7 +4,7 @@ from uuid import UUID
 
 from app.config import load_config
 from app.domain.plan_levers import levers_for
-from app.domain.reference_text import prompt_lines, prompt_samples, template_lines
+from app.domain.reference_text import prompt_lines, prompt_samples
 from app.infrastructure.store_jobs import ReferenceSampleStore
 
 
@@ -28,10 +28,10 @@ async def reference_lines(db, user_id, conversation_id=None) -> list[str]:
         return []
     score = await _score(store, uid, conversation_id)
     levers = levers_for("PERSONAL", ctx.get("plan"), load_config())
-    samples = await store.list_writing_reference(category)
+    samples = await store.list_for_prompt(category)
     picked = prompt_samples(
         samples, category, tenure, score, levers.tenure, levers.score_band)
-    return prompt_lines(picked) + template_lines(picked)
+    return prompt_lines(picked)
 
 
 async def _score(store, user_id, conversation_id):

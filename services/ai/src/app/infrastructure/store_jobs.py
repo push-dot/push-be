@@ -121,27 +121,29 @@ class GapAnalysisStore(Store):
 
 
 class ReferenceSampleStore(Store):
-    # Every reference data consent so far came from an app that required it, so none counts as given:
-    # no sample is written or read until the app asks for it on its own.
+    # Only an agreement to the 2.0 text counts (core-api consents.ts REFERENCE_VERSION).
+    # connected: the user has or had Calendar, Drive or Notion connected. The row stays after a disconnect.
     async def context(self, user_id: UUID):
         return await self.q().fetchrow(
             "SELECT u.plan AS plan, p.job_category AS job_category, "
-            "p.tenure_years AS tenure_years, false AS reference_data "
+            "p.tenure_years AS tenure_years, "
+            "COALESCE(c.reference_data AND c.reference_version = '2.0', false) AS reference_data, "
+            "EXISTS (SELECT 1 FROM connection_consents k WHERE k.user_id = u.id) AS connected "
             "FROM users u "
             "LEFT JOIN profiles p ON p.user_id = u.id "
+            "LEFT JOIN user_consents c ON c.user_id = u.id "
             "WHERE u.id = $1",
             user_id)
 
     async def insert(self, sample_id, source_user_id, job_category, tenure_years,
-                     fit_score, band, plan, features, sentence_templates,
-                     part_scores) -> None:
+                     fit_score, band, plan, features, part_scores) -> None:
         await self.q().execute(
             "INSERT INTO reference_samples ("
             "id, source_user_id, job_category, tenure_years, fit_score, score_band, "
-            "part_scores, plan, features, sentence_templates) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            "part_scores, plan, features) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             sample_id, source_user_id, job_category, tenure_years, fit_score, band,
-            dump(part_scores), plan, dump(features), dump(sentence_templates))
+            dump(part_scores), plan, dump(features))
 
     async def application_owner(self, application_id, company_id):
         return await self.q().fetchval(
@@ -159,15 +161,7 @@ class ReferenceSampleStore(Store):
 
     async def list_for_prompt(self, job_category):
         rows = await self.q().fetch(
-            "SELECT job_category, tenure_years, score_band, features "
-            "FROM reference_samples WHERE job_category = $1 "
-            "ORDER BY created_at DESC LIMIT 500",
-            job_category)
-        return [dict(row) for row in rows]
-
-    async def list_writing_reference(self, job_category):
-        rows = await self.q().fetch(
-            "SELECT job_category, tenure_years, score_band, features, sentence_templates "
+            "SELECT source_user_id, job_category, tenure_years, score_band, features "
             "FROM reference_samples WHERE job_category = $1 "
             "ORDER BY created_at DESC LIMIT 500",
             job_category)

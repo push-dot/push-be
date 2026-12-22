@@ -1203,7 +1203,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             if quick_block is not None:
                 extras.append(quick_block)
             if lines:
-                # Sentence templates come from other users' documents.
                 extras.append(
                     SystemMessage(
                         content=as_data("\n".join(lines), "reference_samples")

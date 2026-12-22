@@ -19,8 +19,8 @@ const memory2Required = (env: Ctx["env"]): boolean => env.MEMORY_CONSENT_2_REQUI
 export const AI_TRANSFER_VERSION = "1.0";
 /** The reference data text a client must have shown. */
 export const REFERENCE_VERSION = "2.0";
-/** True only on a server that neither stores nor uses sentences of a document. Until then nobody is asked and nothing is turned on. */
-export const REFERENCE_AVAILABLE = false;
+/** False means nobody is asked and nothing is turned on. The 2.0 text promises that no sentence of a document is stored or used. */
+export const REFERENCE_AVAILABLE = true;
 const REQUIRED = ["age14", "serviceTerms", "privacy"] as const;
 const SELECT = "SELECT reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at, ai_transfer_version, ai_transfer_at, conversation_memory, conversation_memory_at, conversation_memory_version, ai_transfer_needs(ai_transfer_version) AS ai_transfer_needs, reference_version, reference_at, reference_cancelled_at FROM user_consents WHERE user_id = $1";
 const MEMORY_UPSERT = "INSERT INTO user_consents (user_id, conversation_memory, conversation_memory_at, conversation_memory_version) "

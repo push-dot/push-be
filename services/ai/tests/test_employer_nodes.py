@@ -191,6 +191,7 @@ async def test_interview_rewrites_then_drops_banned_questions():
 
 def _sample(i, has_metric=True):
     return {
+        "source_user_id": i,
         "job_category": "백엔드",
         "tenure_years": 5,
         "score_band": 80,
@@ -199,18 +200,17 @@ def _sample(i, has_metric=True):
             "tech_depth": "concrete",
             "links_experience": i % 2 == 0,
         },
-        "sentence_templates": ["{대상}의 {문제}를 해결했다"],
     }
 
 
-def test_baseline_needs_thirty_samples_and_never_leaks_templates():
+def test_baseline_needs_samples_of_thirty_people():
     few = [_sample(i) for i in range(29)]
     assert baseline_stats(few, "백엔드", 5, 82, "plus1", "up1")["used"] is False
     many = [_sample(i, has_metric=i < 24) for i in range(30)]
     stats = baseline_stats(many, "백엔드", 5, 82, "plus1", "up1")
     assert stats["used"] and stats["sample_count"] == 30 and stats["metric_ratio"] == 0.8
     lines = "\n".join(baseline_lines(stats))
-    assert "{대상}" not in lines and "80%" in lines
+    assert "80%" in lines
 
 
 @pytest.mark.parametrize("window", ["same", "plus1", "plus2", "all"])

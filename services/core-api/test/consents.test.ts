@@ -29,7 +29,7 @@ type AiTransfer = { version: string | null; at: string | null; aiTransferValid: 
 type Memory = { enabled: boolean; consentVersion: string; coversSavedMemories: boolean; version: string | null; at: string | null };
 type ConsentBody = { data: { referenceData: boolean; updatedAt: string | null; terms: Terms; aiTransfer: AiTransfer; conversationMemory: Memory } };
 const EMPTY_AI: AiTransfer = { version: null, at: null, aiTransferValid: false };
-const NO_REFERENCE = { available: false, version: null, at: null, askAgain: false };
+const NO_REFERENCE = { available: true, version: null, at: null, askAgain: false };
 const NO_MEMORY: Memory = { enabled: false, consentVersion: "1.1", coversSavedMemories: false, version: null, at: null };
 const EMPTY_TERMS: Terms = {
   version: null,

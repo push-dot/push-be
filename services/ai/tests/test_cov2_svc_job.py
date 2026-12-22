@@ -248,7 +248,7 @@ async def test_analyze_requires_evidence_use_approval():
 
 # ---- reference samples ----------------------------------------------------
 
-_CTX = {"reference_data": True, "job_category": "dev", "tenure_years": 3,
+_CTX = {"reference_data": True, "connected": False, "job_category": "dev", "tenure_years": 3,
         "plan": "PRO"}
 
 
