@@ -59,7 +59,7 @@ const recording = (thread: Thread | null) => {
       return { rows: [{ dedupe_key: key }], rowCount: 1 };
     }
     if (sql.includes("FROM conversations")) {return { rows: thread ? [thread] : [], rowCount: thread ? 1 : 0 };}
-    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]" }], rowCount: 1 };}
+    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push" }], rowCount: 1 };}
     return { rows: [], rowCount: 0 };
   };
   const fetchImpl: typeof fetch = async (_input, init) => {

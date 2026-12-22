@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from app.workers.handlers.notify import data_for
+from app.workers.handlers.notify import ExpoUnavailable, data_for
 
 KEY = re.compile(r"^[a-z0-9][a-z0-9.-]{0,63}$")
 PUSH_BATCH = 100
@@ -130,12 +130,16 @@ async def broadcast(db, notice: Notice, now, push: Push | None, mail: Mail | Non
     if claimed is None:
         return None
     recipients, devices, emails = claimed
-    messages = [{"to": device["token"], "title": notice.title, "body": notice.body,
+    messages = [{"app": device["app"], "to": device["token"], "title": notice.title, "body": notice.body,
                  "data": data_for(device["app"], notice.target)} for device in devices]
     pushed, refused = 0, Counter()
     if push is not None:
         for start in range(0, len(messages), PUSH_BATCH):
-            pushed += await push(messages[start:start + PUSH_BATCH], refused)
+            batch = messages[start:start + PUSH_BATCH]
+            try:
+                pushed += await push(batch, refused)
+            except ExpoUnavailable:
+                refused["unavailable"] += len(batch)
     emailed = await mail(notice.key, emails, notice.mail) if mail is not None and notice.mail is not None else 0
     await db.finish_notice(notice.key, pushed, dict(refused), emailed, now)
     return {"key": notice.key, "effectiveOn": notice.target["effectiveOn"], "recipients": recipients, "devices": len(messages), "pushed": pushed,

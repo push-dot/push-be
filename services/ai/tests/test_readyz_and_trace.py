@@ -194,7 +194,7 @@ async def test_expo_push_sends_and_logs_the_bound_trace_id(caplog):
     client = _ExpoClient()
     push = expo_push("token", client)
     with caplog.at_level(logging.INFO), bind_trace_id("job-5"):
-        assert await push([{"to": "device"}]) == 1
+        assert await push([{"app": "push", "to": "device"}]) == 1
     assert client.headers["X-Trace-Id"] == "job-5"
     logged = [json.loads(r.message) for r in caplog.records if r.message.startswith("{")]
     assert any(row.get("event") == "expo.push" and row.get("trace_id") == "job-5" for row in logged)

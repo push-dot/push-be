@@ -3,6 +3,7 @@ import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 
 const EXPO_PUSH = "https://exp.host/--/api/v2/push/send";
+const APPS = ["push", "push-bot"];
 
 // push-bot is an Exact iOS app: no app code runs when a push arrives, and a tap opens only `data.navigate`.
 // The path is the app screen itself, so Exact quiet_push_when_shown can hide a push for the screen in use.
@@ -40,8 +41,6 @@ export const deliverPush = async (
   // Only this app's devices (a feature one app has, like Code in push-bot). Null: every device the source allows.
   app: string | null = null,
 ): Promise<void> => {
-  const token = ctx.env.EXPO_ACCESS_TOKEN?.trim() ?? "";
-  if (!token) {return;}
   let rows;
   try {
     // No push during the 30-day deletion grace period. Bot and Code pushes go only to push-bot devices (owner decision).
@@ -51,20 +50,32 @@ export const deliverPush = async (
     throw error;
   }
   if (!rows.rows.length) {return;}
-  const messages = rows.rows.map((row) => ({ to: String(row.token), title, body, data: dataFor(row.app, data) }));
-  const fetchImpl = ctx.deps.fetch ?? fetch;
+  const batches = APPS.flatMap((name) => {
+    const own = rows.rows.filter((row) => row.app === name);
+    return own.length > 0 ? [own.map((row) => ({ to: String(row.token), title, body, data: dataFor(row.app, data) }))] : [];
+  });
+  const unknown = rows.rows.length - batches.flat().length;
+  if (unknown > 0) {console.warn(`expo push: ${unknown} devices skipped, their app is unknown`);}
+  await Promise.all(batches.map((messages) => send(ctx, messages)));
+};
+
+/** One app per request: the apps are two Expo projects, and Expo refuses a whole request that mixes them. */
+const send = async (ctx: Ctx, messages: Array<JsonObject>): Promise<void> => {
+  // Expo needs the access token only when the account turns on enhanced push security.
+  const token = ctx.env.EXPO_ACCESS_TOKEN?.trim() ?? "";
   try {
-    await fetchImpl(EXPO_PUSH, {
+    const res = await (ctx.deps.fetch ?? fetch)(EXPO_PUSH, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${token}`,
+        ...(token ? { authorization: `Bearer ${token}` } : undefined),
         "content-type": "application/json",
         accept: "application/json",
         "x-trace-id": ctx.traceId ?? ctx.rid,
       },
       body: JSON.stringify(messages),
     });
-  } catch {
-    return;
+    if (!res.ok) {console.warn(`expo push: ${messages.length} refused with status ${res.status}`);}
+  } catch (error) {
+    console.warn(`expo push: ${messages.length} not sent: ${error instanceof Error ? error.name : "unknown error"}`);
   }
 };
