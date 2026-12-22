@@ -70,6 +70,10 @@ async def person(db):
         user,
         str(user),
     )
+    await db.q().execute(
+        "INSERT INTO user_consents (user_id, conversation_memory, ai_transfer_version, ai_transfer_at) "
+        "VALUES ($1, true, '1.0', now())", user
+    )
     return user
 
 
@@ -279,3 +283,17 @@ async def test_run_due_runs_a_user_once_per_day(db):
         await db.q().fetchval("SELECT last_run_at FROM memory_tidy_state WHERE user_id = $1", user)
         == ran_at
     )
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE user_consents SET conversation_memory = false WHERE user_id = $1",
+    "UPDATE user_consents SET ai_transfer_version = NULL, ai_transfer_at = NULL WHERE user_id = $1",
+    "UPDATE users SET deletion_requested_at = now() WHERE id = $1",
+])
+async def test_run_due_skips_a_user_who_opted_out_or_is_leaving(db, change):
+    user = await person(db)
+    await memories.remember(db, user, "원격 근무를 원해요")
+    await db.q().execute(change, user)
+    asked = []
+    await memory_tidy.run_due(db, propose_factory=lambda uid: asked.append(uid), now=utcnow())
+    assert user not in asked

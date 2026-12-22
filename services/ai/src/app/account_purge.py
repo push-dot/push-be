@@ -27,6 +27,7 @@ RETENTION = {
     "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
     "profile_change": "30 days",  # profile_changes: the values kept for 되돌리기, after the change
+    "memory_tombstone": "30 days",  # user_memory_tombstones (a keyed hash): after the user deleted the memory
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
 }
 
@@ -159,6 +160,10 @@ PROFILE_CHANGES_SQL = (
 )
 
 # The thread itself stays; only its recall copy ages out.
+MEMORY_TOMBSTONES_SQL = (
+    "DELETE FROM user_memory_tombstones WHERE ctid IN (SELECT ctid FROM user_memory_tombstones "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
 CONVERSATION_MEMORIES_SQL = (
     "DELETE FROM conversation_memories WHERE ctid IN (SELECT ctid FROM conversation_memories "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
@@ -223,6 +228,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, LINKS_SQL, "document")
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
     await _sweep(pool, PROFILE_CHANGES_SQL, "profile_change")
+    await _sweep(pool, MEMORY_TOMBSTONES_SQL, "memory_tombstone")
     await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
     if storage_dir and keys:
         # Up to 50 users' files: keep the unlinks off the event loop.
