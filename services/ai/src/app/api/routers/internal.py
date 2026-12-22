@@ -8,15 +8,21 @@ reaches this worker through the service binding.
 
 from __future__ import annotations
 
+import logging
+from typing import Literal
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from app.api.deps import data
 from app.api.errors import error_body, request_id_of
+from app.embedding.check import CHECKS
 from app.jobs import schedule_chat_job
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -49,6 +55,10 @@ class EventReq(BaseModel):
 class EventClassifyReq(BaseModel):
     user_id: UUID = Field(alias="userId")
     events: list[EventReq] = Field(default_factory=list, max_length=50)
+
+
+class ProviderCheckReq(BaseModel):
+    scenario: Literal["embedding", "rerank"]
 
 
 @router.post("/internal/chat/schedule")
@@ -135,3 +145,27 @@ async def classify_external_events(request: Request) -> JSONResponse:
             content=error_body("NOT_CONFIGURED", "event classification is not configured",
                                request_id_of(request)))
     return data(200, {"decisions": decisions})
+
+
+@router.post("/internal/providers/check")
+async def check_provider(request: Request) -> JSONResponse:
+    """One live embedding or rerank call on fixed texts, for the daily provider check workflow."""
+    if request.headers.get("x-push-internal") != "1":
+        return JSONResponse(
+            status_code=404,
+            content=error_body("NOT_FOUND", "resource not found", request_id_of(request)))
+    try:
+        req = ProviderCheckReq.model_validate_json(await request.body())
+    except ValidationError:
+        return JSONResponse(
+            status_code=400,
+            content=error_body("VALIDATION_ERROR", "invalid request body", request_id_of(request)))
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await CHECKS[req.scenario](client)
+    except Exception as err:
+        logger.warning("provider check failed: %s %s", req.scenario, type(err).__name__)
+        return JSONResponse(
+            status_code=502,
+            content=error_body("UPSTREAM_ERROR", "provider check failed", request_id_of(request)))
+    return data(200, {"scenario": req.scenario, "ok": True})

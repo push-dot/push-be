@@ -8,7 +8,10 @@ import logging
 
 import httpx
 import pytest
+from fastapi import FastAPI
 
+from app.api.routers import internal as internal_router
+from app.embedding.check import EMBED_TEXTS
 from scripts import provider_check
 
 
@@ -19,7 +22,8 @@ def _staging_env(monkeypatch):
     monkeypatch.setenv("EMBEDDING_API_KEY", "test-embedding-key")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
     monkeypatch.setenv("RERANK_PROVIDER", "similarity")
-    for name in ("DATABASE_URL", "BILLING_PG_URL", "PGHOST", "EVAL_ACCOUNT_EMAIL"):
+    for name in ("DATABASE_URL", "BILLING_PG_URL", "PGHOST", "EVAL_ACCOUNT_EMAIL",
+                 "PROVIDER_CHECK_AI_ORIGIN"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -74,7 +78,7 @@ async def test_http_500_fails_that_scenario_and_exits_one(caplog):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/embeddings"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(provider_check.EMBED_TEXTS):
+            if len(body["input"]) == len(EMBED_TEXTS):
                 return httpx.Response(500, json={"error": {"message": "boom"}})
         return _ok(request)
 
@@ -93,7 +97,7 @@ async def test_wrong_vector_count_is_schema(caplog):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/embeddings"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(provider_check.EMBED_TEXTS):
+            if len(body["input"]) == len(EMBED_TEXTS):
                 return _embeddings(request, count=1)
         return _ok(request)
 
@@ -136,7 +140,7 @@ async def test_first_failure_then_retry_succeeds(caplog):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/embeddings"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(provider_check.EMBED_TEXTS):
+            if len(body["input"]) == len(EMBED_TEXTS):
                 calls["embedding"] += 1
                 if calls["embedding"] == 1:
                     return httpx.Response(500, json={})
@@ -173,3 +177,48 @@ async def test_production_database_url_refuses_to_start(monkeypatch):
     with pytest.raises(SystemExit) as stop:
         await provider_check.run(transport=httpx.MockTransport(_ok))
     assert stop.value.code == 2
+
+
+async def test_with_an_origin_the_server_runs_embedding_and_rerank(monkeypatch, caplog):
+    monkeypatch.setenv("PROVIDER_CHECK_AI_ORIGIN", "https://ai.test")
+    monkeypatch.setenv("AI_SHARED_SECRET", "shared")
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert not request.url.path.endswith("/embeddings")
+        if request.url.path == "/internal/providers/check":
+            assert request.headers["x-push-ai-secret"] == "shared"
+            scenario = json.loads(request.content)["scenario"]
+            asked.append(scenario)
+            return httpx.Response(200 if scenario == "embedding" else 502, json={})
+        return _ok(request)
+
+    with caplog.at_level(logging.INFO, logger="provider_check"):
+        code = await provider_check.run(transport=httpx.MockTransport(handler))
+    assert code == 1
+    assert asked == ["embedding", "rerank", "rerank"]
+    assert _rows(caplog)["embedding"]["status"] == "ok"
+    assert _rows(caplog)["rerank"]["error"] == "http_502"
+
+
+@pytest.mark.parametrize(("scenario", "embed_status", "internal", "status"), [
+    ("embedding", 200, "1", 200),
+    ("rerank", 200, "1", 200),
+    ("embedding", 500, "1", 502),
+    ("chat", 200, "1", 400),
+    ("embedding", 200, "", 404),
+])
+async def test_server_route(monkeypatch, scenario, embed_status, internal, status):
+    app = FastAPI()
+    app.include_router(internal_router.router)
+    real = httpx.AsyncClient
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return _embeddings(request) if embed_status == 200 else httpx.Response(embed_status)
+
+    monkeypatch.setattr(internal_router.httpx, "AsyncClient",
+                        lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    async with real(transport=httpx.ASGITransport(app=app), base_url="http://ai") as client:
+        resp = await client.post("/internal/providers/check", json={"scenario": scenario},
+                                 headers={"x-push-internal": internal})
+    assert resp.status_code == status

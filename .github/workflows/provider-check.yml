@@ -16,6 +16,7 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: staging
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,10 +36,9 @@ jobs:
         env:
           APP_ENV: staging
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY }}
-          EMBEDDING_PROVIDER: ${{ vars.EMBEDDING_PROVIDER }}
-          EMBEDDING_API_MODEL: ${{ vars.EMBEDDING_API_MODEL }}
-          RERANK_PROVIDER: ${{ vars.RERANK_PROVIDER }}
+          # Embedding and rerank run on the server: the embedding server is not public.
+          PROVIDER_CHECK_AI_ORIGIN: https://${{ vars.AI_HOST }}
+          AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
         run: uv run --no-sync python scripts/provider_check.py
 
