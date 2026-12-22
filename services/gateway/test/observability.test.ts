@@ -167,3 +167,19 @@ test("a 500 log drops internal, signature and client-IP headers", async (t) => {
   assertBody<LogRecord>(logged);
   assert.equal(logged.headers, undefined);
 });
+
+test("a 5xx answer is reported to the dispatcher, a normal one is not", async (t) => {
+  const calls = stubFetch(t);
+  const env = { APP_ENV: "production", DISPATCH_ORIGIN: "https://dispatch.example/", DISPATCH_SECRET: "s" };
+  const answer = async (path: string): Promise<number> => {
+    const pending: Array<Promise<unknown>> = [];
+    const res = await worker.fetch(new Request(`https://push-be.example${path}`), env, { waitUntil: (promise) => pending.push(promise) });
+    await Promise.all(pending);
+    return res.status;
+  };
+
+  assert.equal(await answer("/healthz"), 200);
+  assert.equal(calls.length, 0);
+  assert.ok(await answer("/api/v1/postings") >= 500);
+  assert.deepEqual(calls.map((call) => call.url), ["https://dispatch.example/internal/server-error"]);
+});

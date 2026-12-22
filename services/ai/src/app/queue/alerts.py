@@ -1,15 +1,25 @@
+import logging
 import os
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 import httpx
 
-from app.queue.config import ALERT_PREFIX, QUEUE_GROUPS
+from app.queue.config import ALERT_PREFIX, QUEUE_GROUPS, SERVER_ERRORS_KEY
+
+logger = logging.getLogger(__name__)
 
 DEBOUNCE = timedelta(minutes=30)
 # A condition that is renamed or removed is never evaluated again, so its key must expire on its own.
-ALERT_TTL = timedelta(hours=24)
+ALERT_TTL = timedelta(hours=48)
 WAIT_LIMIT_S = 120
 DEAD_WINDOW = timedelta(minutes=10)
+SERVER_ERROR_WINDOW = timedelta(minutes=10)
+SERVER_ERROR_LIMIT = 5
+# Money left at OpenRouter: told once a day while it stays low.
+BALANCE_LIMITS_USD = (10, 5)
+KEY_LIMIT_RATIO = 0.8
+REPEAT = {f"ai_balance_{usd}": timedelta(hours=24) for usd in BALANCE_LIMITS_USD} | {"ai_key_limit": timedelta(hours=24)}
 DB_LIMIT_BYTES = 1 << 30
 DB_ALERT_RATIO = 0.8
 RED = 0xE74C3C
@@ -21,10 +31,45 @@ async def redis_conditions(queue, now) -> dict:
              for name, group in QUEUE_GROUPS.items()}
     worst = max(waits, key=waits.get)
     dead = await queue.dead_since(now - DEAD_WINDOW)
+    refused = [str(key).split(":")[2] async for key in queue.redis.scan_iter(match="circuit:provider:*:failures")]
+    since = (now - SERVER_ERROR_WINDOW).timestamp()
+    errors = int(await queue.redis.zcount(SERVER_ERRORS_KEY, since, "+inf"))
     return {
         "queue_wait": (waits[worst] > WAIT_LIMIT_S, f"{worst} {waits[worst]}s"),
         "dead_recent": (dead > 0, f"{dead} dead in 10 min"),
+        # The worker records only 401 and 402 answers there, and the key lives two minutes (queue/circuit.py).
+        "provider_refused": (bool(refused), f"AI provider answered 401 or 402: {', '.join(sorted(refused)) or 'none'}"),
+        "server_errors": (errors >= SERVER_ERROR_LIMIT, f"{errors} answers with 5xx in 10 min"),
     }
+
+
+async def record_server_error(redis, now) -> None:
+    moment = now.timestamp()
+    await redis.zadd(SERVER_ERRORS_KEY, {f"{moment}:{uuid4().hex}": moment})
+    await redis.zremrangebyscore(SERVER_ERRORS_KEY, "-inf", moment - SERVER_ERROR_WINDOW.total_seconds())
+    await redis.expire(SERVER_ERRORS_KEY, int(SERVER_ERROR_WINDOW.total_seconds()))
+
+
+async def provider_conditions(client: httpx.AsyncClient, key: str, base_url: str) -> dict:
+    """The credit left on the OpenRouter account and on this key. {} when it did not answer: no false recovery."""
+    out = {}
+    headers = {"authorization": f"Bearer {key}"}
+    for path in ("/credits", "/key"):
+        try:
+            resp = await client.get(base_url.rstrip("/") + path, headers=headers)
+            data = resp.json().get("data") if resp.is_success else None
+            if data is None:
+                logger.warning("provider balance check %s answered %s", path, resp.status_code)
+            elif path == "/credits":
+                left = float(data["total_credits"]) - float(data["total_usage"])
+                out |= {f"ai_balance_{usd}": (left < usd, f"{left:.2f} USD left at OpenRouter")
+                        for usd in BALANCE_LIMITS_USD}
+            elif data.get("limit"):
+                used = 1 - float(data["limit_remaining"]) / float(data["limit"])
+                out["ai_key_limit"] = (used >= KEY_LIMIT_RATIO, f"{used:.0%} of the key limit used")
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as err:
+            logger.warning("provider balance check %s failed: %s", path, type(err).__name__)
+    return out
 
 
 def db_conditions(stats, neon: dict, billing_alerts: int) -> dict:
@@ -54,7 +99,7 @@ class Alerts:
         debounce and still sends the recovery; without it, in memory."""
         for name, (firing, detail) in conditions.items():
             last = await self._last(redis, name)
-            if firing and (last is None or now - last >= DEBOUNCE):
+            if firing and (last is None or now - last >= REPEAT.get(name, DEBOUNCE)):
                 await self.send(name, detail, now, recovered=False)
                 await self._remember(redis, name, now)
             elif firing and redis is not None:
