@@ -25,6 +25,10 @@ from app.queue.streams import StreamQueue
 logger = logging.getLogger(__name__)
 
 BATCH = 500
+# The hourly pass is due when this key is gone. It lives in Redis, so a restart does not start the hour again,
+# and only the process that sets it runs the pass.
+SWEEP_KEY = "dispatcher:sweep"
+SWEEP_CHECK_S = 60
 # A finished job whose reservation is still RESERVED this long after is reconciled.
 RECONCILE_AFTER_S = 300
 
@@ -135,6 +139,12 @@ class Dispatcher:
         async with self._pass:
             return await self._run_once(now, maintain)
 
+    async def sweep_if_due(self, now) -> bool:
+        if not await self.queue.redis.set(SWEEP_KEY, now.isoformat(), nx=True, px=int(SWEEP_S * 1000)):
+            return False
+        await self.run_once(now, maintain=True)
+        return True
+
     async def send_due_notices(self, now) -> list[dict]:
         db = await self.open_db()
         try:
@@ -241,8 +251,7 @@ class Dispatcher:
                         logger.exception("dispatcher periodic task failed")
 
         return [
-            spawn(every(SWEEP_S, lambda now: self.run_once(now, maintain=True)),
-                  name="dispatcher.sweep"),
+            spawn(every(SWEEP_CHECK_S, self.sweep_if_due), name="dispatcher.sweep"),
             spawn(every(ALERT_S, self.check_alerts), name="dispatcher.alerts"),
             spawn(every(PROMOTE_S, self.tick), name="dispatcher.promote"),
         ]

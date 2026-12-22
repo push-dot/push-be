@@ -610,3 +610,28 @@ async def test_messages_older_than_30_days_are_listed_first_and_deleted_only_whe
     assert await queue.expire(NOW, True) == {"q:chat": old, "q:dead": old}
     assert (await redis.xlen("q:chat"), await redis.xlen("q:dead")) == (1, 1)
     assert await queue.expire(NOW, True) == {}
+
+
+async def test_restarts_every_half_period_do_not_put_off_the_hourly_pass(monkeypatch):
+    monkeypatch.setattr("app.queue.dispatcher.SWEEP_S", 0.4)
+    redis = FakeRedis(decode_responses=True)
+    ran = []
+
+    async def boot() -> bool:
+        box, _ = dispatcher(redis)
+
+        async def run_once(now, *, maintain=False):
+            ran.append(maintain)
+
+        monkeypatch.setattr(box, "run_once", run_once)
+        # Two processes at once, as during a deploy: one of them runs the pass.
+        other, _ = dispatcher(redis)
+        monkeypatch.setattr(other, "run_once", run_once)
+        return sum(await asyncio.gather(box.sweep_if_due(NOW), other.sweep_if_due(NOW)))
+
+    started = []
+    for _ in range(6):
+        started.append(await boot())
+        await asyncio.sleep(0.21)
+    assert started == [1, 0, 1, 0, 1, 0]
+    assert ran == [True] * 3
