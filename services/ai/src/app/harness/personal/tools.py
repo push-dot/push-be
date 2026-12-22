@@ -18,11 +18,13 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from app.config import site_writes_off
 from app.domain.access_mode import AccessMode
 from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
 from app.domain.validators import validate_https_url
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data, page_text
 from app.harness.approval import (
     approval_conversation_id,
@@ -494,9 +496,6 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         summary if callable(summary) else lambda _args: summary,
         display=display, card_args=card_args,
     )
-
-
-SITE_ACTIONS_FLAG = "BOT_SITE_ACTIONS_ENABLED"
 
 
 def _flag_on(name: str) -> bool:
@@ -1564,7 +1563,7 @@ async def _get_fit_score(ctx: ToolContext, args: FitArgs) -> dict:
     user_id = None if query is None else _user_id(ctx)
     return await judge_fit(
         args.requirements, args.keywords, args.description, args.content,
-        await read_plan(query, user_id), gate=gate, job_id=job_id, user_id=user_id)
+        await read_plan(query, user_id), permit=AiPermit(ctx.db.q if ctx.db else None, user_id), gate=gate, job_id=job_id, user_id=user_id)
 
 
 async def _prepare_interview(ctx: ToolContext, args: PrepareArgs) -> dict:
@@ -1660,7 +1659,7 @@ async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
 
     A second read of the same text in one thread is a one-line reference.
     """
-    if args.name == "site_apply" and not _flag_on(SITE_ACTIONS_FLAG):
+    if args.name == "site_apply" and site_writes_off():
         return {"error": "NOT_FOUND"}
     try:
         text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
@@ -2045,9 +2044,13 @@ FLAG_TOOL_ENV = {
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",
-    # External recruiting-site login, form filling and submit. Off unless the flag is on.
-    **{tool.name: SITE_ACTIONS_FLAG for tool in (*SITE_TOOLS, *VAULT_TOOLS)},
 }
+
+
+# Reading a site stays on where site writes are off. A click can submit a form, so it counts as a write.
+# A secret is only ever asked for to log in somewhere, so the secure input goes with it.
+_SITE_WRITE_TOOLS = (frozenset(tool.name for tool in [*SITE_TOOLS, *VAULT_TOOLS])
+                     - {"site_open", "site_close", "view_page"})
 
 
 _TASK_TOOLS = frozenset({"list_tasks", "upsert_task", "suggest", "offer_check"})
@@ -2067,5 +2070,6 @@ def enabled_personal_tools() -> list[ToolSpec]:
         APPLY_LINK if tool.name == "apply_to_posting" and apply_on_web_only() else tool
         for tool in PERSONAL_TOOLS
         if not (tool.name in _TASK_TOOLS and tasks_off())
+        and not (tool.name in _SITE_WRITE_TOOLS and site_writes_off())
         and ((flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag))
     ]

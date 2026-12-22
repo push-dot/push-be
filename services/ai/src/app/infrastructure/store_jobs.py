@@ -1,11 +1,12 @@
 from __future__ import annotations
+
 from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, like_contains
+from app.jsonutil import dump
 
 _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, source_text, "
              "requirements, preferred, keywords, risks, deadline, language, archived, "
@@ -164,6 +165,8 @@ class ReferenceSampleStore(Store):
             application_id)
 
     async def list_for_prompt(self, job_category):
+        if not REFERENCE_AVAILABLE:
+            return []
         rows = await self.q().fetch(
             "SELECT source_user_id, job_category, tenure_years, score_band, features "
             "FROM reference_samples WHERE job_category = $1 "

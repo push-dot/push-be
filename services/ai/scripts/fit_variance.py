@@ -29,6 +29,13 @@ def _args() -> argparse.Namespace:
 async def _main(args: argparse.Namespace, posting: dict, document: str) -> None:
     from app.config import load_config
     from app.framework.fit_judge import judge_fit
+    from app.framework.permit import AiPermit
+
+    class MadeUpData(AiPermit):
+        """Run this on a made-up posting and resume only: there is nobody to ask."""
+
+        async def check(self) -> None:
+            return None
 
     config = load_config()
     views = []
@@ -36,7 +43,8 @@ async def _main(args: argparse.Namespace, posting: dict, document: str) -> None:
         view = await judge_fit(
             posting.get("requirements") or [], posting.get("keywords") or [],
             posting.get("description") or "", document, args.plan,
-            config=config, preferred=posting.get("preferred") or [])
+            config=config, preferred=posting.get("preferred") or [],
+            permit=MadeUpData(None, None))
         views.append(view)
         print(f"run {run + 1}: {view['fitScore']} {json.dumps(view['parts'])}")
     rows = {key: [view["parts"][key] for view in views] for key in views[0]["parts"]}

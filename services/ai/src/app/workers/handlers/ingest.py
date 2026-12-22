@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.domain.resident_number import mask_resident_numbers
+from app.framework.permit import AiPermit
 from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.harness.consent import TRANSFER_CODES
 from app.infrastructure.files import stored_bytes
@@ -12,7 +13,11 @@ from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
 from app.queue.worker import JobFailed
 from app.rag.readers import (
-    read_document, read_evidence, read_job, read_posting, read_source,
+    read_document,
+    read_evidence,
+    read_job,
+    read_posting,
+    read_source,
 )
 from app.rag.tenant import Tenant
 
@@ -168,7 +173,7 @@ async def _fill_profile_document(
         raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
     if plan is None:
         plan = await _plan_of(conn, user_id)
-    draft = await parse_draft(text, plan=plan, config=config)
+    draft = await parse_draft(text, permit=AiPermit(query, user_id), plan=plan, config=config)
     content, blocks = draft_to_document(draft, text)
     rows = [
         {"id": block.id, "text": block.text, "evidenceRefs": [], "claimStatus": "UNSUPPORTED"}

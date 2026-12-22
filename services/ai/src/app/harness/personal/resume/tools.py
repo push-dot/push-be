@@ -14,12 +14,13 @@ from pydantic import BaseModel, Field
 from app.domain.errors import DomainError, unreadable_source
 from app.domain.resident_number import mask_resident_numbers
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.harness.approval import site_host
 from app.harness.evidence_loop.workspace import put_body
 from app.harness.personal.resume.subject import github_links
 from app.harness.policy import Tier
-from app.infrastructure import files
 from app.harness.tools import OptionalId, ToolContext, ToolSpec
+from app.infrastructure import files
 from app.infrastructure.posting_fit_cache import read_plan
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.web_page import (
@@ -388,7 +389,7 @@ async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
     from app.harness.personal.tools import current_ai_gate
     return await judge_fit(
         args.requirements, args.keywords, args.description, content, plan,
-        gate=current_ai_gate(), job_id=ctx.usage_job_id or None, user_id=user_id)
+        permit=AiPermit(None if ctx.db is None else ctx.db.q, user_id), gate=current_ai_gate(), job_id=ctx.usage_job_id or None, user_id=user_id)
 
 
 def _artifact_id(ctx: ToolContext, name: str) -> str:

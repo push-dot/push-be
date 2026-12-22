@@ -37,7 +37,7 @@ type Answer = { status: number; data: Row; error?: { code: string; details?: { f
 type CallOptions = { key?: string | null; headers?: Record<string, string>; env?: Partial<CoreEnv>; deps?: Partial<Deps>; bearer?: boolean };
 
 const envOf = (user: Person, extra: Partial<CoreEnv> = {}): CoreEnv => ({
-  APP_ENV: "development", DEV_AUTH_TOKEN: DEV, DEV_USER_ID: user.id, QUEUE_BACKEND: "redis", VAULT_MASTER_KEY: MASTER, INTERNAL_API_SECRET: INTERNAL, ...extra,
+  APP_ENV: "development", BOT_SITE_ACTIONS_ENABLED: "true", DEV_AUTH_TOKEN: DEV, DEV_USER_ID: user.id, QUEUE_BACKEND: "redis", VAULT_MASTER_KEY: MASTER, INTERNAL_API_SECRET: INTERNAL, ...extra,
 });
 
 const call = async (user: Person, method: string, path: string, body?: unknown, options: CallOptions = {}): Promise<Answer> => {
@@ -692,6 +692,24 @@ test("the AI deletes a stored session, and a site disconnect removes it too", as
   assert.equal((await call(s.user, "DELETE", "/vault/sites/WWW.Saramin.co.kr")).status, 204);
   assert.deepEqual(await rows("SELECT domain FROM site_sessions WHERE user_id = $1::uuid", [s.user.id]), []);
   assert.equal((await sessionCall(s, "GET", domain)).status, 404);
+});
+
+test("production stores no secret and no site session; listing and deleting stay open", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const s = await scene();
+  await connectSite(s, "saramin.co.kr");
+  await rows("DELETE FROM vault_secrets WHERE user_id = $1::uuid", [s.user.id]);
+  const production = { env: { APP_ENV: "production", BOT_SITE_ACTIONS_ENABLED: "" } };
+  const ai = { ...AI(s.user), ...production };
+  const answers = [
+    await call(s.user, "PUT", "/internal/vault/site-sessions/saramin.co.kr", { cookies: [{ name: "sid", value: COOKIE, domain: "saramin.co.kr" }] }, ai),
+    await call(s.user, "POST", "/internal/vault/requests", { conversationId: s.conversation, jobId: s.job, kind: "SECURE_INPUT", payload: {} }, ai),
+  ];
+  for (const answer of answers) {assert.deepEqual([answer.status, answer.error?.code], [403, "FEATURE_DISABLED"], answer.text);}
+  for (const table of ["vault_secrets", "site_sessions"]) {
+    assert.deepEqual(await rows(`SELECT 1 FROM ${table} WHERE user_id = $1::uuid`, [s.user.id]), [], table);
+  }
+  assert.equal((await call(s.user, "DELETE", "/internal/vault/site-sessions/saramin.co.kr", undefined, ai)).status, 204);
 });
 
 test("site session routes are act-as only and refuse the wrong method", async (t) => {

@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote, urlsplit
 
+from app.config import site_writes_off
 from app.framework.tasks import spawn
 from app.harness.core_client import CoreError
 from app.harness.personal.fill_secret import _PROPS, _field_ok, _url_host, canonical_host
@@ -265,8 +266,11 @@ class SiteSession:
         self.handover_until = None
 
     async def save(self) -> None:
-        """Store this site's cookies and https origins. Values are never logged."""
+        """Store this site's cookies and https origins. Values are never logged. Where the Bot only
+        reads sites, cookies end with the session."""
         self._touch()
+        if site_writes_off():
+            return
         state = await self._context.storage_state()
         payload = _filter_state(state, self.domain)
         await self._core.call("PUT", _session_path(self.domain), user_id=self.user_id, json=payload)
@@ -547,6 +551,8 @@ class SiteBrowser:
         return await browser.new_context(storage_state=storage)
 
     async def _load(self, user_id: str, domain: str, core: Any) -> dict[str, Any]:
+        if site_writes_off():
+            return _empty_state()
         try:
             stored = await core.call("GET", _session_path(domain), user_id=user_id)
         except CoreError as err:

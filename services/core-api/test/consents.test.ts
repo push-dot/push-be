@@ -197,6 +197,40 @@ test("an AI transfer version without referenceData true is a validation error", 
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO user_consents")), false);
 });
 
+test("the AI transfer is agreed to and withdrawn without reference data", async () => {
+  for (const [aiTransfer, version] of [[true, "1.0"], [false, null]] as const) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const res = await handle(put({ aiTransfer }), env(), deps(authed(seen, async () => empty)));
+    assert.equal(res.status, 200);
+    const writes = seen.filter((call) => call.sql.includes("INSERT INTO user_consents"));
+    assert.equal(writes.length, 1);
+    assert.match(writes[0].sql, /ai_transfer_version/);
+    assert.deepEqual(writes[0].params, version ? [USER, version, NOW] : [USER]);
+  }
+});
+
+test("taking the AI transfer agreement back turns off the key of every run that is going", async () => {
+  resetLimits();
+  const seen: Array<Call> = [];
+  const sent: Array<{ url: string; method?: string; body: unknown }> = [];
+  let down = 1;
+  const res = await handle(put({ aiTransfer: false }), { ...env(), OPENROUTER_PROVISIONING_KEY: "provisioning" }, {
+    ...deps(authed(seen, async (sql) => (sql.includes("managed_key_hash") ? { rows: [{ hash: "h1" }, { hash: "h2" }], rowCount: 2 } : empty))),
+    fetch: async (input, init) => {
+      if (down > 0) {down -= 1; throw new Error("network");}
+      sent.push({ url: String(input), method: init?.method, body: init?.body });
+      return Response.json({});
+    },
+  });
+  assert.equal(res.status, 200);
+  assert.deepEqual(new Set(sent.map((call) => `${call.method} ${new URL(call.url).pathname} ${String(call.body)}`)), new Set([
+    'PATCH /api/v1/keys/h1 {"disabled":true}', 'PATCH /api/v1/keys/h2 {"disabled":true}',
+  ]));
+  const cleared = seen.findIndex((call) => call.sql.includes("ai_transfer_at = NULL"));
+  assert.ok(cleared >= 0 && cleared < seen.findIndex((call) => call.sql.includes("managed_key_hash")), "no new key can be made once the live ones are read");
+});
+
 test("turning reference data off deletes samples, stores false, and keeps the AI transfer", async () => {
   resetLimits();
   const seen: Array<Call> = [];

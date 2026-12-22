@@ -8,6 +8,7 @@ from pydantic import BaseModel, BeforeValidator, Field
 
 from app.config import load_config
 from app.domain import entities as ent
+from app.domain.errors import DomainError
 from app.domain.plan_levers import levers_for
 from app.domain.posting_fit import (
     fit_inputs,
@@ -18,6 +19,7 @@ from app.domain.posting_fit import (
     tech_ratio,
 )
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
+from app.framework.permit import AiPermit
 from app.framework.untrusted import DATA_RULE, as_data
 
 _SYSTEM = (
@@ -91,7 +93,7 @@ _MAX_OUTPUT_TOKENS = 12288  # model limit is 384000 (deepseek-v4.1-flash-1017)
 
 async def judge_fit(
     requirements, keywords, description, content, plan, *,
-    audience="PERSONAL", config=None, cls=None, usage=None,
+    permit: AiPermit, audience="PERSONAL", config=None, cls=None, usage=None,
     gate=None, job_id=None, user_id=None, preferred=None, purpose=None,
 ):
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -103,7 +105,7 @@ async def judge_fit(
     # Reasoning stays on for scoring quality, so the scoring call gets its own output cap: the
     # global chat cap (4096 on staging) lets reasoning eat the whole budget and cut off the tool call.
     model = chat_model_for(
-        replace(levers, effort=""), streaming=False, config=app_config, cls=cls,
+        replace(levers, effort=""), permit=permit, streaming=False, config=app_config, cls=cls,
         temperature=0, max_tokens=_MAX_OUTPUT_TOKENS)
     required, extra = requirement_items(requirements, keywords, description, preferred)
     posting, document = fit_inputs(requirements, keywords, description, content, preferred)
@@ -139,7 +141,7 @@ async def judge_fit(
             owned_id = getattr(owned, "id", owned)
             generation = getattr(owned, "generation", None)
             fail_usage = getattr(gate, "_fail_usage", None)
-            if isinstance(err, Exception) and fail_usage is not None:
+            if isinstance(err, Exception) and not isinstance(err, DomainError) and fail_usage is not None:
                 await fail_usage(owned_id, user_id, levers.model, err, generation)
             await gate._release(owned_id, generation)
         raise

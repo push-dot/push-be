@@ -6,7 +6,7 @@ import { HttpError, asBool, data, fieldError, jsonResponse, noContent, requireUu
 import { pageOf, pageResult, revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { readObject, rejectFields, textOf, httpsUrl } from "./recruiting-shared.ts";
-import { requireAgentConsent } from "./conversations.ts";
+import { requireAgentConsent } from "../agent-consent.ts";
 import { materialCountOf } from "./materials.ts";
 import { dispatchBotServices } from "./bot-services.ts";
 

@@ -18,8 +18,7 @@ from scripts import provider_check
 @pytest.fixture(autouse=True)
 def _staging_env(monkeypatch):
     monkeypatch.setenv("APP_ENV", "staging")
-    monkeypatch.setenv("EMBEDDING_PROVIDER", "api")
-    monkeypatch.setenv("EMBEDDING_API_KEY", "test-embedding-key")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "tei")
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-openrouter-key")
     monkeypatch.setenv("RERANK_PROVIDER", "similarity")
     for name in ("DATABASE_URL", "BILLING_PG_URL", "PGHOST", "EVAL_ACCOUNT_EMAIL",
@@ -29,18 +28,12 @@ def _staging_env(monkeypatch):
 
 def _embeddings(request: httpx.Request, *, count=None, dim=1024) -> httpx.Response:
     body = json.loads(request.content)
-    inputs = body["input"]
-    if isinstance(inputs, str):
-        inputs = [inputs]
-    size = len(inputs) if count is None else count
-    return httpx.Response(
-        200,
-        json={"data": [{"index": i, "embedding": [0.1] * dim} for i in range(size)]},
-    )
+    size = len(body["inputs"]) if count is None else count
+    return httpx.Response(200, json=[[0.1] * dim for _ in range(size)])
 
 
 def _ok(request: httpx.Request) -> httpx.Response:
-    if request.url.path.endswith("/embeddings"):
+    if request.url.path.endswith("/embed"):
         return _embeddings(request)
     if request.url.path.endswith("/chat/completions"):
         return httpx.Response(
@@ -76,9 +69,9 @@ async def test_all_scenarios_ok_exit_zero(caplog):
 
 async def test_http_500_fails_that_scenario_and_exits_one(caplog):
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/embeddings"):
+        if request.url.path.endswith("/embed"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(EMBED_TEXTS):
+            if len(body["inputs"]) == len(EMBED_TEXTS):
                 return httpx.Response(500, json={"error": {"message": "boom"}})
         return _ok(request)
 
@@ -95,9 +88,9 @@ async def test_http_500_fails_that_scenario_and_exits_one(caplog):
 
 async def test_wrong_vector_count_is_schema(caplog):
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/embeddings"):
+        if request.url.path.endswith("/embed"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(EMBED_TEXTS):
+            if len(body["inputs"]) == len(EMBED_TEXTS):
                 return _embeddings(request, count=1)
         return _ok(request)
 
@@ -138,9 +131,9 @@ async def test_first_failure_then_retry_succeeds(caplog):
     calls = {"embedding": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/embeddings"):
+        if request.url.path.endswith("/embed"):
             body = json.loads(request.content)
-            if len(body["input"]) == len(EMBED_TEXTS):
+            if len(body["inputs"]) == len(EMBED_TEXTS):
                 calls["embedding"] += 1
                 if calls["embedding"] == 1:
                     return httpx.Response(500, json={})
@@ -156,7 +149,6 @@ async def test_first_failure_then_retry_succeeds(caplog):
 async def test_logs_contain_no_key_or_prompt(monkeypatch, caplog):
     secret = "sk-or-v1-secret-value"
     monkeypatch.setenv("OPENROUTER_API_KEY", secret)
-    monkeypatch.setenv("EMBEDDING_API_KEY", secret)
     with caplog.at_level(logging.INFO):
         code = await provider_check.run(transport=httpx.MockTransport(_ok))
     assert code == 0
@@ -185,7 +177,7 @@ async def test_with_an_origin_the_server_runs_embedding_and_rerank(monkeypatch, 
     asked = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert not request.url.path.endswith("/embeddings")
+        assert not request.url.path.endswith("/embed")
         if request.url.path == "/internal/providers/check":
             assert request.headers["x-push-ai-secret"] == "shared"
             scenario = json.loads(request.content)["scenario"]

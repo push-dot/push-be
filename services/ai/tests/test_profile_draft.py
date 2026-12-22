@@ -241,7 +241,7 @@ def test_profile_draft_route_returns_the_parsed_source():
 def test_profile_draft_route_uses_the_llm_parser_when_configured(monkeypatch):
     calls = {}
 
-    async def fake(text, *, plan, config):
+    async def fake(text, *, permit, plan, config):
         calls["text"] = text
         calls["plan"] = plan
         calls["config"] = config

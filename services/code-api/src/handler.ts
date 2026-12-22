@@ -30,8 +30,8 @@ export interface CodeDeps {
   nowMs: () => number;
   /** Live `users.plan`. When set, a downgrade beats the signed plan header. */
   planOf?: (userId: string) => Promise<string | null>;
-  /** The user's agreement to the AI transfer notice. */
-  transferOf?: (userId: string) => Promise<TransferState>;
+  /** The user's agreement to the AI transfer notice now. Every Code model runs at an outside provider. */
+  transferOf: (userId: string) => Promise<TransferState>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
   nonces?: NonceStore;
   /** Signed calls to core-api as the session user. Needed for the files route. */
@@ -42,9 +42,8 @@ export interface CodeDeps {
 
 /** GPT models go to a company that only the current AI transfer notice names. */
 async function allowModel(deps: CodeDeps, userId: string, model: string | null): Promise<void> {
-  if (!model?.startsWith("openai/") || !deps.transferOf) {return;}
-  const { agreed, needs } = await deps.transferOf(userId);
-  if (!agreed) {throw new HttpError(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required");}
+  if (!model?.startsWith("openai/")) {return;}
+  const { needs } = await deps.transferOf(userId);
   if (needs !== null) {
     throw new HttpError(403, "AI_TRANSFER_UPDATE_REQUIRED", "confirm the current AI transfer notice to use this model", { version: needs });
   }
@@ -85,6 +84,9 @@ function present(session: Session): SessionBody {
     updatedAt: session.updatedAt,
   };
 }
+
+/** A new session and every message: what the user writes goes to a model. */
+const TO_MODEL = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/messages\/stream)?$/;
 
 /** Session creates with an Idempotency-Key retry the same session. Everything else is single use. */
 function tracksNonce(method: string, path: string, idempotencyKey: string): boolean {
@@ -176,6 +178,9 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const internal = path === "/internal/code/sessions";
     if (internal && verified.audience !== "internal") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
     if (!internal && verified.audience !== "user") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+    if (request.method === "POST" && TO_MODEL.test(path) && !(await deps.transferOf(verified.userId)).agreed) {
+      return errorResponse(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required", rid);
+    }
     return await route(request, url, path, verified, deps, rid);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}

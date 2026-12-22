@@ -41,7 +41,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions", {
     tag: "code",
     summary: "Create a Code session",
-    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. ${ATTACHMENTS_RULE}`,
+    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. Without the AI transfer agreement: 403 CONSENT_REQUIRED. ${ATTACHMENTS_RULE}`,
     body: body(obj({ title: str, repoFullName: nullable(str), text: str, model: codeModel, attachments: attachmentIds }, [])),
     responses: { 200: ok(ref("CodeSession"), "Idempotent replay"), 201: ok(ref("CodeSession"), "Created") },
   }),
@@ -61,7 +61,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",
     summary: "Send a message and stream the run",
-    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.`,
+    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.`,
     params: [pathParam("id")],
     body: body(obj({ text: str, model: codeModel, attachments: attachmentIds }, ["text"])),
     responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events") },

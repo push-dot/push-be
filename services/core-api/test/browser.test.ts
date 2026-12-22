@@ -39,6 +39,7 @@ const ctxOf = (
     }),
     env: {
       APP_ENV: "development",
+      BOT_SITE_ACTIONS_ENABLED: "true",
       INTERNAL_API_SECRET: SECRET,
       ...options.env,
     },
@@ -78,6 +79,18 @@ test("browser actions store labels and outcome, never input values", async () =>
   const audit = calls.find((call) => call.text.includes("record_bot_audit_event"));
   assert.ok(audit);
   assert.equal(audit.params[1], "browser.fill");
+});
+
+test("on production a read site leaves no row, and the audit event names the host alone", async () => {
+  const { calls, query } = recording();
+  const response = await recordBrowserAction(ctxOf(query, {
+    env: { BOT_SITE_ACTIONS_ENABLED: "" },
+    body: { action: "close", origin: "https://shop.example.test", path: "/people/kim", outcome: "ok" },
+  }));
+  assert.equal(response.status, 204);
+  assert.ok(!calls.some((call) => call.text.includes("INSERT INTO browser_actions")));
+  assert.ok(calls.some((call) => call.text.includes("record_bot_audit_event") && call.params.includes("shop.example.test")));
+  assert.ok(!JSON.stringify(calls).includes("/people/kim"));
 });
 
 test("browser actions reject a bad action, a non-https origin, and a query path", async () => {

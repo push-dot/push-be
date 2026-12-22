@@ -15,6 +15,7 @@
  * (code-actions.ts uses it too, but inside core: the token never leaves it).
  */
 
+import { requireAgentConsent } from "../agent-consent.ts";
 import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
 import { CODE_MODEL_MICRO_PER_1M, CONTAINER_MICRO_PER_100_SECONDS, DEFAULT_CONTAINER_INSTANCE, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
@@ -30,7 +31,7 @@ import { creditsFor } from "../credit-multiplier.ts";
 import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
 import type { Ctx } from "../types.ts";
-import { CODE_PUSH, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
+import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
 import type { TokenScope } from "./github.ts";
 
 export const CODE_RUNS = "/api/v1/internal/code-runs";
@@ -182,6 +183,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   const sessionId = String(body.values.sessionId);
   const model = String(body.values.model);
   if (!CODE_MODEL_MICRO_PER_1M.has(model)) {throw fieldError("model", "is not a Code model");}
+  await requireAgentConsent(ctx, { ownFiles: false });
   const repo = repoOf(body.values.repoFullName);
   // Steps of the start in ms, for the run's timing record (code-api agent.ts). Holds no secret.
   const timingMs: JsonObject = {};
@@ -204,7 +206,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   // a failed mint is awaited in the try below, which releases the reservation.
   const minted = Date.now();
   const minting = repo && installationId !== null
-    ? installationToken(ctx, installationId, { repo, permissions: CODE_PUSH }).then((token) => {
+    ? installationToken(ctx, installationId, { repo, permissions: CONTENTS_READ }).then((token) => {
       timingMs.github = Date.now() - minted;
       return token;
     })

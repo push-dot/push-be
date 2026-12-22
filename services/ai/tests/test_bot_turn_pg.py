@@ -163,6 +163,7 @@ async def test_no_event_and_no_operation_of_the_turn_names_its_thread(db):
         await db.q().execute("DELETE FROM users WHERE id = $1", turn.user)
 
 
+@pytest.mark.real_permit
 async def test_a_run_without_consent_fails_with_consent_required_after_the_fallback_reply(db):
     turn = await queued_turn(db, [])
     try:

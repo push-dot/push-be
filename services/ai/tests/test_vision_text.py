@@ -26,6 +26,7 @@ from app.ingest.vision_text import (
     render_pdf_pages,
     vision_read_pdf,
 )
+from tests.permits import PERMIT
 from tests.r2_fake import object_key
 
 USER = UUID("88888888-8888-4888-8888-888888888888")
@@ -228,7 +229,7 @@ def _capture_chat(monkeypatch, reply):
 async def test_vision_read_pdf_sends_image_parts_and_uses_the_vision_pin(monkeypatch):
     monkeypatch.setattr(vision_text, "render_pdf_pages", _returns([b"one", b"two"]))
     seen, model = _capture_chat(monkeypatch, AIMessage(content="transcribed"))
-    out = await vision_read_pdf(b"%PDF", config=None, plan="PRO")
+    out = await vision_read_pdf(b"%PDF", permit=PERMIT, config=None, plan="PRO")
     assert out == "transcribed"
     assert seen["levers"].model == "deepseek/deepseek-v4.1-flash-1017"
     assert seen["levers"].effort == ""
@@ -245,10 +246,10 @@ async def test_vision_read_pdf_sends_image_parts_and_uses_the_vision_pin(monkeyp
 
 async def test_vision_read_pdf_caps_output_and_handles_no_pages(monkeypatch):
     monkeypatch.setattr(vision_text, "render_pdf_pages", _returns([]))
-    assert await vision_read_pdf(b"%PDF", config=None, plan="FREE") == ""
+    assert await vision_read_pdf(b"%PDF", permit=PERMIT, config=None, plan="FREE") == ""
     monkeypatch.setattr(vision_text, "render_pdf_pages", _returns([b"one"]))
     _capture_chat(monkeypatch, AIMessage(content="x" * 60_000))
-    out = await vision_read_pdf(b"%PDF", config=None, plan="FREE")
+    out = await vision_read_pdf(b"%PDF", permit=PERMIT, config=None, plan="FREE")
     assert len(out) == vision_text.VISION_MAX_CHARS
 
 
@@ -262,7 +263,7 @@ async def test_vision_read_pdf_timeout_is_transient(monkeypatch):
 
     monkeypatch.setattr("app.framework.llm.chat_model_for", lambda levers, **kw: _Slow(None))
     with pytest.raises(TimeoutError):
-        await vision_read_pdf(b"%PDF", config=None, plan="FREE")
+        await vision_read_pdf(b"%PDF", permit=PERMIT, config=None, plan="FREE")
 
 
 def _returns(value):

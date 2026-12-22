@@ -46,6 +46,7 @@ const scripted = (rows: (sql: string, params: Array<unknown>) => Row | null, sql
 });
 
 const funded = (sql: string, params: Array<unknown>): Row | null => {
+  if (sql.includes("ai_transfer_at")) {return { reference_data: true };}
   if (sql.includes("count(*)") && sql.includes("FROM ai_jobs")) {return { n: 0 };}
   if (sql.includes("idempotency_key") && sql.includes("FROM ai_jobs")) {return null;}
   if (sql.includes("billing_ledger")) {return { balance_after: "100000000" };}
@@ -105,6 +106,17 @@ test("posting fit returns 202 with jobId on the document queue", async () => {
   const body = await readJson<{ data: { jobId: string } }>(res);
   assert.match(body.data.jobId, /^[0-9a-f-]{36}$/);
   assert.ok(sqls.some((sql) => sql.includes("INSERT INTO outbox")));
+});
+
+test("posting fit without the AI transfer agreement is 403 and enqueues nothing", async () => {
+  resetLimits();
+  const sqls: Array<string> = [];
+  const res = await handle(request("POST", `/api/v1/postings/${POSTING}/fit`, { documentId: DOC }), env, scripted((sql, p) => (
+    sql.includes("FROM documents d JOIN job_postings") ? { id: DOC }
+      : sql.includes("ai_transfer_at") ? { reference_data: false } : funded(sql, p)), sqls));
+  assert.equal(res.status, 403);
+  assert.equal((await readJson<{ error: { code: string } }>(res)).error.code, "CONSENT_REQUIRED");
+  assert.ok(!sqls.some((sql) => sql.includes("INSERT INTO ai_jobs")));
 });
 
 test("posting fit for someone else's document is 404 and enqueues nothing", async () => {

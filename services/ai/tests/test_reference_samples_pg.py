@@ -55,10 +55,12 @@ async def test_only_the_new_agreement_counts_and_a_past_connection_is_remembered
     assert (await store.context(user))["connected"] is True
 
 
-async def test_a_sample_is_written_and_read_and_has_no_text_column(db):
+async def test_a_sample_is_written_and_read_and_has_no_text_column(db, monkeypatch):
     store = ReferenceSampleStore(db)
     user = await person(db, "2.0")
     await store.insert(uuid4(), user, "ops", 3, 60, 60, "FREE", {"has_metric": True}, {"keyword": 1})
+    assert await store.list_for_prompt("ops") == [], "nobody reads one while the feature is not offered"
+    monkeypatch.setattr(store_jobs, "REFERENCE_AVAILABLE", True)
     (row,) = [r for r in await store.list_for_prompt("ops") if r["source_user_id"] == user]
     assert (row["tenure_years"], row["score_band"], row["features"]) == (3, 60, {"has_metric": True})
     columns = await db.q().fetch(

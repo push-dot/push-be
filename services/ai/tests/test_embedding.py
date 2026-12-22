@@ -5,7 +5,7 @@ import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.embedding.api import ApiEmbedder, SimilarityReranker
+from app.embedding.api import SimilarityReranker
 from app.embedding.cache import CachedEmbedder, cache_key
 from app.embedding.factory import get_embedder, get_reranker
 from app.embedding.tei import TeiEmbedder, TeiReranker
@@ -75,42 +75,19 @@ async def test_cache_dedupes_misses_and_rejects_short_replies():
 
 
 @pytest.mark.asyncio
-async def test_factory_switches_to_api_provider(monkeypatch):
+async def test_embeddings_never_go_to_an_outside_provider(monkeypatch):
     monkeypatch.setenv("EMBEDDING_PROVIDER", "api")
-    monkeypatch.setenv("EMBEDDING_API_KEY", "k")
     async with client_for(lambda r: httpx.Response(200, json={})) as client:
-        embedder = get_embedder(client)
-        reranker = get_reranker(client)
-        assert isinstance(embedder, ApiEmbedder)
-        assert embedder.dim == 1024
-        assert isinstance(reranker, SimilarityReranker)
+        with pytest.raises(RuntimeError):
+            get_embedder(client)
         monkeypatch.setenv("EMBEDDING_PROVIDER", "tei")
+        assert isinstance(get_reranker(client), SimilarityReranker)
         monkeypatch.setenv("RERANK_PROVIDER", "tei")
         assert isinstance(get_embedder(client), TeiEmbedder)
         assert isinstance(get_reranker(client), TeiReranker)
         cached = get_embedder(client, FakeRedis(decode_responses=True))
         assert isinstance(cached, CachedEmbedder)
         assert cached.model == "BAAI/bge-m3"
-
-
-@pytest.mark.asyncio
-async def test_api_embedder_asks_for_1024_dimensions():
-    seen = []
-    pinned = []
-
-    def handler(request):
-        body = json.loads(request.content)
-        seen.append((str(request.url), request.headers["authorization"], body["dimensions"]))
-        pinned.append(body["provider"])
-        data = [{"index": i, "embedding": [float(i)]} for i in reversed(range(len(body["input"])))]
-        return httpx.Response(200, json={"data": data})
-
-    async with client_for(handler) as client:
-        out = await ApiEmbedder(
-            "https://api.example/v1", "k", "openai/text-embedding-3-small", client).embed(["a", "b"])
-    assert out == [[0.0], [1.0]]
-    assert seen == [("https://api.example/v1/embeddings", "Bearer k", 1024)]
-    assert pinned == [{"only": ["openai"], "allow_fallbacks": False, "data_collection": "deny"}]
 
 
 @pytest.mark.asyncio

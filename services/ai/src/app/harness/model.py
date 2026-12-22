@@ -13,6 +13,7 @@ from app.domain.errors import INSUFFICIENT_CREDITS, DomainError, provider_error
 from app.domain.plan_levers import PlanLevers, provider_for
 from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
+from app.framework.permit import AiPermit
 from app.framework.provider_failure import provider_failure
 from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
@@ -110,6 +111,9 @@ class GateModel:
         return GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
                          tools, self.cls, self.http_async_client)
 
+    def permit(self) -> AiPermit:
+        return AiPermit(getattr(getattr(self.gate, "db", None), "q", None), self.user_id)
+
     def closing(self):
         """The same model without tools for one short last answer; it runs on whatever balance is left."""
         model = GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
@@ -176,7 +180,7 @@ class GateModel:
         await self._cover(messages, model, self.tools if tools else (), config)
         web = bool(self.ai.web_search)
         lc = chat_model_for(
-            PlanLevers(model, self.ai.effort, "", "", "", 0),
+            PlanLevers(model, self.ai.effort, "", "", "", 0), permit=self.permit(),
             web_search=web, streaming=True, config=config, cls=self.cls, max_tokens=self.max_tokens,
             http_async_client=self.http_async_client)
         store = getattr(self.gate, "usage", None)

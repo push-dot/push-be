@@ -27,6 +27,7 @@ from app.harness.registry import REGISTRY
 from app.harness.runtime import HarnessRuntime
 from app.harness.state import ThreadMemory
 from tests.harness_fakes import CONV, USER, managed_ai, run, service
+from tests.permits import PERMIT
 
 
 def _bulk(chars: int) -> str:
@@ -302,6 +303,9 @@ async def test_summary_call_uses_the_cheapest_pinned_model():
             self.gate = object()
             self.cls = Recorder
             self.added: list = []
+
+        def permit(self):
+            return PERMIT
 
         def _add_usage(self, reply):
             self.added.append(reply.usage_metadata["input_tokens"])

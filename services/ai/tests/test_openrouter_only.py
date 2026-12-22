@@ -1,6 +1,6 @@
 """Every model call goes through OpenRouter with the provider pins (privacy policy 국외 이전).
 
-Behavior is tested per path in test_cov_client_openai, test_framework and test_embedding.
+Behavior is tested per path in test_cov_client_openai, and test_framework.
 This test fails when a new file starts calling a model some other way.
 """
 
@@ -13,7 +13,6 @@ CALL_MARKERS = ("/chat/completions", "/embeddings", "ChatOpenAI")
 PINNED = {
     "infrastructure/openai_client.py": "openrouter_route(model)",
     "framework/models.py": "openrouter_route(model)",
-    "embedding/api.py": "provider_for(self.model)",
 }
 OTHER_HOSTS = ("api.openai.com", "api.anthropic.com", "opencode", "api.deepseek.com")
 

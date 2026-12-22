@@ -2,6 +2,7 @@ from uuid import UUID
 
 from app.domain import posting_fit as fit
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.jsonutil import dump
 
 _CACHED = (
@@ -56,6 +57,7 @@ async def load_fit(
         return fit.cached_view(cached)
     view = await judge_fit(
         row["requirements"], row["skills"], row["description"], row["content"], plan,
+        permit=AiPermit(lambda: query, user_id),
         gate=gate, job_id=job_id, user_id=user_id, cls=cls,
         purpose=f"fit:{posting_id}:{document_id}")
     await query.execute(
