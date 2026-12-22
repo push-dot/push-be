@@ -4,6 +4,7 @@ Runs on a migrated Postgres (BILLING_PG_URL, set by the CI test-db job) and skip
 """
 
 import asyncio
+import json
 import os
 import random
 from datetime import datetime, timedelta, timezone
@@ -70,11 +71,14 @@ async def grant(pool, amount, user=None, company=None):
         "ORDER BY seq DESC LIMIT 1), 0) + $4, $5", uuid4(), user, company, amount, "grant:" + str(uuid4()))
 
 
-async def job(pool, user, reserve, used, *, company=None, status="RUNNING", reservation="RESERVED"):
+async def job(pool, user, reserve, used, *, company=None, status="RUNNING", reservation="RESERVED",
+             error=None):
     jid = uuid4()
     await pool.execute(
-        "INSERT INTO ai_jobs (id, type, queue, user_id, company_id, status, max_attempts, payload, updated_at) "
-        "VALUES ($1, 'chat', 'q:chat', $2, $3, $4, 3, '{}', $5)", jid, user, company, status, NOW - timedelta(hours=1))
+        "INSERT INTO ai_jobs (id, type, queue, user_id, company_id, status, max_attempts, payload, "
+        "error, updated_at) VALUES ($1, 'chat', 'q:chat', $2, $3, $4, 3, '{}', $5, $6)",
+        jid, user, company, status, json.dumps(error) if error is not None else None,
+        NOW - timedelta(hours=1))
     if reservation is not None:
         await pool.execute(
             "INSERT INTO credit_reservations (job_id, user_id, company_id, amount_micro, status) "
@@ -594,3 +598,82 @@ async def test_settle_with_a_stale_generation_keeps_the_newer_reservation(pg, mo
     assert billed["status"] == "SETTLED"
     assert billed["reservation_gen"] == 2
     assert billed["input_tokens"] == 3 and billed["output_tokens"] == 4
+
+
+def empty_reply_error() -> dict:
+    return {
+        "code": "PROVIDER_ERROR",
+        "message": "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요.",
+        "details": {"cause": "EMPTY_REPLY", "retryable": True},
+    }
+
+
+@pytest.mark.asyncio
+async def test_release_waives_a_blank_failed_turn(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+
+    await release_directly(pool, jid)
+
+    assert await write_offs(pool, "user_id", user) == [30]
+    assert await available(pool, user) == 100
+    # Closing again changes nothing.
+    await release_directly(pool, jid)
+    assert await write_offs(pool, "user_id", user) == [30]
+    assert await available(pool, user) == 100
+
+
+@pytest.mark.asyncio
+async def test_a_retried_blank_job_writes_off_only_the_new_usage(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(pool, user, 80, 30, status="FAILED", error=empty_reply_error())
+    await release_directly(pool, jid)
+
+    async with pool.acquire() as conn:
+        assert await AdminJobs(conn).retry(jid, NOW) is True
+    await use(pool, user, jid, 50)
+    await pool.execute(
+        "UPDATE ai_jobs SET status = 'FAILED', error = $2::jsonb WHERE id = $1",
+        jid, json.dumps(empty_reply_error()))
+    await release_directly(pool, jid)
+
+    assert await write_offs(pool, "user_id", user) == [30, 50]
+    assert [r["reference_id"] for r in await pool.fetch(
+        "SELECT reference_id FROM billing_ledger WHERE user_id = $1 "
+        "AND type = 'WRITE_OFF' ORDER BY seq",
+        user)] == [f"writeoff:{jid}", f"writeoff:{jid}:1"]
+    assert await available(pool, user) == 100
+
+
+@pytest.mark.asyncio
+async def test_release_still_charges_a_failure_with_another_cause(pg):
+    pool, new_user, _ = pg
+    user = await new_user()
+    await grant(pool, 100, user=user)
+    jid = await job(
+        pool, user, 80, 30, status="FAILED",
+        error={"code": "PROVIDER_ERROR", "message": "x", "details": {"cause": "rate_limit"}})
+
+    await release_directly(pool, jid)
+
+    assert await write_offs(pool, "user_id", user) == []
+    assert await available(pool, user) == 70
+
+
+@pytest.mark.asyncio
+async def test_release_waives_a_blank_failed_company_turn(pg):
+    pool, new_user, new_company = pg
+    user = await new_user()
+    company = await new_company(user)
+    await grant(pool, 100, company=company)
+    jid = await job(
+        pool, user, 80, 30, company=company, status="FAILED", error=empty_reply_error())
+
+    await release_directly(pool, jid)
+
+    assert await write_offs(pool, "company_id", company) == [30]
+    assert await available(pool, user, company) == 100

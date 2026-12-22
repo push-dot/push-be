@@ -14,9 +14,10 @@ from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
 from app.domain import entities as ent
+from app.domain.a2ui import CARD_KINDS
 from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
-from app.domain.errors import INTERNAL, DomainError
+from app.domain.errors import EMPTY_REPLY, INTERNAL, PROVIDER_ERROR, DomainError, failed_reply
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
 from app.framework.untrusted import strip_exfil
@@ -745,12 +746,19 @@ class HarnessRuntime:
         config = {**(config or {}), "recursion_limit": RECURSION_LIMIT}
         interrupted = False
         done = None
+        card_sent = False
+        token_sent = False
         try:
             async for item in self._stream_graph(graph, state, config, stream_mode):
-                if item[0] == "custom" and isinstance(item[1], dict) and item[1].get("type") == "done":
-                    done = item[1]
-                    interrupted = True
-                    continue
+                if item[0] == "custom" and isinstance(item[1], dict):
+                    if "token" in item[1]:
+                        token_sent = True
+                    if item[1].get("type") in CARD_KINDS:
+                        card_sent = True
+                    if item[1].get("type") == "done":
+                        done = item[1]
+                        interrupted = True
+                        continue
                 yield item
         except GraphRecursionError:
             raise DomainError(500, INTERNAL, "tool loop hit its step limit") from None
@@ -760,13 +768,30 @@ class HarnessRuntime:
             await self._save_resume_state(payload["conversation_id"], stored)
         operation = None
         seen = _seen_text(after.values or {})
+        failed_said = None
         if interrupted:
             reply, reply_job = _flow_reply(after)
-            if reply and reply_job == str(payload.get("job_id") or ""):
+            # Stopping at a card is a complete turn; only a silent, card-less stop is a failure.
+            if (not strip_exfil(reply, seen).strip()
+                    and not (done or {}).get("awaiting") and not card_sent):
+                failed_said = failed_reply(text)
+            elif reply and reply_job == str(payload.get("job_id") or ""):
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
         else:
             reply = _final_text(after.values)
-            operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
+            if not strip_exfil(reply, seen).strip() and not card_sent:
+                failed_said = failed_reply(text)
+            else:
+                operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
+        if failed_said is not None:
+            await self._persist(
+                payload, failed_said, ai, turn,
+                error=ent.OperationError(
+                    code=PROVIDER_ERROR, message=failed_said, retryable=True))
+            yield "custom", {"token": ("\n\n" if token_sent else "") + failed_said}
+            raise DomainError(
+                502, PROVIDER_ERROR, failed_said,
+                {"cause": EMPTY_REPLY, "retryable": True})
         if text.strip() and operation is None:
             # The turn ended at a card or in a flow with no reply: keep the typed text anyway.
             await self._persist_user_text(payload)
@@ -955,7 +980,9 @@ class HarnessRuntime:
         now = datetime.now(UTC)
         await svc.conversations.upsert_user_message(_user_message(payload, conversation, now))
 
-    async def _persist(self, payload: dict, reply: str, ai, turn: dict) -> ent.Operation:
+    async def _persist(
+        self, payload: dict, reply: str, ai, turn: dict,
+        error: ent.OperationError | None = None) -> ent.Operation:
         from app.domain.services.ai import record_usage
         svc = self.svc
         user_id = payload["user_id"]
@@ -973,8 +1000,11 @@ class HarnessRuntime:
             value["userMessageId"] = str(user_msg_id)
         op = ent.Operation(
             id=op_id, user_id=user_id, type=ent.OP_CHAT_MESSAGE,
-            application_id=conversation.application_id, status=ent.OP_SUCCEEDED,
-            result=ent.OperationResult(kind=ent.OP_CHAT_MESSAGE, value=value),
+            application_id=conversation.application_id,
+            status=ent.OP_FAILED if error is not None else ent.OP_SUCCEEDED,
+            result=(None if error is not None
+                    else ent.OperationResult(kind=ent.OP_CHAT_MESSAGE, value=value)),
+            error=error,
             created_at=now, updated_at=now)
         completion = ent.AICompletion(
             text=reply, input_tokens=turn.get("input_tokens", 0),
