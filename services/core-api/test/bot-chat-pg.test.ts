@@ -164,6 +164,9 @@ test("an English send stores its language and a card answer carries it", async (
   }, { conversationId: String(thread.id), userId: user.id, payload: { resume: { approvalId: crypto.randomUUID(), optionId: "approve" } } });
   const [answer] = await rows("SELECT payload FROM ai_jobs WHERE id = $1::uuid", [resumed]);
   assert.equal(viaJson<{ lang: string }>(answer.payload).lang, "en");
+  const status = await statusRows(resumed);
+  assert.equal(status.length, 1);
+  assert.equal(viaJson<JsonObject>(status[0].payload).text, "Waiting");
 });
 
 test("a queued job starts with one status row that carries its phase, its start and the queue ahead", async (t) => {
@@ -613,4 +616,23 @@ test("find in chat returns the matching messages newest first, each with its tur
   assert.equal(await totalFor("서버 경험을 앞에"), 1);
   assert.equal((await call(user, "GET", `/bots/${bot.id}/transcript/matches`)).status, 400);
   assert.equal((await call(await db.person("PRO"), "GET", `/bots/${bot.id}/transcript/matches?q=x`)).status, 404, "another user's bot");
+});
+
+test("a queued status speaks the language of the message", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const cases = [
+    { text: "Hello there, please help me", accept: "ko", expected: "Waiting" },
+    { text: "안녕하세요", accept: "en-US", expected: "대기 중" },
+    { text: "Apply to 토스 frontend role", accept: "ko", expected: "Waiting" },
+  ];
+  for (const item of cases) {
+    const sent = await call(
+      user, "POST", "/bots/push/messages/stream", { text: item.text },
+      db.pg.query, crypto.randomUUID(), { "accept-language": item.accept });
+    assert.equal(sent.status, 202);
+    const status = await statusRows(jobIdOf(sent));
+    assert.equal(status.length, 1);
+    assert.equal(viaJson<JsonObject>(status[0].payload).text, item.expected);
+  }
 });

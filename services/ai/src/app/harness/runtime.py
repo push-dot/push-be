@@ -618,6 +618,8 @@ class HarnessRuntime:
         snapshot = await graph.aget_state(config)
         waiting = _pending(snapshot)
         resume = dict(payload.get("resume") or {})
+        # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
+        unasked = str(payload.get("origin") or "user_turn") != "user_turn" and not resume
         text = payload.get("text") or ""
         code_tap = None
         kind, card_args = await self._stored_card(resume.get("approvalId"))
@@ -846,12 +848,18 @@ class HarnessRuntime:
                 failed_said = fallback
             else:
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
+        if failed_said is not None and unasked:
+            # Nobody asked, so nobody is told: no text, no error, no push. The cause waives it.
+            yield "custom", {"type": "done", "cause": EMPTY_REPLY}
+            return
         if failed_said is not None:
+            # Streamed before it is stored: the reader ends the turn here when the user stopped it.
+            gap = "\n\n" if token_sent else ""
+            yield "custom", {"token": gap + failed_said, "fallback": True}
             await self._persist(
                 payload, failed_said, ai, turn,
                 error=ent.OperationError(
                     code=PROVIDER_ERROR, message=failed_said, retryable=True))
-            yield "custom", {"token": ("\n\n" if token_sent else "") + failed_said}
             raise DomainError(
                 502, PROVIDER_ERROR, failed_said,
                 {"cause": EMPTY_REPLY, "retryable": True})
