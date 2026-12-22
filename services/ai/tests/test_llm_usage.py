@@ -11,6 +11,7 @@ from langchain_core.outputs import ChatGenerationChunk
 from app.domain import entities as ent
 from app.domain.plan_levers import levers_for
 from tests.stubs import StubAiUsageStore
+from tests.permits import PERMIT
 
 
 class _CountingUsage(StubAiUsageStore):
@@ -169,7 +170,7 @@ def test_langchain_requests_pin_us_providers_and_exa_search():
 
     config = Config(managed_ai_key="k")
     free = levers_for("PERSONAL", "FREE", config)
-    model = chat_model_for(free, web_search=True, streaming=True, config=config, cls=_Recording)
+    model = chat_model_for(free, permit=PERMIT, web_search=True, streaming=True, config=config, cls=_Recording)
     body = model.kwargs["extra_body"]
     assert model.kwargs["model"] == "deepseek/deepseek-v4.1-flash-1017:online"
     assert body["provider"] == {
@@ -182,6 +183,6 @@ def test_langchain_requests_pin_us_providers_and_exa_search():
     assert model.kwargs["timeout"] == 60
     assert model.kwargs["max_retries"] == 1
     assert model.kwargs["base_url"] == "https://openrouter.ai/api/v1"
-    pro = chat_model_for(levers_for("PERSONAL", "PRO", config), config=config, cls=_Recording)
+    pro = chat_model_for(levers_for("PERSONAL", "PRO", config), permit=PERMIT, config=config, cls=_Recording)
     assert pro.kwargs["extra_body"]["provider"]["only"] == ["anthropic"]
     assert "plugins" not in pro.kwargs["extra_body"]

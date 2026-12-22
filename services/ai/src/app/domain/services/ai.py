@@ -12,6 +12,7 @@ from app.db import DB, NotFoundError
 from app.domain import entities as ent
 from app.domain.employer_chat import current_employer_plan
 from app.domain.errors import (
+    PROVIDER_ERROR,
     DomainError,
     feature_disabled,
     internal,
@@ -22,6 +23,7 @@ from app.domain.errors import (
 )
 from app.domain.plan_levers import PlanLevers, levers_for
 from app.domain.validators import code_point_len
+from app.framework.permit import AiPermit
 from app.framework.provider_failure import category_of, provider_failure, provider_request_id
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_applications import ApplicationStore
@@ -69,6 +71,9 @@ class AIGate:
         self.chat = chat
         self.config = config
 
+    def _permit(self, user_id) -> AiPermit:
+        return AiPermit(getattr(self.db, "q", None), user_id)
+
     def _levers_config(self):
         if self.config is not None:
             return self.config
@@ -99,20 +104,6 @@ class AIGate:
             logging.getLogger(__name__).exception(
                 "usage metering failed user=%s model=%s", user_id, model)
 
-    async def embed(self, texts: list[str],
-                    model: str = "openai/text-embedding-3-small",
-                    user_id: Optional[UUID] = None,
-                    job_id=None) -> list[list[float]]:
-        if not self.managed_key or self.chat is None or not texts:
-            return []
-        try:
-            vecs = await self.chat.embed(self.managed_key, model, texts)
-        except Exception:
-            return []
-        await self._meter(user_id, model, sum(
-            code_point_len(t) for t in texts) // 4, 0, job_id)
-        return vecs
-
     async def company_research(self, company: str, model: str = "",
                                context: str = "",
                                user_id: Optional[UUID] = None,
@@ -132,6 +123,7 @@ class AIGate:
             c = await self._langchain_text(
                 name, system, user, user_id=user_id, job_id=job_id, web_search=True)
             if c is None:
+                await self._permit(user_id).check()
                 c = await self.chat.chat(
                     self.managed_key, name + ":online", system, user)
         except Exception:
@@ -275,6 +267,7 @@ class AIGate:
                 _SEARCH_MODEL, system, user, user_id=user_id, job_id=job_id,
                 web_search=True)
             if c is None:
+                await self._permit(user_id).check()
                 c = await self.chat.chat(
                     self.managed_key, _SEARCH_MODEL + ":online", system, user)
         except DomainError:
@@ -308,6 +301,7 @@ class AIGate:
         from app.framework.llm import AiUsageCallback
         web = bool(ai.web_search)
         return {
+            "permit": self._permit(user_id),
             "levers": PlanLevers(ai.model, ai.effort, "", "", "", 0),
             "web_search": web,
             "app_config": self._factory_config(chat),
@@ -324,6 +318,7 @@ class AIGate:
         try:
             return await complete_langchain(
                 self.chat, self.managed_key, model_name, system, user, "low", None,
+                permit=self._permit(user_id),
                 levers=PlanLevers(model_name, "LOW", "", "", "", 0),
                 web_search=web_search,
                 app_config=self._factory_config(self.chat),
@@ -351,7 +346,13 @@ class AIGate:
                 chat, key, model, system, user, reasoning, headers,
                 **self._factory_call(ai, user_id, job_id, usage_id, chat, generation))
             if c is None:
+                await self._permit(user_id).check()
                 c = await chat.chat(key, model, system, user, reasoning, headers)
+        except DomainError as err:
+            if err.code == PROVIDER_ERROR:
+                await self._fail_usage(usage_id, user_id, model, err, generation)
+            await self._release(usage_id, generation)
+            raise
         except Exception as err:
             await self._fail_usage(usage_id, user_id, model, err, generation)
             await self._release(usage_id, generation)
@@ -399,6 +400,7 @@ class AIGate:
                 else:
                     ran_legacy = False
             if ran_legacy:
+                await self._permit(user_id).check()
                 chat_stream = getattr(chat, "chat_stream", None)
                 if chat_stream is None:
                     c = await chat.chat(key, model, system, user, reasoning,

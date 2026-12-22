@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { refuseSwitchedOff, switchedOff } from "../src/switches.ts";
+import { refuseSwitchedOff, siteWritesOff, switchedOff } from "../src/switches.ts";
 
 const ID = "00000000-0000-4000-8000-000000000001";
 const CREATES: ReadonlyArray<[string, string, string]> = [
@@ -35,4 +35,21 @@ test("reading and deleting stay open on production", () => {
     assert.doesNotThrow(() => refuseSwitchedOff({}, method, path), path);
   }
   assert.equal(switchedOff({}, "BOT_CHECKS_ENABLED"), true);
+});
+
+test("a secret and a site session are stored in development and on staging only", () => {
+  for (const [method, path] of [
+    ["POST", "/api/v1/vault/secrets"], ["POST", "/api/v1/internal/vault/requests"], ["PUT", "/api/v1/internal/vault/site-sessions/shop.example.test"],
+  ]) {
+    assert.throws(() => refuseSwitchedOff({}, method, path), { status: 403, code: "FEATURE_DISABLED" }, path);
+    assert.throws(() => refuseSwitchedOff({ APP_ENV: "production" }, method, path), { status: 403, code: "FEATURE_DISABLED" }, path);
+    assert.doesNotThrow(() => refuseSwitchedOff({ APP_ENV: "development" }, method, path), path);
+  }
+  for (const [method, path] of [
+    ["GET", "/api/v1/vault/secrets"], ["DELETE", `/api/v1/vault/secrets/${ID}`], ["GET", "/api/v1/vault/sites"], ["DELETE", "/api/v1/vault/sites/shop.example.test"],
+    ["POST", "/api/v1/vault/secrets/cancel"], ["GET", "/api/v1/internal/vault/site-sessions/shop.example.test"], ["DELETE", "/api/v1/internal/vault/site-sessions/shop.example.test"],
+  ]) {
+    assert.doesNotThrow(() => refuseSwitchedOff({}, method, path), path);
+  }
+  assert.equal(siteWritesOff({}), true);
 });

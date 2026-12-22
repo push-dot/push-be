@@ -116,6 +116,12 @@ def load_config() -> Config:
     )
 
 
+def site_writes_off() -> bool:
+    """The terms say the Bot neither logs in, fills in nor submits anything on outside sites: off on
+    production. With it goes what only those need: secure input, kept cookies and the site record."""
+    return os.environ.get("APP_ENV", "production") != "development"
+
+
 def require_core_notify(cfg: Config) -> None:
     """Production workers must reach core's ai-done; missing values would skip every
     notice silently."""

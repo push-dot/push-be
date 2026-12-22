@@ -2,6 +2,7 @@ import { one, query } from "../db.ts";
 import { HttpError, asBool, data, fieldError } from "../http.ts";
 import { enqueueIngest } from "../jobs/ingest.ts";
 import { ts } from "../page.ts";
+import { stopRunKeys } from "../openrouter-keys.ts";
 import type { Ctx } from "../types.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -138,6 +139,7 @@ const putConsents = async (ctx: Ctx): Promise<Response> => {
     if (!ts(before?.ai_transfer_at)) {await readScansNow(ctx);}
   } else if (aiSet) {
     await query(ctx.deps.query, AI_TRANSFER_CLEAR, [ctx.user.id]);
+    await stopRunKeys(ctx);
   }
   if (typeof body.conversationMemory === "boolean") {
     await query(ctx.deps.query, MEMORY_UPSERT, [ctx.user.id, body.conversationMemory, now, typeof memoryVersion === "string" ? memoryVersion : CONVERSATION_MEMORY_VERSION]);

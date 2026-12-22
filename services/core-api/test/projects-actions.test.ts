@@ -115,7 +115,8 @@ const actionRunRow = (): Row => ({
   created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
 });
 
-const startAnswer = (approval: Row | null, accessPath = "CREDIT") => (sql: string, params: Array<unknown>): Array<Row> | null => {
+const startAnswer = (approval: Row | null, accessPath = "CREDIT", agreed = true) => (sql: string, params: Array<unknown>): Array<Row> | null => {
+  if (sql.includes("ai_transfer_at")) {return [{ reference_data: agreed }];}
   if (sql.startsWith("SELECT ") && sql.includes("FROM cli_runs WHERE id = $1 AND user_id = $2")) {return [{ ...actionRunRow(), provider: accessPath === "BYOK" ? "ANTHROPIC" : "PUSH", prompt: "p" }];}
   if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1") && sql.includes("source = 'GRAPH'")) {
     return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: accessPath, repo_full_name: "ada/proj", repo_default_branch: "main", repo_registered_at: "2026-01-02T00:00:00Z" }];
@@ -145,6 +146,15 @@ test("start consumes the approval and dispatches the workflow", async () => {
   const body = await res.json();
   assert.equal(body.data.state, "RUNNING");
   assert.equal(body.data.workflowRunId, 777);
+});
+
+test("a credit start without the AI transfer agreement makes no key and dispatches nothing", async () => {
+  dispatchResponse = () => { throw new Error("dispatched"); };
+  const approval = { revision: 1, kind: "PROJECT_RUN", target_id: RUN, payload_hash: "h", status: "APPROVED", expires_at: "2099-01-01T00:00:00Z" };
+  const { res, calls } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approval, "CREDIT", false));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).error.code, "CONSENT_REQUIRED");
+  assert.ok(!calls.some((c) => c.sql.startsWith("INSERT INTO project_run_credits")));
 });
 
 test("start without an approval is refused", async () => {
@@ -251,6 +261,7 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   dispatchResponse = () => Response.json({ workflow_run_id: 777, run_url: "https://github.com/ada/proj/actions/runs/777" });
   const { res, calls } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approvalRow()));
   assert.equal(res.status, 200);
+  assert.ok(calls.some((c) => c.sql.startsWith("UPDATE project_run_credits SET managed_key_hash") && c.params[1] === "h1"), "the key can be turned off later");
   const started = calls.find((c) => c.sql.startsWith("UPDATE cli_runs SET revision = revision + 1, workflow_run_id"));
   assert.equal(started?.params[5], "CREDIT");
   const reserved = calls.find((c) => c.sql.startsWith("INSERT INTO project_run_credits"));
@@ -292,6 +303,7 @@ test("a failed dispatch deletes the Secret, releases the reservation, and fails 
 });
 
 const noCreditAnswer = (sql: string): Array<Row> | null => {
+  if (sql.includes("ai_transfer_at")) {return [{ reference_data: true }];}
   if (sql.startsWith("SELECT ") && sql.includes("FROM project_blueprints WHERE id = $1")) {
     return [{ id: BP, title: "Plan", content: {}, state: "IN_PROGRESS", access_path: "CREDIT", repo_full_name: "ada/proj", repo_default_branch: "main" }];
   }

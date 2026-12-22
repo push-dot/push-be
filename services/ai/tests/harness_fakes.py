@@ -48,6 +48,7 @@ class Rows:
 
 class Gate:
     def __init__(self):
+        self.db = SimpleNamespace(q=lambda: None)
         self.settled: list = []
         self.released: list = []
         self.reserved: list = []

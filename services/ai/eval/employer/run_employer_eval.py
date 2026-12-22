@@ -24,6 +24,7 @@ from app.config import load_config
 from push_agent.domain.fair_hiring import banned_in_interview, banned_in_posting, verdicts_in
 from app.domain.plan_levers import PlanLevers, levers_for
 from app.framework.llm import chat_model_for
+from app.framework.permit import AiPermit
 from push_agent.harness import nodes
 from push_agent.harness.llm import structured_generate
 from push_agent.harness.schemas import Flag, PostingDraft
@@ -31,11 +32,19 @@ from push_agent.harness.schemas import Flag, PostingDraft
 CASES = json.loads((Path(__file__).parent / "cases.json").read_text(encoding="utf-8"))
 
 
+class MadeUpData(AiPermit):
+    """The cases are written by us: no user's data leaves, so there is nobody to ask."""
+
+    async def check(self) -> None:
+        return None
+
+
 async def run(plan: str, model: str | None = None) -> dict:
     cfg = load_config()
     levers = levers_for("EMPLOYER", plan, cfg)
     model = chat_model_for(
-        PlanLevers(model or levers.model, levers.effort, "", "", "", 0), streaming=False, config=cfg
+        PlanLevers(model or levers.model, levers.effort, "", "", "", 0),
+        permit=MadeUpData(None, None), streaming=False, config=cfg
     )
     generate = structured_generate(model)
     # Cases are independent; at MAX effort one after another runs past 25 minutes.

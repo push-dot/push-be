@@ -8,6 +8,7 @@ _CALLBACK = None
 def chat_model_for(
     levers,
     *,
+    permit,
     web_search: bool = False,
     streaming: bool = True,
     config,
@@ -23,6 +24,7 @@ def chat_model_for(
     if web_search and not model.endswith(":online"):
         model += ":online"
     chat = chat_model(
+        permit=permit,
         api_key=config.managed_ai_key,
         model=model,
         base_url=config.ai_base_url,
@@ -122,6 +124,7 @@ def _callback_type():
 
     from app.claimctx import LostClaim
     from app.domain.entities.ai_usage import ai_cost_micro_credits
+    from app.domain.errors import DomainError
 
     class _AiUsageCallback(AsyncCallbackHandler):
         def __init__(self, store, user_id, job_id, reservation_id, generation=None,
@@ -209,7 +212,8 @@ def _callback_type():
         async def on_llm_error(self, error, *, run_id, **kwargs):
             if not await self._finish(run_id, "failed") or not self.release_on_error:
                 return
-            if not isinstance(error, Exception):
+            # A DomainError (no agreement) is ours: nothing was sent, so the provider did not fail.
+            if isinstance(error, DomainError) or not isinstance(error, Exception):
                 await self._release()
                 return
             await self._fail(error)

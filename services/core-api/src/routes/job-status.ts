@@ -1,3 +1,4 @@
+import { requireAgentConsent } from "../agent-consent.ts";
 import { one } from "../db.ts";
 import type { DbValue } from "../db.ts";
 import { HttpError, data, requireUuid } from "../http.ts";
@@ -90,6 +91,7 @@ export const enqueueFit = async (ctx: Ctx, postingIdRaw: string): Promise<Respon
   );
   if (!owned) {throw notFound();}
   rejectArchived(owned);
+  await requireAgentConsent(ctx);
   return acceptJob(ctx, "fit", { postingId, documentId });
 };
 

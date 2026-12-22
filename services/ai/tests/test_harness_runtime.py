@@ -31,6 +31,7 @@ from app.queue.worker import JobCancelled, JobFailed
 from tests.fakes import ScriptedChat
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
 from tests.r2_fake import object_key
+from tests.permits import PERMIT
 
 
 def _payload(text: str = "안녕", **extra) -> dict:
@@ -1360,7 +1361,7 @@ def test_prompt_caching_is_asked_only_for_anthropic_models(model, cached):
 
     config = SimpleNamespace(
         managed_ai_key="k", ai_base_url="https://openrouter.ai/api/v1", chat_max_output_tokens=8192)
-    chat = chat_model_for(SimpleNamespace(model=model, effort=""), config=config)
+    chat = chat_model_for(SimpleNamespace(model=model, effort=""), permit=PERMIT, config=config)
     assert ("cache_control" in chat.extra_body) is cached
     if cached:
         assert chat.extra_body["cache_control"] == {"type": "ephemeral"}

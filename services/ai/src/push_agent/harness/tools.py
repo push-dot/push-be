@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.framework.fit_judge import judge_fit
+from app.framework.permit import AiPermit
 from app.framework.untrusted import as_data
 from app.harness.approval import approval_conversation_id, approval_id_for
 from app.harness.core_client import CoreError, idempotency_key
@@ -234,7 +235,7 @@ async def _fit(ctx: ToolContext, args: FitArgs) -> dict:
         return {"error": "NOT_FOUND"}
     return await judge_fit(
         row["requirements"], row["skills"], row["description"], args.content,
-        current_employer_plan(), audience="EMPLOYER",
+        current_employer_plan(), permit=AiPermit(ctx.db.q, user_id), audience="EMPLOYER",
         gate=current_ai_gate(), job_id=ctx.usage_job_id or None, user_id=user_id)
 
 

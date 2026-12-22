@@ -34,12 +34,12 @@ test("the file says why its original is gone", { skip }, async () => {
 test("such a file is not sent to a company, nor one that is still being checked", { skip }, async () => {
   const user = await db!.person("FREE");
   const posting = await db!.posting("파일회사");
-  const apply = async (sourceIds: Array<string>, headers = {}) => db!.call(user, "POST", `/postings/${posting}/apply`, { sourceIds }, {}, { headers });
+  const apply = async (sourceIds: Array<string>) => db!.call(user, "POST", `/postings/${posting}/apply`, { sourceIds });
   const [gone, fresh, stuck] = [await upload(user, "RESIDENT_NUMBER", "READABLE"), await upload(user, null, "UNKNOWN"), await upload(user, null, "UNKNOWN", "3 minutes")];
 
   const refused = await apply([fresh, gone]);
   assert.deepEqual([refused.status, refused.error?.code, refused.error?.details.sourceId], [409, "FILE_ORIGINAL_REMOVED", gone]);
-  assert.match(JSON.stringify((await apply([gone], { "accept-language": "en-US" })).body), /because it contained a resident registration number/);
+  assert.match(JSON.stringify(refused.body), /주민등록번호가 있어서 원본 파일을 지웠어요/);
   const early = await apply([fresh]);
   assert.deepEqual([early.status, early.error?.code], [409, "FILE_NOT_CHECKED"]);
   assert.equal((await db!.pg.query("SELECT 1 FROM applications WHERE user_id = $1::uuid", [user.id])).rows.length, 0);

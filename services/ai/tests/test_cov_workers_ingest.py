@@ -135,7 +135,7 @@ async def test_profile_document_payload_writes_headed_sections_from_the_draft():
     config = object()
     seen = {}
 
-    async def parse_draft(text_arg, *, plan, config):
+    async def parse_draft(text_arg, *, permit, plan, config):
         seen["text"] = text_arg
         seen["plan"] = plan
         seen["config"] = config
@@ -381,7 +381,7 @@ async def test_profile_document_uses_ocr_text_for_a_legacy_image_only_source(mon
         seen["plan"] = plan
         return OCR_TEXT
 
-    async def fake_parse(text, *, plan, config):
+    async def fake_parse(text, *, permit, plan, config):
         seen["text"] = text
         return {
             "displayName": "한서윤",

@@ -105,8 +105,6 @@ x-ai-env: &ai-env
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
   EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-tei}
-  EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
-  EMBEDDING_API_MODEL: ${EMBEDDING_API_MODEL:-openai/text-embedding-3-small}
   TEI_EMBED_URL: http://embed:80
   TEI_RERANK_URL: http://rerank:80
   RERANK_PROVIDER: ${RERANK_PROVIDER:-similarity}
@@ -398,7 +396,7 @@ services:
       - "80"
 
   # Off by default (RERANK_PROVIDER=similarity). Needs about 2.5 GB more than the budget:
-  # start it only with EMBEDDING_PROVIDER=api (embed stopped) or on a larger VPS.
+  # start it only on a larger VPS.
   rerank:
     <<: *hardened
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f

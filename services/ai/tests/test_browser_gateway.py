@@ -29,6 +29,12 @@ DOMAIN = "shop.example.test"
 URL = f"https://{DOMAIN}/apply"
 
 
+@pytest.fixture(autouse=True)
+def writes_on(monkeypatch):
+    """Development and staging: the Bot may log in and write on outside sites."""
+    monkeypatch.setenv("APP_ENV", "development")
+
+
 class FakePage:
     def __init__(self, url=URL, html="<html><body><p>지원서</p></body></html>", frames=()):
         self.url = url
@@ -370,6 +376,18 @@ async def test_submit_form_clicks_once_and_records_only_labels(monkeypatch):
         default=str,
     )
     assert "홍길동" not in stored and "hunter2" not in stored
+
+
+async def test_production_keeps_no_site_record_and_the_audit_event_names_the_host_alone(monkeypatch):
+    from app.browser.gateway import record_action
+
+    monkeypatch.delenv("APP_ENV")
+    db = FakeDB()
+    await record_action(ctx_of(db), action="close", session=session_for(), outcome="ok")
+    assert not [sql for sql, _params in db.executed if "browser_actions" in sql]
+    audit = [params for sql, params in db.executed if "record_bot_audit_event" in sql]
+    assert len(audit) == 1 and DOMAIN in audit[0]
+    assert "/apply" not in json.dumps(audit, default=str)
 
 
 async def test_view_page_returns_normalized_origins_and_frame_origins():

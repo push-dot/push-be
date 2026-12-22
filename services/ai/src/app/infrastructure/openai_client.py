@@ -6,7 +6,7 @@ from typing import Any, Optional
 import httpx
 
 from app.domain import entities as ent
-from app.domain.plan_levers import openrouter_route, provider_for
+from app.domain.plan_levers import openrouter_route
 from app.framework.provider_failure import ProviderHttpError
 
 
@@ -130,20 +130,6 @@ class OpenAIClient:
                     delta = (c.get("delta") or {}).get("content")
                     if delta:
                         yield delta
-
-    async def embed(self, api_key: str, model: str,
-                    texts: list[str]) -> list[list[float]]:
-        resp = await self._client.post(
-            self.base_url + "/embeddings",
-            json={"model": model, "input": texts, "provider": provider_for(model)},
-            headers={"Authorization": "Bearer " + api_key})
-        body = resp.json()
-        if resp.status_code != 200:
-            msg = (body.get("error") or {}).get("message") or \
-                f"embeddings status {resp.status_code}"
-            raise ProviderHttpError(resp.status_code, msg, _request_id(resp))
-        data = sorted(body.get("data") or [], key=lambda d: d["index"])
-        return [d["embedding"] for d in data]
 
     async def aclose(self):
         await self._client.aclose()

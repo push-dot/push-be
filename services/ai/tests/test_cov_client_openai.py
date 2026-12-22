@@ -17,7 +17,6 @@ from app.infrastructure.openai_client import (
 KEY = "sk-test-not-a-real-key"
 BASE = "https://llm.example.test/v1"
 FREE = "deepseek/deepseek-v4.1-flash-1017"
-EMBED = "openai/text-embedding-3-small"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 
 
@@ -195,34 +194,3 @@ async def test_chat_stream_error_status_raises_before_yielding(status, body, msg
     gen = _client(handler).chat_stream(KEY, FREE, "", "u", {})
     with pytest.raises(ProviderHttpError, match=msg):
         await gen.__anext__()
-
-
-# ---------- embed ----------
-
-async def test_embed_posts_inputs_and_restores_input_order():
-    handler, seen = _capture(httpx.Response(200, json={"data": [
-        {"index": 1, "embedding": [0.2]}, {"index": 0, "embedding": [0.1]}]}))
-    out = await _client(handler).embed(KEY, "openai/text-embedding-3-small",
-                                       ["a", "b"])
-    assert out == [[0.1], [0.2]]
-    req = seen[0]
-    assert str(req.url) == BASE + "/embeddings"
-    assert req.headers["authorization"] == "Bearer " + KEY
-    assert json.loads(req.content) == {
-        "model": "openai/text-embedding-3-small", "input": ["a", "b"],
-        "provider": {"only": ["openai"], **PIN}}
-
-
-async def test_embed_empty_data_returns_empty_list():
-    handler, _ = _capture(httpx.Response(200, json={"data": None}))
-    assert await _client(handler).embed(KEY, EMBED, ["a"]) == []
-
-
-@pytest.mark.parametrize("status,body,msg", [
-    (401, {"error": {"message": "no auth"}}, "no auth"),
-    (500, {}, "embeddings status 500"),
-])
-async def test_embed_error_status(status, body, msg):
-    handler, _ = _capture(httpx.Response(status, json=body))
-    with pytest.raises(ProviderHttpError, match=msg):
-        await _client(handler).embed(KEY, EMBED, ["a"])

@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage
 from app.config import Config
 from app.domain.plan_levers import levers_for
 from app.harness.tools import ToolContext
+from tests.permits import PERMIT
 
 USER = UUID("00000000-0000-4000-8000-0000000000aa")
 _FIELDS = {"required_met", "preferred_met", "experience_link", "career_level", "domain"}
@@ -76,7 +77,7 @@ async def test_judge_without_config_uses_openrouter_not_openai(monkeypatch):
             built.update(kwargs)
 
     await judge_fit(
-        [], ["Python"], "python service", "I use Python", "FREE", cls=_Capture)
+        [], ["Python"], "python service", "I use Python", "FREE", permit=PERMIT, cls=_Capture)
     assert built["api_key"] == "router-key"
     assert built["base_url"] == "https://openrouter.ai/api/v1"
 
@@ -87,7 +88,7 @@ async def test_judge_weights_five_dimensions_from_structured_output():
     config = Config()
     view = await judge_fit(
         [], ["Python"], "python service", "I use Python", "PRO",
-        config=config, cls=_Scripted)
+        config=config, permit=PERMIT, cls=_Scripted)
     assert set(_Scripted.last["schema"].model_fields) == _FIELDS
     assert _Scripted.last["structured"]["tool_choice"] == "auto"
     assert _Scripted.last["streaming"] is False
@@ -115,7 +116,7 @@ async def test_judge_keeps_reasoning_on_and_lifts_the_output_cap_above_the_chat_
     from app.framework.fit_judge import judge_fit
 
     await judge_fit(
-        ["Python"], [], "", "Python", "PRO", config=Config(), cls=_Scripted)
+        ["Python"], [], "", "Python", "PRO", config=Config(), permit=PERMIT, cls=_Scripted)
     kwargs = _Scripted.last["kwargs"]
     assert kwargs["temperature"] == 0
     assert "reasoning" not in kwargs["extra_body"]
@@ -130,7 +131,7 @@ async def test_judge_raises_on_an_unparseable_answer():
             return AIMessage(content="", tool_calls=[])
 
     with pytest.raises(ValueError, match="unreadable answer"):
-        await judge_fit(["Python"], [], "", "Python", "PRO", config=Config(), cls=_Cut)
+        await judge_fit(["Python"], [], "", "Python", "PRO", config=Config(), permit=PERMIT, cls=_Cut)
 
 
 async def test_judge_aligns_flags_to_numbered_required_and_preferred_items():
@@ -143,7 +144,7 @@ async def test_judge_aligns_flags_to_numbered_required_and_preferred_items():
 
     view = await judge_fit(
         ["Python", "Kafka"], ["python", "go", "PYTHON"], "", "I write Python", "FREE",
-        config=Config(), cls=_Partial, preferred=["Rust", "AWS"])
+        config=Config(), permit=PERMIT, cls=_Partial, preferred=["Rust", "AWS"])
     human = _Partial.last["messages"][1].content
     assert "1. Python" in human and "2. Kafka" in human
     assert "우대 사항:" in human and "2. AWS" in human
@@ -161,7 +162,7 @@ async def test_skills_score_tech_stack_when_the_posting_lists_no_requirements():
         args: ClassVar[dict] = {"required_met": [True, True], "preferred_met": [],
                                 "experience_link": 8, "career_level": 8, "domain": 6}
 
-    view = await judge_fit([], ["Python", "Django"], "", "Python Django", "FREE", cls=_AllMet)
+    view = await judge_fit([], ["Python", "Django"], "", "Python Django", "FREE", permit=PERMIT, cls=_AllMet)
     assert view["parts"]["techStack"] == 10.0
     assert "1. Python\n2. Django" in _AllMet.last["messages"][1].content
 
@@ -173,7 +174,7 @@ async def test_a_posting_with_nothing_to_check_scores_on_the_other_four():
         args: ClassVar[dict] = {"required_met": [], "preferred_met": [],
                                 "experience_link": 8, "career_level": 8, "domain": 6}
 
-    view = await judge_fit([], [], "회사 소개 문단", "서류", "FREE", cls=_NoItems)
+    view = await judge_fit([], [], "회사 소개 문단", "서류", "FREE", permit=PERMIT, cls=_NoItems)
     # (8*30 + 8*15 + 0*10 + 6*10) / 65: keyword 0 counts, 기술 스택 does not.
     assert view["fitScore"] == 6.5
     assert view["topGap"] == "키워드"
@@ -197,7 +198,7 @@ async def test_judge_attaches_the_usage_callback():
     reservation = uuid4()
     await judge_fit(
         ["Python"], [], "", "Python", "FREE",
-        config=Config(), cls=_Scripted,
+        config=Config(), permit=PERMIT, cls=_Scripted,
         usage=(store, USER, "job-1", reservation))
     callback = _Scripted.last["config"]["callbacks"][0]
     assert callback.store is store

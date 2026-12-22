@@ -13,6 +13,7 @@ import type { Query, Row } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
+import { refuseSwitchedOff } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { readCapped } from "../upload-body.ts";
 import { dataKeyOf, openFields, openJson, ringFromEnv, sealFields, sealJson, secretAad, siteSessionAad } from "../vault/crypto.ts";
@@ -555,6 +556,7 @@ const revealSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
 
 export const dispatchVaultInternal = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
+  refuseSwitchedOff(ctx.env, method, path);
   if (method === "POST" && path === `${INTERNAL}requests`) {return createRequest(ctx);}
   const status = path.match(/^\/api\/v1\/internal\/vault\/secrets\/([^/]+)\/status$/);
   if (method === "GET" && status) {return secretStatus(ctx, status[1]);}

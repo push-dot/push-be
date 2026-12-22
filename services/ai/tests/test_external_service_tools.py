@@ -150,8 +150,14 @@ async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monk
         "site_open", "site_close", "view_page"}
     assert "외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요" in fixed_prompt()
     assert "fill_form" not in fixed_prompt()
+    secrets = {"request_secure_input", "request_secret_use"}
+    assert not secrets & {tool.name for tool in enabled_personal_tools()}
+    assert "로그인 정보를 저장하는 기능은 아직 없어요" in fixed_prompt()
+    assert "request_secure_input" not in fixed_prompt() and "보안 입력" not in fixed_prompt()
+    assert "같은 민감한 값을 채팅으로 물어보지 않아요" in fixed_prompt()
     monkeypatch.setenv("APP_ENV", "development")
-    assert site <= {tool.name for tool in enabled_personal_tools()}
+    assert site | secrets <= {tool.name for tool in enabled_personal_tools()}
+    assert "request_secure_input" in fixed_prompt()
     assert "fill_form" in fixed_prompt()
 
 

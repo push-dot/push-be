@@ -1,33 +1,6 @@
 import math
 
-import httpx
-
-from app.domain.plan_levers import provider_for
-
-from app.embedding.port import EmbeddingPort, batches
-
-
-class ApiEmbedder:
-    def __init__(self, base_url: str, api_key: str, model: str,
-                 client: httpx.AsyncClient, dim: int = 1024):
-        self.base_url = base_url.rstrip("/")
-        self.api_key = api_key
-        self.model = model
-        self.client = client
-        self.dim = dim
-
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        out: list[list[float]] = []
-        for chunk in batches(texts):
-            resp = await self.client.post(
-                self.base_url + "/embeddings",
-                json={"model": self.model, "input": chunk, "dimensions": self.dim,
-                      "provider": provider_for(self.model)},
-                headers={"authorization": "Bearer " + self.api_key})
-            resp.raise_for_status()
-            data = sorted(resp.json().get("data") or [], key=lambda d: d["index"])
-            out.extend(d["embedding"] for d in data)
-        return out
+from app.embedding.port import EmbeddingPort
 
 
 def _cosine(a: list[float], b: list[float]) -> float:

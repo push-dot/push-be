@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.framework.profile_draft_llm import parse_profile_draft_llm
-from app.harness.consent import CONSENT_REQUIRED
+from app.framework.permit import CONSENT_REQUIRED, AiPermit
 from app.infrastructure.store_evidence import SourceStore
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
@@ -161,7 +161,7 @@ async def _fill_profile_document(
         raise JobFailed({"code": "UNREADABLE_SOURCE", "message": "the source has no readable text"})
     if plan is None:
         plan = await _plan_of(conn, user_id)
-    draft = await parse_draft(text, plan=plan, config=config)
+    draft = await parse_draft(text, permit=AiPermit(query, user_id), plan=plan, config=config)
     content, blocks = draft_to_document(draft, text)
     rows = [
         {"id": block.id, "text": block.text, "evidenceRefs": [], "claimStatus": "UNSUPPORTED"}

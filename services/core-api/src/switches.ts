@@ -7,6 +7,16 @@ type Switch = "BOT_CHECKS_ENABLED" | "MEMORY_TIDY_ENABLED" | "COMPANY_MAIL_ENABL
 export const switchedOff = (env: Pick<CoreEnv, "APP_ENV" | Switch>, name: Switch): boolean =>
   (env.APP_ENV || "production") !== "development" && env[name] !== "true";
 
+/** The same rule as the AI host's site_writes_off(): the Bot logs in and writes on outside sites in development and on staging only. */
+export const siteWritesOff = (env: Pick<CoreEnv, "APP_ENV">): boolean => (env.APP_ENV || "production") !== "development";
+
+// What only a login needs: the secure input card, its answer and a kept site session.
+const SITE_WRITES: ReadonlyArray<{ method: string; path: RegExp }> = [
+  { method: "POST", path: /^\/api\/v1\/vault\/secrets$/ },
+  { method: "POST", path: /^\/api\/v1\/internal\/vault\/requests$/ },
+  { method: "PUT", path: /^\/api\/v1\/internal\/vault\/site-sessions\/[^/]+$/ },
+];
+
 // Only the requests that create something. Reading and deleting stay open, so an app that shows
 // these screens keeps working.
 const CREATES: ReadonlyArray<{ method: string; path: RegExp; name: Switch }> = [
@@ -19,6 +29,7 @@ const CREATES: ReadonlyArray<{ method: string; path: RegExp; name: Switch }> = [
 ];
 
 export const refuseSwitchedOff = (env: CoreEnv, method: string, path: string): void => {
-  const hit = CREATES.find((route) => route.method === method && route.path.test(path));
-  if (hit && switchedOff(env, hit.name)) {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
+  const asked = (route: { method: string; path: RegExp }): boolean => route.method === method && route.path.test(path);
+  const hit = CREATES.find(asked);
+  if ((hit && switchedOff(env, hit.name)) || (siteWritesOff(env) && SITE_WRITES.some(asked))) {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
 };

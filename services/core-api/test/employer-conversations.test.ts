@@ -82,7 +82,7 @@ test("personal create without reference consent is 403 and does not insert", asy
   assert.equal(sqls.some((sql) => sql.includes("INSERT INTO conversations")), false);
 });
 
-test("a personal message without reference consent is 403 and an employer message is not", async () => {
+test("without the AI transfer agreement a personal and a company message are both 403", async () => {
   resetLimits();
   const personal = await handle(post("/api/v1/conversations/" + CONV + "/messages", JSON.stringify({
     text: "안녕",
@@ -123,8 +123,9 @@ test("a personal message without reference consent is 403 and an employer messag
     }
     return { rows: [], rowCount: 0 };
   }));
-  assert.equal(employer.status, 202);
-  assert.equal(queued, true);
+  assert.equal(employer.status, 403);
+  assert.equal((await readJson<{ error: { code: string } }>(employer)).error.code, "CONSENT_REQUIRED");
+  assert.equal(queued, false);
 });
 
 test("employer create without a verified company is 403 BUSINESS_NOT_VERIFIED", async () => {
@@ -342,6 +343,7 @@ test("a company member posts on a conversation they did not create", async () =>
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-team" }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
@@ -428,6 +430,7 @@ const interviewOnPlan = async (plan: string | null, key: string) => {
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: key }], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
       inserted = true;
@@ -464,6 +467,7 @@ test("interview without ai on a PRO company plan is queued", async () => {
   }), env(), deps(async (sql) => {
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
     if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+    if (sql.includes("ai_transfer_at")) {return { rows: [{ reference_data: true }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: "idem-pro" }], rowCount: 1 };}
     if (sql.includes("idempotency_keys") && sql.includes("UPDATE")) {return { rows: [], rowCount: 1 };}
     if (sql.includes("chat_jobs")) {
