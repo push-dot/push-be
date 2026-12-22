@@ -85,6 +85,11 @@ ALWAYS_ASK_TOOLS = frozenset(
 BROWSER_SUBMIT_TOOLS = frozenset({"site_submit", "submit_form"})
 
 
+# Asks in every mode too: the Bot may put an entry in the calendar in place of something it cannot do, and that needs
+# the user's yes. Not in ALWAYS_ASK_TOOLS: core has no approval route for it, the app adds entries itself.
+OFFER_FIRST = frozenset({"create_calendar_event"})
+
+
 # Own-data writes that still show a card in every mode except BYPASS, which turns cards off.
 # Kept out of ALWAYS_ASK_TOOLS: core has no APPROVAL_ROUTES entry for PATCH /applications/{id},
 # and adding one would make the app's own PATCH need an approved card too.
@@ -139,6 +144,7 @@ def standing_options(
         tool in ALWAYS_ASK_TOOLS
         or tool in BROWSER_SUBMIT_TOOLS
         or tool in ASK_UNLESS_BYPASS
+        or tool in OFFER_FIRST
         or tool in EXTERNAL_SEND_TOOLS
     ):
         return False
@@ -196,7 +202,7 @@ def decide(
     on its own, whatever the access mode says (F-40)."""
     origin_ = origin if isinstance(origin, Origin) else Origin(origin)
     exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
-    if tool in ALWAYS_ASK_TOOLS or tool in BROWSER_SUBMIT_TOOLS:
+    if tool in ALWAYS_ASK_TOOLS or tool in BROWSER_SUBMIT_TOOLS or tool in OFFER_FIRST:
         return Decision.ASK
     if tool in ASK_UNLESS_BYPASS and mode is not AccessMode.BYPASS:
         return Decision.ASK

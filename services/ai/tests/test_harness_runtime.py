@@ -2294,6 +2294,24 @@ async def test_an_approval_card_with_other_calls_keeps_provider_order(option_id)
     assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "일정 답"
 
 
+@pytest.mark.parametrize("mode", ["AUTO", "BYPASS"])
+async def test_a_task_turned_into_a_calendar_entry_is_offered_first(mode):
+    entry = {"type": "CUSTOM", "title": "포트폴리오 정리", "starts_at": "2026-12-28T00:00:00Z", "ends_at": "2026-12-28T01:00:00Z"}
+    ScriptedLC.replies = [
+        {"tool_calls": [{"name": "create_calendar_event", "args": entry, "id": "cc1", "type": "tool_call"}]},
+        {"content": "넣었어요"},
+    ]
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(service(Rows({"company_id": None, "resume_state": None})), model_cls=ScriptedLC)
+    runtime._core = core
+    first = await run(runtime, _payload("다음 주 월요일까지 포트폴리오 정리를 할 일로 저장해 줘", access_mode=mode))
+    card = _approval(first)
+    assert ("POST", "/api/v1/calendar/events") not in requests
+    await run(runtime, _payload("", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", access_mode=mode,
+                                resume={"approvalId": card["id"], "optionId": "approve"}))
+    assert ("POST", "/api/v1/calendar/events") in requests
+
+
 async def test_a_stored_bad_order_is_fixed_for_the_provider_not_rewritten():
     history = [
         HumanMessage(content="이전", id="h1"),
