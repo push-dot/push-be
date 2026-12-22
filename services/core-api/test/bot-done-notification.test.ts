@@ -275,6 +275,20 @@ test("failed pushes even when the thread reads as seen, and never for a web conv
   assert.equal(await idOf(webRes), null);
 });
 
+test("a failed run that nobody asked for is silent, and the answer to its card is not", async () => {
+  const failed = async (payload: Json) => {
+    resetLimits();
+    const rec = recording(bot());
+    const query: typeof rec.query = async (sql, params) => sql.startsWith("SELECT payload, error FROM ai_jobs")
+      ? { rows: [{ payload, error: { code: "PROVIDER_ERROR" } }], rowCount: 1 } : rec.query(sql, params);
+    return idOf(await handle(done({ outcome: "failed" }), env(), { query, now: () => NOW, fetch: rec.fetchImpl }));
+  };
+  assert.equal(await failed({ origin: "briefing" }), null);
+  assert.equal(typeof await failed({ origin: "briefing", resume: { cardId: "c1" } }), "string");
+  assert.equal(typeof await failed({ origin: "user_turn" }), "string");
+  assert.equal(typeof await failed({}), "string");
+});
+
 test("an unknown outcome is a field error", async () => {
   resetLimits();
   const rec = recording(bot());
