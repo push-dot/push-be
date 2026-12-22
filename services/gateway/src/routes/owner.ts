@@ -146,7 +146,9 @@ function isCore(method: string, path: string): boolean {
   if (path === "/api/v1/integrations/notion/callback") {return method === "GET";}
   if (path === "/api/v1/integrations/notion/import") {return method === "POST";}
   if (path === "/api/v1/integrations/notion/pages") {return method === "GET" || method === "PUT";}
-  if (path === "/api/v1/integrations/notion") {return method === "DELETE";}
+  if (/^\/api\/v1\/integrations\/notion\/pages\/[^/]+$/.test(path)) {return method === "DELETE";}
+  if (path === "/api/v1/integrations/notion/search") {return method === "GET";}
+  if (path === "/api/v1/integrations/notion") {return method === "GET" || method === "DELETE";}
   if (path === "/api/v1/integrations/github/contents") {return method === "GET";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}

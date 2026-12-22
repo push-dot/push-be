@@ -3240,7 +3240,7 @@ export interface paths {
         };
         /**
          * Notion OAuth callback
-         * @description Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>.
+         * @description Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>. When the user cancels or sends no code it redirects with status=error&reason=authorization_denied&state=<state>. A failed token exchange redirects with status=error&reason=exchange_failed.
          */
         get: operations["getIntegrationsNotionCallback"];
         put?: never;

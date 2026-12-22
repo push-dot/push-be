@@ -788,14 +788,19 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
 async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
     if not _flag_on("NOTION_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/notion/import",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json={"pageId": args.page_id},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-    )
+    try:
+        result = await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/notion/import",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"pageId": args.page_id},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED"}:
+            raise
+        return {"error": err.code}
     return {
         "text": as_data(str(result.get("text") or ""), "notion"),
         "sourceId": result.get("sourceId"),

@@ -52,6 +52,9 @@ def test_every_status_line_and_phase_reply_is_english():
         ("Google 캘린더에 일정 추가", "Add to Google Calendar"),
         ("Google 캘린더에 일정을 추가해요", "Add an event to Google Calendar"),
         ("Google 캘린더에 일정을 추가하는 중", "Adding the event to Google Calendar"),
+        ("Notion 페이지 가져오기", "Import a Notion page"),
+        ("Notion 페이지를 자료로 가져와요", "Import a Notion page"),
+        ("Notion 페이지를 자료로 가져오는 중", "Importing the Notion page"),
     ],
 )
 def test_google_event_tool_text_is_english(korean, english):

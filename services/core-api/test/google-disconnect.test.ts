@@ -127,6 +127,7 @@ const queuedRow = async (attempts = 0) => {
   return {
     id: "00000000-0000-4000-8000-0000000000d1",
     user_id: USER,
+    provider: "google",
     token_ciphertext: sealed.ct,
     token_nonce: sealed.nonce,
     attempts,
