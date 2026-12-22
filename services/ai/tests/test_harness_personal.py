@@ -229,6 +229,8 @@ async def test_core_tool_paths(name):
         assert str(seen[0].url).startswith(f"http://core.test{expected[1]}")
     else:
         assert (seen[0].method, seen[0].url.path) == expected
+    if name == "list_offers":
+        assert seen[0].url.params["box"] == "received"
     assert seen[0].headers.get("x-push-approval") == (
         approval_id_for("job-1", "call-1") if name in ALWAYS_ASK_TOOLS else None)
     if expected[0] in _WRITES:

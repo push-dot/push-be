@@ -26,6 +26,7 @@ INTERNAL = "INTERNAL"
 
 # The reply a failed turn leaves when it streamed nothing of its own.
 FAILED_REPLY = "답을 만들지 못했어요. 잠시 뒤에 한 번 더 보내 주세요."
+EMPTY_REPLY = "EMPTY_REPLY"
 
 
 class DomainError(Exception):
