@@ -136,6 +136,58 @@ test("the agenda lists what needs me, what runs and what finished today", async 
   assert.equal(bad.error?.details.field, "cursor");
 });
 
+test("active bot suggestions show in needs_me and leave once done or dismissed", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const pg = db.pg;
+  const user = await db.person("PRO");
+  const other = await db.person("FREE");
+
+  const active = String((await pg.query(
+    `INSERT INTO bot_suggestions (user_id, item_key, title, body, status)
+     VALUES ($1, 'suggestion:a', '이력서 다시 볼까요', '지난주 공고 마감이 사흘 남았어요', 'active') RETURNING id`,
+    [user.id])).rows[0]?.id);
+  await pg.query(
+    `INSERT INTO bot_suggestions (user_id, item_key, title, status)
+     VALUES ($1, 'suggestion:done', 'done suggestion', 'done')`,
+    [user.id]);
+  await pg.query(
+    `INSERT INTO bot_suggestions (user_id, item_key, title, status)
+     VALUES ($1, 'suggestion:dismissed', 'dismissed suggestion', 'dismissed')`,
+    [user.id]);
+  const otherActive = String((await pg.query(
+    `INSERT INTO bot_suggestions (user_id, item_key, title, status)
+     VALUES ($1, 'suggestion:other', 'other user suggestion', 'active') RETURNING id`,
+    [other.id])).rows[0]?.id);
+
+  const res = await db.call(user, "GET", "/me/agenda?tab=needs_me");
+  assert.equal(res.status, 200);
+  const payload = res.body.data;
+  assert.ok(isJsonObject(payload));
+  assert.equal(countsOf(payload).needsMe, 1);
+  const items = itemsOf(sectionOf(payload, "needs_me")).filter((item) => item.source === "suggestion");
+  assert.equal(items.length, 1);
+  const item = items[0];
+  assert.ok(item);
+  assert.equal(item.id, active);
+  const suggestion = item.suggestion;
+  assert.ok(isJsonObject(suggestion));
+  assert.equal(suggestion.itemKey, "suggestion:a");
+  assert.equal(suggestion.body, "지난주 공고 마감이 사흘 남았어요");
+  assert.deepEqual(suggestion.actions, [
+    { id: "done", label: "했어요", method: "POST", path: `/api/v1/me/suggestions/${active}/done` },
+    { id: "dismiss", label: "관심 없어요", method: "POST", path: `/api/v1/me/suggestions/${active}/dismiss` },
+  ]);
+  assert.equal(JSON.stringify(payload).includes(otherActive), false);
+
+  await pg.query("UPDATE bot_suggestions SET status = 'done' WHERE id = $1", [active]);
+  const after = await db.call(user, "GET", "/me/agenda?tab=needs_me");
+  assert.equal(after.status, 200);
+  const afterPayload = after.body.data;
+  assert.ok(isJsonObject(afterPayload));
+  assert.equal(countsOf(afterPayload).needsMe, 0);
+  assert.equal(itemsOf(sectionOf(afterPayload, "needs_me")).some((entry) => entry.source === "suggestion"), false);
+});
+
 test("the agenda lists the unchecked checklist items of active applications", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const pg = db.pg;
