@@ -37,7 +37,8 @@ async def main() -> None:
         admin_token=os.environ.get("ADMIN_TOKEN", ""), alerts=alerts_from_env(client),
         # The notify worker reads the receipts and drops the tokens that are gone.
         push=expo_push(expo_token, client, remember=remember_tickets(redis)),
-        mail=resend_batch(client, resend_key, mail_from) if resend_key and mail_from else None)
+        mail=resend_batch(client, resend_key, mail_from) if resend_key and mail_from else None,
+        client=client)
     try:
         await dispatcher.run_forever()
     finally:
