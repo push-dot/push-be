@@ -26,6 +26,7 @@ RETENTION = {
     "payment": "5 years",        # billing_ledger rows whose owner was purged (전자상거래법)
     "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
     "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
+    "profile_change": "30 days",  # profile_changes: the values kept for 되돌리기, after the change
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
 }
 
@@ -153,6 +154,11 @@ MATERIAL_BIN_SQL = (
     "WHERE deleted_at < now() - $1::text::interval LIMIT $2)"
 )
 
+PROFILE_CHANGES_SQL = (
+    "DELETE FROM profile_changes WHERE ctid IN (SELECT ctid FROM profile_changes "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
+
 # The thread itself stays; only its recall copy ages out.
 CONVERSATION_MEMORIES_SQL = (
     "DELETE FROM conversation_memories WHERE ctid IN (SELECT ctid FROM conversation_memories "
@@ -217,6 +223,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, DOCUMENTS_SQL, "document")
     await _sweep(pool, LINKS_SQL, "document")
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
+    await _sweep(pool, PROFILE_CHANGES_SQL, "profile_change")
     await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
     if storage_dir and keys:
         # Up to 50 users' files: keep the unlinks off the event loop.
