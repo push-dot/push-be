@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { USER, recorder } from "../test-support/recorder.ts";
+import { USER, postJson, recorder } from "../test-support/recorder.ts";
 
 const parseJson = <T>(text: string): T => {
   const value: T = JSON.parse(text);
@@ -189,4 +189,20 @@ test("an invalid_grant refresh marks the integration as needing reauthorization,
   assert.equal(body.data.needsReauth, true);
   assert.equal(body.data.gmailStatus, "NEEDS_REAUTH");
   assert.equal(body.data.calendarStatus, "NEEDS_REAUTH");
+});
+
+const statusReq = () => new Request("https://core.example/api/v1/integrations/google", { headers: { authorization: "Bearer t" } });
+
+test("google connect is refused and hidden until GOOGLE_CALENDAR_ENABLED is on", async () => {
+  const env = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "test-client-secret", TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64") };
+  const { calls, query } = recorder();
+  const { handle } = await import("../src/handler.ts");
+  const deps = { query, now: () => NOW, fetch: async () => { throw new Error("no call to Google"); } };
+  const connect = await handle(postJson("/api/v1/integrations/google/connect",
+    { codeChallenge: "x", codeChallengeMethod: "S256", redirectUri: "push://integrations/google/callback" }, crypto.randomUUID()), env, deps);
+  assert.equal(connect.status, 403);
+  assert.match(await connect.text(), /FEATURE_DISABLED/);
+  assert.equal(calls.some((c) => c.sql.includes("oauth_states")), false);
+  assert.match(await (await handle(statusReq(), env, deps)).text(), /"enabled": ?false/);
+  assert.match(await (await handle(statusReq(), { ...env, GOOGLE_CALENDAR_ENABLED: "true" }, deps)).text(), /"enabled": ?true/);
 });
