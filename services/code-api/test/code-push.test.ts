@@ -291,12 +291,14 @@ test("a listener whose write fails is dropped by the probe, so the push goes out
 
 test("a stream nobody reads for over 15 s is dropped, so the push goes out", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "stalled" });
-  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["action", "done"]);
+  // The two pushes go out at the same time, in either order.
+  assert.deepEqual(bodies(sent).map((body) => String(body.outcome)).toSorted(), ["action", "done"]);
 });
 
 test("a reader that drained a full queue is not dropped by an old stall", async () => {
   const { sent } = await run("[[action]] [[publish]] [[gate]]", { drop: "drained" });
-  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["action", "done"]);
+  // The two pushes go out at the same time, in either order.
+  assert.deepEqual(bodies(sent).map((body) => String(body.outcome)).toSorted(), ["action", "done"]);
 });
 
 test("a reader that stops pulling is dropped by the keepalive after a quiet stretch", async (t) => {

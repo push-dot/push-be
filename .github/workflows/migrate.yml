@@ -38,6 +38,10 @@ on:
         options:
           - production
           - staging
+      out_of_order:
+        description: "Also apply files numbered below the newest applied migration."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,6 +68,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PG_TRANSPORT: ${{ inputs.transport }}
+          OUT_OF_ORDER: ${{ github.event_name == 'workflow_dispatch' && inputs.out_of_order && '--out-of-order' || '' }}
         run: |
           if [ -z "$DATABASE_URL" ]; then
             echo "::error::Repository environment secret DATABASE_URL is not set."
@@ -74,7 +79,7 @@ jobs:
             *) echo "::error::PG_TRANSPORT must be tcp or websocket." >&2; exit 1 ;;
           esac
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ inputs.apply }}" = "true" ]; then
-            uv run --no-sync python scripts/migrate.py
+            uv run --no-sync python scripts/migrate.py ${OUT_OF_ORDER:+"$OUT_OF_ORDER"}
           else
             uv run --no-sync python scripts/migrate.py --check
           fi

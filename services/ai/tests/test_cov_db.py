@@ -250,6 +250,14 @@ async def test_run_migrations_rejects_out_of_order_pending_file(tmp_path):
     assert not [c for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
 
 
+async def test_run_migrations_applies_a_lower_file_when_asked(tmp_path):
+    (tmp_path / "0100.sql").write_text("SELECT 100;")
+    (tmp_path / "0098b.sql").write_text("SELECT 98;")
+    conn = _MigConn({"0100.sql"})
+    await run_migrations(conn, str(tmp_path), out_of_order=True)
+    assert conn.applied == {"0098b.sql", "0100.sql"}
+
+
 async def test_run_migrations_xact_lock_applies_new_file_once(tmp_path):
     (tmp_path / "0100.sql").write_text("SELECT 100;")
     (tmp_path / "0101.sql").write_text("SELECT 101;")

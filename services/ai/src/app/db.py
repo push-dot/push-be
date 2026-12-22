@@ -207,7 +207,9 @@ async def pending_migration_names(pool, dir_: str) -> list[str]:
     return [name for name in names if name not in applied]
 
 
-async def run_migrations(pool, dir_: str) -> None:
+async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None:
+    """`out_of_order` also applies files numbered below the newest applied one: production got a few
+    later migrations with a hotfix before the files in between."""
     async with pool.acquire() as lock_conn, lock_conn.transaction():
         await lock_conn.execute(
             "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK_KEY)
@@ -219,11 +221,11 @@ async def run_migrations(pool, dir_: str) -> None:
         pending = [name for name in names if name not in applied]
         if applied:
             last_applied = max(applied)
-            out_of_order = [name for name in pending if name < last_applied]
-            if out_of_order:
+            late = [name for name in pending if name < last_applied]
+            if late and not out_of_order:
                 raise RuntimeError(
                     "out-of-order migration files: "
-                    f"{', '.join(out_of_order)} "
+                    f"{', '.join(late)} "
                     f"(applied migrations already reach {last_applied})")
         script = getattr(lock_conn, "simple", None)
         for name in pending:
