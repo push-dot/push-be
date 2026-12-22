@@ -7,7 +7,9 @@ from time import monotonic
 from typing import Final
 
 from app.domain.errors import FAILED_REPLY, DomainError
+from app.domain.ui_text import english_text
 from app.framework.tasks import spawn
+from app.harness.reply_lang import resolve_lang
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
@@ -31,6 +33,8 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         "user_id": job["user_id"],
         "conversation_id": job["conversation_id"],
         "text": payload.get("text") or "",
+        "lang": payload.get("lang"),
+        "system_note": bool(payload.get("system_note")),
         "context": payload.get("context") or {},
         "ai": payload.get("ai"),
         "access_mode": payload.get("access_mode") or payload.get("accessMode") or "AUTO",
@@ -61,8 +65,11 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         await flush()
         if streamed:
             return False
+        text = FAILED_REPLY
+        if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
+            text = english_text(text)
         async with writing:
-            await ctx.emit("token", {"text": FAILED_REPLY})
+            await ctx.emit("token", {"text": text})
         return True
 
     async def emit(kind: str, body: dict) -> None:
