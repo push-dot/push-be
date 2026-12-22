@@ -1897,6 +1897,34 @@ async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, c
     assert "turn.empty_reply" in caplog.text
 
 
+@pytest.mark.parametrize(("error", "attempts", "retried"), [
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 0, True),
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 1, False),
+    (DomainError(502, "PROVIDER_ERROR", "no credit", {"cause": "credit"}), 0, False),
+    (DomainError(503, "NOT_CONFIGURED", "off"), 0, False),
+    (DomainError(402, "INSUFFICIENT_CREDITS", "low"), 0, False),
+])
+async def test_a_failed_background_run_tells_the_user_nothing_and_retries_once(
+        caplog, error, attempts, retried):
+    class Failing:
+        async def astream(self, state, **_kwargs):
+            raise error
+            yield
+
+    svc = service(Rows({"company_id": None, "resume_state": None}))
+    svc.graph = Failing()
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["attempts"] = attempts
+    ctx.job["payload"].update(origin="routine", system_note=True)
+
+    with pytest.raises(jobs.BackgroundRetry if retried else JobFailed):
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+
+    assert ctx.events == []
+    assert svc.messages == []
+    assert "turn.background_failed" in caplog.text
+
+
 async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
     svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
     ctx = _blank_ctx("")
