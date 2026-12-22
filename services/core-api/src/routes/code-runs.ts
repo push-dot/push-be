@@ -23,6 +23,7 @@ import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
 import { availableMicro } from "../jobs/credits.ts";
+import { lockOwner } from "../billing/credits.ts";
 import type { JsonObject } from "../json.ts";
 import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
 import { creditsFor } from "../credit-multiplier.ts";
@@ -39,6 +40,26 @@ const BRANCH = /^push\/code-[0-9a-f]{8}$/;
 const BASE_BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
 /** A run is capped at 30 minutes. A reservation older than this belongs to a run whose runner died. */
 const STALE_MS = 45 * 60_000;
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+/** Blank runs a user gets free per KST day; the rest are charged as usual. */
+const FREE_BLANK_RUNS = 3;
+
+const kstDayStart = (now: Date): Date => {
+  const kst = new Date(now.getTime() + KST_OFFSET_MS);
+  return new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth(), kst.getUTCDate()) - KST_OFFSET_MS);
+};
+
+/**
+ * How many of the user's runs already ended blank and free today. A stale settle at zero key spend
+ * also has settled_micro 0, but it leaves input_tokens NULL: only settleRun's own rows count.
+ */
+const freeBlankRunsToday = async (q: Query, userId: string, since: string): Promise<number> => {
+  const row = await one(q,
+    `SELECT count(*)::int AS n FROM code_run_credits
+      WHERE user_id = $1 AND status = 'SETTLED' AND settled_micro = 0 AND input_tokens IS NOT NULL AND updated_at >= $2`,
+    [userId, since]);
+  return Number(row?.n ?? 0);
+};
 
 const INSTALLATION = "SELECT installation_id FROM github_installations WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1";
 
@@ -264,11 +285,16 @@ const runRow = async (ctx: Ctx, runId: string) => {
 };
 
 const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
-  const body = await strictBody(ctx.request, { usage: { kind: "object", required: true }, instance: { kind: "str" } });
+  const body = await strictBody(ctx.request, {
+    usage: { kind: "object", required: true },
+    instance: { kind: "str" },
+    waive: { kind: "bool" },
+  });
   const usage = usageOf(body);
   // The container size the run used. A runner that sends none ran standard-2.
   const instance = body.present.has("instance") ? String(body.values.instance) : DEFAULT_CONTAINER_INSTANCE;
   if (!CONTAINER_MICRO_PER_100_SECONDS.has(instance)) {throw fieldError("instance", "is not a priced container instance");}
+  const waive = body.present.has("waive") && body.values.waive === true;
   const row = await runRow(ctx, runId);
   const model = String(row.model);
   const tokens = codeRunCostMicro(model, usage);
@@ -276,7 +302,15 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
   const container = containerCostMicro(ctx.now.getTime() - new Date(String(row.created_at)).getTime(), instance);
   if (tokens === null || container === null) {throw new HttpError(500, "INTERNAL", "internal error");}
   const cost = tokens + container;
-  const charged = await withTransaction(ctx, (q) => charge(q, ctx, { runId, model }, cost, usage));
+  const chargeRun = (q: Query): Promise<bigint | null> => charge(q, ctx, { runId, model }, cost, usage);
+  const charged = waive
+    ? await withTransaction(ctx, async (q) => {
+      await lockOwner(q, "PERSONAL", ctx.user.id);
+      const free = await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString());
+      // A free blank run keeps its token counts in both rows, so our own cost stays visible.
+      return free < FREE_BLANK_RUNS ? charge(q, ctx, { runId, model }, 0n, usage) : chargeRun(q);
+    })
+    : await withTransaction(ctx, chargeRun);
   const hash = String(row.managed_key_hash ?? "");
   if (hash && row.key_revoked !== true) {await revokeKey(ctx, runId, hash);}
   const settled = charged ?? BigInt(String(row.settled_micro ?? "0"));

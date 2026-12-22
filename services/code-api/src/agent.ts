@@ -397,6 +397,15 @@ function titleOf(prompt: string): string {
   return clip(line, 72);
 }
 
+/** The line stored when the agent ended without text: what it left for the user to review. */
+function blankReply(prompt: string, files: number, actions: number): string {
+  const english = /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
+  if (files === 0 && actions > 0) {
+    return english ? "I've added an action for you to review." : "확인할 작업을 올려 두었어요.";
+  }
+  return english ? `Please review the ${files} changed files.` : `변경한 파일 ${files}개를 확인해 주세요.`;
+}
+
 /** git reads the token from this env value through the credential helper, so no URL or file holds it. */
 function gitAuthEnv(token: string) {
   return {
@@ -606,6 +615,7 @@ export class ContainerRunner implements AgentRunner {
     let scrub = redactor([]);
     let started = false;
     let proxied = false;
+    let waive = false;
     const began = this.nowMs();
     this.blocks = { emit, hosts: new Set() };
     const ms: PhaseMs = {
@@ -672,10 +682,21 @@ export class ContainerRunner implements AgentRunner {
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
       for (const event of changes) {await emit(event);}
-      const summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
+      let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
       const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit }) : null;
       if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
-      if (repo) {await this.proposeActions(input, stop, scrub, emit);}
+      const proposed = repo ? await this.proposeActions(input, stop, scrub, emit) : 0;
+      if (!summary) {
+        const changedFiles = changes.filter((event) => event.kind === "diff").length;
+        if (changedFiles === 0 && !publishId && proposed === 0) {
+          console.error(`code run ${runId} ended without a reply (${texts.length} agent text blocks)`);
+          waive = true;
+          throw new RunError("EMPTY_REPLY", "the agent ended without a reply");
+        }
+        summary = blankReply(input.prompt, changedFiles, proposed);
+        await emit({ kind: "token", payload: { text: summary } });
+        console.info(`code run ${runId} blank reply replaced (${texts.length} agent text blocks)`);
+      }
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
       if (publishId) {done.publishId = publishId;}
@@ -702,8 +723,8 @@ export class ContainerRunner implements AgentRunner {
         });
       }
       if (started) {
-        await core.settle(runId, usage, this.sandbox.instance).catch((error: unknown) => {
-          // core settles it from the key's own spend on the user's next run.
+        await core.settle(runId, usage, this.sandbox.instance, waive).catch((error: unknown) => {
+          // If this settle fails, the stale settle charges the key's spend as today; accepted.
           console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
         });
       }
@@ -954,16 +975,18 @@ export class ContainerRunner implements AgentRunner {
    * The proposals push-action left, scrubbed like every event (the model could copy its key into one), as
    * pending actions. A refused one is reported, not fatal: the run's work stands.
    */
-  private async proposeActions(input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<void> {
+  private async proposeActions(input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<number> {
     const propose = input.proposeAction;
-    if (!propose) {return;}
+    if (!propose) {return 0;}
     const read = await this.collect(["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
     const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
+    let created = 0;
     for (const draft of drafts) {
       const proposal = await propose(draft);
       if ("refused" in proposal) {
         await emit({ kind: "status", payload: { phase: "action_refused", actionType: draft.type, code: proposal.refused } });
       } else if (proposal.created) {
+        created += 1;
         const { action } = proposal;
         await emit({
           kind: "action_pending",
@@ -971,6 +994,7 @@ export class ContainerRunner implements AgentRunner {
         });
       }
     }
+    return created;
   }
 
   private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string, file = BUNDLE_FILE): Promise<void> {
