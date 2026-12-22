@@ -43,6 +43,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.approvals import insert_chat_approval
+from app.harness.card_rows import MissingItem
 from app.harness.memory import (
     drop_unanswered_calls,
     memory_update,
@@ -1596,17 +1597,23 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
-            event, created = await create_tool_approval(
-                db,
-                user_id=state.get("user_id"),
-                conversation_id=state.get("conversation_id"),
-                job_id=state.get("job_id"),
-                tool=tool,
-                args=args,
-                tool_call_id=call_id,
-                allow_always=standing_options(
-                    tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
-            )
+            try:
+                event, created = await create_tool_approval(
+                    db,
+                    user_id=state.get("user_id"),
+                    conversation_id=state.get("conversation_id"),
+                    job_id=state.get("job_id"),
+                    tool=tool,
+                    args=args,
+                    tool_call_id=call_id,
+                    allow_always=standing_options(
+                        tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
+                )
+            except MissingItem:
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, {
+                    "error": "NOT_FOUND",
+                    "message": "그 항목이 이미 없어서 묻지 않았어요. 사용자에게 없다고 알려 주세요.",
+                })
             if created:
                 asked = labels.get(tool.name)
                 emit(_tool_event(

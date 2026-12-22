@@ -17,7 +17,7 @@ from app.harness.reply_lang import turn_lang
 
 KST = ZoneInfo("Asia/Seoul")
 VALUE_LIMIT = 2_000
-UNKNOWN = "찾지 못한 항목이에요"
+UNKNOWN = "이름을 확인하지 못했어요"
 
 # Never shown: they guard the write and say nothing to a person.
 INTERNAL = frozenset(
@@ -71,9 +71,11 @@ _TOOL_LABELS = {
     ("draft_posting", "location"): "근무지",
 }
 
+CALENDAR = "연결한 Google 계정의 기본 캘린더"
+_CALENDAR_NAME = "SELECT calendar_name FROM google_integrations WHERE user_id = $1"
+
 # Rows that no argument carries.
 _FIXED = {
-    "create_google_event": [("캘린더", "연결한 Google 계정의 기본 캘린더")],
     "watch_calendar": [("켤 알림", "연결한 Google 캘린더의 일정이 바뀔 때")],
     "start_document": [("만들 것", "새 서류")],
     "start_posting": [("만들 것", "새 공고 초안")],
@@ -136,39 +138,70 @@ _LISTS = {"document_ids": "document_id", "source_ids": "file_id"}
 
 # field -> (label, sql). $1 is the id and $2 the user; a record of someone else is never named.
 _NAMES = {
-    "posting_id": ("공고", "SELECT company || ' · ' || title AS name FROM job_postings "
-                   "WHERE id = $1 AND $2::uuid IS NOT NULL"),
-    "reference_posting_id": ("참고할 공고", "SELECT company || ' · ' || title AS name FROM "
-                             "job_postings WHERE id = $1 AND $2::uuid IS NOT NULL"),
-    "event_id": ("일정", "SELECT title AS name, starts_at, ends_at FROM calendar_events "
-                 "WHERE id = $1 AND user_id = $2"),
-    "calendar_event_id": ("연결할 일정", "SELECT title AS name FROM calendar_events "
-                          "WHERE id = $1 AND user_id = $2"),
-    "application_id": ("지원", "SELECT concat_ws(' · ', NULLIF(company, ''), title) AS name "
-                       "FROM applications WHERE id = $1 AND user_id = $2"),
+    "posting_id": (
+        "공고",
+        "SELECT company || ' · ' || title AS name FROM job_postings "
+        "WHERE id = $1 AND $2::uuid IS NOT NULL",
+    ),
+    "reference_posting_id": (
+        "참고할 공고",
+        "SELECT company || ' · ' || title AS name FROM "
+        "job_postings WHERE id = $1 AND $2::uuid IS NOT NULL",
+    ),
+    "event_id": (
+        "일정",
+        "SELECT title AS name, starts_at, ends_at FROM calendar_events "
+        "WHERE id = $1 AND user_id = $2",
+    ),
+    "calendar_event_id": (
+        "연결할 일정",
+        "SELECT title AS name FROM calendar_events WHERE id = $1 AND user_id = $2",
+    ),
+    "application_id": (
+        "지원",
+        "SELECT concat_ws(' · ', NULLIF(company, ''), title) AS name "
+        "FROM applications WHERE id = $1 AND user_id = $2",
+    ),
     "document_id": ("서류", "SELECT title AS name FROM documents WHERE id = $1 AND user_id = $2"),
     "interview_id": ("면접", "SELECT title AS name FROM interviews WHERE id = $1 AND user_id = $2"),
-    "memory_id": ("지울 기억", "SELECT text AS name FROM user_memories "
-                  "WHERE id = $1 AND user_id = $2"),
+    "memory_id": (
+        "지울 기억",
+        "SELECT text AS name FROM user_memories "
+        "WHERE id = $1 AND user_id = $2 AND archived_at IS NULL",
+    ),
     "task_id": ("지금 할 일", "SELECT title AS name FROM bot_tasks WHERE id = $1 AND user_id = $2"),
-    "offer_id": ("제안", "SELECT concat_ws(' · ', u.display_name, left(o.message, 200)) AS name "
-                 "FROM offers o JOIN users u ON u.id = o.sender_id "
-                 "WHERE o.id = $1 AND $2::uuid IN (o.profile_user_id, o.sender_id)"),
-    "profile_id": ("받는 사람", "SELECT display_name AS name FROM users "
-                   "WHERE id = $1 AND $2::uuid IS NOT NULL"),
-    "user_id": ("팔로우할 사람", "SELECT display_name AS name FROM users "
-                "WHERE id = $1 AND $2::uuid IS NOT NULL"),
+    "offer_id": (
+        "제안",
+        "SELECT concat_ws(' · ', u.display_name, left(o.message, 200)) AS name "
+        "FROM offers o JOIN users u ON u.id = o.sender_id "
+        "WHERE o.id = $1 AND $2::uuid IN (o.profile_user_id, o.sender_id)",
+    ),
+    "profile_id": (
+        "받는 사람",
+        "SELECT display_name AS name FROM users WHERE id = $1 AND $2::uuid IS NOT NULL",
+    ),
+    "user_id": (
+        "팔로우할 사람",
+        "SELECT display_name AS name FROM users WHERE id = $1 AND $2::uuid IS NOT NULL",
+    ),
     "post_id": ("글", "SELECT title AS name FROM posts WHERE id = $1 AND $2::uuid IS NOT NULL"),
     "file_id": ("파일", "SELECT file_name AS name FROM sources WHERE id = $1 AND user_id = $2"),
-    "secret_ref": ("저장한 비밀", "SELECT label AS name FROM vault_secrets "
-                   "WHERE id = $1 AND user_id = $2"),
+    "secret_ref": (
+        "저장한 비밀",
+        "SELECT label AS name FROM vault_secrets WHERE id = $1 AND user_id = $2",
+    ),
 }
+
+
+class MissingItem(Exception):
+    """The call names a record that is gone or is not the user's: there is nothing to ask."""
 
 
 def shows(name: str) -> bool:
     """True when a card can say this argument. The registry test fails on a new one without it."""
-    return name in LABELS or name in _NAMES or name in INTERNAL or name in _LISTS or (
-        name == "fields")
+    return (
+        name in LABELS or name in _NAMES or name in INTERNAL or name in _LISTS or (name == "fields")
+    )
 
 
 def _snake(key: str) -> str:
@@ -209,8 +242,12 @@ def _clock(at: datetime) -> str:
 
 def _zone(at: datetime) -> str:
     offset = at.strftime("%z")
-    utc = "UTC" if offset[1:5] == "0000" else f"UTC{offset[0]}{int(offset[1:3])}" + (
-        f":{offset[3:5]}" if offset[3:5] != "00" else "")
+    utc = (
+        "UTC"
+        if offset[1:5] == "0000"
+        else f"UTC{offset[0]}{int(offset[1:3])}"
+        + (f":{offset[3:5]}" if offset[3:5] != "00" else "")
+    )
     if utc != "UTC+9":
         return utc
     return "Korea time, UTC+9" if turn_lang.get() == "en" else "한국 시간, UTC+9"
@@ -222,7 +259,8 @@ def when_rows(starts: Any, ends: Any) -> list[dict]:
     if start is None or end is None or start.date() != end.date() or _zone(start) != _zone(end):
         return [
             _said(label, _moment(value))
-            for label, value in (("시작", starts), ("끝", ends)) if value is not None
+            for label, value in (("시작", starts), ("끝", ends))
+            if value is not None
         ]
     return [
         _said("날짜", _day(start)),
@@ -243,10 +281,12 @@ async def _named(db, user_id, field: str, value: Any) -> list[dict]:
         return [_said("파일 ID" if field == "file_id" else label, value)]
     try:
         row = await db.q().fetchrow(sql, key, UUID(str(user_id)))
-        name = str(row["name"] or "").strip() if row is not None else ""
+        name = "" if row is None else str(row["name"] or "").strip()
     except Exception:
         logging.getLogger(__name__).warning("card name failed: %s", field, exc_info=True)
-        name = ""
+        return [{"label": label, "value": UNKNOWN}]
+    if row is None:
+        raise MissingItem(field)
     if not name:
         return [{"label": label, "value": UNKNOWN}]
     rows = [_said(label, name)]
@@ -266,8 +306,11 @@ async def _field_rows(tool: str, field: str, value: Any, db, user_id) -> list[di
     if field in _TIMES:
         return [_said(label, _moment(value))]
     if field in _CHOICES:
-        return [{"label": label, "value": VALUES[str(value)]} if str(value) in VALUES
-                else _said(label, value)]
+        return [
+            {"label": label, "value": VALUES[str(value)]}
+            if str(value) in VALUES
+            else _said(label, value)
+        ]
     if isinstance(value, bool):
         return [{"label": label, "value": "예" if value else "아니요"}]
     if isinstance(value, list):
@@ -275,10 +318,21 @@ async def _field_rows(tool: str, field: str, value: Any, db, user_id) -> list[di
     return [_said(label, value)]
 
 
+async def _calendar_row(db, user_id) -> dict:
+    """The account an event goes to, as the last sync named it."""
+    try:
+        name = await db.q().fetchval(_CALENDAR_NAME, UUID(str(user_id)))
+    except Exception:
+        logging.getLogger(__name__).warning("card calendar name failed", exc_info=True)
+        name = None
+    return _said("캘린더", name) if name else {"label": "캘린더", "value": CALENDAR}
+
+
 async def argument_rows(tool: str, args: dict, db, user_id) -> list[dict]:
     """One row per argument, in the order of the tool's own fields."""
     given = {
-        _snake(key): value for key, value in args.items()
+        _snake(key): value
+        for key, value in args.items()
         if value is not None and value != "" and value != [] and _snake(key) not in INTERNAL
     }
     rows: list[dict] = []
@@ -291,6 +345,8 @@ async def argument_rows(tool: str, args: dict, db, user_id) -> list[dict]:
             timed = False
     if timed:
         rows += when_rows(starts, ends)
+    if tool == "create_google_event":
+        rows.append(await _calendar_row(db, user_id))
     return rows + [{"label": label, "value": value} for label, value in _FIXED.get(tool, ())]
 
 
@@ -301,7 +357,8 @@ async def card_rows(
     user_id,
     own: Callable[[], Awaitable[list | None]] | None = None,
 ) -> list[dict]:
-    """The tool's own rows, else its arguments. A failed or empty hook never leaves a card bare."""
+    """The tool's own rows, else its arguments. A failed or empty hook never leaves a card bare.
+    Raises MissingItem when the call is about a record the user does not have."""
     if own is not None:
         try:
             rows = await own()

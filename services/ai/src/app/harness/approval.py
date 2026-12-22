@@ -12,7 +12,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.clock import utcnow
-from app.harness.card_rows import card_rows
+from app.harness.card_rows import MissingItem, card_rows
 from app.ingest.web_page import find_urls
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
@@ -338,6 +338,9 @@ def _shown(url: str) -> str:
     return _HIDDEN.sub(lambda hidden: quote(hidden.group()), url)
 
 
+_STORED = "SELECT id FROM approvals WHERE id = $1"
+
+
 async def create_tool_approval(
     db,
     *,
@@ -362,9 +365,16 @@ async def create_tool_approval(
     token = approval_conversation_id.set(str(conversation_id) if conversation_id else None)
     try:
         hook = getattr(tool, "display", None)
-        # A page read says its whole address in the summary (site_page below).
-        rows = None if tool.name in CARDS and CARDS[tool.name].site else await card_rows(
-            tool.name, payload, db, user_id, own=(lambda: hook(args, db)) if hook else None)
+        rows = None
+        try:
+            # A page read says its whole address in the summary (site_page below).
+            if tool.name not in CARDS or not CARDS[tool.name].site:
+                rows = await card_rows(
+                    tool.name, payload, db, user_id, own=(lambda: hook(args, db)) if hook else None)
+        except MissingItem:
+            # A card already asked keeps its answer: the item may be gone because the tool ran.
+            if await db.q().fetchrow(_STORED, UUID(approval_id)) is None:
+                raise
         shot_hook = getattr(tool, "card_screenshot", None)
         try:
             screenshot = await shot_hook(args, db) if shot_hook is not None else None
@@ -405,7 +415,7 @@ async def create_tool_approval(
         options=options,
         screenshot=screenshot,
     )
-    existing = await db.q().fetchrow("SELECT id FROM approvals WHERE id = $1", UUID(approval_id))
+    existing = await db.q().fetchrow(_STORED, UUID(approval_id))
     if existing is not None:
         return event, False
     stored = json.dumps(event["options"], ensure_ascii=False)

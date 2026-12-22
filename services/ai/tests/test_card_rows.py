@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -25,23 +26,28 @@ EVENT = {"title": "일정을 추가해요", "startsAt": "2026-12-29T23:00:00+09:
          "endsAt": "2026-12-29T23:15:00+09:00"}
 
 
+NAMED = {"name": "결제팀 면접", "company": "푸시", "title": "백엔드", "user_id": ID,
+         "starts_at": datetime(2026, 12, 24, 1, tzinfo=UTC),
+         "ends_at": datetime(2026, 12, 24, 2, tzinfo=UTC)}
+
+
 class Db:
     """No approval stored yet; names come from `row`."""
 
-    def __init__(self, row=None):
-        self.row, self.written = row, []
+    def __init__(self, row=NAMED, calendar=None, stored=None):
+        self.row, self.calendar, self.stored, self.written = row, calendar, stored, []
 
     def q(self):
         return self
 
     async def fetchrow(self, sql, *args):
-        return None if "FROM approvals" in sql else self.row
+        return self.stored if "FROM approvals" in sql else self.row
 
     async def fetch(self, *_args):
         return []
 
-    async def fetchval(self, *_args):
-        return None
+    async def fetchval(self, sql, *_args):
+        return self.calendar if "calendar_name" in sql else None
 
     async def execute(self, *args):
         self.written.append(args)
@@ -117,12 +123,12 @@ def test_every_argument_and_button_has_words(tool):
 
 def test_every_word_of_a_card_is_in_the_english_table():
     words = [
-        cards.UNKNOWN, *cards.LABELS.values(), *cards.VALUES.values(),
+        cards.UNKNOWN, cards.CALENDAR, *cards.LABELS.values(), *cards.VALUES.values(),
         *cards._TOOL_LABELS.values(), *APPROVE_LABELS.values(),
         *(label for label, _sql in cards._NAMES.values()),
         *(word for rows in cards._FIXED.values() for row in rows for word in row),
         "날짜", "시간", "시작", "끝", "예", "아니요", "파일 ID", "비어 있음",
-        "첨부 서류", "첨부 파일", "메모",
+        "첨부 서류", "첨부 파일", "메모", "캘린더",
     ]
     assert sorted({word for word in words if HANGUL.search(english_text(word))}) == []
 
@@ -177,17 +183,33 @@ def test_times_keep_their_zone(starts, ends, rows):
 
 
 @pytest.mark.asyncio
-async def test_an_id_is_said_by_name_and_a_foreign_one_as_unknown():
-    from datetime import UTC, datetime
+async def test_a_google_event_card_names_the_connected_calendar():
+    event = await _card(_tool("create_google_event"), EVENT, Db(calendar="me@example.com"))
+    assert _drawn(event)[-1] == "캘린더 · me@example.com"
 
-    row = {"name": "결제팀 면접", "starts_at": datetime(2026, 12, 24, 1, tzinfo=UTC),
-           "ends_at": datetime(2026, 12, 24, 2, tzinfo=UTC)}
-    tool = _tool("delete_calendar_event")
-    known = await _card(tool, {"event_id": ID}, Db(row))
+
+@pytest.mark.asyncio
+async def test_a_delete_card_names_the_event():
+    known = await _card(_tool("delete_calendar_event"), {"event_id": ID})
     assert _drawn(known)[1:] == [
         "일정 · 결제팀 면접", "날짜 · 2026년 12월 24일 (목)",
         "시간 · 오전 10:00 ~ 오전 11:00 (한국 시간, UTC+9)"]
-    assert _drawn(await _card(tool, {"event_id": ID}))[1:] == ["일정 · 찾지 못한 항목이에요"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["delete_calendar_event", "forget_memory", "accept_offer"])
+async def test_a_missing_item_is_never_asked_about(name):
+    tool, db = _tool(name), Db(row=None)
+    with pytest.raises(cards.MissingItem):
+        await _card(tool, _sample(tool), db)
+    assert db.written == []
+
+
+@pytest.mark.asyncio
+async def test_an_answered_card_survives_its_item_being_gone():
+    tool = _tool("delete_calendar_event")
+    event = await _card(tool, {"event_id": ID}, Db(row=None, stored={"id": ID}))
+    assert event["toolName"] == "delete_calendar_event"
 
 
 @pytest.mark.asyncio

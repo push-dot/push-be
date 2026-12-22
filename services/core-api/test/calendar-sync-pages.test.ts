@@ -23,8 +23,9 @@ const fixtures = (): FakeGoogleFixtures => ({
   calendar: { nextSyncToken: "sync-token-2", events },
 });
 
-const sync = async (storedToken: string | null) => {
-  const google = fakeGoogle(fixtures());
+const sync = async (storedToken: string | null, summary?: string) => {
+  const base = fixtures();
+  const google = fakeGoogle({ ...base, calendar: { ...base.calendar, summary } });
   const sealed = await encryptAes(await masterKey(MASTER), "access-token", USER, "google");
   const { calls, query } = recorder((sql) => {
     if (sql.includes("FROM google_integrations")) {
@@ -115,4 +116,13 @@ test("a 410 on the incremental sync restarts from the first page without the syn
   const saved = calls.find((c) => c.sql.includes("INSERT INTO google_integrations"));
   assert.ok(saved);
   assert.equal(saved.params[8], "sync-token-2");
+});
+
+test("a sync stores the calendar name with the connection, and never clears it", async () => {
+  const named = await sync("sync-token-2", " minji@example.com ");
+  const write = named.calls.find((call) => call.sql.includes("SET calendar_name"));
+  assert.deepEqual(write?.params, [USER, "minji@example.com"]);
+  assert.doesNotMatch(JSON.stringify(named.body), /minji@example\.com/);
+  const unnamed = await sync("sync-token-2");
+  assert.equal(unnamed.calls.some((call) => call.sql.includes("SET calendar_name")), false);
 });
