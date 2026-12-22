@@ -24,7 +24,7 @@ export type FakeGoogleEvent = {
 export type FakeGoogleFixtures = {
   profile: { emailAddress: string; historyId: string };
   messages: Array<FakeGoogleMessage>;
-  calendar: { nextSyncToken: string; events: Array<FakeGoogleEvent> };
+  calendar: { summary?: string; nextSyncToken: string; events: Array<FakeGoogleEvent> };
 };
 
 export type FakeGoogleRequest = { method: string; url: string; body: string };
@@ -113,9 +113,10 @@ const calendarEvents = (fixtures: FakeGoogleFixtures, url: URL): Response => {
   const page = Math.max(0, Number(url.searchParams.get("pageToken") ?? 0));
   const slice = items.slice(page * max, page * max + max);
   const more = (page + 1) * max < items.length;
+  const { summary } = fixtures.calendar;
   return json(more
-    ? { items: slice, nextPageToken: String(page + 1) }
-    : { items: slice, nextSyncToken: fixtures.calendar.nextSyncToken });
+    ? { summary, items: slice, nextPageToken: String(page + 1) }
+    : { summary, items: slice, nextSyncToken: fixtures.calendar.nextSyncToken });
 };
 
 const eventResource = (event: FakeGoogleEvent) => ({

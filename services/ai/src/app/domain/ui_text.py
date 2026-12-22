@@ -37,6 +37,10 @@ _USER_KEYS = frozenset(
 )
 
 
+class Verbatim(str):
+    """Text of the user or of a tool call. english() leaves it alone."""
+
+
 def _pattern(korean: str) -> re.Pattern[str]:
     # A slot stops at " · ", which joins separate pieces of text.
     slots = {"{}": "((?:(?! · ).)+?)", "{n}": r"([+\-]?[\d.,]+)"}
@@ -91,6 +95,8 @@ def english_text(text: str) -> str:
 
 def english(value: Any) -> Any:
     """`value` with every fixed Korean string in English, except under the user's own keys."""
+    if isinstance(value, Verbatim):
+        return value
     if isinstance(value, str):
         return english_text(value)
     if isinstance(value, list):

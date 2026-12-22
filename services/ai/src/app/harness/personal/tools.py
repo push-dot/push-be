@@ -915,14 +915,14 @@ async def _apply_rows(args, db) -> list[dict]:
         found = await db.q().fetch(_APPLY_DOCUMENTS, document_ids, user_id)
         titles = {_cell(row, "id"): _cell(row, "title") for row in found}
         rows.extend(
-            {"label": "첨부 서류", "value": str(titles[document_id])}
+            {"label": "첨부 서류", "value": str(titles[document_id]), "verbatim": True}
             for document_id in document_ids if document_id in titles
         )
     if source_ids:
         found = await db.q().fetch(_APPLY_SOURCES, source_ids, user_id)
         names = {_cell(row, "id"): _cell(row, "file_name") for row in found}
         rows.extend(
-            {"label": "첨부 파일", "value": str(names[source_id])}
+            {"label": "첨부 파일", "value": str(names[source_id]), "verbatim": True}
             for source_id in source_ids if source_id in names
         )
     return rows
@@ -958,11 +958,11 @@ async def _stage_rows(args, db) -> list[dict]:
         return []
     old = str(_cell(row, "stage") or "")
     rows = [
-        {"label": "지원", "value": str(_cell(row, "title") or "")},
+        {"label": "지원", "value": str(_cell(row, "title") or ""), "verbatim": True},
         {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
     ]
     if note:
-        rows.append({"label": "메모", "value": str(note)})
+        rows.append({"label": "메모", "value": str(note), "verbatim": True})
     return rows
 
 

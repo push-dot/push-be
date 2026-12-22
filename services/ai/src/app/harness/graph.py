@@ -43,6 +43,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.approvals import insert_chat_approval
+from app.harness.card_rows import MissingItem
 from app.harness.memory import (
     drop_unanswered_calls,
     memory_update,
@@ -75,6 +76,7 @@ from app.harness.status import (
     thinking,
     tool_status,
     waiting,
+    waiting_text,
     working,
 )
 from app.harness.tense import finished_summary
@@ -803,7 +805,8 @@ def _safe_result(result) -> dict | None:
 
 
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
-                retried: bool = False, started_at: str | None = None) -> dict:
+                retried: bool = False, started_at: str | None = None,
+                label: str | None = None) -> dict:
     now = _utc_now()
     text = finished_summary(summary) if state == "ok" else summary
     event = {
@@ -812,7 +815,7 @@ def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | N
         "state": state,
         "summary": text if len(text) <= 80 else text[:79] + "…",
         "tier": tier,
-        "label": tool_status(name),
+        "label": label or tool_status(name),
         "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
         "startedAt": started_at or now,
     }
@@ -1594,20 +1597,28 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
-            event, created = await create_tool_approval(
-                db,
-                user_id=state.get("user_id"),
-                conversation_id=state.get("conversation_id"),
-                job_id=state.get("job_id"),
-                tool=tool,
-                args=args,
-                tool_call_id=call_id,
-                allow_always=standing_options(
-                    tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
-            )
+            try:
+                event, created = await create_tool_approval(
+                    db,
+                    user_id=state.get("user_id"),
+                    conversation_id=state.get("conversation_id"),
+                    job_id=state.get("job_id"),
+                    tool=tool,
+                    args=args,
+                    tool_call_id=call_id,
+                    allow_always=standing_options(
+                        tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
+                )
+            except MissingItem:
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, {
+                    "error": "NOT_FOUND",
+                    "message": "그 항목이 이미 없어서 묻지 않았어요. 사용자에게 없다고 알려 주세요.",
+                })
             if created:
-                emit(_tool_event(tool.name, "wait", summary, tier))
-                waiting(event["id"], "confirm", labels.get(tool.name))
+                asked = labels.get(tool.name)
+                emit(_tool_event(
+                    tool.name, "wait", summary, tier, label=waiting_text("confirm", asked)))
+                waiting(event["id"], "confirm", asked)
                 emit(event)
             answer = interrupt({
                 "approval_id": event["id"],

@@ -94,7 +94,7 @@
 | K-06 | 6 | `aa18b661` | 플래그 off | GOOGLE_DRIVE_ENABLED 배포 환경변수와 Google OAuth 키가 없어 꺼 둠 |
 | K-07 | 6 | `aa18b661` | 플래그 off | NOTION_ENABLED 배포 환경변수와 Notion 공개 통합 키가 없어 꺼 둠 |
 | O-191 | 6 | `aa18b661` | 플래그 off | GITHUB_READ_ENABLED 배포 환경변수가 없어 꺼 둠 |
-| F-36 | 6 | `ac3c4e1c` | 완료 | Cloudflare Email Routing 수신 규칙은 대시보드에서 연결해야 해요. |
+| F-36 | 6 | `ac3c4e1c` | 별도 도메인 대기 | 코드는 끝났고 스테이징과 운영 모두 꺼 뒀어요. 전용 도메인이 생기면 Cloudflare Email Routing을 연결해요. |
 | N-105 | 7 | `2f2493a1` | 플래그 off | Cloudflare Browser Run 배포 자격 증명과 CI 배포가 없어 BROWSER_BACKEND 기본값(local)으로 꺼 둠 |
 | H-21 | 7 | `74f3d15f` | 완료 |  |
 | H-23 | 7 | `74f3d15f` | 완료 |  |

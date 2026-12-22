@@ -39,7 +39,7 @@ type NewIntegration = {
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
-type EventList = { events: Array<GoogleEvent>; next: string; page: string };
+type EventList = { events: Array<GoogleEvent>; next: string; page: string; calendarName: string };
 type Integration = Row & { scopes: Array<string> };
 type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
@@ -289,7 +289,8 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken:
       endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")),
     };
   });
-  return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? "") };
+  return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? ""),
+    calendarName: String(body.summary ?? "").trim().slice(0, 200) };
 };
 
 
@@ -433,6 +434,8 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   await putIntegration(ctx, gi);
+  // The new connection may be another account; the next sync names it.
+  await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = NULL WHERE user_id = $1", [ctx.user.id]);
   await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'", [ctx.user.id]);
   return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
 };
@@ -512,6 +515,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
   let historyId = (gi.gmail_history_id === null || gi.gmail_history_id === undefined) ? null : String(gi.gmail_history_id);
   let syncToken = (gi.calendar_sync_token === null || gi.calendar_sync_token === undefined) ? null : String(gi.calendar_sync_token);
   let gmailPageToken = "";
+  let calendarName = "";
   // A continuation call only pages Gmail; the first call of the session already synced the calendar.
   if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
     const timeMin = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -537,6 +541,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
         continue;
       }
       events.push(...listed.events);
+      calendarName = listed.calendarName || calendarName;
       pages += 1;
       if (listed.page) {
         pageToken = listed.page;
@@ -598,6 +603,9 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
     result = { kind: "GOOGLE_SYNC", value };
     await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });
+    if (calendarName) {
+      await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = $2 WHERE user_id = $1", [ctx.user.id, calendarName]);
+    }
     await query(ctx.deps.query, "UPDATE operations SET status = 'SUCCEEDED', result = $2::jsonb, updated_at = $3 WHERE id = $1",
       [op.id, JSON.stringify(result), now]);
   } catch {

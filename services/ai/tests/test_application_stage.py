@@ -142,7 +142,7 @@ async def test_stage_rows_show_the_title_and_old_to_new_stage():
     db = _RowsDb(uuid4(), {"stage": "SCREENING", "title": "백엔드 엔지니어"})
 
     assert await _rows(db) == [
-        {"label": "지원", "value": "백엔드 엔지니어"},
+        {"label": "지원", "value": "백엔드 엔지니어", "verbatim": True},
         {"label": "단계", "value": "서류 심사 → 면접"},
     ]
 
@@ -151,7 +151,7 @@ async def test_stage_rows_include_the_note():
     db = _RowsDb(uuid4(), {"stage": "APPLIED", "title": "백엔드 엔지니어"})
 
     assert (await _rows(db, note="면접 일정 조율"))[-1] == {
-        "label": "메모",
+        "label": "메모", "verbatim": True,
         "value": "면접 일정 조율",
     }
 
