@@ -5215,7 +5215,7 @@ export interface paths {
         put?: never;
         /**
          * Apply to a posting
-         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null.
+         * @description Archived documents cannot be attached: they are 404 like an unknown documentId. Open postings only; EMPLOYER accounts get 403. 403 CONTACT_REQUIRED (details.missing, a list of PHONE and EMAIL) until GET /me/contact has both a phone and an email. Creates a job, an application, document snapshots and file copies. If the caller already applied, returns the existing application with 201. Every documentId / sourceId must belong to the caller (404 otherwise). fitScore on this response is always null. companyConsent is the user's own consent to give this application to the company: its version and the server time are stored with the application. An unknown version is 400 VALIDATION_ERROR (field companyConsent.version). 403 APPLY_CONSENT_REQUIRED (details.version is the version to ask for) when agreed is not true, or when it is missing and the server requires it. A Bot or Code request that carries it is refused with the same error.
          */
         post: operations["postPostingsByIdApply"];
         delete?: never;
@@ -6454,6 +6454,12 @@ export interface components {
         Application: {
             appliedAt: string | null;
             company: string;
+            /** @description POST /postings/{id}/apply only: the consent stored with the application. Null for an application made without it. Omitted elsewhere. */
+            companyConsent?: {
+                /** Format: date-time */
+                agreedAt: string;
+                version: string;
+            } | null;
             /** Format: date-time */
             createdAt: string;
             /** @description Stored posting fit for GET /api/v1/applications/{id} only. Omitted when no cache row. fitScore here is the cached decimal. The integer fitScore beside it stays the gap score. reachable is the stored score if the weakest part were 10. Employer applicant payloads do not include fit. */
@@ -20004,6 +20010,10 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    companyConsent?: {
+                        agreed: boolean;
+                        version: string;
+                    };
                     documentIds?: string[];
                     sourceIds?: string[];
                 };

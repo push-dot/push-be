@@ -93,6 +93,10 @@ export interface CoreEnv {
   /** "true" turns the feature on outside development (switches.ts). */
   BOT_CHECKS_ENABLED?: string;
   MEMORY_TIDY_ENABLED?: string;
+  /** "true": the Bot and Code send the user to the posting page instead of applying (apply-consent.ts). */
+  APPLY_ON_WEB_ONLY?: string;
+  /** "true": an application without companyConsent is refused. */
+  APPLY_CONSENT_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */

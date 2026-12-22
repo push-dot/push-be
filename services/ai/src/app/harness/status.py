@@ -118,6 +118,7 @@ TOOL_STATUS = {
     "suggest": "챙겨볼 제안을 남기는 중",
     "offer_check": "확인 카드를 준비하는 중",
     "apply_to_posting": "공고에 지원하는 중",
+    "apply_link": "공고 링크를 찾는 중",
     "update_application_stage": "지원 단계를 바꾸는 중",
     "accept_offer": "제안을 수락하는 중",
     "decline_offer": "제안을 거절하는 중",

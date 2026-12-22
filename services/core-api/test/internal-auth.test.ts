@@ -354,6 +354,39 @@ test("an approved apply still 404s for a document the user does not own", async 
   assert.equal(await code(res), "NOT_FOUND");
 });
 
+test("an agent cannot send the applicant's consent, and is sent to the web when applying is web only", async () => {
+  const posting = "21212121-2121-4121-8121-212121212121";
+  const spent: Array<string> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {spent.push(sql); return { rows: [{ id: USER }], rowCount: 1 };}
+    return queryFor(COMPANY)(sql, params);
+  };
+  const call = (body: unknown, extra: Partial<CoreEnv> = {}) => {
+    resetLimits();
+    return handle(new Request(`https://core.example/api/v1/postings/${posting}/apply`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, "x-push-approval": "51515151-5151-4151-8151-515151515151",
+      },
+      body: JSON.stringify(body),
+    }), { ...env(), ...extra }, deps(query));
+  };
+  const consent = { companyConsent: { agreed: true, version: "1.0" } };
+  for (const res of [
+    await call({ documentIds: [], sourceIds: [], ...consent }),
+    await call({ documentIds: [], sourceIds: [] }, { APPLY_ON_WEB_ONLY: "true" }),
+  ]) {
+    assert.equal(res.status, 403);
+    const { error } = await jsonOf<{ error: { code: string; message: string; details: unknown } }>(res);
+    assert.equal(error.code, "APPLY_CONSENT_REQUIRED");
+    assert.equal(error.message, `웹에서 지원해 주세요. https://push.devcyjoon.tech/postings/${posting}`);
+    assert.deepEqual(error.details, { version: "1.0" });
+  }
+  assert.equal(spent.length, 0, "no approval card is used up");
+  assert.notEqual(await code(await call({ documentIds: [], sourceIds: [] })), "APPLY_CONSENT_REQUIRED");
+});
+
 test("act-as writes outside the approval list need no card", async () => {
   resetLimits();
   const posting = "21212121-2121-4121-8121-212121212121";
