@@ -5,11 +5,13 @@
  * serializes every action for that user.
  */
 
+import { BrowserBudget } from "./budget.ts";
 import { verifyBrowserRequest } from "./hmac.ts";
+import { handleRender } from "./render.ts";
 import { BrowserSession } from "./session.ts";
 import type { BrowserEnv } from "./types.ts";
 
-export { BrowserSession };
+export { BrowserBudget, BrowserSession };
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
@@ -22,12 +24,17 @@ export async function handleWorker(
   if (request.method === "GET" && (url.pathname === "/healthz" || url.pathname === "/api/v1/healthz")) {
     return json({ status: "ok" });
   }
-  if (!url.pathname.startsWith("/session/")) {
+  const render = request.method === "POST" && url.pathname === "/render";
+  if (!render && !url.pathname.startsWith("/session/")) {
     return json({ error: { code: "NOT_FOUND", message: "not found" } }, 404);
   }
   const secret = (env.BROWSER_HMAC_SECRET || "").trim();
   const verified = await verifyBrowserRequest(request, secret, nowMs());
   if (verified instanceof Response) {return verified;}
+  if (render) {return handleRender(verified.rawBody, env);}
+  if (env.BROWSER_SITE_ACTIONS_ENABLED !== "true") {
+    return json({ error: { code: "FEATURE_DISABLED", message: "site actions are off" } }, 403);
+  }
   if (!env.BROWSER_SESSIONS) {
     return json({ error: { code: "NOT_CONFIGURED", message: "browser sessions are not configured" } }, 500);
   }

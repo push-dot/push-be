@@ -677,6 +677,8 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_FILES_BUCKET: ${{ secrets.R2_ACCESS_KEY_ID != '' && (needs.changes.outputs.stage == 'staging' && 'push-files-staging' || 'push-files') || '' }}
+          # Optional: pages that need JavaScript go to the Cloudflare browser worker (staging only).
+          BROWSER_WORKER_HMAC_SECRET: ${{ secrets.BROWSER_WORKER_HMAC_SECRET }}
           # Optional: sms-api answers 503 without them. Only the VPS gets these, never a Worker.
           SENS_ACCESS_KEY: ${{ secrets.SENS_ACCESS_KEY }}
           SENS_SECRET_KEY: ${{ secrets.SENS_SECRET_KEY }}
@@ -782,7 +784,8 @@ jobs:
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,
                INGEST_WORKER_CONCURRENCY, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,
                SENTRY_TRACES_SAMPLE_RATE, DD_API_KEY, DD_SITE, DD_ENV, OTEL_EXPORTER_OTLP_ENDPOINT,
-               R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_FILES_BUCKET}
+               R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_FILES_BUCKET,
+               BROWSER_WORKER_HMAC_SECRET}
             | to_entries[] | select((.value // "") != "")
             | if (.value | test("[\u0027\n\r]")) then error("\(.key) contains a quote or newline")
               else "\(.key)=\u0027\(.value)\u0027" end

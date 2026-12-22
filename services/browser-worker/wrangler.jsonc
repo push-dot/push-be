@@ -13,11 +13,12 @@
   // One BrowserSession object per user: requests for a user are serialized (J-30).
   "durable_objects": {
     "bindings": [
-      { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" }
+      { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" },
+      { "name": "BROWSER_BUDGET", "class_name": "BrowserBudget" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["BrowserSession"] }
+    { "tag": "v1", "new_sqlite_classes": ["BrowserSession", "BrowserBudget"] }
   ],
   // Cookie storage and browser_actions live in core-api. The binding is preferred;
   // CORE_ORIGIN is the fallback for local development.
@@ -37,23 +38,25 @@
   "env": {
     "staging": {
       "name": "push-be-browser-worker-staging",
-      "workers_dev": false,
+      // The AI service on the VPS calls /render over the internet; every call needs the HMAC.
+      "workers_dev": true,
       "browser": { "binding": "BROWSER" },
       "durable_objects": {
         "bindings": [
-          { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" }
+          { "name": "BROWSER_SESSIONS", "class_name": "BrowserSession" },
+          { "name": "BROWSER_BUDGET", "class_name": "BrowserBudget" }
         ]
       },
       "migrations": [
-        { "tag": "v1", "new_sqlite_classes": ["BrowserSession"] }
+        { "tag": "v1", "new_sqlite_classes": ["BrowserSession", "BrowserBudget"] }
       ],
       "services": [
         { "binding": "CORE", "service": "push-be-core-staging" }
       ],
       "vars": {
         "APP_ENV": "staging",
-        "BROWSER_KEEP_ALIVE_MS": "600000",
-        "BROWSER_IDLE_MS": "300000"
+        "BROWSER_KEEP_ALIVE_MS": "60000",
+        "BROWSER_IDLE_MS": "60000"
       }
     }
   }

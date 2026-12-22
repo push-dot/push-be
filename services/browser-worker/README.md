@@ -15,6 +15,14 @@ local Playwright backend until the flags below are set.
   deletion, captcha/extra-auth solving, and reads of secret form values.
 - `src/core.ts` loads/saves the encrypted site session and writes `browser_actions` through core.
 
+- `src/render.ts` is `POST /render`: the text of one public page that needs JavaScript. It has no
+  cookies, stays on the page's host and closes its browser right away. The AI service checks
+  robots.txt before the call and again for the address the page ended on.
+- `src/budget.ts` is the hard limit for the whole account: 8 browser hours a month and 2 browsers at
+  once. A render must take a lease from it first.
+- `/session/*` (site login, form filling) answers 403 unless `BROWSER_SITE_ACTIONS_ENABLED` is
+  `true`. Those sessions take no lease yet: add that before switching them on.
+
 ## Deploy steps (owner/ops, not CI)
 
 1. **Plan**: enable Browser Run on the Cloudflare account. Workers Paid is recommended; the Free

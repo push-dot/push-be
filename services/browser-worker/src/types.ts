@@ -21,6 +21,10 @@ export interface BrowserEnv {
   /** Browser Run binding passed to @cloudflare/playwright launch(). */
   BROWSER?: BrowserBinding;
   BROWSER_SESSIONS?: DurableObjectNamespace;
+  /** One object for the whole account: the monthly browser time and the open leases. */
+  BROWSER_BUDGET?: DurableObjectNamespace;
+  /** Site login and form filling. Only "true" opens /session/*; those sessions take no lease yet. */
+  BROWSER_SITE_ACTIONS_ENABLED?: string;
   /** core-api service binding. Preferred over CORE_ORIGIN. */
   CORE?: ServiceBinding;
   CORE_ORIGIN?: string;
