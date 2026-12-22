@@ -91,8 +91,9 @@ from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
 _OVER_NOTE = (
-    "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
-    "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
+    "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 확인한 내용으로 답해요. "
+    "남은 일이 있을 때만 무엇이 남았는지 말하고, \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요. "
+    "도구, 호출, 한도 같은 말은 쓰지 않아요."
 )
 _EMPTY_NOTE = (
     "방금 답이 비어 있었어요. 도구를 부르지 말고, "

@@ -89,7 +89,7 @@ def test_personal_prompt_forbids_invented_experience():
     assert "항상 묻기" in prompt
     assert "바로 실행" in prompt
     assert "start_document" in prompt
-    assert "마이 › 설정에서 할 수 있어요" in prompt
+    assert "설정에서" not in prompt
     assert "질문을 하나만" in prompt
     assert "read_sources" in prompt
     assert "한 번에 불러요" in prompt

@@ -23,7 +23,9 @@ def test_named_document_language(text, named):
 
 
 def test_the_english_note_names_app_screens():
-    assert "My › Settings" in english_note()  # noqa: RUF001
+    note = english_note()
+    assert "the screen list gives" in note
+    assert "My › Settings" not in note  # noqa: RUF001
 
 
 def test_the_named_language_wins_in_both_chat_languages():

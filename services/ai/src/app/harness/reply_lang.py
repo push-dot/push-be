@@ -122,8 +122,9 @@ _ENGLISH_NOTE = (
     "reason, improvements and changes values. Keep JSON keys, ids and the fixed "
     "values a rule lists "
     "(such as a tag, action or verdict) exactly as given. Keep names of companies, postings and "
-    "files as they are. Write app screen names in English: 마이 is My, 설정 is Settings, "
-    "서류 is Documents, 제안함 is Offers, so 마이 › 설정 becomes My › Settings. "  # noqa: RUF001
+    "files as they are. Write app screen names in English: use the English "
+    "name the screen list gives. Without a list, 마이 is My, 설정 is Settings, "
+    "서류 is Documents, 제안함 is Offers. "
     "Write a document body (resume, cover letter, portfolio) "
     "in the language the user "
     "asked for; if they named none, in the language of their source document; with no source "
