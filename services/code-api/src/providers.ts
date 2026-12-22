@@ -1,7 +1,7 @@
 // OpenRouter provider pins for Code, the privacy policy's overseas-transfer list: US providers that do not train on
 // requests. Same rule as services/ai plan_levers.py _US_PROVIDERS. A prefix ending in "/" covers its family.
 export const CODE_PROVIDERS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
-  ["deepseek/deepseek-v4.1-flash-1017", ["together", "fireworks", "novita"]],
+  ["deepseek/deepseek-v4.1-flash-1017", ["together", "fireworks"]],
   ["anthropic/", ["anthropic"]],
   ["openai/", ["openai"]],
 ];
