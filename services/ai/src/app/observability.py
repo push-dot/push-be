@@ -89,6 +89,17 @@ def settings_from_env(service_name: str) -> ObservabilitySettings:
     )
 
 
+def quiet_logs() -> None:
+    """Keeps user data out of every log sink. httpx writes each request URL at INFO, and asyncpg prints the
+    values of the failing row (DETAIL) as part of the error."""
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    try:
+        from asyncpg import PostgresError
+    except ImportError:
+        return
+    PostgresError.__str__ = Exception.__str__
+
+
 def init_observability(service_name: str, *, fastapi: bool = False) -> ObservabilitySettings:
     """Initializes Sentry and the Datadog OTLP pipeline once per process.
 
@@ -96,6 +107,7 @@ def init_observability(service_name: str, *, fastapi: bool = False) -> Observabi
     worker entrypoints never import the FastAPI integrations.
     """
     global _settings
+    quiet_logs()
     with _lock:
         if _settings is not None:
             return _settings

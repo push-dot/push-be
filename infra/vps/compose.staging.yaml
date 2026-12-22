@@ -19,6 +19,9 @@ x-hardened: &hardened
     - no-new-privileges:true
   cap_drop:
     - ALL
+  # journald drops lines after 14 days (harden.sh). Docker's own log files have a size limit only.
+  logging:
+    driver: journald
 
 x-bot-image: &bot-image
   <<: *hardened
@@ -128,6 +131,8 @@ services:
     environment:
       <<: *queue-env
       STORAGE_DIR: /data/sources
+      # Job numbers older than 30 days are deleted. Production only lists them for now.
+      STREAM_EXPIRY: delete
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}

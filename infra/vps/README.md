@@ -22,7 +22,7 @@
 | 무차별 대입 | fail2ban `sshd`(3회 실패 시 1시간, 반복하면 최대 1주), `recidive`. 방화벽에서도 SSH 새 연결을 출처당 분당 6개로 제한한다. 프록시 jail은 두지 않는다. 호출자가 Cloudflare Worker라서 공유 IP를 막으면 서비스가 멈춘다 | `harden.sh` |
 | 커널 | `rp_filter`, 리다이렉트 거부, `tcp_syncookies`, `kptr_restrict=2`, `dmesg_restrict`, `ptrace_scope=2`, 비특권 BPF 금지, `/dev/shm` `noexec` 등 | `harden.sh` |
 | 감사 | auditd가 `/etc/systemd`, `/etc/cron*`, `/etc/ssh`, `/root/.ssh`, `/home/*/.ssh`, `/usr/local/bin`, `/etc/docker`, 계정 파일, `/tmp`·`/dev/shm` 실행을 기록한다. `ausearch -k push-ssh`처럼 키로 찾는다 | `harden.sh` |
-| 로그 보관 | IP가 남는 로그는 14일까지만 둔다. journald는 `MaxRetentionSec=14day`, `MaxFileSec=1day`. `fail2ban.log`, rsyslog(`auth.log`, `kern.log` 등), `wtmp`, `btmp`는 빈 날에도 매일 회전하고(`ifempty`) 13개만 남긴다. 처음 실행할 때 한 번, 지금 쓰는 파일까지 강제로 회전한 뒤(Ubuntu가 `/etc/logrotate.conf`에만 두는 `su root adm`을 임시 설정 파일로 함께 넘긴다) 회전된 파일을 모두 지운다. 지우는 대상은 rsyslog 기본 설정이 쓰는 `syslog`, `auth.log`, `kern.log`, `mail.*`, `user.log`, `cron.log`, `daemon.log`, `debug`, `messages`, `lpr.log`와 `fail2ban.log`, `wtmp`, `btmp`, auditd의 `audit.log.N`이다. 회전이 끝나지 않으면(logrotate 실패, 10초 안에 새 `audit.log.1`이 없음) 마커 없이 멈추므로 `harden.sh`를 다시 돌린다(마커 `/var/lib/push/retention-14d-v2`). 마지막 접속 IP가 남는 `lastlog`는 매일 비운다. auditd는 매일 cron으로 회전하고 `num_logs = 14`. fail2ban 차단 DB는 `dbpurgeage = 1d`. 패키지 설정 파일을 직접 고치므로 업그레이드 때 로컬 값을 유지한다(`--force-confold`) | `harden.sh` |
+| 로그 보관 | IP가 남는 로그는 14일까지만 둔다. journald는 `MaxRetentionSec=14day`, `MaxFileSec=1day`. 컨테이너 로그도 journald에 쓰므로(compose의 `logging`) 같은 14일이다. `fail2ban.log`, rsyslog(`auth.log`, `kern.log` 등), `wtmp`, `btmp`는 빈 날에도 매일 회전하고(`ifempty`) 13개만 남긴다. 처음 실행할 때 한 번, 지금 쓰는 파일까지 강제로 회전한 뒤(Ubuntu가 `/etc/logrotate.conf`에만 두는 `su root adm`을 임시 설정 파일로 함께 넘긴다) 회전된 파일을 모두 지운다. 지우는 대상은 rsyslog 기본 설정이 쓰는 `syslog`, `auth.log`, `kern.log`, `mail.*`, `user.log`, `cron.log`, `daemon.log`, `debug`, `messages`, `lpr.log`와 `fail2ban.log`, `wtmp`, `btmp`, auditd의 `audit.log.N`이다. 회전이 끝나지 않으면(logrotate 실패, 10초 안에 새 `audit.log.1`이 없음) 마커 없이 멈추므로 `harden.sh`를 다시 돌린다(마커 `/var/lib/push/retention-14d-v2`). 마지막 접속 IP가 남는 `lastlog`는 매일 비운다. auditd는 매일 cron으로 회전하고 `num_logs = 14`. fail2ban 차단 DB는 `dbpurgeage = 1d`. 패키지 설정 파일을 직접 고치므로 업그레이드 때 로컬 값을 유지한다(`--force-confold`) | `harden.sh` |
 | 업데이트 | unattended-upgrades가 Ubuntu 보안 업데이트와 Docker CE를 매일 설치하고, 필요하면 04:30(UTC)에 재부팅한다 | `harden.sh` |
 | 감시 | `push-watchdog.timer`가 5분마다 확인한다. 아래 [경보 대응](#경보-대응)을 본다 | `bin/push-watchdog` |
 
@@ -168,7 +168,7 @@ Neon 스키마는 여전히 수동이다. `services/ai/scripts/migrate.py` 또�
 
 | 대상 | 방법 |
 | --- | --- |
-| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다 |
+| 앱 비밀값(`DATABASE_URL`, `AI_SHARED_SECRET`, `INTERNAL_API_SECRET`, `INTERNAL_JOB_TOKEN`, `DISPATCH_SECRET`, `ADMIN_TOKEN`, `REDIS_PASSWORD`, API 키, OAuth 비밀) | 발급처에서 새 값을 만든다 → GitHub 시크릿을 바꾼다 → 배포를 다시 실행한다. CI가 VPS `.env`와 게이트웨이·코어 Worker를 한 번에 바꾼다. 여러 곳이 같은 값을 쓰는 비밀은 배포하는 몇 분 동안 맞지 않을 수 있다. `AI_SHARED_SECRET`을 바꾸면 지운 메모리의 해시(30일 보관)가 더 이상 맞지 않아, Bot이 같은 메모리를 다시 만들 수 있다 |
 | `DATABASE_URL` | Neon에서 역할 비밀번호를 재설정한다. 이전 값은 그 즉시 막힌다. 바로 위 방법으로 배포한다 |
 | `TOKEN_ENCRYPTION_KEY` | core만 쓴다. 값을 바꾸면 저장된 Google 연동 토큰, GitHub App 사용자 토큰, 토스 빌링키를 복호화할 수 없다. 재암호화 마이그레이션 없이 값을 바꾸지 않는다 |
 | `VAULT_MASTER_KEY` | core만 쓴다. 사용자별 보안 입력 데이터 키를 감싸는 키다. 지금은 staging에만 넣는다. VPS에는 넣지 않는다. 값을 바꾸면 저장된 보안 입력을 복호화할 수 없으니 재암호화 없이 바꾸지 않는다 |

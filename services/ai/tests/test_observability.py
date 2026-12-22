@@ -384,3 +384,17 @@ def test_a_token_in_a_path_reaches_no_event_and_no_span(path: str) -> None:
     assert "s3cret" not in str(span.attributes) and "hidden" not in str(span.attributes)
     assert span.attributes["url.path"] == f"{path}***"
     assert span.attributes["http.method"] == "GET"
+
+
+def test_logs_keep_request_urls_and_database_values_out():
+    import logging
+
+    from asyncpg.exceptions import UniqueViolationError
+
+    from app.observability import quiet_logs
+
+    quiet_logs()
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+    err = UniqueViolationError("duplicate key value")
+    err.detail = "Key (email)=(someone@mail.test) already exists."
+    assert str(err) == "duplicate key value"

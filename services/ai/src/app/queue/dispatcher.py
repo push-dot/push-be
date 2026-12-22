@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import hmac
+import json
 import logging
 import os
 from dataclasses import dataclass, replace
@@ -190,6 +191,9 @@ class Dispatcher:
                 await db.expire_handovers(now)
                 pool = getattr(db, "conn", None)
                 storage = os.environ.get("STORAGE_DIR") or None
+                delete = os.environ.get("STREAM_EXPIRY") == "delete"
+                expired = await self.queue.expire(now, delete)
+                logger.info(json.dumps({"event": "stream_expiry", "deleted": delete, "streams": expired}))
                 await sweep(pool)
                 await purge_deleted(pool, storage)
                 since_sweep = replace(stats, requeued=self._requeued)

@@ -24,6 +24,9 @@ x-hardened: &hardened
     - no-new-privileges:true
   cap_drop:
     - ALL
+  # journald drops lines after 14 days (harden.sh). Docker's own log files have a size limit only.
+  logging:
+    driver: journald
 
 # push-bot's image also runs the dispatcher and the ingest and notify workers: they need only the
 # shared package, and ingest fetches links with the same Chromium.
