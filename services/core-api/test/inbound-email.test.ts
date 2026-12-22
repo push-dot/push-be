@@ -46,7 +46,7 @@ const fakeMessage = (
 
 test("alias creation returns the address once and stores only its hash", async () => {
   const { calls, query } = recorder(() => null);
-  const env: CoreEnv = { APP_ENV: "production", INBOUND_EMAIL_DOMAIN: "inbound.example.com" };
+  const env: CoreEnv = { APP_ENV: "production", EMAIL_INBOUND_ENABLED: "true", INBOUND_EMAIL_DOMAIN: "inbound.example.com" };
   const res = await handle(
     new Request("https://core.example/api/v1/integrations/email/alias", {
       method: "POST",
@@ -57,7 +57,7 @@ test("alias creation returns the address once and stores only its hash", async (
   );
   assert.equal(res.status, 200);
   const body = parseJson<{ data: { address: string; domain: string } }>(await res.text());
-  assert.match(body.data.address, /^u[A-Za-z0-9_-]+@inbound\.example\.com$/);
+  assert.match(body.data.address, /^push\+[A-Za-z0-9_-]{43}@inbound\.example\.com$/);
   assert.equal(body.data.domain, "inbound.example.com");
   const insert = calls.find((call) => call.sql.includes("INSERT INTO user_email_aliases"));
   assert.ok(insert);

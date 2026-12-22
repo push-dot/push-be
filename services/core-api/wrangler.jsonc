@@ -84,8 +84,10 @@
         "NOTION_ENABLED": "true",
         "GITHUB_READ_ENABLED": "true",
         // F-36: Email Routing -> this worker. EMAIL_INBOUND_SECRET is a wrangler secret.
-        "EMAIL_INBOUND_ENABLED": "true",
-        "INBOUND_EMAIL_DOMAIN": "inbound-staging.push.app",
+        // Off until inbox.devcyjoon.tech has its DNS records and the staging@ rule.
+        "EMAIL_INBOUND_ENABLED": "false",
+        "INBOUND_EMAIL_DOMAIN": "inbox.devcyjoon.tech",
+        "INBOUND_EMAIL_MAILBOX": "staging",
         "QUEUE_BACKEND": "redis",
         "DISPATCH_ORIGIN": "https://dispatch-staging.187-127-112-169.sslip.io",
         // The VPS sms-api behind the dispatch host at /sms-api. It holds the SENS keys, which NCP allows only from the VPS IPv4.
