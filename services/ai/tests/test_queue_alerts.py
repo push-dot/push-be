@@ -10,9 +10,7 @@ from app.queue.alerts import (
     SERVER_ERROR_LIMIT,
     SERVER_ERROR_WINDOW,
     Alerts,
-    balance_conditions,
     provider_conditions,
-    record_balance,
     record_server_error,
     redis_conditions,
 )
@@ -47,23 +45,10 @@ async def test_server_errors_alert_at_the_limit_and_only_within_the_window():
     assert (await redis_conditions(queue, later))["server_errors"][0] is False
 
 
-@pytest.mark.parametrize(("left", "below_10", "below_5"), [(10, False, False), (9.99, True, False), (4.99, True, True)])
-async def test_the_balance_alerts_below_10_and_below_5_dollars(left, below_10, below_5):
-    redis = FakeRedis(decode_responses=True)
-    await record_balance(redis, NOW, left)
-    out = await balance_conditions(redis, NOW)
-    assert (out["ai_balance_10"][0], out["ai_balance_5"][0], out["ai_balance_unread"][0]) == (below_10, below_5, False)
-
-
-async def test_an_unread_balance_is_an_alert_and_no_recovery_of_a_low_one():
-    redis = FakeRedis(decode_responses=True)
-    assert await balance_conditions(redis, NOW) == {}
-    late = await balance_conditions(redis, NOW + timedelta(hours=3, seconds=1))
-    assert late["ai_balance_unread"][0] is True
-    await record_balance(redis, NOW, None, "OpenRouter answered 403")
-    out = await balance_conditions(redis, NOW)
-    assert list(out) == ["ai_balance_unread"]
-    assert out["ai_balance_unread"][0] is True and "403" in out["ai_balance_unread"][1]
+async def test_no_balance_alert_is_sent_because_the_key_here_cannot_read_the_credit():
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    for hours in (0, 4, 30):
+        assert not [name for name in await redis_conditions(queue, NOW + timedelta(hours=hours)) if "balance" in name]
 
 
 def _key_answer(**limit) -> dict:
@@ -101,21 +86,6 @@ async def test_the_dispatcher_checks_the_key_with_its_own_client_and_the_alert_f
     assert seen[0]["ai_key_limit"][0] is True
 
 
-async def test_core_hands_the_balance_to_the_dispatcher():
-    queue = StreamQueue(FakeRedis(decode_responses=True))
-    box = Dispatcher(queue, None, SECRET, now=lambda: NOW)
-    transport = httpx.ASGITransport(app=kick_app(box))
-    async with httpx.AsyncClient(transport=transport, base_url="http://box") as client:
-        async def send(body, secret=SECRET):
-            return (await client.post("/internal/ai-balance", json=body, headers={"x-push-dispatch-secret": secret})).status_code
-
-        assert await send({"usd": 1}, "wrong") == 401
-        assert await send({"usd": 9.5}) == 200
-        assert (await balance_conditions(queue.redis, NOW))["ai_balance_10"][0] is True
-        assert await send({"error": "OpenRouter answered 403"}) == 200
-        assert (await balance_conditions(queue.redis, NOW))["ai_balance_unread"][0] is True
-
-
 async def test_a_refused_mail_is_logged_and_reported_in_discord_once(caplog):
     told = []
 
@@ -136,7 +106,7 @@ async def test_a_refused_mail_is_logged_and_reported_in_discord_once(caplog):
     assert "operator alert by mail failed: answered 403" in caplog.text
 
 
-async def test_a_low_balance_is_told_once_a_day():
+async def test_a_used_up_key_limit_is_told_once_a_day():
     sent = []
 
     def answer(request):
@@ -146,7 +116,7 @@ async def test_a_low_balance_is_told_once_a_day():
     redis = FakeRedis(decode_responses=True)
     async with _client(answer) as client:
         alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="", email_from="", email_to="")
-        low = {"ai_balance_10": (True, "9.00 USD left at OpenRouter")}
+        low = {"ai_key_limit": (True, "85% of the key limit used")}
         for hours in (0, 1, 23, 24, 25):
             await alerts.evaluate(low, NOW + timedelta(hours=hours), redis=redis)
     assert len(sent) == 2

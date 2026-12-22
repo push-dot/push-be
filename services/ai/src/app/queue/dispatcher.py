@@ -16,13 +16,7 @@ from app.clock import utcnow
 from app.queue.admin import AdminJobs
 from app.queue.credits import close_each
 from app.ratelimit import sweep
-from app.queue.alerts import (
-    db_conditions,
-    provider_conditions,
-    record_balance,
-    record_server_error,
-    redis_conditions,
-)
+from app.queue.alerts import db_conditions, provider_conditions, record_server_error, redis_conditions
 from app.queue.config import ALERT_S, BALANCE_S, IDLE_OUTBOX_S, PROMOTE_S, QUEUE_GROUPS, SWEEP_S, heartbeat_limits, visibility_limits
 from app.queue.streams import StreamQueue
 
@@ -328,18 +322,6 @@ def kick_app(dispatcher: Dispatcher) -> FastAPI:
         if not _secret_ok(header, dispatcher.secret):
             return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
         await record_server_error(dispatcher.queue.redis, dispatcher.now())
-        return JSONResponse(status_code=200, content={"data": {"ok": True}})
-
-    @app.post("/internal/ai-balance")
-    async def ai_balance(request: Request):
-        """Core's hourly reading: {"usd": 12.3}, or {"error": "..."} when it could not read the balance."""
-        if not _secret_ok(request.headers.get("x-push-dispatch-secret") or "", dispatcher.secret):
-            return JSONResponse(status_code=401, content={"error": {"code": "UNAUTHORIZED"}})
-        body = await request.json()
-        usd = body.get("usd")
-        ok = isinstance(usd, int | float) and not isinstance(usd, bool)
-        await record_balance(dispatcher.queue.redis, dispatcher.now(), float(usd) if ok else None,
-                             "" if ok else str(body.get("error") or "no balance in the report")[:200])
         return JSONResponse(status_code=200, content={"data": {"ok": True}})
 
     return app
