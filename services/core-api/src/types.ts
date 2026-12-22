@@ -81,6 +81,8 @@ export interface CoreEnv {
   FILES?: FilesBucket;
   /** R2 bucket push-images: uploaded images (avatars, logos, posting and post images). Unbound: new images keep bytes in Postgres. */
   IMAGES?: FilesBucket;
+  /** Locked copies of the database access record (access-log.ts). Without it nothing is copied. */
+  ACCESS_LOG?: FilesBucket;
   /** "1": the daily sweep queues unreferenced R2 objects for purge. Unset: it only logs them. */
   STORAGE_SWEEP_QUEUE?: string;
   /** code-api service binding. Preferred over CODE_ORIGIN. */

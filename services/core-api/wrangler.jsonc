@@ -70,7 +70,9 @@
       // User files (FILES) and images (IMAGES), the staging buckets.
       "r2_buckets": [
         { "binding": "FILES", "bucket_name": "push-files-staging" },
-        { "binding": "IMAGES", "bucket_name": "push-images-staging" }
+        { "binding": "IMAGES", "bucket_name": "push-images-staging" },
+        // Locked copies of the database access record. The lock rule sits on the bucket, not here.
+        { "binding": "ACCESS_LOG", "bucket_name": "push-access-log-staging" }
       ],
       "vars": {
         "APP_ENV": "development",
