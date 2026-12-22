@@ -3,7 +3,7 @@ from uuid import UUID, uuid4
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
 from app.framework.profile_draft_llm import parse_profile_draft_llm
-from app.harness.consent import CONSENT_REQUIRED
+from app.harness.consent import TRANSFER_CODES
 from app.infrastructure.store_evidence import SourceStore
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
@@ -27,13 +27,13 @@ def _sources(query) -> SourceStore:
 
 
 async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None]:
-    """The scan's text and, when it was not read for want of the AI transfer consent, that code."""
+    """The scan's text and, when it was not read before the AI transfer notice is confirmed, that code."""
     try:
         return await ensure_ocr_text(db, user_id, source_id, **kw), None
     except DomainError as err:
-        if err.code != CONSENT_REQUIRED:
+        if err.code not in TRANSFER_CODES:
             raise
-        return "", CONSENT_REQUIRED
+        return "", err.code
 
 
 def _uuid(value) -> UUID | None:
@@ -150,7 +150,7 @@ async def _fill_profile_document(
         if blocked:
             raise JobFailed({
                 "code": blocked,
-                "message": "this scanned file cannot be read without the AI transfer consent"})
+                "message": "this scanned file is read after the AI transfer notice is confirmed"})
         quality = assess_text_quality(text) if text else UNREADABLE
     await _sources(query).set_text_quality(user_id, source_id, quality)
     if quality == UNREADABLE:

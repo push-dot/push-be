@@ -1550,6 +1550,7 @@ class _SourceRows(Rows):
             return {
                 "file_name": "resume.txt",
                 "mime_type": "text/plain",
+                "unread": None,
                 "object_key": object_key(self.source_text.encode()),
             }
         return await super().fetchrow(sql, *args)

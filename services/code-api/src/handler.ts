@@ -15,6 +15,7 @@ import { HttpError, data, errorForLog, errorOf, errorResponse, fieldError, isJso
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";
+import type { TransferState } from "./postgres.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
 import { callPushAppTool } from "./push-app.ts";
@@ -29,12 +30,24 @@ export interface CodeDeps {
   nowMs: () => number;
   /** Live `users.plan`. When set, a downgrade beats the signed plan header. */
   planOf?: (userId: string) => Promise<string | null>;
+  /** The user's agreement to the AI transfer notice. */
+  transferOf?: (userId: string) => Promise<TransferState>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
   nonces?: NonceStore;
   /** Signed calls to core-api as the session user. Needed for the files route. */
   tools?: ToolEnv;
   /** R2 bucket for attachment bytes. Needed for uploads. */
   bucket?: BlobBucket;
+}
+
+/** GPT models go to a company that only the current AI transfer notice names. */
+async function allowModel(deps: CodeDeps, userId: string, model: string | null): Promise<void> {
+  if (!model?.startsWith("openai/") || !deps.transferOf) {return;}
+  const { agreed, needs } = await deps.transferOf(userId);
+  if (!agreed) {throw new HttpError(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required");}
+  if (needs !== null) {
+    throw new HttpError(403, "AI_TRANSFER_UPDATE_REQUIRED", "confirm the current AI transfer notice to use this model", { version: needs });
+  }
 }
 
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
@@ -175,7 +188,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   const { store, host, now } = deps;
   const at = now().toISOString();
   if (request.method === "POST" && path === "/internal/code/sessions") {
-    return createSession(store, host, verified, true, at, rid);
+    return createSession(deps, verified, true, at, rid);
   }
   if (path === "/api/v1/code/plugins" && request.method === "GET") {
     return data(200, await listPlugins(store, verified.userId, at), rid);
@@ -208,7 +221,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return data(200, sessions.map(present), rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "POST") {
-    return createSession(store, host, verified, false, at, rid);
+    return createSession(deps, verified, false, at, rid);
   }
   const files = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/files$/);
   if (files && request.method === "GET") {return listFiles(deps, verified.userId, files[1] ?? "", url, rid);}
@@ -220,6 +233,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     const body = readJson(verified.rawBody);
     const model = modelFor(verified.plan, body.model, false);
+    await allowModel(deps, verified.userId, model ?? (await store.getSession(id))?.model ?? null);
     const attachments = attachmentIds(body.attachments);
     return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }), undefined, request.signal);
   }
@@ -368,14 +382,16 @@ async function startStillPending(store: SessionStore, session: Session): Promise
 }
 
 async function createSession(
-  store: SessionStore, host: SessionHost, verified: VerifiedCodeCall, internal: boolean, at: string, rid: string,
+  deps: CodeDeps, verified: VerifiedCodeCall, internal: boolean, at: string, rid: string,
 ): Promise<Response> {
+  const { store, host } = deps;
   const body = readJson(verified.rawBody);
   if (internal) {
     const claimed = optionalUuid(body.userId, "userId");
     if (claimed && claimed !== verified.userId) {throw new HttpError(403, "FORBIDDEN", "user does not match the signature");}
   }
   const model = modelFor(verified.plan, body.model, true);
+  await allowModel(deps, verified.userId, model);
   const attachments = attachmentIds(body.attachments);
   if (attachments.length && !textOf(body).trim()) {throw fieldError("text", "is required with attachments");}
   if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}

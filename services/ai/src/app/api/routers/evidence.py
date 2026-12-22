@@ -9,7 +9,7 @@ from app.api.deps import bind_json, current_user, data, deps, param_id
 from app.db import NotFoundError
 from app.domain.errors import DomainError, not_found, unreadable_source
 from app.framework.profile_draft_llm import parse_profile_draft_llm
-from app.harness.consent import CONSENT_REQUIRED
+from app.harness.consent import TRANSFER_CODES
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
 
@@ -49,7 +49,7 @@ async def get_source_profile_draft(id: str, request: Request):
             recovered = await ensure_ocr_text(
                 d.sources, user.id, sid, config=getattr(d, "config", None), plan=user.plan)
         except DomainError as err:
-            if err.code == CONSENT_REQUIRED:
+            if err.code in TRANSFER_CODES:
                 raise
             raise unreadable_source() from None
         except Exception:

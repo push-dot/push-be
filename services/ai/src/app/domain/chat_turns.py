@@ -206,7 +206,8 @@ def turn_answer(raw) -> dict | None:
 
 def _attachments(raw) -> list[dict]:
     return [
-        {"kind": item["kind"], "id": str(item["id"]), "title": str(item.get("title") or "")}
+        {"kind": item["kind"], "id": str(item["id"]), "title": str(item.get("title") or ""),
+         **({"unreadReason": item["unreadReason"]} if item.get("unreadReason") else {})}
         for item in _json_list(raw)
         if isinstance(item, dict) and item.get("kind") in _MATERIAL_KINDS and item.get("id")
     ]

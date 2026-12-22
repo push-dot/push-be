@@ -291,7 +291,7 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
         if found is None:
             continue
         if found.get("error"):
-            parts.append(f"{raw}: {found['error']}")
+            parts.append(f"{raw}: {found['error']} {found.get('note', '')}".rstrip())
             continue
         text = str(found.get("text") or "")
         if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:

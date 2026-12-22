@@ -5,6 +5,16 @@ from uuid import UUID
 from app.domain.errors import DomainError
 
 CONSENT_REQUIRED = "CONSENT_REQUIRED"
+AI_TRANSFER_UPDATE_REQUIRED = "AI_TRANSFER_UPDATE_REQUIRED"
+TRANSFER_CODES = frozenset({CONSENT_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED})
+
+
+def transfer_error(agreed: bool, needs: str | None) -> str | None:
+    """Why material may not go to a company only the current notice names; None when it may."""
+    if not agreed:
+        return CONSENT_REQUIRED
+    return AI_TRANSFER_UPDATE_REQUIRED if needs is not None else None
+
 
 _SQL = (
     "SELECT COALESCE((SELECT c.ai_transfer_at IS NOT NULL FROM user_consents c "

@@ -191,48 +191,47 @@ async def ensure_ocr_text(
 
     Provider and timeout errors propagate so callers never persist UNREADABLE for a transient
     failure. A PDF that cannot be rendered or read is a quality failure and returns "".
-    Without the user's AI transfer consent nothing leaves the server: CONSENT_REQUIRED, file kept.
+    Without the user's agreement to the current AI transfer notice nothing leaves the server and the file is kept:
+    CONSENT_REQUIRED (never agreed) or AI_TRANSFER_UPDATE_REQUIRED (an older notice).
     """
     from app.domain.errors import DomainError
-    from app.harness.consent import CONSENT_REQUIRED
+    from app.harness.consent import transfer_error
     from app.infrastructure.files import stored_bytes
     from app.infrastructure.store_evidence import SourceStore
     from app.ingest.text_quality import READABLE, UNREADABLE, assess_text_quality
 
     row = await db.q().fetchrow(
-        "SELECT object_key, mime_type, COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text, "
-        "EXISTS (SELECT 1 FROM user_consents c WHERE c.user_id = $2 "
-        "AND c.ai_transfer_at IS NOT NULL) AS ai_transfer "
-        "FROM sources WHERE id = $1 AND user_id = $2",
+        "SELECT s.object_key, s.mime_type, s.ocr_text, c.ai_transfer_at IS NOT NULL AS agreed, "
+        "ai_transfer_needs(c.ai_transfer_version) AS needs "
+        "FROM sources s LEFT JOIN user_consents c ON c.user_id = s.user_id "
+        "WHERE s.id = $1 AND s.user_id = $2",
         source_id,
         user_id,
     )
     if row is None:
         return ""
-    try:
-        stored = row["ocr_text"] or ""
-    except (KeyError, IndexError):
-        stored = ""
-    if stored:
-        return str(stored)
+    # An empty stored text is a finished reading that found nothing: it is not sent again.
+    if row["ocr_text"] is not None:
+        return str(row["ocr_text"])
     if (row["mime_type"] or "") != "application/pdf":
         return ""
     data = await stored_bytes(row)
     if not data:
         return ""
-    if not row["ai_transfer"]:
-        raise DomainError(
-            403, CONSENT_REQUIRED,
-            "the text of this scanned file cannot be read without the AI transfer consent",
-            {"field": "sourceId", "textQuality": UNREADABLE})
+    refused = transfer_error(row["agreed"], row["needs"])
+    if refused is not None:
+        raise DomainError(403, refused, "the text of this scanned file is read after the AI transfer notice is confirmed",
+                          {"field": "sourceId", "textQuality": UNREADABLE,
+                           **({"version": row["needs"]} if row["needs"] else {})})
     try:
         text = await vision_read_pdf(data, config=config, plan=plan, usage=(db, user_id, source_id))
     except OcrRenderError:
         return ""
     text = text[:VISION_MAX_CHARS]
-    if assess_text_quality(text) == UNREADABLE:
-        return ""
     store = SourceStore(db)
+    if assess_text_quality(text) == UNREADABLE:
+        await store.set_ocr_text(user_id, source_id, "")
+        return ""
     await store.set_ocr_text(user_id, source_id, text)
     await store.set_text_quality(user_id, source_id, READABLE)
     return text

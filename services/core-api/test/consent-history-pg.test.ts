@@ -182,7 +182,35 @@ test("every marketing choice from either consent endpoint is recorded with its t
   assert.equal(gone.rows[0].n, 0);
 });
 
-test("the first AI transfer consent queues the scans kept unread, once", async (t) => {
+interface ConsentPut {
+  referenceData?: boolean;
+  referenceDataVersion?: string;
+  aiTransfer?: boolean;
+  aiTransferVersion?: string;
+}
+
+interface ConsentReply {
+  data: {
+    referenceData: boolean;
+    referenceConsent: { available: boolean; version: string | null; askAgain: boolean };
+    aiTransfer: { version: string | null; aiTransferValid: boolean };
+  };
+  error: { details: { field: string } };
+}
+
+/** Reads the consents of a user, or changes them first when a body is given. */
+const consents = async (user: string, body?: ConsentPut): Promise<{ status: number; body: ConsentReply }> => {
+  resetLimits();
+  const res = await handle(new Request("https://core.example/api/v1/me/consents", {
+    method: body ? "PUT" : "GET",
+    headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
+    body: body && JSON.stringify(body),
+  }), env, { query: dbFor(user), now: () => new Date(NOW), fetch: async () => new Response("{}") });
+  const reply: ConsentReply = await res.json();
+  return { status: res.status, body: reply };
+};
+
+test("the current AI transfer notice queues the scans kept unread, once", async (t) => {
   if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
   const user = crypto.randomUUID();
   await pg.query(
@@ -195,21 +223,57 @@ test("the first AI transfer consent queues the scans kept unread, once", async (
        VALUES ($1::uuid, $2::uuid, 'cv.pdf', 'application/pdf', 4, $1::uuid::text, 'p', 'STORED', $3::timestamptz, 'k/' || $1::uuid::text, $4)`,
       [id, user, EARLIER, quality]);
   }
-  const put = async (referenceData: boolean) => {
-    resetLimits();
-    const res = await handle(new Request("https://core.example/api/v1/me/consents", {
-      method: "PUT",
-      headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
-      body: JSON.stringify({ referenceData }),
-    }), env, { query: dbFor(user), now: () => new Date(NOW), fetch: async () => new Response("{}") });
-    assert.equal(res.status, 200, await res.text());
+  const put = async (body: ConsentPut) => {
+    assert.equal((await consents(user, body)).status, 200);
   };
   const queued = async (): Promise<Array<string>> =>
     (await pg!.query("SELECT payload->>'sourceId' AS source_id FROM ai_jobs WHERE user_id = $1::uuid AND type = 'ingest'", [user])).rows.map((row) => String(row.source_id));
-  await put(false);
+  await put({ referenceData: false });
   assert.deepEqual(await queued(), []);
-  await put(true);
+  await put({ referenceData: true });
+  assert.deepEqual(await queued(), [], "an older notice does not name the company that reads scans");
+  await put({ aiTransfer: true, aiTransferVersion: "2.0" });
   assert.deepEqual(await queued(), [scan]);
-  await put(true);
+  await put({ aiTransfer: true, aiTransferVersion: "2.0" });
   assert.deepEqual(await queued(), [scan], "agreeing again queues nothing");
+});
+
+test("AI transfer versions: which are current, and an older app never lowers one", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'transfer fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  const send = (body?: ConsentPut) => consents(user, body);
+  const state = async (body?: ConsentPut): Promise<[string | null, boolean]> => {
+    const { data } = (await send(body)).body;
+    return [data.aiTransfer.version, data.aiTransfer.aiTransferValid];
+  };
+  assert.deepEqual(await state(), [null, false]);
+  assert.deepEqual(await state({ aiTransfer: true }), ["1.0", false]);
+  // An employer account agrees on the web with its own text and may do so without touching the reference data.
+  assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "web-employer-1.0" }), ["web-employer-1.0", true]);
+  assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "2.0" }), ["2.0", true]);
+  assert.deepEqual(await state({ referenceData: true }), ["2.0", true]);
+  assert.deepEqual(await state({ aiTransfer: true, aiTransferVersion: "1.0" }), ["2.0", true]);
+  assert.deepEqual(await state({ aiTransfer: false }), [null, false]);
+});
+
+test("reference data: cancelled agreements are asked again until answered, and nothing turns it on yet", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'reference fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  await pg.query("INSERT INTO user_consents (user_id, reference_data, reference_cancelled_at) VALUES ($1::uuid, false, $2::timestamptz)", [user, EARLIER]);
+  const send = (body?: ConsentPut) => consents(user, body);
+  assert.equal((await send()).body.data.referenceConsent.askAgain, true);
+  const wrong = await send({ referenceData: true, referenceDataVersion: "1.0" });
+  assert.deepEqual([wrong.status, wrong.body.error.details.field], [400, "referenceDataVersion"]);
+  const on = (await send({ referenceData: true, referenceDataVersion: "2.0" })).body.data;
+  assert.deepEqual([on.referenceData, on.referenceConsent.available, on.referenceConsent.askAgain], [false, false, true]);
+  const off = (await send({ referenceData: false })).body.data;
+  assert.deepEqual([off.referenceData, off.referenceConsent.askAgain], [false, true], "no version is not an answer");
+  const answered = (await send({ referenceData: false, referenceDataVersion: "2.0" })).body.data;
+  assert.deepEqual([answered.referenceConsent.version, answered.referenceConsent.askAgain], ["2.0", false]);
 });

@@ -215,7 +215,7 @@ const verify = async (ctx: Ctx): Promise<Response> => {
     // user_consents_terms_chk wants all four of terms_version and the three timestamps, or none.
     query(ctx.deps.query,
       "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$5::timestamptz,$5::timestamptz)",
-      [userId, asBool(row.consent_reference), now, row.terms_version ?? TERMS_VERSION, row.created_at]),
+      [userId, false, now, row.terms_version ?? TERMS_VERSION, row.created_at]),
     query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]),
   ]);
   return data(200, await issue(ctx, userId), ctx.rid);
