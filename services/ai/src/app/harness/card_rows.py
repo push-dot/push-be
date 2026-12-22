@@ -273,6 +273,10 @@ def _moment(value: Any) -> str:
     return str(value) if at is None else f"{_day(at)} {_clock(at)} ({_zone(at)})"
 
 
+async def _record(db, sql: str, key: UUID, user_id):
+    return await db.q().fetchrow(sql, key, UUID(str(user_id)))
+
+
 async def _named(db, user_id, field: str, value: Any) -> list[dict]:
     label, sql = _NAMES[field]
     try:
@@ -280,7 +284,7 @@ async def _named(db, user_id, field: str, value: Any) -> list[dict]:
     except ValueError:
         return [_said("파일 ID" if field == "file_id" else label, value)]
     try:
-        row = await db.q().fetchrow(sql, key, UUID(str(user_id)))
+        row = await _record(db, sql, key, user_id)
         name = "" if row is None else str(row["name"] or "").strip()
     except Exception:
         logging.getLogger(__name__).warning("card name failed: %s", field, exc_info=True)

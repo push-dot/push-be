@@ -1,3 +1,4 @@
+import os
 import re
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -232,3 +233,21 @@ def test_the_waiting_row_does_not_say_it_is_running():
     assert waiting_text("confirm", "Google 캘린더에 일정 추가") == (
         "Google 캘린더에 일정 추가 · 확인을 기다리는 중")
     assert set(CARDS) == {"apply_to_posting", "read_page"}
+
+
+@pytest.mark.skipif(not os.environ.get("BILLING_PG_URL"), reason="BILLING_PG_URL is not set")
+async def test_every_name_lookup_runs_on_the_real_schema(caplog):
+    """A broken lookup only shows "unknown" on the card, so each one runs here."""
+    asyncpg = pytest.importorskip("asyncpg")
+    from app.db import DB, _init_conn
+
+    pool = await asyncpg.create_pool(
+        os.environ["BILLING_PG_URL"], init=_init_conn, min_size=0, max_size=1)
+    try:
+        for field in cards._NAMES:
+            with pytest.raises(cards.MissingItem):
+                await cards._named(DB(pool), uuid4(), field, uuid4())
+        assert (await cards._calendar_row(DB(pool), uuid4()))["value"] == cards.CALENDAR
+        assert not caplog.records
+    finally:
+        await pool.close()
