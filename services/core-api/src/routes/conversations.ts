@@ -14,6 +14,7 @@ import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
+import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -472,6 +473,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const draft = {
     text: body.text, context, ai, accessMode: canonical, access_mode: canonical, intent, applicationId: messageApplicationId,
+    lang: langOf(ctx.request.headers.get("accept-language"), ctx.user.locale),
   };
   // The redis path scrubs inside enqueueChatMessage.
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis") {

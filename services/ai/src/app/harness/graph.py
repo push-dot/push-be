@@ -131,6 +131,8 @@ class HarnessState(TypedDict, total=False):
     force_text: bool
     # The job's last retry: answer with what it has, no tools.
     final_attempt: bool
+    # "ko" or "en": the request language when the user's message has none.
+    reply_lang: str
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -1095,6 +1097,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             identity = spec.identity(state.get("bot")) if spec.identity is not None else None
             if identity:
                 extras.append(SystemMessage(content=identity))
+            from app.harness.personal.prompt import reply_language_note
+
+            extras.append(SystemMessage(content=reply_language_note(state.get("reply_lang"))))
             if quick_block is not None:
                 extras.append(quick_block)
             if lines:

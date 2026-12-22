@@ -123,3 +123,15 @@ def fixed_system_message(prompt: str, *, cache: bool = False) -> SystemMessage:
             content=[{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
         )
     return SystemMessage(content=prompt)
+
+
+def reply_language_note(lang: str | None) -> str:
+    """Reply language: the user's own message first, then the request/user locale
+    (Korean default)."""
+    fallback = "English" if lang == "en" else "Korean"
+    return (
+        "Reply language: write every reply, card title and choice label in the language "
+        "of the user's latest message. If that message has no clear language (only a link, "
+        f"a name, numbers or emoji), use {fallback}. "
+        "The Korean writing rules apply only when you reply in Korean."
+    )
