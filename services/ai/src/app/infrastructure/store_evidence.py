@@ -119,3 +119,31 @@ class SourceStore(Store):
             "SELECT object_key FROM sources WHERE id = $1 AND user_id = $2",
             id_, user_id)
         return await stored_bytes(row)
+
+
+_DROP_ATTACHMENT = """WITH changed AS (
+    UPDATE conversation_attachments SET object_key = $3, size = $4, mime_type = 'text/plain',
+      file_name = regexp_replace(file_name, '[.][^.]{1,5}$', '') || '.txt'
+    WHERE id = $1 AND object_key = $2),
+  queued AS (
+    INSERT INTO file_purges (object_key) VALUES ($2) ON CONFLICT (object_key) DO NOTHING)
+  SELECT 1"""
+
+
+class AttachmentStore(Store):
+    """Files a company attached to its chat."""
+
+    async def drop_original(self, attachment_id: UUID, masked: str) -> None:
+        """The file holds a registration number: the row now holds its masked text as a .txt, the file is deleted."""
+        row = await self.q().fetchrow(
+            "SELECT object_key, conversation_id FROM conversation_attachments WHERE id = $1",
+            attachment_id)
+        if row is None:
+            return
+        data = masked.encode()
+        key = f"attachments/{row['conversation_id']}/{attachment_id}-masked"
+        if row["object_key"] == key:
+            return
+        await put_object(key, data, "text/plain")
+        await self.q().execute(_DROP_ATTACHMENT, attachment_id, row["object_key"], key, len(data))
+        await delete_object(row["object_key"])

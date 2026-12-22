@@ -2,9 +2,12 @@ from uuid import UUID, uuid4
 
 from app.domain.errors import DomainError
 from app.domain.profile_draft import draft_to_document
+from app.domain.resident_number import mask_resident_numbers
 from app.framework.profile_draft_llm import parse_profile_draft_llm
 from app.harness.consent import TRANSFER_CODES
-from app.infrastructure.store_evidence import SourceStore
+from app.infrastructure.files import stored_bytes
+from app.infrastructure.store_evidence import AttachmentStore, SourceStore
+from app.ingest.pdf_text import read_pdf_raw
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
 from app.ingest.vision_text import ensure_ocr_text
 from app.queue.worker import JobFailed
@@ -24,6 +27,10 @@ class _QueryDB:
 
 def _sources(query) -> SourceStore:
     return SourceStore(_QueryDB(query))
+
+
+def _attachments(query) -> AttachmentStore:
+    return AttachmentStore(_QueryDB(query))
 
 
 async def _ocr_or_consent(db, user_id, source_id, **kw) -> tuple[str, str | None]:
@@ -226,6 +233,23 @@ def make_ingest(query, store, ingestor, *, parse_draft=None, config=None):
             nodes = await ingestor.ingest_text(
                 Tenant(user_id=user_id, company_id=company_id), "source", source_id, text)
             return {"nodes": nodes}
+        if payload.get("attachmentId"):
+            attachment_id = UUID(payload["attachmentId"])
+            row = await query().fetchrow(
+                "SELECT mime_type, object_key FROM conversation_attachments WHERE id = $1",
+                attachment_id)
+            if row is None:
+                raise _missing()
+            if row["mime_type"] != "application/pdf":
+                return {"checked": True}
+            try:
+                raw = await read_pdf_raw(await stored_bytes(row))
+            except Exception:
+                return {"checked": False}
+            masked = mask_resident_numbers(raw)
+            if masked != raw:
+                await _attachments(query).drop_original(attachment_id, masked)
+            return {"checked": True}
         if payload.get("evidenceId"):
             evidence_id = UUID(payload["evidenceId"])
             evidence = await read_evidence(query(), evidence_id)

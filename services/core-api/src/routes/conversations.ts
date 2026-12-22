@@ -10,6 +10,7 @@ import { HttpError, asBool, codePoints, data, downloadHeaders, noContent, requir
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { nextMonthlyReset } from "../jobs/credits.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import { CODE_OFF_MESSAGE, codeOff } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
@@ -562,7 +563,9 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     await query(ctx.deps.query,
       "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
       [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
+    await enqueueIngest(ctx, { attachmentId: id });
   } catch (error) {
+    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch(() => undefined);
     await bucket.delete(key).catch(() => undefined);
     throw error;
   }

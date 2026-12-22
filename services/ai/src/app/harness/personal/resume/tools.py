@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from pydantic import BaseModel, Field
 
 from app.domain.errors import DomainError, unreadable_source
+from app.domain.resident_number import mask_resident_numbers
 from app.framework.fit_judge import judge_fit
 from app.harness.approval import site_host
 from app.harness.evidence_loop.workspace import put_body
@@ -115,9 +116,13 @@ async def _parse_attachment(ctx: ToolContext, args: AttachmentArgs) -> dict:
         args.attachment_id, UUID(ctx.conversation_id))
     if attachment is None:
         return {"error": "NOT_FOUND"}
-    if attachment["mime_type"] != "application/pdf":
+    if attachment["mime_type"] == "text/plain":
+        raw = await files.stored_bytes(attachment)
+        text = mask_resident_numbers(raw.decode("utf-8", errors="replace"))
+    elif attachment["mime_type"] == "application/pdf":
+        text = await read_pdf_text(await files.stored_bytes(attachment))
+    else:
         return {"error": "UNSUPPORTED_TYPE"}
-    text = await read_pdf_text(await files.stored_bytes(attachment))
     return {"title": attachment["file_name"], "text": text[:_TEXT_LIMIT]}
 
 

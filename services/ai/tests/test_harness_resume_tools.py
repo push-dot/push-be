@@ -569,6 +569,21 @@ async def test_parse_attachment_reads_an_r2_pdf_by_its_key(monkeypatch):
     assert "Go platform" in result["text"]
 
 
+async def test_parse_attachment_reads_the_masked_text_that_replaced_a_pdf(monkeypatch):
+    from app.infrastructure import files
+
+    stored = {f"attachments/{CONV}/a1": "주민 900101-1234567\nKotlin 4년".encode()}
+
+    async def fake_get(key, transport=None):
+        return stored.get(key)
+
+    monkeypatch.setattr(files, "get_object", fake_get)
+    row = {"file_name": "cv.txt", "mime_type": "text/plain",
+           "object_key": f"attachments/{CONV}/a1"}
+    result = await _call("parse_attachment", _ctx(_Rows(attachment=row)), {"attachment_id": str(uuid4())})
+    assert result == {"title": "cv.txt", "text": "주민 900101-1******\nKotlin 4년"}
+
+
 async def test_put_pdf_writes_r2_and_keeps_only_the_key(monkeypatch):
     from app.infrastructure import files
 
