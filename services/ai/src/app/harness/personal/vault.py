@@ -24,6 +24,10 @@ _REQUESTS = "/api/v1/internal/vault/requests"
 GATE_KIND = "VAULT_REQUEST"
 _CARD_NOT_OPENED = "보안 입력 카드를 열지 못했어요."
 _CARD_DONE = "사용자가 보안 입력 카드에 입력을 마쳤어요. 이어서 진행해요."
+_IDENTITY_NOT_ACCEPTED = (
+    "여권, 운전면허, 외국인등록번호는 받지 않아요. "
+    "필요한 곳에 직접 입력해 주세요."
+)
 
 # Never asked for, in any form: 주민등록번호 and card numbers. Spaces and hyphens inside a word do
 # not hide it ("주민 등록 번호", "card-number").
@@ -35,7 +39,7 @@ _REFUSED_LABEL = re.compile(
     r"(구글|google|gmail)\s*(계정)?\s*(비밀번호|비번|password|암호)",
     re.IGNORECASE,
 )
-# 고유식별정보 other than 주민등록번호: asked behind a separate consent in the card.
+# 고유식별정보(여권·운전면허·외국인등록번호): D2에 따라 받지 않아요.
 _IDENTITY_LABEL = re.compile(
     r"여권|운전\s*면허|외국인\s*등록|passport|driver'?s?[\s_-]*licen[cs]e|alien[\s_-]*registration",
     re.IGNORECASE,
@@ -131,6 +135,10 @@ def _resolved(shown: dict, status: str) -> dict:
 async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     if asks_forbidden(args.label):
         return {"status": "refused", "note": _CARD_NOT_OPENED}
+    if _IDENTITY_LABEL.search(args.label):
+        return {
+            "status": "refused", "error": "IDENTITY_NOT_ACCEPTED",
+            "note": _IDENTITY_NOT_ACCEPTED}
     site = _site(args.site)
     if args.site is not None and site is None:
         return {"status": "refused", "error": "BAD_SITE", "note": _CARD_NOT_OPENED}
@@ -141,13 +149,12 @@ async def request_secure_input(ctx: ToolContext, args: SecureInputArgs) -> dict:
     # A saved login is named after its site, not the card title the model wrote.
     label = f"{site['name']} 로그인" if args.kind == "login" else args.label
     mode = "ephemeral" if args.kind == "otp" else args.mode
-    identity = args.kind == "secret" and bool(_IDENTITY_LABEL.search(args.label))
     payload = {
-        "kind": args.kind, "label": label, "site": site, "mode": mode, "identity": identity}
+        "kind": args.kind, "label": label, "site": site, "mode": mode}
     try:
         shown, answer = await _ask(
             ctx, "request_secure_input", "SECURE_INPUT", payload,
-            {k: payload[k] for k in ("kind", "label", "site", "mode", "identity")}, "보안 입력")
+            {k: payload[k] for k in ("kind", "label", "site", "mode")}, "보안 입력")
     except CoreError as err:
         if err.code == "SECRET_KIND_REFUSED":
             return {"status": "refused", "note": _CARD_NOT_OPENED}

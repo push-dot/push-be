@@ -138,3 +138,27 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
     names = {tool.name for tool in enabled_personal_tools()}
     assert {"drive_import_file", "notion_import_page", "github_read_file"} <= names
+
+
+async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monkeypatch):
+    from app.harness.personal.prompt import fixed_prompt
+    from app.harness.personal.site_tools import SITE_TOOLS
+
+    site = {tool.name for tool in SITE_TOOLS}
+    monkeypatch.delenv("APP_ENV", raising=False)  # production is the default
+    assert site & {tool.name for tool in enabled_personal_tools()} == {
+        "site_open", "site_close", "view_page"}
+    assert "외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요" in fixed_prompt()
+    assert "fill_form" not in fixed_prompt()
+    monkeypatch.setenv("APP_ENV", "development")
+    assert site <= {tool.name for tool in enabled_personal_tools()}
+    assert "fill_form" in fixed_prompt()
+
+
+async def test_code_is_off_on_production_for_every_plan(monkeypatch):
+    from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
+
+    monkeypatch.delenv("APP_ENV", raising=False)
+    monkeypatch.delenv("CODE_ENABLED", raising=False)
+    result = await open_code_session(None, OpenCodeSessionArgs())
+    assert result["error"] == "CODE_UNAVAILABLE"

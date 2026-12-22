@@ -28,6 +28,11 @@ GUIDE_NOTE = (
 )
 
 
+def site_writes_off() -> bool:
+    """The terms say the Bot neither fills in nor submits anything on outside sites: off on production."""
+    return os.environ.get("APP_ENV", "production") != "development"
+
+
 def capability_block() -> str:
     """A-03: what this run cannot do, fixed by feature flags instead of a tool list."""
     lines = [
@@ -37,6 +42,10 @@ def capability_block() -> str:
         "- 메일 보내기와 외부 사이트의 되돌릴 수 없는 실행은 사용자 승인 없이는 할 수 없어요.",
         "- 비밀번호, 인증 코드, 주민등록번호, 카드 번호는 채팅으로 받지 않아요.",
     ]
+    if site_writes_off():
+        lines.append(
+            "- 외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요. site_open과 view_page로 읽기만 해요. "
+            "지원과 제출은 사용자가 사이트에서 직접 해요.")
     if os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true":
         lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
     else:
@@ -57,7 +66,9 @@ def _rules() -> str:
     # Identity and plan wording are variable: web says 에이전트/요금제, the app says Bot/플랜.
     # They travel in a separate system message so messages[0] stays byte-identical.
     drop = {WEB_IDENTITY, PLAN_WEB, BILLING_WEB}
-    return "\n".join(line for line in rules.splitlines() if line not in drop)
+    return "\n".join(
+        line for line in rules.splitlines()
+        if line not in drop and not (site_writes_off() and line.startswith("사이트 일은 site_open")))
 
 
 def personal_prompt() -> str:

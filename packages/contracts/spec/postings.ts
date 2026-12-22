@@ -270,7 +270,7 @@ export const schemas = {
       headline: nullable(str),
       jobCategory: nullable(str),
       tenureYears: nullable(int),
-      avatarUrl: nullable(str),
+      avatarUrl: { ...nullable(str), description: "Always null: a company gets no applicant photo" },
     }),
     documents: arr(obj({ title: str, pages: nullable(int) })),
     documentKinds: { type: "array", items: enumOf("PROFILE", "PDF", "FILE"), description: "Distinct kinds in fixed order: PROFILE (a hub profile snapshot), PDF (an attached PDF), FILE (any other attached file)" },
@@ -297,7 +297,7 @@ export const schemas = {
     applicant: obj({
       displayName: str,
       email: { type: "string", description: "The applicant's verified contact email, else the login email, else empty" },
-      phone: { ...nullable(str), description: "The applicant's verified phone (E.164), or null" },
+      phone: { ...nullable(str), description: "Always null: a company gets no applicant phone number" },
       headline: str,
       jobCategory: nullable(str),
       tenureYears: nullable(int),

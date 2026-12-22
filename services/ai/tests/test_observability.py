@@ -12,8 +12,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+import sentry_sdk
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 
 from app.api.errors import RequestIDMiddleware
 from app.observability import (
@@ -27,7 +31,7 @@ from app.observability import (
 
 _SECRET_KEYS = (
     "SENTRY_DSN",
-    "SENTRY_TRACES_SAMPLE_RATE",
+    "DD_TRACES_SAMPLE_RATE",
     "SENTRY_ENVIRONMENT",
     "SENTRY_RELEASE",
     "DD_API_KEY",
@@ -238,7 +242,7 @@ async def test_request_log_carries_request_id_and_datadog_trace_ids(
     with otlp_server() as server:
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setenv("DD_API_KEY", "test-key")
-        monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+        monkeypatch.setenv("DD_TRACES_SAMPLE_RATE", "1")
         init_observability("svc")
 
         async def app(scope, receive, send):  # type: ignore[no-untyped-def]
@@ -280,7 +284,7 @@ def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
     with otlp_server() as server:
         monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setenv("DD_API_KEY", "test-key")
-        monkeypatch.setenv("SENTRY_TRACES_SAMPLE_RATE", "1")
+        monkeypatch.setenv("DD_TRACES_SAMPLE_RATE", "1")
         init_observability("svc")
 
         with trace_span("test.span", {"key": "value"}):
@@ -294,3 +298,24 @@ def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
     assert requests["/v1/traces"]["compute_stats"] == "true"
     assert requests["/v1/logs"]["dd-api-key"] == "test-key"
     assert all(body for _path, _headers, body in server.requests)
+
+
+def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str | None] = []
+
+    class Recorder(Transport):
+        def capture_envelope(self, envelope: Envelope) -> None:
+            sent.extend(item.type for item in envelope.items)
+
+    monkeypatch.setenv("SENTRY_DSN", "https://key@127.0.0.1/1")
+    with patch("sentry_sdk.client.make_transport", lambda options: Recorder(options)):
+        init_observability("svc")
+
+    sentry_sdk.continue_trace({"sentry-trace": f"{'a' * 32}-{'b' * 16}-1"})
+    with sentry_sdk.start_span(name="request"):
+        pass
+    sentry_sdk.capture_message("failed", level="error")
+    sentry_sdk.flush()
+
+    assert "event" in sent
+    assert not {"span", "transaction"} & set(sent)

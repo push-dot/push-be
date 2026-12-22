@@ -22,9 +22,9 @@ PRO = "anthropic/claude-sonnet-5-5"
 ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
-DEEPSEEK_US = {"only": ["together", "fireworks", "novita"], **PIN}
+DEEPSEEK_US = {"only": ["together", "fireworks"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
-VISION_US = {"only": ["deepinfra", "particle-ai"], "zdr": True, **PIN}
+VISION_US = {"only": ["deepinfra"], "zdr": True, **PIN}
 
 
 def _cfg():

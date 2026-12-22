@@ -1,4 +1,4 @@
-"""A run starts only while the user gives reference-data consent and the read switch is on."""
+"""A run starts only while the user accepts the AI overseas transfer and the read switch is on."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ async def db():
         await pool.close()
 
 
-async def person(db, *, consent: bool | None, switch: bool | None):
+async def person(db, *, consent: bool | None, switch: bool | None, reference_data: bool = False):
     user = uuid4()
     q = db.q()
     await q.execute(
@@ -37,7 +37,12 @@ async def person(db, *, consent: bool | None, switch: bool | None):
     )
     if consent is not None:
         await q.execute(
-            "INSERT INTO user_consents (user_id, reference_data) VALUES ($1, $2)", user, consent
+            "INSERT INTO user_consents (user_id, reference_data, ai_transfer_at, ai_transfer_version) "
+            "VALUES ($1, $2, CASE WHEN $3::boolean THEN now() ELSE NULL END, "
+            "CASE WHEN $3::boolean THEN '1.0' ELSE NULL END)",
+            user,
+            reference_data,
+            consent,
         )
     if switch is not None:
         await q.execute(
@@ -70,3 +75,17 @@ async def test_a_run_needs_consent_and_a_switch_that_is_not_off(db, consent, swi
         assert (refused.value.status, refused.value.code) == (403, CONSENT_REQUIRED)
     finally:
         await db.q().execute("DELETE FROM users WHERE id = $1", user)
+
+
+async def test_the_ai_transfer_is_the_gate_not_reference_data(db):
+    allowed = await person(db, consent=True, switch=None, reference_data=False)
+    refused_user = await person(db, consent=False, switch=None, reference_data=True)
+    try:
+        await require_consent(db, allowed)
+        with pytest.raises(DomainError) as refused:
+            await require_consent(db, refused_user)
+        assert (refused.value.status, refused.value.code) == (403, CONSENT_REQUIRED)
+    finally:
+        await db.q().execute(
+            "DELETE FROM users WHERE id = ANY($1::uuid[])", [allowed, refused_user]
+        )

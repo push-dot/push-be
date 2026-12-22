@@ -13,6 +13,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from app.domain.entities import ai_cost_micro_credits
+from app.domain.errors import DomainError
 from app.ingest import vision_text
 from app.ingest.text_quality import READABLE
 from app.ingest.vision_text import (
@@ -289,8 +290,19 @@ class _Db:
         return "UPDATE 1"
 
 
-def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text="", content=b"%PDF"):
-    return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text}
+def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text="", content=b"%PDF", ai_transfer=True):
+    return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text,
+            "ai_transfer": ai_transfer}
+
+
+async def test_a_scan_is_not_sent_without_the_ai_transfer_consent(monkeypatch):
+    monkeypatch.setattr(vision_text, "render_pdf_pages", _raises(AssertionError("no render")))
+    monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
+    db = _Db(_row(ai_transfer=False))
+    with pytest.raises(DomainError) as err:
+        await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE")
+    assert (err.value.status, err.value.code) == (403, "CONSENT_REQUIRED")
+    assert db.executed == []
 
 
 async def test_ensure_ocr_text_returns_stored_text_without_calling_the_model(monkeypatch):

@@ -1,6 +1,7 @@
 /**
  * What the vault refuses to hold, and what it refuses to let into a chat text. Pure functions, no I/O.
  * A 주민등록번호 and a card number are never stored (assistant-plan, 보안 입력 "하지 않을 것").
+ * Identity documents (여권·운전면허·외국인등록번호) are not accepted either (D2).
  */
 
 const MASK = "••••";
@@ -58,8 +59,11 @@ export const refusedValue = (value: string): boolean => hasRrn(value) || hasCard
 
 const REFUSED_LABEL = /주민\s*(등록)?\s*번호|주민\s*등록|주민\s*증|resident\s*registration|\brrn\b|social\s*security|\bssn\b|카드\s*번호|신용\s*카드|체크\s*카드|카드\s*(유효|비밀|cvc|cvv)|card\s*(number|no\b|num\b)|credit\s*card|debit\s*card|\bcvc\b|\bcvv\b/i;
 
-/** True when a card label or request text asks the user for a 주민등록번호 or a card number. */
-export const asksForRefused = (text: string): boolean => REFUSED_LABEL.test(text);
+// 고유식별정보(여권·운전면허·외국인등록번호): D2에 따라 받지 않아요.
+const IDENTITY_LABEL = /여권|운전\s*면허|외국인\s*등록|passport|driver'?s?[\s_-]*licen[cs]e|alien[\s_-]*registration/i;
+
+/** True when a card label or request text asks for a 주민등록번호, a card number or an identity document. */
+export const asksForRefused = (text: string): boolean => REFUSED_LABEL.test(text) || IDENTITY_LABEL.test(text);
 
 const strings = (value: unknown, out: Array<string> = [], depth = 0): Array<string> => {
   if (typeof value === "string") {out.push(value);}

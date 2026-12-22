@@ -25,11 +25,16 @@ test("a card number is refused when it passes Luhn, with spaces or dashes", () =
   assert.equal(hasCardNumber("411111111111"), false, "12 digits");
 });
 
-test("a label that asks for a 주민등록번호 or a card number is refused in Korean and English", () => {
-  for (const label of ["주민등록번호", "주민번호 뒷자리", "주민 등록 번호", "카드 번호", "신용카드 번호를 입력", "체크카드", "Resident Registration Number", "SSN", "credit card number", "card no", "CVC"]) {
+test("a label that asks for a 주민등록번호, a card number or an identity document is refused in Korean and English", () => {
+  for (const label of [
+    "주민등록번호", "주민번호 뒷자리", "주민 등록 번호", "카드 번호", "신용카드 번호를 입력", "체크카드",
+    "Resident Registration Number", "SSN", "credit card number", "card no", "CVC",
+    "여권 번호", "운전면허 번호", "운전 면허", "외국인등록번호", "외국인 등록 번호",
+    "Passport number", "driver's license", "Alien Registration Number",
+  ]) {
     assert.equal(asksForRefused(label), true, label);
   }
-  for (const label of ["사람인 비밀번호", "인증 코드", "여권 번호", "API key", "Passport number"]) {
+  for (const label of ["사람인 비밀번호", "인증 코드", "API key"]) {
     assert.equal(asksForRefused(label), false, label);
   }
   assert.equal(payloadAsksForRefused({ kind: "secret", site: { name: "x" }, label: "카드번호 앞 4자리" }), true);
