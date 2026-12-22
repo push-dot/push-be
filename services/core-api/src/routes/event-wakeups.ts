@@ -86,7 +86,7 @@ const eventCandidates = async (
     const rows = await query(ctx.deps.query,
       `SELECT id, title, starts_at FROM calendar_events
        WHERE user_id = $1 AND type = 'INTERVIEW'
-         AND starts_at >= $2 AND starts_at < $3 LIMIT ${MAX_EVENT_BATCH}`,
+         AND starts_at >= $2 AND starts_at < $3 AND connection_consented(user_id, source) LIMIT ${MAX_EVENT_BATCH}`,
       [userId, start.toISOString(), end.toISOString()]);
     return map(rows.rows, (row) => ({
       eventKey: `interview:${String(row.id)}`, id: String(row.id),
@@ -143,7 +143,7 @@ const eventCandidates = async (
   if (service === "GOOGLE_DRIVE") {
     const rows = await query(ctx.deps.query,
       `SELECT id, file_name, external_id, created_at FROM sources
-       WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE' AND created_at > $2
+       WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE' AND created_at > $2 AND connection_consented(user_id, origin)
        ORDER BY created_at LIMIT ${MAX_EVENT_BATCH}`, [userId, sinceIso]);
     return map(rows.rows, (row) => ({
       eventKey: eventKeyOf(service, String(row.external_id ?? row.id)),

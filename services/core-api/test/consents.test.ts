@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { test } from "node:test";
 
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
-import { CONVERSATION_MEMORY_VERSION, PREVIOUS_TERMS_UNTIL, TERMS_VERSION, termsValid } from "../src/routes/consents.ts";
+import { CONVERSATION_MEMORY_VERSION } from "../src/routes/consents.ts";
+import { TERMS_VERSION } from "../src/terms-versions.ts";
 import { parseJson } from "../test-support/recorder.ts";
 import type { Row } from "../test-support/recorder.ts";
 
@@ -285,23 +285,23 @@ test("signup terms store the version and marketing, and the default version is u
   resetLimits();
   const seen: Array<Call> = [];
   const res = await handle(termsPut({
-    age14: true, serviceTerms: true, privacy: true, marketing: true, termsVersion: "v9",
+    age14: true, serviceTerms: true, privacy: true, marketing: true, termsVersion: "1.3",
   }), env(), deps(authed(seen, async (sql) => {
     if (sql.includes("INSERT INTO user_consents")) {return empty;}
-    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow("v9", true)], rowCount: 1 };}
+    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow("1.3", true)], rowCount: 1 };}
     return empty;
   })));
   assert.equal(res.status, 200);
   const body = await read(res);
   assert.equal(body.data.referenceData, false);
-  assert.equal(body.data.terms.version, "v9");
+  assert.equal(body.data.terms.version, "1.3");
   assert.equal(body.data.terms.marketing, true);
   assert.equal(body.data.terms.age14At, "2026-10-21T00:00:00Z");
   const upsert = seen.find((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.match(upsert?.sql ?? "", /COALESCE\(user_consents\.terms_version/);
   // Uncast parameters made Postgres reject the statement (inconsistent types for $2).
   assert.deepEqual((upsert?.sql ?? "").match(/\$[2-6](?!::)/g), null);
-  assert.deepEqual(upsert?.params, [USER, NOW, true, "v9", true, true]);
+  assert.deepEqual(upsert?.params, [USER, NOW, true, "1.3", true, true]);
 
   resetLimits();
   const again: Array<Call> = [];
@@ -348,39 +348,39 @@ test("the same terms version is idempotent and a new version archives the old ag
   resetLimits();
   const same: Array<Call> = [];
   const sameRes = await handle(termsPut({
-    age14: true, serviceTerms: true, privacy: true, termsVersion: "1.0",
+    age14: true, serviceTerms: true, privacy: true, termsVersion: "1.1",
   }), env(), deps(authed(same, async (sql) => {
-    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow("1.0", false)], rowCount: 1 };}
+    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow("1.1", false)], rowCount: 1 };}
     return empty;
   })));
   assert.equal(sameRes.status, 200);
-  assert.equal((await read(sameRes)).data.terms.version, "1.0");
+  assert.equal((await read(sameRes)).data.terms.version, "1.1");
   assert.equal(same.some((call) => call.sql.includes("user_consent_history")), false);
   const kept = same.find((call) => call.sql.includes("INSERT INTO user_consents"));
   assert.match(kept?.sql ?? "", /COALESCE\(user_consents\.terms_version/);
-  assert.deepEqual(kept?.params, [USER, NOW, true, "1.0", false, false]);
+  assert.deepEqual(kept?.params, [USER, NOW, true, "1.1", false, false]);
 
   resetLimits();
   const next: Array<Call> = [];
-  let stored = agreedRow("1.0", true);
+  let stored = agreedRow("1.1", true);
   const nextRes = await handle(termsPut({
-    age14: true, serviceTerms: true, privacy: true, termsVersion: "2.0",
+    age14: true, serviceTerms: true, privacy: true, termsVersion: "1.3",
   }), env(), deps(authed(next, async (sql) => {
     if (sql.includes("user_consent_history")) {
       assert.match(sql, /INSERT INTO user_consent_history/);
       assert.match(sql, /UPDATE user_consents SET terms_version/);
-      stored = agreedRow("2.0", true);
+      stored = agreedRow("1.3", true);
       return empty;
     }
     if (sql.includes("FROM user_consents")) {return { rows: [stored], rowCount: 1 };}
     return empty;
   })));
   assert.equal(nextRes.status, 200);
-  assert.equal((await read(nextRes)).data.terms.version, "2.0");
+  assert.equal((await read(nextRes)).data.terms.version, "1.3");
   const archived = next.find((call) => call.sql.includes("user_consent_history"));
   assert.ok(archived);
   assert.equal(next.some((call) => call.sql.includes("COALESCE(user_consents.terms_version")), false);
-  assert.deepEqual(archived.params.slice(0, 5), [USER, NOW, "2.0", false, false]);
+  assert.deepEqual(archived.params.slice(0, 5), [USER, NOW, "1.3", false, false]);
   assert.equal(next.filter((call) => call.sql.includes("user_consent_history")).length, 1);
 
   resetLimits();
@@ -394,33 +394,38 @@ test("the same terms version is idempotent and a new version archives the old ag
   assert.equal(legacy.filter((call) => call.sql.includes("user_consent_history")).length, 1);
 });
 
-test("an old build agreeing to 1.0 is accepted and stored as 1.0, even over a stored 1.1", async () => {
-  resetLimits();
-  const fresh: Array<Call> = [];
-  const freshRes = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: "1.0" }), env(), deps(authed(fresh, async () => empty)));
-  assert.equal(freshRes.status, 200);
-  assert.deepEqual(fresh.find((call) => call.sql.includes("INSERT INTO user_consents"))?.params, [USER, NOW, true, "1.0", false, false]);
+test("a version that cannot be agreed to is refused, and an older one keeps the stored agreement", async () => {
+  for (const [version, now] of [["1.0", NOW], ["1.4", NOW], ["9.9", NOW], ["v9", NOW], ["", NOW], ["1.1", "2027-01-19T15:00:00Z"]] as const) {
+    resetLimits();
+    const seen: Array<Call> = [];
+    const refused = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: version }), env(),
+      { ...deps(authed(seen, async () => empty)), now: () => new Date(now) });
+    assert.equal(refused.status, 400, version);
+    assert.equal((parseJson<Err>(await refused.text())).error.details?.field, "termsVersion");
+    assert.equal(consentSql(seen, "INSERT").length, 0);
+  }
 
   resetLimits();
   const older: Array<Call> = [];
-  const olderRes = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: "1.0" }), env(), deps(authed(older, async (sql) => {
-    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow(TERMS_VERSION, false)], rowCount: 1 };}
+  const res = await handle(termsPut({ age14: true, serviceTerms: true, privacy: true, termsVersion: "1.1" }), env(), deps(authed(older, async (sql) => {
+    if (sql.includes("FROM user_consents")) {return { rows: [agreedRow("1.3", false)], rowCount: 1 };}
     return empty;
   })));
-  assert.equal(olderRes.status, 200);
-  assert.deepEqual(older.find((call) => call.sql.includes("user_consent_history"))?.params.slice(0, 3), [USER, NOW, "1.0"]);
+  assert.equal(res.status, 200);
+  assert.equal((await read(res)).data.terms.version, "1.3");
+  assert.equal(older.some((call) => call.sql.includes("user_consent_history")), false);
 });
 
 test("the terms version is defined once and every consumer reads the same value", () => {
   const root = new URL("../../../", import.meta.url);
   const read = (path: string) => readFileSync(new URL(path, root), "utf8");
   assert.equal(TERMS_VERSION, "1.3");
-  // Only consents.ts may declare it, and no source or contract file may hard-code another version.
+  // Only terms-versions.ts may declare it, and no source or contract file may hard-code another version.
   const declared = readdirSync(new URL("services/core-api/src/", root), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".ts"))
-    .filter((file) => /\bTERMS_VERSION\s*=/.test(read(`services/core-api/src/${file}`)));
-  assert.deepEqual(declared, [join("routes", "consents.ts")]);
-  for (const file of ["services/core-api/src/routes/consents.ts", "packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
+    .filter((file) => /\bconst TERMS_VERSION\s*=/.test(read(`services/core-api/src/${file}`)));
+  assert.deepEqual(declared, ["terms-versions.ts"]);
+  for (const file of ["services/core-api/src/terms-versions.ts", "packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
     assert.doesNotMatch(read(file), /2026-10-29/, file);
   }
   for (const file of ["packages/contracts/spec/account.ts", "packages/contracts/openapi.json", "packages/contracts/src/schema.ts"]) {
@@ -458,17 +463,6 @@ test("conversation memory off deletes every stored turn after the consent row is
   assert.equal(upsertAt >= 0 && upsertAt < deleteAt, true);
   assert.deepEqual(seen[deleteAt]?.params, [USER]);
   assert.deepEqual(seen[upsertAt]?.params, [USER, false, NOW, CONVERSATION_MEMORY_VERSION]);
-});
-
-test("termsValid accepts 1.3, and 1.1 only before the 1.3 effective time", () => {
-  const before = new Date("2027-01-19T14:59:59Z");
-  const at = new Date("2027-01-19T15:00:00Z");
-  assert.equal(termsValid(null, before), false);
-  assert.equal(termsValid("1.1", before), true);
-  assert.equal(termsValid("1.1", at), false);
-  assert.equal(termsValid("1.3", at), true);
-  assert.equal(termsValid("1.0", before), false);
-  assert.equal(PREVIOUS_TERMS_UNTIL.toISOString(), "2027-01-19T15:00:00.000Z");
 });
 
 test("a non-boolean conversationMemory or an empty body is a validation error", async () => {

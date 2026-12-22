@@ -1,7 +1,9 @@
 import { bytesToBase64, masterKey } from "./crypto.ts";
 import { one, query } from "./db.ts";
+import type { Row } from "./db.ts";
+import { GITHUB_USER_PURPOSE, revokeGithubGrant } from "./github-user.ts";
 import { ts } from "./page.ts";
-import { open } from "./token-seal.ts";
+import { open, seal } from "./token-seal.ts";
 import type { CoreEnv, Deps } from "./types.ts";
 
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
@@ -56,13 +58,33 @@ export const revokeNotion = async (
   }
 };
 
-/** Hourly retry of the tokens a disconnect could not revoke. */
+const revoke = async (deps: Deps, env: CoreEnv, now: Date, key: CryptoKey, row: Row): Promise<boolean> => {
+  const provider = String(row.provider);
+  const userId = String(row.user_id);
+  const purpose = provider === "github" ? GITHUB_USER_PURPOSE : provider;
+  const token = await open(key, row.token_ciphertext, row.token_nonce, userId, purpose);
+  if (provider === "github") {
+    return revokeGithubGrant({ deps, env, now }, token, async (refreshToken) => {
+      const next = await seal(key, refreshToken, userId, purpose);
+      await query(deps.query,
+        "UPDATE oauth_revocations SET token_ciphertext = decode($2, 'base64'), token_nonce = decode($3, 'base64') WHERE id = $1",
+        [String(row.id), next.ct, next.nonce]);
+    });
+  }
+  if (provider === "notion") {
+    return Boolean(env.NOTION_CLIENT_ID && env.NOTION_CLIENT_SECRET)
+      && await revokeNotion(deps.fetch ?? fetch, env.NOTION_CLIENT_ID ?? "", env.NOTION_CLIENT_SECRET ?? "", token);
+  }
+  return revokeGoogle(deps.fetch ?? fetch, token);
+};
+
+/** Hourly: ends the grants a disconnect could not end at once, and every grant of a deleted account. */
 export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Promise<void> => {
   const due = await query(deps.query,
     `SELECT id, user_id, provider, encode(token_ciphertext, 'base64') AS token_ciphertext,
             encode(token_nonce, 'base64') AS token_nonce, attempts
      FROM oauth_revocations
-     WHERE provider IN ('google', 'notion') AND next_attempt_at <= $1
+     WHERE next_attempt_at <= $1
      ORDER BY next_attempt_at
      LIMIT ${BATCH}`,
     [ts(now)]);
@@ -77,9 +99,10 @@ export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Pro
     const id = String(row.id);
     const userId = String(row.user_id);
     const provider = String(row.provider);
-    if (provider === "notion") {
+    if (provider === "notion" || provider === "github") {
+      // Connected again: ending the old grant would end the new one too.
       const connected = await one(deps.query,
-        "SELECT 1 AS connected FROM notion_connections WHERE user_id = $1", [userId]);
+        `SELECT 1 AS connected FROM ${provider === "notion" ? "notion_connections" : "github_user_tokens"} WHERE user_id = $1`, [userId]);
       if (connected) {
         await query(deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [id]);
         continue;
@@ -101,11 +124,7 @@ export const retryRevocations = async (deps: Deps, env: CoreEnv, now: Date): Pro
     let revoked: boolean;
     if (key) {
       try {
-        const token = await open(key, row.token_ciphertext, row.token_nonce, userId, provider);
-        revoked = provider === "notion"
-          ? Boolean(env.NOTION_CLIENT_ID && env.NOTION_CLIENT_SECRET)
-            && await revokeNotion(deps.fetch ?? fetch, env.NOTION_CLIENT_ID ?? "", env.NOTION_CLIENT_SECRET ?? "", token)
-          : await revokeGoogle(deps.fetch ?? fetch, token);
+        revoked = await revoke(deps, env, now, key, row);
       } catch {
         revoked = false;
       }

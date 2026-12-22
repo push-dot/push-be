@@ -75,6 +75,12 @@ export async function listEvents(ctx: Ctx): Promise<Response> {
   const page = pageOf(ctx.url);
   const params: Array<unknown> = [ctx.user.id, new Date(fromMs).toISOString(), new Date(toMs).toISOString()];
   let sql = "SELECT id, revision, application_id, type, title, starts_at, ends_at, time_zone, source, external_id, notes, created_at, updated_at, to_jsonb(calendar_events) ->> 'remind_at' AS remind_at, to_jsonb(calendar_events) ->> 'location' AS location FROM calendar_events WHERE user_id = $1 AND starts_at >= $2 AND starts_at <= $3";
+  // The Bot reads imported events only while the user agrees to the connection; Code (imported=false) never does.
+  if (ctx.url.searchParams.get("imported") === "false") {
+    sql += " AND source <> 'GOOGLE'";
+  } else if (ctx.request.headers.has("x-push-act-as")) {
+    sql += " AND connection_consented(user_id, source)";
+  }
   const app = ctx.url.searchParams.get("applicationId");
   if (app) {
     params.push(requireUuid(app, "applicationId"));

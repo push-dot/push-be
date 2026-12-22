@@ -2854,7 +2854,7 @@ export interface paths {
         put?: never;
         /**
          * Start a Google Drive connection with Google's file picker
-         * @description Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.
+         * @description Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsDriveConnect"];
         delete?: never;
@@ -2874,7 +2874,7 @@ export interface paths {
         put?: never;
         /**
          * Finish the Drive connection and import the picked files
-         * @description Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.
+         * @description Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsDriveExchange"];
         delete?: never;
@@ -2914,7 +2914,7 @@ export interface paths {
         put?: never;
         /**
          * Import a user-picked Drive file into RAG
-         * @description K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read.
+         * @description K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsDriveImport"];
         delete?: never;
@@ -3201,7 +3201,7 @@ export interface paths {
         put?: never;
         /**
          * Start Google OAuth connection
-         * @description Returns the Google authorization URL (Gmail readonly and Calendar events scopes). State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
+         * @description Returns the Google authorization URL. It asks for calendar.events only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
          */
         post: operations["postIntegrationsGoogleConnect"];
         delete?: never;
@@ -3219,13 +3219,13 @@ export interface paths {
         };
         /**
          * List synced Google Calendar events
-         * @description 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected.
+         * @description 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         get: operations["getIntegrationsGoogleEvents"];
         put?: never;
         /**
          * Add an event to the user's Google Calendar
-         * @description Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR.
+         * @description Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsGoogleEvents"];
         delete?: never;
@@ -3305,7 +3305,7 @@ export interface paths {
         put?: never;
         /**
          * Sync Gmail and Google Calendar
-         * @description Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.
+         * @description Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsGoogleSync"];
         delete?: never;
@@ -3384,7 +3384,7 @@ export interface paths {
         };
         /**
          * Start a per-user Notion OAuth connection
-         * @description Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.
+         * @description Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         get: operations["getIntegrationsNotionConnect"];
         put?: never;
@@ -3406,7 +3406,7 @@ export interface paths {
         put?: never;
         /**
          * Import a user-picked Notion page into RAG
-         * @description K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page. Importing the same page again replaces the earlier copy and keeps its sourceId. 409 NOTION_RECONNECT_REQUIRED when Notion refuses the stored connection.
+         * @description K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page. Importing the same page again replaces the earlier copy and keeps its sourceId. 409 NOTION_RECONNECT_REQUIRED when Notion refuses the stored connection. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         post: operations["postIntegrationsNotionImport"];
         delete?: never;
@@ -3468,7 +3468,7 @@ export interface paths {
         };
         /**
          * List Notion pages the user's connection can read
-         * @description For the page picker. Pages only, newest edit first; without q every page the connection can read. Nothing found is 200 with data []. untitled true: the page has no title and title is a fallback in the request language. picked: the page is in the selection. sourceId: the imported copy, null when not imported. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 409 NOTION_RECONNECT_REQUIRED, 502 PROVIDER_ERROR.
+         * @description For the page picker. Pages only, newest edit first; without q every page the connection can read. Nothing found is 200 with data []. untitled true: the page has no title and title is a fallback in the request language. picked: the page is in the selection. sourceId: the imported copy, null when not imported. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 409 NOTION_RECONNECT_REQUIRED, 502 PROVIDER_ERROR. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.
          */
         get: operations["getIntegrationsNotionSearch"];
         put?: never;
@@ -3617,6 +3617,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/legal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current terms documents
+         * @description The newest published version of each document, its effective day (Korean date) and address. version is what to send as termsVersion. previous is the version still in force while a newer one is only announced, else null; it is also null while the current version has no page for the one before it.
+         */
+        get: operations["getLegal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/materials": {
         parameters: {
             query?: never;
@@ -3693,7 +3713,7 @@ export interface paths {
         post?: never;
         /**
          * Delete account
-         * @description Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.
+         * @description Marks the account for deletion (logging in within 30 days restores it), revokes all sessions, and disconnects Google Calendar, Drive, Notion and GitHub at once with everything imported from them; a restored account connects them again. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.
          */
         delete: operations["deleteMe"];
         options?: never;
@@ -3983,6 +4003,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/consents/connections/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Agree to a connection
+         * @description Before connecting Calendar, Drive or Notion. service is calendar, drive or notion. Agreeing again returns the first record. Disconnecting withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).
+         */
+        put: operations["putMeConsentsConnectionsByService"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/consents/terms": {
         parameters: {
             query?: never;
@@ -3993,7 +4033,7 @@ export interface paths {
         get?: never;
         /**
          * Store signup terms
-         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.
+         * @description Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.
          */
         put: operations["putMeConsentsTerms"];
         post?: never;
@@ -7226,6 +7266,9 @@ export interface components {
         CareerApplicationEvent: {
             /** Format: uuid */
             applicationId: string;
+            /** @description The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
+            consentRequired: boolean;
+            consentVersion: string;
             /** Format: date-time */
             createdAt: string;
             /** Format: uuid */
@@ -7685,6 +7728,15 @@ export interface components {
             /** Format: date-time */
             verifiedAt: string;
         };
+        ConnectionConsent: {
+            /** Format: date-time */
+            agreedAt: string;
+            /** @enum {string} */
+            language: "ko" | "en";
+            /** @enum {string} */
+            service: "calendar" | "drive" | "notion";
+            version: string;
+        };
         Consents: {
             aiTransfer: {
                 at: string | null;
@@ -7703,7 +7755,7 @@ export interface components {
                 marketingAt: string | null;
                 privacyAt: string | null;
                 serviceTermsAt: string | null;
-                /** @description False when the user must accept the current terms (1.3) again. 1.1 stays valid until 2027-01-20T00:00:00+09:00. */
+                /** @description False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required. */
                 termsValid: boolean;
                 version: string | null;
             };
@@ -8206,7 +8258,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -8238,6 +8290,9 @@ export interface components {
             /** @enum {string} */
             calendarStatus: "CONNECTED" | "DISCONNECTED" | "NEEDS_REAUTH";
             connected: boolean;
+            /** @description The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material. */
+            consentRequired: boolean;
+            consentVersion: string;
             /** @description Server has Google client credentials */
             enabled: boolean;
             /** @enum {string} */
@@ -8347,6 +8402,31 @@ export interface components {
             referenceId: string | null;
             /** @description PURCHASE; REFUND: a refunded credit top-up, negative, at most the credits still unspent, its referenceId is the purchase's; or WRITE_OFF: positive, the credits an AI job used past its hold and the balance, not charged (referenceId writeoff:<jobId>, then writeoff:<jobId>:<n> for a retried job written off again). Not a payment: amountUsd is null. */
             type: string;
+        };
+        LegalDocument: {
+            /** Format: date */
+            effectiveOn: string;
+            url: string;
+            version: string;
+        };
+        LegalDocuments: {
+            documents: {
+                marketingConsent: components["schemas"]["LegalDocument"];
+                paidTerms: components["schemas"]["LegalDocument"];
+                privacyConsent: components["schemas"]["LegalDocument"];
+                privacyPolicy: components["schemas"]["LegalDocument"];
+                termsOfService: components["schemas"]["LegalDocument"];
+            };
+            /** Format: date */
+            effectiveOn: string;
+            previous: {
+                /** Format: date */
+                effectiveOn: string;
+                privacyPolicyUrl: string;
+                termsOfServiceUrl: string;
+                version: string;
+            } | null;
+            version: string;
         };
         /** @description A material of the caller. doc is file and document, bookmark is posting, link is link. */
         Material: {
@@ -10320,6 +10400,8 @@ export interface operations {
                     displayName: string;
                     /** Format: email */
                     email: string;
+                    /** @description The terms version the screen showed (GET /legal version). Omitted means 1.3. Same rule as PUT /me/consents/terms: 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now, before a code is mailed. */
+                    termsVersion?: string;
                 };
             };
         };
@@ -15955,7 +16037,6 @@ export interface operations {
                 "application/json": {
                     /** @description RFC3339 timestamp; naive values are treated as UTC */
                     endsAt: string;
-                    notes?: string;
                     /** @description RFC3339 timestamp; naive values are treated as UTC */
                     startsAt: string;
                     title: string;
@@ -16758,6 +16839,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getLegal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["LegalDocuments"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMaterials: {
         parameters: {
             query?: {
@@ -17458,6 +17562,39 @@ export interface operations {
                 content: {
                     "application/json": {
                         data: components["schemas"]["Consents"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMeConsentsConnectionsByService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "calendar" | "drive" | "notion";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    language: "ko" | "en";
+                    version: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ConnectionConsent"];
                     };
                 };
             };

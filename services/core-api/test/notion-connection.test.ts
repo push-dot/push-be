@@ -201,7 +201,7 @@ test("status is enabled, connected and sorted when the connection is healthy", a
   const res = await call("/integrations/notion", { query });
   assert.equal(res.status, 200);
   const body = parseJson<{ data: { enabled: boolean; connected: boolean; needsReauth: boolean; pageIds: Array<string> } }>(await res.text());
-  assert.deepEqual(body.data, { enabled: true, connected: true, needsReauth: false, pageIds: [PAGE, OTHER] });
+  assert.deepEqual(body.data, { enabled: true, connected: true, needsReauth: false, pageIds: [PAGE, OTHER], consentRequired: false, consentVersion: "1.0" });
 });
 
 test("status is never 403 and reports a reconnect", async () => {
@@ -210,12 +210,12 @@ test("status is never 403 and reports a reconnect", async () => {
   const res = await call("/integrations/notion", { query });
   assert.equal(res.status, 200);
   const body = parseJson<{ data: { enabled: boolean; connected: boolean; needsReauth: boolean; pageIds: Array<string> } }>(await res.text());
-  assert.deepEqual(body.data, { enabled: true, connected: false, needsReauth: true, pageIds: [] });
+  assert.deepEqual(body.data, { enabled: true, connected: false, needsReauth: true, pageIds: [], consentRequired: false, consentVersion: "1.0" });
 
   const off = await call("/integrations/notion", { env: { NOTION_ENABLED: "false" }, query });
   assert.equal(off.status, 200);
   const offBody = parseJson<{ data: { enabled: boolean; connected: boolean; needsReauth: boolean; pageIds: Array<string> } }>(await off.text());
-  assert.deepEqual(offBody.data, { enabled: false, connected: false, needsReauth: false, pageIds: [] });
+  assert.deepEqual(offBody.data, { enabled: false, connected: false, needsReauth: false, pageIds: [], consentRequired: false, consentVersion: "1.0" });
 });
 
 const searchConnection = async () => {

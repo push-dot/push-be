@@ -109,6 +109,7 @@ async def _blockers(db: Any, uid: UUID, task: dict[str, Any], now: datetime) -> 
     )
     events = await db.q().fetchval(
         "SELECT count(*)::int FROM calendar_events WHERE user_id = $1 AND starts_at > $2 "
+        "AND connection_consented(user_id, source) "
         "AND (id = $3 OR ($4::uuid IS NOT NULL AND application_id = $4))",
         uid,
         now,

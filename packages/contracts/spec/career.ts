@@ -382,7 +382,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/connect", {
     tag: "integrations",
     summary: "Start Google OAuth connection",
-    description: "Returns the Google authorization URL (Gmail readonly and Calendar events scopes). State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
+    description: "Returns the Google authorization URL. It asks for calendar.events only; gmail.readonly is added only while the Gmail beta flag is on. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection. State expires in 10 minutes. 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
     body: body(closed({
       codeChallenge: { type: "string", minLength: 1 },
       codeChallengeMethod: enumOf("S256"),
@@ -408,7 +408,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/google/sync", {
     tag: "integrations",
     summary: "Sync Gmail and Google Calendar",
-    description: "Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures.",
+    description: "Runs synchronously; the returned GOOGLE_SYNC operation is already SUCCEEDED with result.value {messages, events, lastSyncedAt}, plus hasMore true and gmailPageToken when Gmail has more pages. messages and events are integer counts. One call reads as many Gmail pages as fit its fixed budget of Google requests. To continue, call again with body {gmailPageToken} and a new Idempotency-Key; a continuation reads Gmail only and leaves the calendar and its sync token alone. The body is optional. 503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 502 PROVIDER_ERROR on Google failures. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({ gmailPageToken: { type: "string", description: "result.value.gmailPageToken from the previous call" } }, []), false),
     responses: op,
   }),
@@ -615,19 +615,18 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
     summary: "List synced Google Calendar events",
-    description: "503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected.",
+    description: "503 NOT_CONFIGURED when Google is not configured. 409 INTEGRATION_REQUIRED when not connected. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     params: [...pageParams, query("from", rfc3339, "startsAt lower bound"), query("to", rfc3339, "startsAt upper bound"), query("q", str, "Case-insensitive title filter")],
     responses: { 200: okPage(ref("CareerGoogleCalendarEvent")) },
   }),
   post("core", "/api/v1/integrations/google/events", {
     tag: "integrations",
     summary: "Add an event to the user's Google Calendar",
-    description: "Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR.",
+    description: "Writes to the primary Google Calendar and stores the synced copy. A retry with the same Idempotency-Key adds one event. From the Bot it always needs an approved card. 403 FEATURE_DISABLED unless Google Calendar is enabled, 409 INTEGRATION_REQUIRED when Calendar is not connected, 409 NEEDS_REAUTH, 502 PROVIDER_ERROR. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({
       title: { type: "string", minLength: 1, maxLength: 300 },
       startsAt: rfc3339,
       endsAt: rfc3339,
-      notes: { type: "string", maxLength: 5000 },
     }, ["title", "startsAt", "endsAt"])),
     responses: { 201: ok(ref("CareerGoogleCalendarEvent")) },
   }),
@@ -671,7 +670,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/drive/connect", {
     tag: "integrations",
     summary: "Start a Google Drive connection with Google's file picker",
-    description: "Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.",
+    description: "Returns a Google authorization URL for drive.file only, with the picker parameters (trigger_onepick, allow_multiple and the readable mimetypes) and a state valid for 10 minutes. Google's consent page runs the picker and the callback receives picked_file_ids. 400 VALIDATION_ERROR when redirectUri is not push://integrations/drive/callback or codeChallenge is empty; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({ redirectUri: str, codeChallenge: str })),
     responses: { 200: ok(obj({ authorizationUrl: str, state: str, expiresAt: dateTime })) },
   }),
@@ -686,7 +685,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/drive/exchange", {
     tag: "integrations",
     summary: "Finish the Drive connection and import the picked files",
-    description: "Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing.",
+    description: "Exchanges the one-time code from the callback (PKCE) for the Drive connection, stores the picked files as IMPORTING and imports them at most 4 at once. One failed file becomes FAILED without failing the request or the other files. 401 UNAUTHENTICATED for an unknown, used or expired code, another user's code, a wrong codeVerifier, or a payload sealed for another integration; 403 FEATURE_DISABLED unless Drive is enabled; 503 NOT_CONFIGURED when the Google client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({ code: str, codeVerifier: str })),
     responses: { 200: ok(obj({ files: arr(ref("DriveFile")) })) },
   }),
@@ -712,7 +711,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/drive/import", {
     tag: "integrations",
     summary: "Import a user-picked Drive file into RAG",
-    description: "K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read.",
+    description: "K-06: reads a file the user picked with drive.file and stores it as a RAG source. 403 FEATURE_DISABLED unless Drive is enabled; 404 NOT_FOUND when the file is not picked or Google answers 404/403; 409 INTEGRATION_REQUIRED without a Drive connection; 409 NEEDS_REAUTH when Google refused the token; 413 PAYLOAD_TOO_LARGE over 4,000,000 bytes; 415 UNSUPPORTED_FILE for types other than Google Docs, plain text, Markdown, CSV and JSON; 502 PROVIDER_ERROR when Google cannot be read. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({ fileId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
@@ -725,14 +724,14 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/notion/search", {
     tag: "integrations",
     summary: "List Notion pages the user's connection can read",
-    description: "For the page picker. Pages only, newest edit first; without q every page the connection can read. Nothing found is 200 with data []. untitled true: the page has no title and title is a fallback in the request language. picked: the page is in the selection. sourceId: the imported copy, null when not imported. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 409 NOTION_RECONNECT_REQUIRED, 502 PROVIDER_ERROR.",
+    description: "For the page picker. Pages only, newest edit first; without q every page the connection can read. Nothing found is 200 with data []. untitled true: the page has no title and title is a fallback in the request language. picked: the page is in the selection. sourceId: the imported copy, null when not imported. 403 FEATURE_DISABLED, 403 NOT_CONNECTED, 409 NOTION_RECONNECT_REQUIRED, 502 PROVIDER_ERROR. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     params: [query("q", { type: "string", maxLength: 200 }), ...pageParams],
     responses: { 200: okPage(ref("NotionPage")) },
   }),
   get("core", "/api/v1/integrations/notion/connect", {
     tag: "integrations",
     summary: "Start a per-user Notion OAuth connection",
-    description: "Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing.",
+    description: "Returns the Notion authorization URL (owner=user) and a state valid for 10 minutes. 403 FEATURE_DISABLED unless Notion is enabled; 503 NOT_CONFIGURED when the client credentials or the token cipher are missing. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     responses: { 200: ok(obj({ authorizationUrl: str, state: str, expiresAt: dateTime })) },
   }),
   get("core", "/api/v1/integrations/notion/callback", {
@@ -746,7 +745,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/integrations/notion/import", {
     tag: "integrations",
     summary: "Import a user-picked Notion page into RAG",
-    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page. Importing the same page again replaces the earlier copy and keeps its sourceId. 409 NOTION_RECONNECT_REQUIRED when Notion refuses the stored connection.",
+    description: "K-07: reads the page and its blocks with the caller's own Notion token. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion; 403 PAGE_NOT_SELECTED until the user picks the page. Importing the same page again replaces the earlier copy and keeps its sourceId. 409 NOTION_RECONNECT_REQUIRED when Notion refuses the stored connection. 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version) until the user agrees to this connection.",
     body: body(closed({ pageId: str })),
     responses: { 200: ok(obj({ sourceId: uuid, title: str, text: str })) },
   }),
@@ -872,6 +871,10 @@ export const schemas = {
     type: enumOf("STAGE_CHANGED", "IMPORTED", "SUBMISSION", "DOCUMENT_FINALIZED", "APPROVAL", "INTERVIEW"),
     payload: { type: "object", additionalProperties: true },
     createdAt: dateTime,
+    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/drive with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
+    consentVersion: str,
+    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/notion with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
+    consentVersion: str,
   }),
   CareerApplicationChecklist: obj({
     items: arr(obj({ key: enumOf("evidence", "analysis", "document_finalized", "applied", "interview_prep"), label: str, completed: bool })),
@@ -1049,6 +1052,8 @@ export const schemas = {
     calendarStatus: enumOf("CONNECTED", "DISCONNECTED", "NEEDS_REAUTH"),
     needsReauth: bool,
     lastSyncedAt: nullable(dateTime),
+    consentRequired: { type: "boolean", description: "The user must agree first: PUT /me/consents/connections/calendar with version consentVersion. With connected true, sync and import answer 403 CONNECTION_CONSENT_REQUIRED until then and the Bot does not read this material." },
+    consentVersion: str,
   }),
   GitHubIntegration: obj({
     enabled: { type: "boolean", description: "Server has the GitHub App id and slug" },

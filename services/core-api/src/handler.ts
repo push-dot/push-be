@@ -1,6 +1,6 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
-import { HttpError, clientIp, errorOf, errorResponse, parseUuid, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
+import { HttpError, clientIp, data, errorOf, errorResponse, parseUuid, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
 import { allow, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
@@ -31,7 +31,8 @@ import { dispatchGithub, isGithubCallback, isGithubWebhook } from "./routes/gith
 import { dispatchDocuments } from "./routes/documents.ts";
 import { dispatchApplications } from "./routes/applications.ts";
 import { dispatchCompanies } from "./routes/companies.ts";
-import { dispatchConsents, termsValid } from "./routes/consents.ts";
+import { dispatchConnectionConsents } from "./routes/connection-consents.ts";
+import { dispatchConsents } from "./routes/consents.ts";
 import { requestIngest } from "./routes/internal-ingest.ts";
 import { dispatchSignupReviews } from "./routes/signup-reviews.ts";
 import { dispatchNotificationJobs } from "./routes/notification-jobs.ts";
@@ -60,6 +61,7 @@ import { dispatchMaterials } from "./routes/materials.ts";
 import { dispatchBotAccess } from "./routes/bot-access.ts";
 import { dispatchVault, dispatchVaultInternal, isVaultInternal, skipsIdempotency } from "./routes/vault.ts";
 import { dispatchBrowserInternal, dispatchBrowserPublic, isBrowserInternal, isBrowserViewer } from "./routes/browser.ts";
+import { legalDocuments, termsValid } from "./terms-versions.ts";
 import type { CoreEnv, Ctx, Deps, UserRow } from "./types.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { giveRefreshCookie, takeRefreshCookie } from "./web-session.ts";
@@ -94,6 +96,7 @@ const PHONE_PUBLIC = new Set([
   "/api/v1/auth/phone/send",
   "/api/v1/auth/phone/verify",
 ]);
+const LEGAL_PATH = "/api/v1/legal";
 const PENDING_MS = 5 * 60 * 1000;
 const GUEST_ID = "00000000-0000-0000-0000-000000000000";
 const POSTING_UUID = /^\/api\/v1\/postings\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -265,7 +268,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       return errorResponse(401, "UNAUTHENTICATED", "missing bearer token", rid);
     }
     const user = await resolveUser(base(request, env, deps, rid, url, now, anonymous()), authz.slice(7));
-    if (!termsValid(user.termsVersion ?? null, now) && !termsOpen(request.method, path)) {
+    if (!termsValid(user.termsVersion ?? null, env, now) && !termsOpen(request.method, path)) {
       return errorResponse(403, "TERMS_REQUIRED", "terms and age confirmation are required", rid);
     }
     if (!(await allow(deps.query, "user", user.id, 600, now.getTime(), USER_LEASE))) {
@@ -303,6 +306,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
   if (method === "POST" && (path === "/api/v1/auth/apple/callback" || path === "/api/v1/auth/apple/native")) {return true;}
   if (method === "GET" && /^\/api\/v1\/auth\/[^/]+\/(start|callback)$/.test(path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/companies\/invites\/[^/]+$/.test(path)) {return true;}
+  if (method === "GET" && path === LEGAL_PATH) {return true;}
   if (isImageRead(method, path)) {return true;}
   if (isGoogleCallback(method, path)) {return true;}
   if (isNotionCallback(method, path)) {return true;}
@@ -317,6 +321,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
 
 export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const method = ctx.request.method;
+  if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now), ctx.rid);}
   const authProvider = path.match(/^\/api\/v1\/auth\/([^/]+)\/(start|callback)$/);
   if (method === "GET" && authProvider?.[2] === "start") {return oauthStart(ctx);}
   if (method === "GET" && authProvider?.[2] === "callback") {
@@ -433,6 +438,8 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "PATCH" && event) {return patchEvent(ctx, event[1]);}
   if (method === "DELETE" && event) {return deleteEvent(ctx, event[1]);}
 
+  const connectionConsent = await dispatchConnectionConsents(ctx, path);
+  if (connectionConsent) {return connectionConsent;}
   const consents = await dispatchConsents(ctx, path);
   if (consents) {return consents;}
 

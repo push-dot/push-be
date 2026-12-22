@@ -83,21 +83,21 @@ test("the same terms version keeps the timestamps and a new version keeps one hi
   );
   await pg.query(
     `INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at, marketing, marketing_at)
-     VALUES ($1::uuid, false, $2::timestamptz, '1.0', $2::timestamptz, $2::timestamptz, $2::timestamptz, true, $2::timestamptz)`,
+     VALUES ($1::uuid, false, $2::timestamptz, '1.1', $2::timestamptz, $2::timestamptz, $2::timestamptz, true, $2::timestamptz)`,
     [user, EARLIER],
   );
 
-  const same = await putTerms(user, agree("1.0"));
+  const same = await putTerms(user, agree("1.1"));
   assert.equal(same.status, 200, JSON.stringify(same.body));
-  assert.equal(same.body?.data.terms.version, "1.0");
+  assert.equal(same.body?.data.terms.version, "1.1");
   assert.equal(same.body?.data.terms.age14At, "2026-10-21T03:04:05Z");
   assert.equal(same.body?.data.terms.marketing, true);
   const untouched = await pg.query("SELECT count(*)::int AS n FROM user_consent_history WHERE user_id = $1::uuid", [user]);
   assert.equal(untouched.rows[0].n, 0);
 
-  const next = await putTerms(user, agree("2.0"));
+  const next = await putTerms(user, agree("1.3"));
   assert.equal(next.status, 200, JSON.stringify(next.body));
-  assert.equal(next.body?.data.terms.version, "2.0");
+  assert.equal(next.body?.data.terms.version, "1.3");
   assert.equal(next.body?.data.terms.age14At, "2026-11-10T00:00:00Z");
   assert.equal(next.body?.data.terms.marketing, true);
   const history = await pg.query(
@@ -105,12 +105,12 @@ test("the same terms version keeps the timestamps and a new version keeps one hi
     [user],
   );
   assert.equal(history.rows.length, 1);
-  assert.equal(history.rows[0].terms_version, "1.0");
+  assert.equal(history.rows[0].terms_version, "1.1");
   assert.equal(new Date(String(history.rows[0].age14_at)).toISOString(), new Date(EARLIER).toISOString());
   assert.equal(String(history.rows[0].age14_at), String(history.rows[0].service_terms_at));
   assert.equal(String(history.rows[0].age14_at), String(history.rows[0].privacy_at));
 
-  const again = await putTerms(user, agree("2.0"));
+  const again = await putTerms(user, agree("1.3"));
   assert.equal(again.status, 200);
   assert.equal(again.body?.data.terms.age14At, "2026-11-10T00:00:00Z");
   const stillOne = await pg.query("SELECT count(*)::int AS n FROM user_consent_history WHERE user_id = $1::uuid", [user]);
@@ -121,7 +121,7 @@ test("the same terms version keeps the timestamps and a new version keeps one hi
   assert.equal(gone.rows[0].n, 0);
 });
 
-test("a stored placeholder version is archived when the user agrees to 1.0", async (t) => {
+test("a stored placeholder version is archived when the user agrees again", async (t) => {
   if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
   const user = crypto.randomUUID();
   await pg.query(
@@ -133,9 +133,9 @@ test("a stored placeholder version is archived when the user agrees to 1.0", asy
      VALUES ($1::uuid, false, $2::timestamptz, '2026-10-29', $2::timestamptz, $2::timestamptz, $2::timestamptz)`,
     [user, EARLIER],
   );
-  const res = await putTerms(user, agree("1.0"));
+  const res = await putTerms(user, agree("1.1"));
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(res.body?.data.terms.version, "1.0");
+  assert.equal(res.body?.data.terms.version, "1.1");
   assert.equal(res.body?.data.terms.age14At, "2026-11-10T00:00:00Z");
   const history = await pg.query(
     "SELECT terms_version FROM user_consent_history WHERE user_id = $1::uuid",

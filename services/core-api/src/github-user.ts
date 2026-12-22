@@ -12,7 +12,10 @@ import { ts } from "./page.ts";
 import { formatJsonTimestamp } from "./time.ts";
 import type { Ctx } from "./types.ts";
 
-const PURPOSE = "github_user";
+export const GITHUB_USER_PURPOSE = "github_user";
+const PURPOSE = GITHUB_USER_PURPOSE;
+/** What the token calls need, so the hourly cron can make them without a request. */
+type Api = Pick<Ctx, "deps" | "env" | "now">;
 /** Refresh this long before the access token expires, so a push never starts with a token about to lapse. */
 const EXPIRY_MARGIN_MS = 60_000;
 
@@ -45,10 +48,10 @@ export interface UserAuthorization {
 const isJsonObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isConfigured = (ctx: Ctx): boolean =>
+const isConfigured = (ctx: Api): boolean =>
   Boolean(ctx.env.GITHUB_APP_CLIENT_ID && ctx.env.GITHUB_APP_CLIENT_SECRET && ctx.env.TOKEN_ENCRYPTION_KEY);
 
-const expiryOf = (ctx: Ctx, seconds: unknown): string | null => {
+const expiryOf = (ctx: Api, seconds: unknown): string | null => {
   const value = Number(seconds);
   return Number.isFinite(value) && value > 0 ? formatJsonTimestamp(new Date(ctx.now.getTime() + value * 1000)) : null;
 };
@@ -76,7 +79,7 @@ const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Prom
  * POST https://github.com/login/oauth/access_token. Null when GitHub refuses the grant (it answers 200
  * with `error`, e.g. bad_verification_code or bad_refresh_token); throws on any other failure.
  */
-const tokenRequest = async (ctx: Ctx, params: Readonly<Record<string, string>>): Promise<UserGrant | null> => {
+const tokenRequest = async (ctx: Api, params: Readonly<Record<string, string>>): Promise<UserGrant | null> => {
   const res = await (ctx.deps.fetch ?? fetch)("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json", "user-agent": "push-core" },
@@ -184,6 +187,47 @@ export const userAccessToken = async (ctx: Ctx, userId: string): Promise<string 
   return grant.accessToken;
 };
 
+const deleteAtGithub = (ctx: Api, what: "token" | "grant", accessToken: string): Promise<Response> => {
+  const clientId = String(ctx.env.GITHUB_APP_CLIENT_ID);
+  return (ctx.deps.fetch ?? fetch)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/${what}`, {
+    method: "DELETE",
+    headers: {
+      authorization: `Basic ${btoa(`${clientId}:${String(ctx.env.GITHUB_APP_CLIENT_SECRET)}`)}`,
+      accept: "application/vnd.github+json",
+      "content-type": "application/json",
+      "user-agent": "push-core",
+      "x-github-api-version": "2022-11-28",
+    },
+    body: JSON.stringify({ access_token: accessToken }),
+    signal: AbortSignal.timeout(10_000),
+  });
+};
+
+/**
+ * Account deletion: ends the user's whole authorization of our GitHub App (every token, and the entry in their
+ * authorized apps). It never uninstalls the App, which an organisation may share. True once nothing is left to
+ * end. GitHub accepts only a live access token here, so a stored refresh token is traded first; it works once, so
+ * keep() must store its successor before the grant is deleted.
+ */
+export const revokeGithubGrant = async (ctx: Api, token: string, keep: (refreshToken: string) => Promise<void>): Promise<boolean> => {
+  if (!isConfigured(ctx)) {return false;}
+  try {
+    let access = token;
+    if (token.startsWith("ghr_")) {
+      const grant = await tokenRequest(ctx, { grant_type: "refresh_token", refresh_token: token });
+      // Refused: the user already removed the authorization, or it expired unused.
+      if (!grant) {return true;}
+      if (grant.refreshToken) {await keep(grant.refreshToken);}
+      access = grant.accessToken;
+    }
+    const res = await deleteAtGithub(ctx, "grant", access);
+    // 404 and 422: GitHub no longer knows the token.
+    return res.ok || res.status === 404 || res.status === 422;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Revokes the stored access token at GitHub (best effort: a failure does not keep the tokens) and
  * deletes the stored pair.
@@ -194,18 +238,7 @@ export const revokeUserAuthorization = async (ctx: Ctx, userId: string): Promise
   if (isConfigured(ctx)) {
     try {
       const access = await open(await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY)), row.access_ciphertext, row.access_nonce, userId);
-      const clientId = String(ctx.env.GITHUB_APP_CLIENT_ID);
-      const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/applications/${encodeURIComponent(clientId)}/token`, {
-        method: "DELETE",
-        headers: {
-          authorization: `Basic ${btoa(`${clientId}:${String(ctx.env.GITHUB_APP_CLIENT_SECRET)}`)}`,
-          accept: "application/vnd.github+json",
-          "content-type": "application/json",
-          "user-agent": "push-core",
-          "x-github-api-version": "2022-11-28",
-        },
-        body: JSON.stringify({ access_token: access }),
-      });
+      const res = await deleteAtGithub(ctx, "token", access);
       // 404: already expired or revoked.
       if (!res.ok && res.status !== 404) {console.error("github user token revoke failed", { status: res.status });}
     } catch {

@@ -43,6 +43,8 @@ export interface CoreEnv {
   GOOGLE_CALENDAR_ENABLED?: string;
   GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
+  /** Korean date (YYYY-MM-DD) terms 1.4 is published on; it takes effect 30 days later. Unset: not published. */
+  TERMS_1_4_PUBLISHED_ON?: string;
   NOTION_ENABLED?: string;
   NOTION_CLIENT_ID?: string;
   NOTION_CLIENT_SECRET?: string;

@@ -883,6 +883,8 @@ test("GET with the flag off is 200 with enabled false", async () => {
     connected: false,
     needsReauth: false,
     files: [],
+    consentRequired: false,
+    consentVersion: "1.0",
   });
 });
 

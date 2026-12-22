@@ -94,7 +94,7 @@ const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b
 
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
-    WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND COALESCE(s.notify_deadline, true)`);
+    WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND connection_consented(e.user_id, e.source) AND COALESCE(s.notify_deadline, true)`);
 
 // One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
 // the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
@@ -122,6 +122,7 @@ const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id:
     FROM users u
     JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
       AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
+      AND connection_consented(e.user_id, e.source)
     JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
     LEFT JOIN user_settings s ON s.user_id = u.id
     LEFT JOIN LATERAL (

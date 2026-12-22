@@ -35,7 +35,7 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     row = await db.q().fetchrow(
         "SELECT file_name, mime_type, object_key, "
         "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
-        "FROM sources WHERE id = $1 AND user_id = $2",
+        "FROM sources WHERE id = $1 AND user_id = $2 AND connection_consented(user_id, origin)",
         source,
         owner,
     )

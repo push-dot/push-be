@@ -174,6 +174,13 @@ const close = async (asked: Asked): Promise<Need> => {
 const asCompany = (tool: string, keys: ReadonlyArray<string>, fields: ReadonlyArray<string>) =>
   async (asked: Asked): Promise<Need> => ((await companyOf(asked)) ? fixed(tool, keys, fields)(asked) : null);
 
+// The card shows a title and a time, so a body that also carries something else (notes) is refused, not sent unseen.
+const googleEvent = async (asked: Asked): Promise<Need> => {
+  const fields = ["title", "startsAt", "endsAt"];
+  onlyKeys(await jsonBody(asked.request), fields);
+  return fixed("create_google_event", [], fields)(asked);
+};
+
 const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/postings\/([^/]+)\/apply$/, need: fixed("apply_to_posting", ["posting_id"], ["documentIds", "sourceIds"]) },
   { method: "POST", pattern: /^\/api\/v1\/me\/offers\/([^/]+)\/accept$/, need: fixed("accept_offer", ["offer_id"]) },
@@ -183,7 +190,7 @@ const APPROVAL_ROUTES: ReadonlyArray<ApprovalRoute> = [
   { method: "POST", pattern: /^\/api\/v1\/profiles\/([^/]+)\/offer$/, need: asCompany("send_offer", ["profile_id"], ["message"]) },
   { method: "POST", pattern: /^\/api\/v1\/posts$/, need: asCompany("create_company_post", [], ["category", "title", "body"]) },
   { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/calendar\/watch$/, need: fixed("watch_calendar", []) },
-  { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/events$/, need: fixed("create_google_event", [], ["title", "startsAt", "endsAt"]) },
+  { method: "POST", pattern: /^\/api\/v1\/integrations\/google\/events$/, need: googleEvent },
   { method: "POST", pattern: /^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/, need: fixed("propose_followup", [], ["at", "note"]) },
 ];
 

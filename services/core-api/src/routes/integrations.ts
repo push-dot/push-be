@@ -13,6 +13,7 @@ import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
 import type { Ctx } from "../types.ts";
+import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
@@ -62,6 +63,8 @@ const appRedirect = (base: string, params: Record<string, string>, rid: string):
   new Response(null, { status: 302, headers: { location: `${base}?${new URLSearchParams(params)}`, "x-request-id": rid } });
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
+// Off unless the environment turns it on: production waits for the privacy policy that covers it.
+const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true";
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
 const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -87,12 +90,12 @@ const putIntegration = async (ctx: Ctx, gi: Row): Promise<void> => {
 const statusOf = (ctx: Ctx, gi: Integration | null) => {
   const beta = gmailBeta(ctx);
   if (!gi) {
-    return { enabled: configured(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
+    return { enabled: connectable(ctx), connected: false, scopes: [], gmailStatus: beta ? "DISCONNECTED" : "DISABLED", calendarStatus: "DISCONNECTED", lastSyncedAt: null };
   }
   const needsReauth = gi.needs_reauth === true || gi.needs_reauth === "t";
   if (needsReauth) {
     return {
-      enabled: configured(ctx),
+      enabled: connectable(ctx),
       connected: false,
       scopes: gi.scopes,
       gmailStatus: "NEEDS_REAUTH",
@@ -102,7 +105,7 @@ const statusOf = (ctx: Ctx, gi: Integration | null) => {
     };
   }
   return {
-    enabled: configured(ctx),
+    enabled: connectable(ctx),
     connected: true,
     scopes: gi.scopes,
     gmailStatus: beta ? (gi.scopes.includes(SCOPE_GMAIL) ? "CONNECTED" : "DISCONNECTED") : "DISABLED",
@@ -163,6 +166,7 @@ const eventDto = (row: Row) => ({
 const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {throw integrationRequired();}
+  await requireConnectionConsent(ctx, "calendar");
   return gi;
 };
 
@@ -305,7 +309,8 @@ const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array
 
 // Routes.
 
-export const googleStatus = async (ctx: Ctx): Promise<Response> => data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+export const googleStatus = async (ctx: Ctx): Promise<Response> =>
+  data(200, { ...statusOf(ctx, await loadIntegration(ctx)), ...await consentStatus(ctx, "calendar") }, ctx.rid);
 
 export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
@@ -314,11 +319,13 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
     redirectUri: { kind: "str", required: true },
   });
   routerCheck(ctx);
+  if (!connectable(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");}
   await cipher(ctx);
   if (values.codeChallengeMethod !== "S256") {throw fieldError("codeChallengeMethod", "must be S256");}
   if (!values.codeChallenge) {throw fieldError("codeChallenge", "required");}
   const redirectUri = String(values.redirectUri);
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
+  await requireConnectionConsent(ctx, "calendar");
   const state = randomToken();
   const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
@@ -408,7 +415,7 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   await putIntegration(ctx, gi);
   // The new connection may be another account; the next sync names it.
   await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = NULL WHERE user_id = $1", [ctx.user.id]);
-  return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+  return googleStatus(ctx);
 };
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
@@ -427,6 +434,7 @@ export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
       [ctx.user.id]);
     await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
     await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+    await withdrawConnectionConsent(q, ctx.user.id, "calendar", ctx.now);
   };
   await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
   const drive = await one(ctx.deps.query,
@@ -726,15 +734,12 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
     title: { kind: "str", required: true },
     startsAt: { kind: "str", required: true },
     endsAt: { kind: "str", required: true },
-    notes: { kind: "str" },
   });
   const title = String(values.title);
   if (title.length < 1 || title.length > 300) {throw fieldError("title", "must be 1 to 300 characters");}
   const startsAt = parseTimeField(String(values.startsAt), "startsAt");
   const endsAt = parseTimeField(String(values.endsAt), "endsAt");
   if (Date.parse(endsAt) <= Date.parse(startsAt)) {throw fieldError("endsAt", "must be after startsAt");}
-  const notes = values.notes === undefined ? "" : String(values.notes);
-  if (notes.length > 5000) {throw fieldError("notes", "must be at most 5000 characters");}
   const gi = await requireConnection(ctx);
   if (!gi.scopes.includes(SCOPE_CALENDAR)) {throw integrationRequired();}
   const { token: accessToken } = await accessTokenFor(ctx, gi);
@@ -743,7 +748,6 @@ export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
   const requested = {
     id: eventId,
     summary: title,
-    description: notes,
     start: { dateTime: startsAt },
     end: { dateTime: endsAt },
   };

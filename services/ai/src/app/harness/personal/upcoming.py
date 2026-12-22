@@ -18,6 +18,7 @@ _FIRST_TURN = (
 _EVENTS = (
     "SELECT id, type, title, starts_at FROM calendar_events "
     "WHERE user_id = $1 AND starts_at >= $2 AND starts_at < $3 "
+    "AND connection_consented(user_id, source) "
     "ORDER BY starts_at ASC, id ASC LIMIT 10"
 )
 _DEADLINES = (
@@ -232,6 +233,7 @@ SELECT kind, line FROM (
     FROM calendar_events c
     WHERE c.user_id = $1 AND c.type = 'INTERVIEW'
       AND c.starts_at >= $4 AND c.starts_at < $5
+      AND connection_consented(c.user_id, c.source)
     UNION ALL
     SELECT 'job' AS kind,
            '진행 중인 작업: ' || j.type || ' (' || j.status || ')' AS line,

@@ -10,7 +10,7 @@ import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { clearDeletion, emailTaken, issue, revokeAll } from "./auth.ts";
-import { TERMS_VERSION } from "./consents.ts";
+import { TERMS_VERSION, agreedTermsVersion } from "../terms-versions.ts";
 import { SIGNUP_COLUMNS, createEmployer, dispatchEmployerSignup, missingStep } from "./employer-signup.ts";
 import { checkMailCode, sendMailCode } from "./mail-code.ts";
 import { codeOf } from "./phone-auth.ts";
@@ -121,7 +121,7 @@ const resetRow = async (ctx: Ctx, token: string): Promise<Row> => {
 
 // The password is chosen at verify (0067), by whoever read the mailed code. Each attempt is its own row (0066),
 // and its code row (0084) shares its id, so a code only ever opens the signup that mailed it.
-const INSERT_SIGNUP = "INSERT INTO email_signups (id, email, is_employer, display_name, consent_reference, created_at) VALUES ($1,$2,$3,$4,$5,$6)";
+const INSERT_SIGNUP = "INSERT INTO email_signups (id, email, is_employer, display_name, consent_reference, created_at, terms_version) VALUES ($1,$2,$3,$4,$5,$6,$7)";
 
 const signup = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
@@ -131,6 +131,8 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   const displayName = requireDisplayName(body.displayName);
   // The agreement record (약관·처리방침) needs the client to say yes; a missing box is not a yes.
   if (body.agreeTerms !== true) {throw fieldError("agreeTerms", "must be true");}
+  const termsVersion = agreedTermsVersion(body.termsVersion, ctx.env, ctx.now);
+  if (termsVersion === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
   // Reference data is a personal feature; employer accounts never opt in.
   const consent = false;
   await limitEmail(ctx, "signup-ip", clientIp(ctx.request), SIGNUP_IP_PER_MINUTE);
@@ -141,7 +143,7 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   const id = crypto.randomUUID();
   // The code goes out first, so a resend inside the 60 s cooldown (429) leaves no signup row behind.
   const sent = await sendMailCode(ctx, "SIGNUP", email, SIGNUP_CODE_SUBJECT, id);
-  const values = [id, email, accountType === "EMPLOYER", displayName, consent, now];
+  const values = [id, email, accountType === "EMPLOYER", displayName, consent, now, termsVersion];
   await query(ctx.deps.query, INSERT_SIGNUP, values).catch(async (error: unknown) => {
     // shortcut: a database without 0066 still has email_signups_email_key; the old replace keeps signup working there. Drop after production runs 0066.
     if (!isUnique(error)) {throw error;}
@@ -213,7 +215,7 @@ const verify = async (ctx: Ctx): Promise<Response> => {
     // user_consents_terms_chk wants all four of terms_version and the three timestamps, or none.
     query(ctx.deps.query,
       "INSERT INTO user_consents (user_id, reference_data, updated_at, terms_version, age14_at, service_terms_at, privacy_at) VALUES ($1,$2,$3,$4,$5::timestamptz,$5::timestamptz,$5::timestamptz)",
-      [userId, asBool(row.consent_reference), now, TERMS_VERSION, row.created_at]),
+      [userId, asBool(row.consent_reference), now, row.terms_version ?? TERMS_VERSION, row.created_at]),
     query(ctx.deps.query, "DELETE FROM email_signups WHERE lower(email) = lower($1)", [email]),
   ]);
   return data(200, await issue(ctx, userId), ctx.rid);
