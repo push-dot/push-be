@@ -746,6 +746,18 @@ async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     )
 
 
+async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    """The app's to-do screen in one read: what waits for the user, what runs, what ended today."""
+    found = await ctx.core.call(
+        "GET", "/api/v1/me/agenda", user_id=ctx.user_id, company_id=ctx.company_id, json=None)
+    return {"counts": found.get("counts") or {}, **{
+        str(section.get("section")): [
+            {"title": item.get("title"), "kind": item.get("source"),
+             **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})}
+            for item in section.get("items") or []]
+        for section in found.get("sections") or []}}
+
+
 async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
     bot = ctx.bot_id or "push"
     try:
@@ -1920,6 +1932,7 @@ PERSONAL_TOOLS = [
           "최근 지원 결과를 봐요"),
     _spec("list_worker_notes", Tier.READ, RecentOutcomesArgs, _list_worker_notes,
           "워커 노트를 봐요"),
+    _spec("get_agenda", Tier.READ, EmptyArgs, _get_agenda, "오늘 할 일을 모아 봐요"),
     _spec("list_tasks", Tier.READ, ListTasksArgs, _list_tasks, "할 일을 봐요"),
     _spec("upsert_task", Tier.SAFE_WRITE, UpsertTaskArgs, _upsert_task, "할 일을 저장해요"),
     _spec("suggest", Tier.READ, SuggestArgs, _suggest, "챙겨볼 제안을 남겨요"),

@@ -112,6 +112,7 @@ TOOL_STATUS = {
     "list_recent_outcomes": "최근 지원 결과를 보는 중",
     "list_worker_notes": "워커 노트를 보는 중",
     "list_tasks": "할 일을 보는 중",
+    "get_agenda": "오늘 할 일을 보는 중",
     "upsert_task": "할 일을 저장하는 중",
     "suggest": "챙겨볼 제안을 남기는 중",
     "offer_check": "확인 카드를 준비하는 중",
