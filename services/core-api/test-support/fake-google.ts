@@ -27,10 +27,20 @@ export type FakeGoogleFixtures = {
   calendar: { nextSyncToken: string; events: Array<FakeGoogleEvent> };
 };
 
+export type FakeGoogleRequest = { method: string; url: string; body: string };
+
+export type FakeGoogleOptions = {
+  revokeStatus?: number;
+  revokeBody?: unknown;
+};
+
 export type FakeGoogle = {
   fetch: typeof fetch;
-  requests: Array<{ method: string; url: string }>;
+  requests: Array<FakeGoogleRequest>;
   fixtures: FakeGoogleFixtures;
+  /** Tests set this to make /revoke answer another status. */
+  revokeStatus: number;
+  revokeBody: unknown;
 };
 
 export const loadFakeGoogleFixtures = (): FakeGoogleFixtures =>
@@ -108,13 +118,10 @@ const calendarEvents = (fixtures: FakeGoogleFixtures, url: URL): Response => {
     : { items: slice, nextSyncToken: fixtures.calendar.nextSyncToken });
 };
 
-const fakeFetch = (
-  fixtures: FakeGoogleFixtures,
-  requests: FakeGoogle["requests"],
-) => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+const fakeFetch = (fake: FakeGoogle) => async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  requests.push({ method, url: url.href });
+  fake.requests.push({ method, url: url.href, body: typeof init?.body === "string" ? init.body : "" });
   if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/token") {
     return json({
       access_token: "fake-access-token",
@@ -123,15 +130,17 @@ const fakeFetch = (
       scope: "gmail.readonly calendar.events",
     });
   }
-  if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/revoke") {return json({});}
+  if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/revoke") {
+    return json(fake.revokeBody, fake.revokeStatus);
+  }
   if (url.hostname === "gmail.googleapis.com") {
-    if (url.pathname === "/gmail/v1/users/me/messages") {return gmailList(fixtures, url);}
+    if (url.pathname === "/gmail/v1/users/me/messages") {return gmailList(fake.fixtures, url);}
     const match = /^\/gmail\/v1\/users\/me\/messages\/([^/]+)$/.exec(url.pathname);
-    if (match) {return gmailMessage(fixtures, decodeURIComponent(match[1]), url);}
-    if (url.pathname === "/gmail/v1/users/me/profile") {return json(fixtures.profile);}
+    if (match) {return gmailMessage(fake.fixtures, decodeURIComponent(match[1]), url);}
+    if (url.pathname === "/gmail/v1/users/me/profile") {return json(fake.fixtures.profile);}
   }
   if (url.hostname === "www.googleapis.com" && url.pathname === "/calendar/v3/calendars/primary/events") {
-    return calendarEvents(fixtures, url);
+    return calendarEvents(fake.fixtures, url);
   }
   return json({ error: { code: 404, message: `no fake route for ${method} ${url.href}` } }, 404);
 };
@@ -140,7 +149,17 @@ const fakeFetch = (
  * X-18: a Korean mailbox and calendar behind the same URLs the Google clients call.
  * No server, no credentials: pass `fake.fetch` as `deps.fetch` (or `fetch` in a test).
  */
-export const fakeGoogle = (fixtures: FakeGoogleFixtures = loadFakeGoogleFixtures()): FakeGoogle => {
-  const requests: FakeGoogle["requests"] = [];
-  return { fetch: fakeFetch(fixtures, requests), requests, fixtures };
+export const fakeGoogle = (
+  fixtures: FakeGoogleFixtures = loadFakeGoogleFixtures(),
+  options: FakeGoogleOptions = {},
+): FakeGoogle => {
+  const fake: FakeGoogle = {
+    fetch: undefined as unknown as typeof fetch,
+    requests: [],
+    fixtures,
+    revokeStatus: options.revokeStatus ?? 200,
+    revokeBody: options.revokeBody ?? {},
+  };
+  fake.fetch = fakeFetch(fake);
+  return fake;
 };

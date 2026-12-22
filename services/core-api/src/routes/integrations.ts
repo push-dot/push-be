@@ -3,7 +3,8 @@ import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
 import { callbackOrigin } from "../oauth-origin.ts";
-import type { QueryResult } from "../db.ts";
+import { revokeGoogle } from "../oauth-revocations.ts";
+import type { Query, QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
@@ -288,9 +289,6 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string, pageToken:
   return { events, next: String(body.nextSyncToken ?? ""), page: String(body.nextPageToken ?? "") };
 };
 
-const revoke = async (ctx: Ctx, token: string): Promise<void> => {
-  await http(ctx)("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST" });
-};
 
 /** Runs `task` over `items`, at most `size` at a time, keeping input order. */
 const inBatches = async <T, R>(items: Array<T>, size: number, task: (item: T) => Promise<R>): Promise<Array<R>> => {
@@ -429,25 +427,38 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   await putIntegration(ctx, gi);
+  await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE user_id = $1 AND provider = 'google'", [ctx.user.id]);
   return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
 };
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {return noContent(ctx.rid);}
-  let key: CryptoKey | null;
-  try { key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null; } catch { key = null; }
+  const sealed = gi.refresh_ciphertext && gi.refresh_nonce
+    ? { ct: String(gi.refresh_ciphertext), nonce: String(gi.refresh_nonce) }
+    : { ct: String(gi.access_ciphertext), nonce: String(gi.access_nonce) };
+  const revocationId = crypto.randomUUID();
+  const work = async (q: Query): Promise<void> => {
+    await query(q,
+      "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, attempts, next_attempt_at, created_at) VALUES ($1,$2,'google',decode($3,'base64'),decode($4,'base64'),0,$5,$6)",
+      [revocationId, ctx.user.id, sealed.ct, sealed.nonce, addMs(ctx, 3600_000), ts(ctx.now)]);
+    await query(q,
+      "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
+      [ctx.user.id]);
+    await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
+    await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+  };
+  await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+  let token: string | null = null;
   try {
-    if (!key) {throw new Error("no cipher");}
-    await revoke(ctx, await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE));
+    const key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null;
+    if (key) {token = await open(key, sealed.ct, sealed.nonce, ctx.user.id, PURPOSE);}
   } catch {
-    if (key && gi.refresh_ciphertext) {
-      try { await revoke(ctx, await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id, PURPOSE)); } catch { /* best effort, as in Python */ }
-    }
+    token = null;
   }
-  await query(ctx.deps.query,
-    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
-    [ctx.user.id]);
+  if (token !== null && await revokeGoogle(http(ctx), token)) {
+    await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
+  }
   return noContent(ctx.rid);
 };
 
