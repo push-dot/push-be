@@ -4,6 +4,7 @@
   "ACCOUNT_DELETING": {"status":[403],"ko":"탈퇴가 진행 중이에요. 취소한 뒤에 다시 이용해 주세요.","en":"This account is being deleted. Cancel the deletion to keep using it."},
   "ACTION_NOT_PENDING": {"status":[409],"ko":"이미 처리된 작업이라 다시 할 수 없어요. 목록을 새로 고쳐 주세요.","en":"This action was already handled. Refresh the list."},
   "ADMIN_TRANSFER_REQUIRED": {"status":[409],"ko":"관리자를 먼저 넘겨야 할 수 있어요. 관리자 권한을 넘긴 뒤 다시 해 주세요.","en":"Hand over admin rights before doing this."},
+  "APPLICATION_WITHDRAWN": {"status":[409],"ko":"지원을 취소한 공고라서 다시 지원할 수 없어요.","en":"You withdrew your application, so you can't apply to this posting again."},
   "APPLY_CONSENT_REQUIRED": {"status":[403],"ko":"지원하는 회사에 정보를 주는 데 동의해 주세요. 웹에서 지원할 수 있어요.","en":"Agree to share your details with the company first. You can apply on the web."},
   "APPROVAL_ALREADY_RESOLVED": {"status":[409],"ko":"이미 처리된 승인 요청이에요. 목록을 새로 고쳐 주세요.","en":"This approval request was already handled. Refresh the list."},
   "APPROVAL_EXPIRED": {"status":[410],"ko":"승인 요청이 만료됐어요. 다시 요청해 주세요.","en":"The approval request expired. Please ask again."},
