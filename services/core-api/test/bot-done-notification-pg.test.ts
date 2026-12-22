@@ -78,7 +78,7 @@ async def main():
         async def execute(self, sql, *args):
             return await conn.execute(sql, *args)
     payload = json.loads(os.environ["PAYLOAD"])
-    await make_notify(lambda: Q(), lambda messages: asyncio.sleep(0, result=0))(type("C", (), {"job": {"payload": payload}})())
+    await make_notify(lambda: Q(), lambda messages, refused: asyncio.sleep(0, result=0))(type("C", (), {"job": {"payload": payload}})())
     await conn.close()
 
 asyncio.run(main())

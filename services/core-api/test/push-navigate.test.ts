@@ -23,6 +23,22 @@ test("a push-bot device gets the app screen as data.navigate; the Push app's dat
   assert.deepEqual(data["bot-app"], { kind: "bot", id: "b1", navigate: "/bots/b1" });
 });
 
+test("each app gets its own request, one refusal does not stop the other, an unknown app is skipped without its token", async (t) => {
+  const requests: Array<Array<string>> = [];
+  const logged: Array<string> = [];
+  t.mock.method(console, "warn", (line: string) => { logged.push(line); });
+  await deliverPush(ctxFor({
+    query: async () => ({ rows: [{ token: "push-app", app: "push" }, { token: "bot-app", app: "push-bot" }, { token: "odd-token", app: "other" }], rowCount: 3 }),
+    fetch: async (_input, init) => {
+      const tokens = parseJson<Array<Message>>(String(init?.body ?? "")).map((message) => message.to);
+      requests.push(tokens);
+      return new Response("{}", { status: tokens.includes("push-app") ? 400 : 200 });
+    },
+  }, { APP_ENV: "production" }), "u", "title", "body", { kind: "bot", id: "b1" }, "bot");
+  assert.deepEqual(requests, [["push-app"], ["bot-app"]]);
+  assert.deepEqual(logged, ["expo push: 1 devices skipped, their app is unknown", "expo push: 1 refused with status 400"]);
+});
+
 test("navigate opens the app screen for code sessions and bots, and keeps other targets", () => {
   assert.equal(navigateOf({ kind: "code_session", id: "c1" }), "/code/c1");
   assert.equal(navigateOf({ kind: "bot", id: "b1" }), "/bots/b1");

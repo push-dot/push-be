@@ -156,3 +156,36 @@ test("the first AI transfer consent queues the scans kept unread, once", async (
   await put(true);
   assert.deepEqual(await queued(), [scan], "agreeing again queues nothing");
 });
+
+test("every agreement and withdrawal keeps its version and time, and access reads the latest state", async (t) => {
+  if (!pg) {return t.skip("set BILLING_PG_URL to a migrated Postgres");}
+  const user = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO users (id, provider, provider_subject, display_name, plan, created_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'history fixture', 'FREE', $2::timestamptz)",
+    [user, EARLIER]);
+  const events = async (kind: string) => (await pg!.query(
+    "SELECT version, agreed, at FROM user_agreement_events WHERE user_id = $1::uuid AND kind = $2::text ORDER BY xmin::text::bigint", [user, kind])).rows;
+  const states = async (kind: string) => (await events(kind)).map((row) => [row.version, row.agreed]);
+  const steps = [
+    { aiTransfer: true, aiTransferVersion: "2.0" }, { aiTransfer: false }, { aiTransfer: false },
+    { aiTransfer: true, aiTransferVersion: "web-employer-1.0" }, { aiTransfer: false },
+    { conversationMemory: true, conversationMemoryVersion: "1.1" }, { conversationMemory: false },
+  ];
+  for (const step of steps) {
+    resetLimits();
+    const res = await handle(new Request("https://core.example/api/v1/me/consents", {
+      method: "PUT",
+      headers: { authorization: "Bearer consent-test", "content-type": "application/json" },
+      body: JSON.stringify(step),
+    }), env, { query: dbFor(user), now: () => new Date(NOW), fetch: async () => new Response("{}") });
+    assert.equal(res.status, 200, await res.text());
+  }
+  assert.deepEqual(await states("AI_TRANSFER"), [["2.0", true], ["2.0", false], ["web-employer-1.0", true], ["web-employer-1.0", false]]);
+  assert.deepEqual(await states("CONVERSATION_MEMORY"), [["1.1", true], ["1.1", false]]);
+  assert.deepEqual(await states("REFERENCE_DATA"), []);
+  const [agreed] = await events("AI_TRANSFER");
+  assert.equal(new Date(String(agreed.at)).toISOString(), NOW);
+
+  await pg.query("DELETE FROM users WHERE id = $1::uuid", [user]);
+  assert.deepEqual(await events("AI_TRANSFER"), []);
+});

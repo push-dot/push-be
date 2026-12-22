@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { handle } from "../src/handler.ts";
 import { maskResidentNumbersInBody } from "../src/middleware/resident-number.ts";
 
-const sent = async (path: string, body: string, headers: Record<string, string> = {}): Promise<string> => {
+const sent = async (path: string, body: string, headers: Record<string, string> = {}, signed = false): Promise<string> => {
   const request = new Request("https://api.example" + path, {
     method: "POST", body, headers: { "content-type": "application/json; charset=utf-8", authorization: "Bearer t", ...headers },
   });
-  const out = await maskResidentNumbersInBody(request, path);
+  const out = await maskResidentNumbersInBody(request, path, async () => signed);
   assert.equal(out.headers.get("authorization"), "Bearer t");
   return out.text();
 };
@@ -25,11 +26,24 @@ test("passwords, vault values, signed webhooks and signed worker calls go on as 
   for (const path of ["/api/v1/auth/email/login", "/api/v1/vault/secrets", "/api/v1/webhooks/github", "/api/v1/billing/webhook", "/api/v1/billing/webhook/app-store", "/api/v1/internal/ingest"]) {
     assert.equal(await sent(path, BODY), BODY, path);
   }
-  assert.equal(await sent("/api/v1/documents", BODY, { "x-push-body-sha256": "0" }), BODY);
+  assert.equal(await sent("/api/v1/documents", BODY, { "x-push-body-sha256": "0" }, true), BODY);
   assert.equal(await sent("/api/v1/sources", BODY, { "content-type": "application/pdf" }), BODY);
 });
 
 test("a body without such a number keeps its bytes", async () => {
   const raw = `{ "phone": "010-1234-5678",  "n": 1.0 }`;
   assert.equal(await sent("/api/v1/me/profile", raw), raw);
+});
+
+test("a client that sends the signature headers itself is masked all the same", async () => {
+  let got = "";
+  const core = { fetch: async (request: Request) => { got = await request.text(); return Response.json({ data: {} }); } };
+  await handle(new Request("https://api.example/api/v1/career-evidence", {
+    method: "POST", body: BODY,
+    headers: {
+      "content-type": "application/json", authorization: "Bearer t", "content-length": String(BODY.length),
+      "x-push-body-sha256": "0".repeat(64), "x-push-internal-sig": "0".repeat(64), "x-push-internal-ts": String(Math.floor(Date.now() / 1000)),
+    },
+  }), { INTERNAL_API_SECRET: "test-only", CORE: core }, { query: async () => [] });
+  assert.equal(got, MASKED);
 });

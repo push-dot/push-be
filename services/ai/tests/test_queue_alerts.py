@@ -45,50 +45,68 @@ async def test_server_errors_alert_at_the_limit_and_only_within_the_window():
     assert (await redis_conditions(queue, later))["server_errors"][0] is False
 
 
-@pytest.mark.parametrize(("left", "below_10", "below_5"), [(10, False, False), (9.99, True, False), (4.99, True, True)])
-async def test_the_balance_alerts_below_10_and_below_5_dollars(left, below_10, below_5):
-    def answer(request):
-        if request.url.path.endswith("/credits"):
-            return httpx.Response(200, json={"data": {"total_credits": 100, "total_usage": 100 - left}})
-        return httpx.Response(200, json={"data": {"limit": 50, "limit_remaining": 10, "usage": 40}})
-
-    async with _client(answer) as client:
-        out = await provider_conditions(client, "k", "https://openrouter.test/api/v1")
-    assert (out["ai_balance_10"][0], out["ai_balance_5"][0], out["ai_key_limit"][0]) == (below_10, below_5, True)
+async def test_no_balance_alert_is_sent_because_the_key_here_cannot_read_the_credit():
+    queue = StreamQueue(FakeRedis(decode_responses=True))
+    for hours in (0, 4, 30):
+        assert not [name for name in await redis_conditions(queue, NOW + timedelta(hours=hours)) if "balance" in name]
 
 
-@pytest.mark.parametrize("answer", [
-    lambda _request: httpx.Response(403, json={"error": "no"}),
-    lambda _request: httpx.Response(200, json={"data": {}}),
-    lambda _request: httpx.Response(200, text="<html>"),
+def _key_answer(**limit) -> dict:
+    # GET /api/v1/key as OpenRouter answered on 2026-12-23, shortened; a key without a limit has null here.
+    return {"data": {"label": "sk-or-v1-abc...123", "is_management_key": False, "limit": None, "limit_reset": None,
+                     "limit_remaining": None, "usage": 0, "usage_daily": 0, "is_free_tier": False, **limit}}
+
+
+@pytest.mark.parametrize(("answer", "used", "unread"), [
+    (httpx.Response(200, json=_key_answer()), None, False),
+    (httpx.Response(200, json=_key_answer(limit=50, limit_remaining=10, usage=40)), True, False),
+    # A normal key asking for the credit got 403 on production on 2026-12-23; the key route refuses the same way.
+    (httpx.Response(403, json={"error": {"code": 403, "message": "Only management keys can perform this operation"}}), None, True),
+    (httpx.Response(200, text="<html>"), None, True),
 ])
-async def test_a_failed_balance_check_says_nothing_instead_of_recovered(answer):
-    async with _client(answer) as client:
-        assert await provider_conditions(client, "k", "https://openrouter.test/api/v1") == {}
+async def test_the_key_limit_alerts_and_an_answer_other_than_200_is_a_failed_check(answer, used, unread):
+    async with _client(lambda _request: answer) as client:
+        out = await provider_conditions(client, "k", "https://openrouter.test/api/v1")
+    assert out.get("ai_key_limit", (None,))[0] is used
+    assert out["ai_key_unread"][0] is unread
 
 
-async def test_the_dispatcher_reads_the_balance_with_its_own_client_and_the_alert_follows(monkeypatch):
+async def test_the_dispatcher_checks_the_key_with_its_own_client_and_the_alert_follows(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    monkeypatch.setenv("AI_BASE_URL", "https://openrouter.test/api/v1")
     seen = []
 
     class Told:
         async def evaluate(self, conditions, _now, redis):
             seen.append(conditions)
 
-    def answer(request):
-        path = request.url.path
-        data = {"total_credits": 10, "total_usage": 6} if path.endswith("/credits") else {"limit": None}
-        return httpx.Response(200, json={"data": data})
-
-    async with _client(answer) as client:
+    async with _client(lambda _request: httpx.Response(200, json=_key_answer(limit=50, limit_remaining=1))) as client:
         box = Dispatcher(StreamQueue(FakeRedis(decode_responses=True)), None, SECRET, alerts=Told(), client=client)
         await box.check_provider(NOW)
         await box.check_alerts(NOW)
-    assert (seen[0]["ai_balance_10"][0], seen[0]["ai_balance_5"][0]) == (True, True)
+    assert seen[0]["ai_key_limit"][0] is True
 
 
-async def test_a_low_balance_is_told_once_a_day():
+async def test_a_refused_mail_is_logged_and_reported_in_discord_once(caplog):
+    told = []
+
+    def answer(request):
+        if request.url.host == "api.resend.com":
+            # Resend answered 403 on 2026-12-23: the sender's domain was not verified.
+            return httpx.Response(403)
+        told.append(request.content.decode())
+        return httpx.Response(204)  # Discord's answer to a webhook message, seen on 2026-12-23
+
+    redis = FakeRedis(decode_responses=True)
+    async with _client(answer) as client:
+        alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="k", email_from="a@test", email_to="b@test")
+        for minutes in (0, 31):
+            await alerts.evaluate({"queue_wait": (True, "q:chat 180s")}, NOW + timedelta(minutes=minutes), redis=redis)
+    assert ["alert_mail_failed" in body for body in told] == [False, True, False]
+    assert "answered 403" in told[1]
+    assert "operator alert by mail failed: answered 403" in caplog.text
+
+
+async def test_a_used_up_key_limit_is_told_once_a_day():
     sent = []
 
     def answer(request):
@@ -98,7 +116,7 @@ async def test_a_low_balance_is_told_once_a_day():
     redis = FakeRedis(decode_responses=True)
     async with _client(answer) as client:
         alerts = Alerts(client, discord_url="https://discord.test/hook", resend_key="", email_from="", email_to="")
-        low = {"ai_balance_10": (True, "9.00 USD left at OpenRouter")}
+        low = {"ai_key_limit": (True, "85% of the key limit used")}
         for hours in (0, 1, 23, 24, 25):
             await alerts.evaluate(low, NOW + timedelta(hours=hours), redis=redis)
     assert len(sent) == 2
