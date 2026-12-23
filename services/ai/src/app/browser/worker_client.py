@@ -20,6 +20,14 @@ _TIMEOUT = 45.0
 _PAGE_READER = "00000000-0000-4000-8000-0000000b7075"
 
 
+def _running() -> tuple[str, str]:
+    """(user, job) of the running turn: the Worker reports its browser time to core under both."""
+    from app.harness.status import current_run  # the harness imports this module
+
+    run = current_run.get()
+    return (run.user_id, run.job_id) if run is not None else ("", "")
+
+
 class BrowserWorkerError(Exception):
     def __init__(self, status: int, code: str):
         super().__init__(code)
@@ -67,6 +75,8 @@ class BrowserWorkerClient:
         self._now = now
 
     async def call(self, path: str, *, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if job := _running()[1]:
+            payload = {**payload, "jobId": job}
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
         ts = str(int(self._now()))
         signature, body_sha = sign(
@@ -141,8 +151,8 @@ class BrowserWorkerClient:
         return await self.call("/session/close", user_id=user_id, payload={})
 
     async def render(self, url: str) -> dict[str, Any]:
-        """{url, text} of one public page. No user state is involved, so no user is named."""
-        return await self.call("/render", user_id=_PAGE_READER, payload={"url": url})
+        """{url, text} of one public page. The user of the running turn pays for the browser time."""
+        return await self.call("/render", user_id=_running()[0] or _PAGE_READER, payload={"url": url})
 
 
 def _flatten(result: dict[str, Any]) -> dict[str, Any]:

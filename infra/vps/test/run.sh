@@ -5,8 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-scripts=(harden.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/routes.sh)
+scripts=(harden.sh install-push-logs.sh bin/check-compose bin/push-firewall bin/push-watchdog bin/push-deploy bin/service-healthy test/run.sh test/real-logrotate.sh test/real-push-logs.sh test/routes.sh)
 for s in "${scripts[@]}"; do bash -n "$s"; done
+python3 test/push-logs-test.py
 if command -v shellcheck >/dev/null; then
   shellcheck -x "${scripts[@]}"
 else

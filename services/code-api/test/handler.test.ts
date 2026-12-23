@@ -21,6 +21,7 @@ function app(runner = new MockRunner()) {
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -179,6 +180,7 @@ test("a failed start is deleted so the same idempotency key runs on retry", asyn
   let fail = true;
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: {
       fetch: async (request) => {
@@ -268,6 +270,7 @@ test("a GPT model needs the current AI transfer notice, on create and on a follo
   const deps: CodeDeps = {
     store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(),
     transferOf: () => Promise.resolve(transfer), nonces: new MemoryNonceStore(),
+    keyStateOf: async () => null,
   };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const send = async (path: string, body: { title?: string; model?: string; text?: string }) => handle(await signedRequest("POST", path, JSON.stringify(body)), env, deps);
@@ -295,6 +298,7 @@ test("a live BASIC plan is refused when the signature still says PRO", async () 
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -316,7 +320,7 @@ test("without the AI transfer agreement no session starts, and the next message 
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
   let agreed = true;
   const deps: CodeDeps = {
-    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), transferOf: async () => ({ agreed, needs: null }),
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), transferOf: async () => ({ agreed, needs: null }), keyStateOf: async () => null,
   };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Agreed" })), env, deps);
@@ -445,6 +449,7 @@ test("session files come from core as the session user, filtered and capped", as
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
     tools: { secret: "core-secret", origin: "https://gateway.example", fetchImpl: coreFetch, nowMs: () => NOW.getTime() },
   };
@@ -517,6 +522,7 @@ test("the client's abort reaches the session host on a message stream", async ()
   const signals: Array<AbortSignal> = [];
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: {
       fetch: async (request) => {
@@ -548,6 +554,7 @@ test("Code is off on production until CODE_ENABLED: nothing starts, reading stil
   const store = new MemoryStore();
   const deps: CodeDeps = {
     transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store, host: localHost(new SessionRuntime(store, new MockRunner(), () => NOW, tools)),
     now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
   };
@@ -558,4 +565,74 @@ test("Code is off on production until CODE_ENABLED: nothing starts, reading stil
   const listed = await handle(await signedRequest("GET", "/api/v1/code/sessions", ""), env, deps);
   assert.equal(listed.status, 200);
   assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
+});
+
+test("own key: the source is chosen like the model, needs a saved key of the model's company, and never falls back", async () => {
+  const store = new MemoryStore();
+  const runner = new MockRunner();
+  const runtime = new SessionRuntime(store, runner, () => NOW, tools);
+  let state: "OK" | "REFUSED" | null = null;
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async (_userId, company) => (company === "ANTHROPIC" ? state : null),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  type Answer = { data?: { id: string; keySource: string }; error?: { code: string; details: { company?: string; reason?: string } | null } };
+  const send = async (path: string, body: Record<string, string>, extra: Parameters<typeof signedRequest>[3] = {}) => {
+    const res = await handle(await signedRequest("POST", path, JSON.stringify(body), extra), env, deps);
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {return { status: res.status, body: {}, text: await text(res) };}
+    return { status: res.status, body: await read<Answer>(res), text: "" };
+  };
+  const own = { title: "Own", keySource: "OWN_KEY", model: "anthropic/claude-sonnet-5-5" };
+  const none = await send("/api/v1/code/sessions", own);
+  assert.deepEqual([none.status, none.body.error?.code, none.body.error?.details], [409, "CODE_KEY_REQUIRED", { company: "ANTHROPIC" }]);
+  state = "REFUSED";
+  assert.equal((await send("/api/v1/code/sessions", own)).body.error?.code, "CODE_KEY_REFUSED");
+  state = "OK";
+  const credits = await send("/api/v1/code/sessions", { ...own, model: "deepseek/deepseek-v4.1-flash-1017" });
+  assert.deepEqual([credits.status, credits.body.error?.code, credits.body.error?.details?.reason], [403, "MODEL_NOT_ALLOWED", "OWN_KEY"]);
+  assert.equal((await send("/api/v1/code/sessions", { ...own, keySource: "MINE" })).status, 400);
+  assert.equal((await send("/api/v1/code/sessions", { title: "Plain" })).body.data?.keySource, "CREDITS");
+
+  const made = await send("/api/v1/code/sessions", own);
+  assert.deepEqual([made.status, made.body.data?.keySource], [201, "OWN_KEY"]);
+  const id = made.body.data?.id ?? "";
+  const stream = `/api/v1/code/sessions/${id}/messages/stream`;
+  // The session keeps the source, so a model of credits only is refused until the user chooses credits.
+  assert.equal((await send(stream, { text: "go", model: "deepseek/deepseek-v4.1-flash-1017" })).body.error?.code, "MODEL_NOT_ALLOWED");
+  assert.equal((await send(stream, { text: "go" })).status, 200);
+  assert.equal(runner.seen.at(-1)?.ownKey, true);
+  assert.equal((await send(stream, { text: "go", keySource: "CREDITS" })).status, 200);
+  assert.equal(runner.seen.at(-1)?.ownKey, false);
+  assert.equal((await store.getSession(id))?.keySource, "CREDITS");
+  // A session core opens for the Bot always runs on credits.
+  const bot = await send("/internal/code/sessions", { ...own, userId: USER }, { audience: "internal" });
+  assert.equal(bot.body.data?.keySource, "CREDITS");
+});
+
+test("core ends a running turn whose key was deleted; the app cannot", async () => {
+  const store = new MemoryStore();
+  const ends: Array<string> = [];
+  const stopped = new AbortController();
+  const running = new Promise<void>((resolve) => { stopped.signal.addEventListener("abort", () => { resolve(); }); });
+  const runtime = new SessionRuntime(store, {
+    run: async () => { await running; return "completed"; },
+    endOwnRun: (code) => { ends.push(code); stopped.abort(); },
+  }, () => NOW, tools);
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null,
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const made = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "x", text: "go" })), env, deps);
+  const { data: session } = await read<{ data: { id: string } }>(made);
+  const path = `/internal/code/sessions/${session.id}/end`;
+  const send = async (extra: Parameters<typeof signedRequest>[3], code = "CODE_KEY_DELETED") =>
+    (await handle(await signedRequest("POST", path, JSON.stringify({ code }), extra), env, deps)).status;
+  assert.equal(await send({}), 401);
+  assert.equal(await send({ audience: "internal" }, "RUN_FAILED"), 400);
+  assert.equal(await send({ audience: "internal", userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), 404);
+  assert.deepEqual(ends, []);
+  assert.equal(await send({ audience: "internal" }), 202);
+  assert.deepEqual(ends, ["CODE_KEY_DELETED"]);
 });

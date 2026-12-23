@@ -1,3 +1,4 @@
+import { RUN_CHARGE_RULE } from "./credit-multiplier.ts";
 import { one } from "./db.ts";
 import type { Query } from "./db.ts";
 import { HttpError } from "./http.ts";
@@ -23,10 +24,10 @@ export const reserveRunCredits = async (ctx: Ctx, runId: string, plan: string): 
     if (amount <= 0n) {throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");}
     const now = ctx.now.toISOString();
     const row = await one(q,
-      `INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, created_at, updated_at)
-       VALUES ($1, $2, $3, 'RESERVED', $4, $4)
+      `INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, charge_rule, created_at, updated_at)
+       VALUES ($1, $2, $3, 'RESERVED', $5, $4, $4)
        ON CONFLICT (run_id) DO NOTHING RETURNING amount_micro`,
-      [runId, ctx.user.id, amount.toString(), now]);
+      [runId, ctx.user.id, amount.toString(), now, RUN_CHARGE_RULE]);
     if (!row) {throw new HttpError(409, "RUN_ALREADY_RESERVED", "this run already reserved credits");}
     return amount;
   });

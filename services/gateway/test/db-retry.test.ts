@@ -95,9 +95,6 @@ test("the retry warning carries no SQL text", async (t) => {
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].includes("secret_column"), false);
   assert.equal(warnings[0].includes("abc123"), false);
-  assert.deepEqual(JSON.parse(warnings[0]), {
-    dbRetry: 1,
-    code: "57P01",
-    message: "server shutting down",
-  });
+  assert.equal(warnings[0].includes("server shutting down"), false);
+  assert.match(warnings[0], /^\{"dbRetry":1,"error":"Error 57P01 at /);
 });

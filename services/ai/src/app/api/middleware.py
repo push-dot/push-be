@@ -14,7 +14,7 @@ from starlette.types import Message, Receive, Scope, Send
 
 from app.domain.entities import IdempotencyRecord
 from app.domain.errors import DomainError
-from app.api.errors import error_body, redact
+from app.api.errors import error_body
 from app.api.gateway_secret import secrets_match
 from app.ratelimit import SlidingWindow, allow_redis, redis_configured
 
@@ -25,11 +25,6 @@ _PUBLIC_SHARE: Final = re.compile(r"^/api/v1/conversations/shared/[^/]+$")
 _PENDING_TTL = timedelta(minutes=5)
 
 logger = logging.getLogger(__name__)
-
-
-def _public_error(exc: BaseException) -> str:
-    """Exception text safe to log. Connection strings and secrets are redacted."""
-    return redact(f"{type(exc).__name__}: {exc}")[:400]
 
 
 def _is_public(path: str, method: str = "GET") -> bool:
@@ -100,7 +95,7 @@ class ApiMiddleware:
         except Exception as e:
             logger.error(
                 "auth failed rid=%s path=%s err=%s",
-                rid, path, _public_error(e))
+                rid, path, e)
             await self._error(send, 500, "INTERNAL", "internal error", rid)
             return
         scope.setdefault("state", {})["user"] = user
@@ -154,7 +149,7 @@ class ApiMiddleware:
         except Exception as e:
             logger.error(
                 "idempotency insert failed rid=%s path=%s err=%s",
-                rid, path, _public_error(e))
+                rid, path, e)
             await self._error(send, 500, "INTERNAL", "internal error", rid)
             return
         if not inserted:
@@ -163,7 +158,7 @@ class ApiMiddleware:
             except Exception as e:
                 logger.error(
                     "idempotency read failed rid=%s path=%s err=%s",
-                    rid, path, _public_error(e))
+                    rid, path, e)
                 await self._error(send, 500, "INTERNAL", "internal error", rid)
                 return
             if existing.response_status is None and datetime.now(

@@ -1,7 +1,7 @@
 import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
 import { clientIp, sha256Hex } from "./http.ts";
-import { errorForLog } from "./observability.ts";
+import { errorForLog } from "./error-log.ts";
 import { allow, ipLimitKey } from "./ratelimit.ts";
 import type { Ctx } from "./types.ts";
 

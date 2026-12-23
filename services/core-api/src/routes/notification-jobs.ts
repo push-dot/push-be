@@ -1,7 +1,7 @@
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";

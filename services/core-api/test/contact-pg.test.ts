@@ -204,3 +204,35 @@ test("two quick move submits move once and keep the other account marked for del
   assert.notEqual(row.deletion_requested_at, null);
   assert.equal((await db!.pg.query("SELECT phone FROM users WHERE id = $1", [user.id])).rows[0].phone, phone);
 });
+
+test("a contact email is deleted, and deleting it again is fine", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await bare();
+  await db!.pg.query("UPDATE users SET contact_email = 'gone@push.app', contact_email_verified_at = now() WHERE id = $1", [user.id]);
+  for (let i = 0; i < 2; i += 1) {
+    const gone = await db!.call(user, "DELETE", "/me/contact/email");
+    assert.equal(gone.status, 200);
+    assert.equal(gone.data.email, null);
+  }
+  const { rows } = await db!.pg.query("SELECT contact_email, contact_email_verified_at FROM users WHERE id = $1", [user.id]);
+  assert.deepEqual([rows[0].contact_email, rows[0].contact_email_verified_at], [null, null]);
+});
+
+test("a phone that is the only login stays; with another login nothing of the number stays in the account", { skip: URL_ ? false : SKIP }, async () => {
+  const { owner, phone } = await phoneOnly();
+  const kept = await db!.call(owner, "DELETE", "/me/contact/phone");
+  assert.equal(kept.status, 409);
+  assert.equal(kept.error?.code, "PHONE_IS_LOGIN");
+  assert.equal((await db!.call(owner, "GET", "/me/contact")).data.phone, phone);
+
+  const subject = `g-${crypto.randomUUID()}`;
+  await db!.pg.query("INSERT INTO user_identities (user_id, provider, provider_subject) VALUES ($1, 'google', $2)", [owner.id, subject]);
+  for (let i = 0; i < 2; i += 1) {
+    const gone = await db!.call(owner, "DELETE", "/me/contact/phone");
+    assert.equal(gone.status, 200);
+    assert.equal(gone.data.phone, null);
+  }
+  const { rows } = await db!.pg.query("SELECT provider, provider_subject, phone FROM users WHERE id = $1", [owner.id]);
+  assert.deepEqual([rows[0].provider, rows[0].provider_subject, rows[0].phone], ["google", subject, null]);
+  const logins = await db!.pg.query("SELECT provider FROM user_identities WHERE user_id = $1", [owner.id]);
+  assert.deepEqual(logins.rows.map((row) => row.provider), ["google"]);
+});

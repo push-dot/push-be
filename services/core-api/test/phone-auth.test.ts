@@ -383,10 +383,10 @@ test("production log mode does not print the code and send returns 503", async (
   const orig = console.info;
   console.info = (...args: Array<unknown>) => { lines.push(args.map(String).join(" ")); };
   try {
-    await createSmsSender({ APP_ENV: "development", PHONE_SMS_MODE: "log" }).send(PHONE, "123456");
+    await createSmsSender({ APP_ENV: "development", PHONE_SMS_MODE: "log" }).send(PHONE, "123456", "send-1");
     assert.equal(lines.some((line) => line.includes("123456")), true);
     lines.length = 0;
-    await assert.rejects(createSmsSender({ APP_ENV: "production", PHONE_SMS_MODE: "log" }).send(PHONE, "654321"));
+    await assert.rejects(createSmsSender({ APP_ENV: "production", PHONE_SMS_MODE: "log" }).send(PHONE, "654321", "send-1"));
     assert.equal(lines.some((line) => line.includes("654321")), false);
   } finally {
     console.info = orig;

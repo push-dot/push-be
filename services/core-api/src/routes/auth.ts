@@ -5,7 +5,7 @@ import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../d
 import type { Row } from "../db.ts";
 import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";
@@ -565,7 +565,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
-    for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {
+    for (const table of ["vault_secrets", "site_sessions", "site_logins", "code_api_keys", "vault_keys"]) {
       await query(q, `DELETE FROM ${table} WHERE user_id = $1`, [ctx.user.id]);
     }
     await endAllConnections(q, ctx.user.id, ctx.now);

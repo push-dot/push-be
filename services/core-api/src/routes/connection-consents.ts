@@ -2,17 +2,18 @@ import { strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError } from "../http.ts";
+import { requireOwnKeys } from "../code-keys.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
 
-export type ConnectionService = "calendar" | "drive" | "notion";
+export type ConnectionService = "calendar" | "drive" | "notion" | "anthropic" | "openai";
 
 /**
  * The wording of the consent shown before a connection. It names the AI providers the material goes to
  * (services/ai domain/connection_providers.py). A new wording is a new version, and its migration ends the old rows.
  */
 export const CONNECTION_CONSENT_VERSION = "1.0";
-const PATH = /^\/api\/v1\/me\/consents\/connections\/(calendar|drive|notion)$/;
+const PATH = /^\/api\/v1\/me\/consents\/connections\/(calendar|drive|notion|anthropic|openai)$/;
 const LIVE = "SELECT version, language, agreed_at FROM connection_consents WHERE user_id = $1 AND service = $2 AND withdrawn_at IS NULL";
 
 const live = (ctx: Ctx, service: ConnectionService) => one(ctx.deps.query, LIVE, [ctx.user.id, service]);
@@ -34,11 +35,12 @@ export const withdrawConnectionConsent = async (q: Query, userId: string, servic
     [userId, service, ts(now)]);
 };
 
-const isService = (value: string): value is ConnectionService => value === "calendar" || value === "drive" || value === "notion";
+const isService = (value: string): value is ConnectionService => ["calendar", "drive", "notion", "anthropic", "openai"].includes(value);
 
 export const dispatchConnectionConsents = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const service = PATH.exec(path)?.[1] ?? "";
   if (ctx.request.method !== "PUT" || !isService(service)) {return null;}
+  if (service === "anthropic" || service === "openai") {await requireOwnKeys(ctx);}
   const { values } = await strictBody(ctx.request, {
     version: { kind: "str", required: true },
     language: { kind: "str", required: true },

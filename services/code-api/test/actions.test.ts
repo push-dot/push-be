@@ -76,7 +76,7 @@ async function setup(prUrl: string | null = "https://github.com/push/app/pull/7"
   const tools: ToolEnv = { secret: "core-secret", origin: "", binding: { fetch: (request) => core.fetch(request) }, fetchImpl: fetch, nowMs: () => NOW.getTime() };
   const runs: Array<Promise<unknown>> = [];
   const runtime = new SessionRuntime(store, runner, () => NOW, tools, (promise) => { runs.push(promise); });
-  const deps: CodeDeps = { store, transferOf: async () => ({ agreed: true, needs: null }), host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
+  const deps: CodeDeps = { store, transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const seen: Array<string> = [];
   const call = async (method: string, path: string, body = "", extra: { key?: string; userId?: string } = {}) => {

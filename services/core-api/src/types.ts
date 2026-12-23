@@ -105,6 +105,12 @@ export interface CoreEnv {
   MEMORY_CONSENT_2_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
+  /** "true": users who agreed to terms 1.4 can use their own API key for Code (code-keys.ts). */
+  OWN_CODE_KEYS_ENABLED?: string;
+  /** Model calls one own-key run may make. Default 500. */
+  CODE_KEY_MAX_CALLS?: string;
+  /** The container size of Code runs, the same value as in code-api. Only shows what 30 minutes cost; a run is held and charged by the size code-api sends. */
+  CODE_INSTANCE?: string;
   BOT_SITE_ACTIONS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
@@ -143,6 +149,12 @@ export interface CoreEnv {
   IAP_BOT_PRODUCT_PRO?: string;
   IAP_BOT_PRODUCT_ULTRA?: string;
   IAP_BOT_PRODUCT_TOPUP?: string;
+  /** Limits of Code per plan as JSON (code-limits.ts). Unset: the numbers in the code. */
+  CODE_LIMITS?: string;
+  /** The most credits a going Code run counts with in the limits (code-limits.ts). Default 100. */
+  CODE_RUNNING_CREDITS?: string;
+  /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
+  BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;

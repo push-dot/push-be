@@ -38,6 +38,8 @@ export interface RunInput {
   prompt: string;
   /** Model id from models.ts. Null for a session made before models were stored. */
   model: string | null;
+  /** The model is paid with the user's own API key. */
+  ownKey?: boolean;
   /** owner/name the run works on, or null for a session without a repository. */
   repoFullName: string | null;
   /** The session's pull request, once a run opened it. Later runs push to the same branch. */
@@ -58,6 +60,8 @@ export interface RunInput {
   /**
    * Present when Push App is enabled and core calls are configured. Bound to the session user.
    * READ tools run immediately. Writes need `context.approvalId` or they fail with APPROVAL_REQUIRED.
+   * Not connected to the coding agent (agent.ts does not read it). Before anyone connects it, the privacy policy and the
+   * agreement for own API keys must change: both say that Code sends no other Push data to an AI company.
    */
   callTool?: (name: string, args: JsonObject, context?: ToolCallContext) => Promise<Json>;
 }
@@ -88,6 +92,8 @@ export interface AgentRunner {
   publish?(job: PublishJob, signal: AbortSignal): Promise<PublishResult>;
   /** The container tried to reach a host the allowlist refuses. Dropped when no run is active. */
   networkBlocked?(host: string): Promise<void>;
+  /** Ends the running run on the user's own key with this code. Dropped when none is running, or another than `runId`. */
+  endOwnRun?(code: string, why?: { runId?: string; retryAfterSec?: number | null }): void;
 }
 
 export function pluginSnapshot(plugins: Array<ResolvedPlugin>): Array<JsonObject> {

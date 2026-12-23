@@ -2,9 +2,12 @@ import { neon, types } from "@neondatabase/serverless";
 
 import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
-import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
+import { EgressGate, OpenRouterEgress, OwnKeyEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
-import { data, errorForLog, errorResponse, requestIdOf } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
+import { data, errorResponse, requestIdOf } from "./http.ts";
+import { keyState } from "./key-state.ts";
+import type { KeyCompany } from "./models.ts";
 import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
@@ -13,7 +16,7 @@ import { SessionRuntime, capsOf, localHost } from "./session.ts";
 import { transferState } from "./transfer.ts";
 import type { CodeEnv } from "./types.ts";
 
-export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress };
+export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress, OwnKeyEgress };
 
 // OID 1114 timestamp, 1184 timestamptz. Leave the wire text alone so
 // microseconds are not rounded through a JS Date.
@@ -60,13 +63,14 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     return typeof plan === "string" ? plan : null;
   };
   const transferOf = (userId: string) => transferState((text, params) => sql.query(text, params), userId);
+  const keyStateOf = (userId: string, company: KeyCompany) => keyState((text, params) => sql.query(text, params), userId, company);
   const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
     : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, transferOf, nonces, tools, bucket: env.ATTACHMENTS });
+  return handle(request, env, { store, host, now, nowMs, planOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS });
 }
 
 /** Cron: unused uploads and the R2 objects of deleted attachments. */

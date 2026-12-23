@@ -4,7 +4,6 @@ import json
 import logging
 import re
 import time
-import traceback
 import uuid
 from http import HTTPStatus
 from typing import Any, Final
@@ -130,10 +129,8 @@ async def http_error_handler(request: Request, exc: HTTPException):
 
 
 async def unhandled_error_handler(request: Request, exc: Exception):
-    # The traceback is formatted here so its text goes through redact().
-    logger.error("unhandled error rid=%s %s %s\n%s",
-                 request_id_of(request), request.method, redact(request.url.path),
-                 redact("".join(traceback.format_exception(exc))))
+    logger.error("unhandled error rid=%s %s %s",
+                 request_id_of(request), request.method, redact(request.url.path), exc_info=exc)
     return JSONResponse(
         status_code=500,
         content=error_body("INTERNAL", "internal error",

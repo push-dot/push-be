@@ -20,6 +20,9 @@ export type BrowserActionInput = {
   fieldLabels?: Array<string>;
 };
 
+/** `id` stays the same for one browser, so a report that comes twice is charged once. */
+export type BrowserUsageInput = { id: string; ms: number; jobId: string | null };
+
 const EMPTY: StorageState = { cookies: [], origins: [] };
 
 export class CoreClient {
@@ -78,6 +81,14 @@ export class CoreClient {
     if (!response.ok && response.status !== 204) {
       throw new Error(`core session save failed: ${response.status}`);
     }
+  }
+
+  /** How long a browser has been open. False: the user has no credits left for more. */
+  async recordUsage(input: BrowserUsageInput): Promise<boolean> {
+    const response = await this.call("POST", "/api/v1/internal/browser/usage", input);
+    if (!response.ok) {throw new Error(`core usage record failed: ${response.status}`);}
+    const body: unknown = await response.json();
+    return !(isRecord(body) && isRecord(body.data) && body.data.creditsLeft === false);
   }
 
   async recordAction(input: BrowserActionInput): Promise<void> {

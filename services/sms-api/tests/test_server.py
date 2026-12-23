@@ -15,7 +15,7 @@ class ServerTest(unittest.TestCase):
         self.calls = []
         self.result = SendResult.SENT
 
-        def send(to, text):
+        def send(to, text, send_id):
             self.calls.append((to, text))
             return self.result
 

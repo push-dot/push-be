@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.domain.entities.base import Model
+from app.framework.log_event import AI_COST_MISSING, log_event
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ OPENAI_MODELS = [
                 label="DeepSeek V4.1 Flash 1017"),
 ]
 
-# The rule for every AI use: credits taken = the cost OpenRouter reports for the request x CREDIT_MULTIPLIER.
+# The rule for every AI use but runs: credits taken = the cost OpenRouter reports for the request x CREDIT_MULTIPLIER.
 # This table only estimates holds and stands in for a missing cost (model_cost_micro logs that).
 # Micro-USD per 1M tokens: (input, output, cache read, cache write), the most expensive standard endpoint among the
 # pinned providers (plan_levers._US_PROVIDERS), read 2026-12-23 from openrouter.ai/api/v1/models/<model>/endpoints.
@@ -108,9 +109,11 @@ MODEL_CHECKS: dict[str, tuple[str, str, str | None]] = {
 DENIED_MODELS: dict[str, str] = {}
 
 
-# Credits charged per micro-USD of model cost.
-# core-api credit-multiplier.ts CREDIT_MULTIPLIER is the same value.
+# Credits charged per micro-USD of cost. core-api credit-multiplier.ts has the same three values.
 CREDIT_MULTIPLIER = Fraction(5, 2)
+# A Code or project run: its model cost and its container time. core-api charges the runs (run-settle.ts).
+RUN_MODEL_MULTIPLIER = Fraction(3)
+RUN_CONTAINER_MULTIPLIER = Fraction(1)
 
 
 def _table_cost_micro(model: str, usage: dict) -> Fraction:
@@ -134,7 +137,7 @@ def model_cost_micro(model: str, usage: dict) -> Fraction:
         return Fraction(str(cost)) * 1_000_000
     if not (usage.get("input_tokens") or usage.get("output_tokens")):
         return Fraction(0)
-    logger.warning("no reported cost for %s, the price table is used", model)
+    log_event(AI_COST_MISSING, level=logging.WARNING, model=model)
     return _table_cost_micro(model, usage)
 
 

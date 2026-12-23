@@ -1,7 +1,7 @@
 import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
 import { sendNotification } from "../push/notify.ts";

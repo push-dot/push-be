@@ -24,6 +24,24 @@ const TIERS: ReadonlyArray<Tier> = [
 
 const tierIndex = (plan: string): number => TIERS.findIndex((tier) => tier.plan === plan.trim().toUpperCase());
 
+/** The companies whose own API key Code takes. */
+export type KeyCompany = "ANTHROPIC" | "OPENAI";
+/** What pays for a run's model: the user's credits or the user's own API key. */
+export type KeySource = "CREDITS" | "OWN_KEY";
+
+/** The company whose key can pay for a model, or null for a model that only runs on credits. */
+export function keyCompanyOf(model: string): KeyCompany | null {
+  if (model.startsWith("anthropic/")) {return "ANTHROPIC";}
+  return model.startsWith("openai/") ? "OPENAI" : null;
+}
+
+/** `keySource` of a request body. Missing means null: the session keeps its own. */
+export function keySourceOf(value: unknown): KeySource | null {
+  if (value === undefined || value === null) {return null;}
+  if (value === "CREDITS" || value === "OWN_KEY") {return value;}
+  throw fieldError("keySource", "must be CREDITS or OWN_KEY");
+}
+
 /** Every model the plan may pick, lowest tier first. Empty for an unknown plan. */
 export function allowedModels(plan: string): Array<string> {
   const index = tierIndex(plan);

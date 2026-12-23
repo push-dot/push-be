@@ -589,6 +589,13 @@ export const routes: Array<Route> = [
     params: [pathParam("id")],
     responses: { 200: ok(obj({ deleted: bool })) },
   }),
+  del("core", "/api/v1/me/suggestions/{id}", {
+    tag: "bots",
+    summary: "Delete a routine suggestion",
+    description: "Removes the suggestion and its text. The same item is not suggested again for 30 days.",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ deleted: bool })), 404: { description: "NOT_FOUND" } },
+  }),
   post("core", "/api/v1/me/suggestions/{id}/dismiss", {
     tag: "bots",
     summary: "Dismiss a routine suggestion for 30 days",

@@ -2,7 +2,7 @@ import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
 import { HttpError } from "../http.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import type { Ctx } from "../types.ts";
 import { classifyByRules } from "../mail-classification.ts";
 import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";

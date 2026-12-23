@@ -234,11 +234,13 @@ export const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
     prompt: { kind: "str", required: true },
   });
   const provider = String(values.provider);
-  const dir = String(values.workingDirectory);
+  const path = String(values.workingDirectory);
   const prompt = String(values.prompt);
   const executable = EXECUTABLES.get(provider);
   if (executable === undefined) {throw fieldError("provider", "unsupported provider");}
-  if (!dir.startsWith("/")) {throw fieldError("workingDirectory", "absolute path required");}
+  if (!path.startsWith("/")) {throw fieldError("workingDirectory", "absolute path required");}
+  // A full path names the user of the computer; the folder name is enough to recognise the run.
+  const dir = path.split("/").filter(Boolean).at(-1) ?? "/";
   if (!prompt) {throw fieldError("prompt", "required");}
   const bp = await loadBlueprint(ctx, projectId);
   if (bp.state !== "SELECTED" && bp.state !== "IN_PROGRESS") {throw transition("blueprint must be selected before creating a run");}

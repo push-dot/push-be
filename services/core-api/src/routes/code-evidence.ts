@@ -58,6 +58,10 @@ export const recordPublishedProject = async (ctx: Ctx, sessionIdRaw: string): Pr
      WHERE s.id = $1 AND s.owner_user_id = $2`,
     [sessionId, userId]);
   if (!session) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  // A draft can be read by the Bot, on our AI account, before the user answers its card. What a run on the user's own API key wrote stays out of it.
+  if (await one(ctx.deps.query, "SELECT 1 AS own FROM code_run_credits WHERE session_id = $1 AND own_key IS NOT NULL LIMIT 1", [sessionId])) {
+    return data(200, { evidenceId: null, approvalId: null }, ctx.rid);
+  }
   const already = await existingEvidence(ctx, userId, sessionId, publishId);
   if (already) {return data(200, already, ctx.rid);}
   const summary = text(body.summary).trim();

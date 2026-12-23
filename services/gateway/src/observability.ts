@@ -6,7 +6,10 @@
  */
 
 import { captureException, withScope } from "@sentry/cloudflare";
-import type { ErrorEvent } from "@sentry/cloudflare";
+import type { ErrorEvent, EventHint } from "@sentry/cloudflare";
+
+import { codeOf, errorDetail, typeOf } from "./error-log.ts";
+import type { ErrorDetail } from "./error-log.ts";
 
 export interface ObservabilityEnv {
   APP_ENV?: string;
@@ -33,8 +36,6 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
 // Routes whose path carries a push, invite, reset or share token. The token must not reach a log, a trace or an error.
 const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/invite\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
-
-type ErrorDetail = { type: string; message: string; stack: string };
 
 type LogFields = { [key: string]: string | number | ErrorDetail };
 
@@ -64,7 +65,8 @@ export function sentryOptions(config: ObservabilityConfig) {
       urlQueryParams: false,
       httpBodies: [],
     },
-    beforeSend(event: ErrorEvent): ErrorEvent {
+    beforeSend(event: ErrorEvent, hint?: EventHint): ErrorEvent {
+      sentryValues(event, hint);
       if (event.request) {
         delete event.request.headers;
         delete event.request.data;
@@ -73,11 +75,28 @@ export function sentryOptions(config: ObservabilityConfig) {
       }
       if (event.transaction) {event.transaction = redact(event.transaction);}
       for (const crumb of event.breadcrumbs ?? []) {
-        if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url);}
+        if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url).split("?")[0];}
       }
       return event;
     },
   };
+}
+
+/** Takes the text of errors out of a Sentry event. The event always goes out, with its types and frames. */
+function sentryValues(event: ErrorEvent, hint?: EventHint): void {
+  const codes = new Map<string, string>();
+  let error = hint?.originalException;
+  for (let depth = 0; depth < 5 && error instanceof Error; depth += 1) {
+    if (!codes.has(typeOf(error))) {codes.set(typeOf(error), codeOf(error));}
+    error = error.cause;
+  }
+  for (const value of event.exception?.values ?? []) {
+    value.value = codes.get(value.type ?? "") ?? "";
+    for (const frame of value.stacktrace?.frames ?? []) {delete frame.vars;}
+  }
+  // captureException of something that is no Error: Sentry makes the text of it, or its fields, the event.
+  delete event.extra?.__serialized__;
+  if (event.message && event.tags?.source !== "app") {event.message = "a value that is no Error was thrown";}
 }
 
 /** Reports an exception: structured console log, Sentry capture, and a Datadog log when configured. */
@@ -155,13 +174,6 @@ export function captureToSentry(error: unknown, tags: Record<string, string>): v
 
 export function redact(value: string): string {
   return value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
-}
-
-function errorDetail(error: unknown): ErrorDetail {
-  if (error instanceof Error) {
-    return { type: error.name, message: redact(error.message), stack: redact(error.stack || "") };
-  }
-  return { type: typeof error, message: redact(String(error)), stack: "" };
 }
 
 function pathOf(request: Request): string {

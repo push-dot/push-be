@@ -7,7 +7,8 @@
 
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
-import { HttpError, errorForLog, fieldError, parseUuid } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
+import { HttpError, fieldError, parseUuid } from "./http.ts";
 import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
 
 export const ATTACHMENT_MAX_BYTES = 10 << 20;

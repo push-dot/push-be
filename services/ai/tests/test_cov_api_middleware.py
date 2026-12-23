@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from app.api import middleware as mw
-from app.api.middleware import ApiMiddleware, _client_ip, _is_public, _public_error
+from app.api.middleware import ApiMiddleware, _client_ip, _is_public
 from app.ratelimit import reset_for_tests
 from app.domain.entities import IdempotencyRecord, User
 from app.domain.errors import token_expired
@@ -149,14 +149,6 @@ def test_client_ip_trusts_cloudflare_header_only_with_the_gateway_secret(monkeyp
     only_xff = [(b"x-forwarded-for", b"2.2.2.2"), (b"x-push-ai-secret", b"s3cret")]
     assert _client_ip({"headers": only_xff, "client": ("4.4.4.4", 5)}) == "4.4.4.4"
     assert _client_ip({"headers": []}) == ""
-
-
-def test_public_error_redacts_secrets():
-    text = _public_error(RuntimeError(
-        "connect postgres://user:pw@host/db failed password=hunter2 token=abc"))
-    assert "pw@" not in text and "hunter2" not in text and "abc" not in text
-    assert text.startswith("RuntimeError: connect postgres://host/db")
-    assert len(_public_error(RuntimeError("x" * 1000))) == 400
 
 
 async def test_non_http_and_missing_deps_and_non_api_pass_through():

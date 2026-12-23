@@ -5,7 +5,7 @@ import type { StoreReceipts } from '../billing/stores.ts';
 import { isLockTimeout, isMissingRelation, one, query } from '../db.ts';
 import type { Transaction } from '../db.ts';
 import { HttpError, data, pageBody, withTrace } from "../http.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
 import type { CoreEnv, Ctx } from "../types.ts";
 import { allow } from "../ratelimit.ts";

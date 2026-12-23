@@ -276,7 +276,7 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   const reserved = calls.find((c) => c.sql.startsWith("INSERT INTO project_run_credits"));
   assert.equal(reserved?.params[2], "1800000");
   const issued = outbound.find((c) => c.url.endsWith("/api/v1/keys") && c.method === "POST");
-  assert.match(String(issued?.body), /"limit":0\.72/);
+  assert.match(String(issued?.body), /"limit":0\.6/);
   const pinned = outbound.findIndex((c) => c.url.endsWith("/guardrails/g1/assignments/keys") && String(c.body) === '{"key_hashes":["h1"]}');
   assert.ok(pinned !== -1 && pinned < outbound.findIndex((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT"),
     "the key is held to the provider before the workflow gets it");
@@ -392,7 +392,7 @@ test("a successful credit run ends with its token counts, turns its key off, and
   assert.equal(res.status, 202);
   // 10M x 2 + 1M x 10 + 10M x 0.1 = 31,000,000 micro-USD by the table.
   const end = db.calls.find((c) => c.sql.includes("UPDATE project_run_credits SET ended_at = $3"));
-  assert.deepEqual(end?.params.slice(4), ["31000000", "0", 10_000_000, 1_000_000, 10_000_000, 0]);
+  assert.deepEqual(end?.params.slice(4), ["31000000", "0", 10_000_000, 1_000_000, 10_000_000, 0, "155000000"]);
   assert.ok(!db.calls.some((c) => c.sql.includes("'SETTLED'") || c.sql.includes("'RELEASED'")));
   assert.ok(secretCalls.some((c) => c.method === "DELETE"));
   const keyCalls = outbound.filter((c) => c.url.endsWith("/api/v1/keys/h1"));

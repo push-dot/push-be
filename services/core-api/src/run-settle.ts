@@ -1,6 +1,7 @@
-import { errorForLog } from "./observability.ts";
+import { errorForLog } from "./error-log.ts";
 import { lockOwner } from "./billing/credits.ts";
-import { creditsFor } from "./credit-multiplier.ts";
+import { runCreditsFor } from "./credit-multiplier.ts";
+import type { RunCost } from "./credit-multiplier.ts";
 import { one, query } from "./db.ts";
 import type { Query, Row } from "./db.ts";
 import { availableMicro } from "./jobs/credits.ts";
@@ -8,7 +9,7 @@ import { disableRunKey, revokeRunKey, runKeyUsageMicro } from "./openrouter-keys
 import type { KeyCtx } from "./openrouter-keys.ts";
 
 /**
- * A run costs what OpenRouter reports for the run's own key, x CREDIT_MULTIPLIER; a Code run adds its container time.
+ * A run costs what OpenRouter reports for the run's own key, x RUN_MODEL_MULTIPLIER; a Code run adds its container time.
  * The number is mostly complete 5 s after the last request, but one request of a real run came in more than 20 s late
  * (2026-12-23). So a run first ends (endRun, closeSoon) and is charged at least five minutes later, once: by the
  * hourly job, or before the user's next Code run. No job of its own, so an idle database can sleep.
@@ -17,8 +18,8 @@ export type RunKind = "code_run" | "project_run";
 export type RunTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 const TABLES = { code_run: "code_run_credits", project_run: "project_run_credits" } as const;
-const MODELS = { code_run: "model", project_run: "'project-run' AS model" } as const;
-const COLUMNS = "run_id, user_id, managed_key_hash, created_at, ended_at, table_micro, container_micro, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens";
+const MODELS = { code_run: "model, own_key", project_run: "'project-run' AS model, NULL AS own_key" } as const;
+const COLUMNS = "run_id, user_id, managed_key_hash, created_at, ended_at, charge_rule, table_micro, container_micro, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens";
 
 const FINAL_AFTER_MS = 5 * 60_000;
 /** Long enough for a first look at the spend, which only sizes the hold. */
@@ -43,26 +44,28 @@ const least = (...values: Array<bigint>): bigint => values.reduce((a, b) => (b <
 export const endRun = async (
   ctx: KeyCtx, kind: RunKind, run: { id: string; userId: string }, usage: RunTokens, cost: { table: bigint; container: bigint },
 ): Promise<boolean> => {
-  const hold = cost.table > 0n ? creditsFor(cost.table * 2n + cost.container).toString() : null;
+  const hold = (rule?: number): string | null =>
+    cost.table > 0n ? runCreditsFor({ model: cost.table * 2n, container: cost.container }, rule).toString() : null;
   const now = nowOf(ctx).toISOString();
   const row = await one(ctx.deps.query,
-    `UPDATE ${TABLES[kind]} SET ended_at = $3, limit_micro = amount_micro, amount_micro = LEAST(amount_micro, $4::bigint),
+    `UPDATE ${TABLES[kind]} SET ended_at = $3, limit_micro = amount_micro, amount_micro = LEAST(amount_micro, CASE charge_rule WHEN 1 THEN $11::bigint ELSE $4::bigint END),
        table_micro = $5, container_micro = $6, input_tokens = $7, output_tokens = $8, cache_read_tokens = $9, cache_write_tokens = $10, updated_at = $3
      WHERE run_id = $1 AND user_id = $2 AND status = 'RESERVED' AND ended_at IS NULL RETURNING run_id`,
-    [run.id, run.userId, now, hold, cost.table.toString(), cost.container.toString(), usage.input, usage.output, usage.cacheRead, usage.cacheWrite]);
+    [run.id, run.userId, now, hold(), cost.table.toString(), cost.container.toString(), usage.input, usage.output, usage.cacheRead, usage.cacheWrite, hold(1)]);
   return row !== null;
 };
 
 /** Writes the charge of a run and its usage row. Null when the run is charged already, so it never happens twice. */
-export const chargeRun = async (q: Query, kind: RunKind, runId: string, cost: bigint, at: Date): Promise<bigint | null> => {
+export const chargeRun = async (q: Query, kind: RunKind, runId: string, cost: RunCost, at: Date): Promise<bigint | null> => {
   const row = await one(q,
     `SELECT ${COLUMNS}, ${MODELS[kind]}, amount_micro, COALESCE(limit_micro, amount_micro) AS limit_micro
        FROM ${TABLES[kind]} WHERE run_id = $1 AND status = 'RESERVED' FOR UPDATE`, [runId]);
   if (!row) {return null;}
   const userId = String(row.user_id);
   // Never more than was held at the start, nor more than the balance still has.
-  const free = cost > 0n ? await availableMicro(q, userId) : 0n;
-  const charged = least(creditsFor(cost), micro(row.limit_micro), micro(row.amount_micro) + (free > 0n ? free : 0n));
+  const price = runCreditsFor(cost, Number(row.charge_rule));
+  const free = price > 0n ? await availableMicro(q, userId) : 0n;
+  const charged = least(price, micro(row.limit_micro), micro(row.amount_micro) + (free > 0n ? free : 0n));
   const now = at.toISOString();
   await q(`UPDATE ${TABLES[kind]} SET status = 'SETTLED', settled_micro = $2, updated_at = $3 WHERE run_id = $1`, [runId, charged.toString(), now]);
   if (kind === "project_run") {
@@ -72,8 +75,8 @@ export const chargeRun = async (q: Query, kind: RunKind, runId: string, cost: bi
   }
   await q(
     `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source, cache_read_tokens)
-     VALUES ($1, $2, 'OPENROUTER', $3, true, $4, $5, $6, 'SETTLED', $7, $8, $9)`,
-    [crypto.randomUUID(), userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0]);
+     VALUES ($1, $2, COALESCE($10, 'OPENROUTER'), $3, true, $4, $5, $6, 'SETTLED', $7, $8, $9)`,
+    [crypto.randomUUID(), userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0, row.own_key]);
   return charged;
 };
 
@@ -98,7 +101,7 @@ const settleRow = async (ctx: KeyCtx, kind: RunKind, row: Row): Promise<void> =>
     console.error(`run cost missing, charged by the price table: ${kind} ${runId}`);
     cost = table;
   }
-  const total = cost + micro(row.container_micro);
+  const total = { model: cost, container: micro(row.container_micro) };
   await inTransaction(ctx, async (q) => {
     await lockOwner(q, "PERSONAL", String(row.user_id));
     await chargeRun(q, kind, runId, total, nowOf(ctx));
@@ -116,14 +119,14 @@ const settleRows = async (ctx: KeyCtx, kind: RunKind, rows: Array<Row>): Promise
 /** After the answer went out: turns the key off, and sizes the hold of a run without a token count by a first look at its spend. */
 export const closeSoon = (ctx: KeyCtx, kind: RunKind, runId: string): void => {
   ctx.deps.waitUntil?.((async () => {
-    const row = await one(ctx.deps.query, `SELECT managed_key_hash, table_micro, container_micro FROM ${TABLES[kind]} WHERE run_id = $1`, [runId]);
+    const row = await one(ctx.deps.query, `SELECT managed_key_hash, charge_rule, table_micro, container_micro FROM ${TABLES[kind]} WHERE run_id = $1`, [runId]);
     const hash = String(row?.managed_key_hash ?? "");
     if (!row || !hash || !await disableRunKey(ctx, hash) || micro(row.table_micro) > 0n) {return;}
     await pause(ctx, LOOK_AFTER_MS);
     const spent = await runKeyUsageMicro(ctx, hash);
     if (spent === null) {return;}
     await query(ctx.deps.query, `UPDATE ${TABLES[kind]} SET amount_micro = LEAST(amount_micro, $2::bigint) WHERE run_id = $1 AND status = 'RESERVED'`,
-      [runId, creditsFor(spent * 2n + micro(row.container_micro)).toString()]);
+      [runId, runCreditsFor({ model: spent * 2n, container: micro(row.container_micro) }, Number(row.charge_rule)).toString()]);
   })().catch((error: unknown) => { console.error(`run key not closed: ${errorForLog(error)}`); }));
 };
 

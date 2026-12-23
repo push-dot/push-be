@@ -5,6 +5,8 @@
  * command that needs it.
  */
 
+import type { KeyCompany } from "./models.ts";
+
 /** Container sizes start() takes (workers-types ContainerStartupOptions.instance). */
 export type Instance = "lite" | "basic" | "standard-1" | "standard-2" | "standard-3" | "standard-4";
 
@@ -90,7 +92,22 @@ export interface ExecOptions {
 export interface KeyProxy {
   /** Makes the proxy use `key` ("" stops it) and checks the container trusts the proxy's CA. Throws SandboxError if it cannot. */
   setKey(key: string): Promise<void>;
+  /** Lets the container make the model calls of `run` on the user's own key (own-key.ts). Null stops it. */
+  setOwnRun(run: OwnRun | null): Promise<void>;
 }
+
+/** A run on the user's own API key, as the proxy knows it. `token` is all the container gets. */
+export interface OwnRun {
+  runId: string;
+  userId: string;
+  token: string;
+  company: KeyCompany;
+  /** The company's own id of the run's model. */
+  model: string;
+}
+
+/** The hosts OwnKeyEgress serves. Not in EGRESS_ALLOWLIST: without a run on an own key they are refused like any other. */
+export const OWN_KEY_HOSTS: Readonly<Record<KeyCompany, string>> = { ANTHROPIC: "api.anthropic.com", OPENAI: "api.openai.com" };
 
 /** How long ready() spent starting the container, then waiting until it ran a command. */
 export interface ReadyTiming {
@@ -146,6 +163,8 @@ export const CA_ENV = {
 
 /** Builds the proxy's entrypoint stub for a key (ctx.exports.OpenRouterEgress({ props: { key } })). */
 export type EgressFactory = (key: string) => EgressBinding;
+/** Builds the own-key proxy's entrypoint stub for a run (ctx.exports.OwnKeyEgress({ props: { sessionId, run } })). */
+export type OwnKeyFactory = (run: OwnRun | null) => EgressBinding;
 
 export class SandboxError extends Error {
   readonly code: string;
@@ -201,7 +220,7 @@ export async function* linesOf(stream: ReadableStream<Uint8Array> | null): Async
 
 export function containerSandbox(
   container: ContainerLike, instance: Instance = DEFAULT_INSTANCE, nowMs: () => number = Date.now, egress?: EgressFactory, idleMs: number = DEFAULT_IDLE_MS,
-  gate?: EgressBinding,
+  gate?: EgressBinding, own?: OwnKeyFactory,
 ): Sandbox {
   const run = async (argv: Array<string>, options: ExecOptions = {}): Promise<SandboxProcess> => {
     const proc = await container.exec(argv, {
@@ -230,11 +249,20 @@ export function containerSandbox(
     if (code === 3) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the container has no proxy CA (it started before the key proxy); start a new session");}
     if (code !== 0) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the container could not trust the proxy CA");}
   };
+  const interceptOwn = async (run: OwnRun | null): Promise<void> => {
+    if (!own) {return;}
+    for (const host of Object.values(OWN_KEY_HOSTS)) {await container.interceptOutboundHttps(host, own(run));}
+  };
   const keyProxy: KeyProxy | undefined = egress && {
     async setKey(key) {
       // Registered every time, not once: a container that outlives its Durable Object keeps the intercept, and a re-registration replaces the handler.
       await container.interceptOutboundHttps(PROXIED_HOST, egress(key));
       if (key) {await trustCa();}
+    },
+    async setOwnRun(ownRun) {
+      if (!own) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "own API keys are not available here");}
+      await interceptOwn(ownRun);
+      if (ownRun) {await trustCa();}
     },
   };
   return {
@@ -249,7 +277,8 @@ export function containerSandbox(
         if (!image) {throw new SandboxError("SANDBOX_UNAVAILABLE", "the agent image is not deployed");}
         // Before start(), so Cloudflare writes its CA into the container. The empty key refuses requests until a run sets its own.
         if (egress) {await container.interceptOutboundHttps(PROXIED_HOST, egress(""));}
-        // After the hostname intercept: it must come first or it gets nothing. Everything else goes to the gate.
+        await interceptOwn(null);
+        // After the hostname intercepts: they must come first or they get nothing. Everything else goes to the gate.
         if (gate) {
           await container.interceptOutboundHttps("*", gate);
           await container.interceptAllOutboundHttp(gate);

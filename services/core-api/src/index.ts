@@ -19,8 +19,9 @@ import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
 import { settleDueRuns } from "./run-settle.ts";
+import { errorForLog } from "./error-log.ts";
 import {
-  errorForLog, logRequest, observabilityConfig, reportError, sentryOptions,
+  logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
 
 types.setTypeParser(1082, (value: string) => value);

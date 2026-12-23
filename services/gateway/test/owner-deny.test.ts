@@ -57,6 +57,15 @@ test("paths no service mounts are denied instead of reaching python", () => {
   }
 });
 
+test("an own API key is saved, listed and deleted through the gateway; the call that reads it for a run is not reachable", () => {
+  assert.equal(ownerOf("GET", "/api/v1/me/code-keys"), "core");
+  assert.equal(ownerOf("PUT", "/api/v1/me/code-keys/ANTHROPIC"), "core");
+  assert.equal(ownerOf("DELETE", "/api/v1/me/code-keys/OPENAI"), "core");
+  assert.equal(ownerOf("PUT", "/api/v1/me/consents/connections/anthropic"), "core");
+  assert.equal(ownerOf("POST", `/api/v1/internal/code-runs/${ID}/own-key`), "deny");
+  assert.equal(ownerOf("POST", `/api/v1/internal/code/sessions/${ID}/end`), "deny");
+});
+
 test("encoded slashes, backslashes and empty segments are denied", () => {
   for (const path of [
     "//internal/chat/schedule",

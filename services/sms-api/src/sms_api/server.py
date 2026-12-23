@@ -1,5 +1,8 @@
 import hmac
 import json
+import logging
+import re
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from sms_api.domain import Send, SendResult
@@ -8,6 +11,7 @@ SECRET_HEADER = "x-push-sms-api-secret"
 HEALTH_PATH = "/sms-api/healthz"
 SEND_PATH = "/sms-api/send"
 MAX_BODY = 4096
+_SEND_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 HTTP_STATUS = {
     SendResult.SENT: 200,
@@ -23,15 +27,16 @@ def secret_ok(got: str, expected: str) -> bool:
     return bool(expected) and hmac.compare_digest(got.encode(), expected.encode())
 
 
-def _payload(raw: bytes) -> tuple[str, str] | None:
+def _payload(raw: bytes) -> tuple[str, str, str] | None:
     try:
         body = json.loads(raw)
     except ValueError:
         return None
     if not isinstance(body, dict):
         return None
-    to, text = body.get("to"), body.get("text")
-    return (to, text) if isinstance(to, str) and isinstance(text, str) else None
+    to, text, send_id = body.get("to"), body.get("text"), str(body.get("id"))
+    known = send_id if _SEND_ID.fullmatch(send_id) else ""
+    return (to, text, known) if isinstance(to, str) and isinstance(text, str) else None
 
 
 def make_server(host: str, port: int, secret: str, send: Send) -> ThreadingHTTPServer:
@@ -77,4 +82,13 @@ def make_server(host: str, port: int, secret: str, send: Send) -> ThreadingHTTPS
             else:
                 self._error(HTTP_STATUS[result], result.value)
 
-    return ThreadingHTTPServer((host, port), Handler)
+    class Server(ThreadingHTTPServer):
+        def handle_error(self, request, client_address) -> None:
+            """Type and place only: the default prints the text of the error and the caller's address."""
+            kind, _, tb = sys.exc_info()
+            while tb is not None and tb.tb_next is not None:
+                tb = tb.tb_next
+            place = f"{tb.tb_frame.f_code.co_filename.rpartition('/')[2]}:{tb.tb_lineno}" if tb else "-"
+            logging.getLogger("sms-api").error("[sms-api] request failed: %s at %s", kind.__name__ if kind else "-", place)
+
+    return Server((host, port), Handler)

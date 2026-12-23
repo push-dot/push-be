@@ -13,8 +13,11 @@ import type { BlobBucket } from "./blobs.ts";
 import { bucketCheckpoint } from "./checkpoint.ts";
 import { presentPublish, publishKey } from "./publish.ts";
 import type { Publish, PublishDraft, PublishError, PublishStatus } from "./publish.ts";
-import { HttpError, SQLSTATE, data, errorForLog, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
+import { HttpError, SQLSTATE, data, errorOf, errorResponse, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
+import { keySourceOf } from "./models.ts";
+import type { KeySource } from "./models.ts";
 import { resolveEnabled } from "./plugins.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { callPushAppTool } from "./push-app.ts";
@@ -170,12 +173,12 @@ export class SessionRuntime {
     const sessionId = parseUuid(request.headers.get("x-code-session") || "") || "";
     if (request.method === "POST" && url.pathname === "/start") {
       const body: unknown = await request.json().catch(() => null);
-      await this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), false);
+      await this.begin(sessionId, userId, textField(body), payField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), false);
       return data(202, { id: sessionId, status: "running" }, rid);
     }
     if (request.method === "POST" && url.pathname === "/message") {
       const body: unknown = await request.json().catch(() => null);
-      return this.begin(sessionId, userId, textField(body), modelField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal);
+      return this.begin(sessionId, userId, textField(body), payField(body), attachmentIds(isJsonObject(body) ? body.attachments : undefined), true, rid, request.signal);
     }
     if (request.method === "GET" && url.pathname === "/active") {
       const header = request.headers.get("last-event-id") || "0";
@@ -184,6 +187,12 @@ export class SessionRuntime {
     }
     if (request.method === "POST" && url.pathname === "/cancel") {
       return this.cancel(sessionId, userId, rid);
+    }
+    if (request.method === "POST" && url.pathname === "/end") {
+      const body: unknown = await request.json().catch(() => null);
+      await this.owned(sessionId, userId);
+      if (isJsonObject(body) && typeof body.code === "string" && this.aborts.has(sessionId)) {this.runner.endOwnRun?.(body.code);}
+      return data(202, { id: sessionId }, rid);
     }
     if (request.method === "POST" && url.pathname === "/publish/approve") {
       const body: unknown = await request.json().catch(() => null);
@@ -225,15 +234,16 @@ export class SessionRuntime {
   }
 
   private async begin(
-    sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal,
+    sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>, stream: boolean, rid = "", signal?: AbortSignal,
   ): Promise<Response> {
-    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, model, attachments));
+    const startSeq = await this.withLock(sessionId, () => this.admit(sessionId, userId, text, pay, attachments));
     if (!stream) {return data(202, { id: sessionId, status: "running" }, rid);}
     return this.sse(sessionId, startSeq, rid, signal);
   }
 
-  /** `model` was checked against the plan by the handler. Null keeps the session's model. */
-  private async admit(sessionId: string, userId: string, text: string, model: string | null, attachments: Array<string>): Promise<number> {
+  /** The model and what pays for it were checked by the handler. Null keeps what the session has. */
+  private async admit(sessionId: string, userId: string, text: string, pay: Pay, attachments: Array<string>): Promise<number> {
+    const { model, keySource } = pay;
     const session = await this.owned(sessionId, userId);
     if (session.status === "running" || this.finished.has(sessionId)) {throw new HttpError(409, "SESSION_BUSY", "session is already running");}
     const holder = crypto.randomUUID();
@@ -266,6 +276,7 @@ export class SessionRuntime {
       this.runs.set(sessionId, crypto.randomUUID());
       try {
         if (model && model !== session.model) {await this.store.setModel(sessionId, model, at);}
+        if (keySource && keySource !== session.keySource) {await this.store.setKeySource(sessionId, keySource, at);}
         const messageId = crypto.randomUUID();
         await this.store.addMessage({ id: messageId, sessionId, role: "user", body: prompt, at });
         if (await this.store.bindAttachments(sessionId, messageId, attachments) !== attachments.length) {
@@ -282,7 +293,7 @@ export class SessionRuntime {
       await this.store.releaseRunSlots(holder, userId).catch(() => undefined);
       throw error;
     }
-    const task = this.execute(session, prompt, model ?? session.model, attachments, ac);
+    const task = this.execute(session, prompt, { model: model ?? session.model, keySource: keySource ?? session.keySource }, attachments, ac);
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
@@ -291,13 +302,13 @@ export class SessionRuntime {
     return startSeq;
   }
 
-  private async execute(session: Session, prompt: string, model: string | null, attachments: Array<string>, ac: AbortController): Promise<void> {
+  private async execute(session: Session, prompt: string, pay: Pay, attachments: Array<string>, ac: AbortController): Promise<void> {
     const sessionId = session.id;
     const userId = session.ownerUserId;
     const tokens: Array<string> = [];
     try {
       const plugins = await resolveEnabled(this.store, userId, this.now().toISOString());
-      const input = this.runInput(session, prompt, model, plugins, ac.signal);
+      const input = this.runInput(session, prompt, pay, plugins, ac.signal);
       if (session.repoFullName) {input.pending = await this.pendingBundle(sessionId);}
       if (attachments.length) {
         const files = await readAttachments(this.bucket, await this.store.getAttachments(attachments));
@@ -388,11 +399,11 @@ export class SessionRuntime {
     await this.store.setStatus(sessionId, "idle", this.now().toISOString(), "cancelled");
   }
 
-  private runInput(session: Session, prompt: string, model: string | null, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
+  private runInput(session: Session, prompt: string, pay: Pay, plugins: Array<ResolvedPlugin>, signal: AbortSignal): RunInput {
     const sessionId = session.id;
     const userId = session.ownerUserId;
     const input: RunInput = {
-      sessionId, userId, prompt, model, plugins,
+      sessionId, userId, prompt, model: pay.model, ownKey: pay.keySource === "OWN_KEY", plugins,
       repoFullName: session.repoFullName,
       prUrl: session.prUrl,
       setPrUrl: (url) => this.store.setPrUrl(sessionId, url, this.now().toISOString()),
@@ -405,6 +416,8 @@ export class SessionRuntime {
     const secret = this.tools.secret.trim();
     const origin = this.tools.origin.trim();
     if (pushApp && secret && (origin || this.tools.binding)) {
+      // The coding agent does not get these tools. Before anyone connects them, the privacy policy and the agreement for
+      // own API keys must change first: both say that Code sends no other Push data to an AI company.
       input.callTool = (name, args, context) => {
         if (signal.aborted) {throw new DOMException("The operation was aborted", "AbortError");}
         return callPushAppTool({
@@ -806,9 +819,15 @@ function textField(value: unknown): string {
   return typeof value.text === "string" ? value.text : "";
 }
 
-function modelField(value: unknown): string | null {
-  if (!isJsonObject(value)) {return null;}
-  return typeof value.model === "string" && value.model ? value.model : null;
+/** The model of a message and what pays for it. */
+interface Pay {
+  model: string | null;
+  keySource: KeySource | null;
+}
+
+function payField(value: unknown): Pay {
+  if (!isJsonObject(value)) {return { model: null, keySource: null };}
+  return { model: typeof value.model === "string" && value.model ? value.model : null, keySource: keySourceOf(value.keySource) };
 }
 
 function failureOf(error: unknown): PublishError {
