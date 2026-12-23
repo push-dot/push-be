@@ -15,6 +15,7 @@ import threading
 import traceback
 import warnings
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from app.framework.trace import current_trace_id
 
@@ -138,6 +139,12 @@ def install() -> None:
     warnings.showwarning = _warned
 
 
+def host_of(url: str) -> str:
+    """An outgoing address without its path, query and login: a link of a user can name a person."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+
+
 def sentry_values(event: dict[str, Any], hint: dict[str, Any] | None) -> None:
     """Takes the values out of a Sentry event. The event itself always goes out, with its types and frames."""
     info = (hint or {}).get("exc_info")
@@ -154,7 +161,7 @@ def sentry_values(event: dict[str, Any], hint: dict[str, Any] | None) -> None:
             data.pop("http.query", None)
             data.pop("http.fragment", None)
             if isinstance(data.get("url"), str):
-                data["url"] = data["url"].partition("?")[0]
+                data["url"] = host_of(data["url"])
         # A log line is clean already; other messages are SQL text or a command line.
         if crumb.get("type") != "log":
             crumb.pop("message", None)

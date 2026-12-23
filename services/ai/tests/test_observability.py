@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import pytest
 import sentry_sdk
 from sentry_sdk.envelope import Envelope
@@ -404,3 +406,27 @@ def test_logs_keep_request_urls_and_database_values_out():
         quiet_logs()
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
     assert str(err) == "duplicate key value"
+
+
+def test_an_exported_span_keeps_the_host_of_a_call_and_the_type_of_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    with otlp_server() as server:
+        base = f"127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://{base}")
+        monkeypatch.setenv("DD_TRACES_SAMPLE_RATE", "1")
+        init_observability("svc")
+        httpx.post(f"http://{base}/people/kim-link?q=kim-query")
+        with pytest.raises(ValueError), trace_span("work", {"key": "kept"}):
+            raise ValueError("kim-text")
+        shutdown_observability()
+
+    bodies = [body for path, _headers, body in server.requests if path == "/v1/traces"]
+    traces = b"".join(gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b for b in bodies)
+    assert f"http://{base}".encode() in traces
+    assert b"ValueError" in traces and b"kept" in traces
+    assert b"kim-" not in traces
+
+
+def test_a_sentry_breadcrumb_of_a_call_keeps_the_host_only() -> None:
+    crumb = {"type": "http", "data": {"url": "https://u:p@blog.example:8443/kim?x=1", "status_code": 200}}
+    event = sanitize_event({"breadcrumbs": {"values": [crumb]}})
+    assert event["breadcrumbs"]["values"][0]["data"] == {"url": "https://blog.example:8443", "status_code": 200}
