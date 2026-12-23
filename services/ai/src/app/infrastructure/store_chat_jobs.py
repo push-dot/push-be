@@ -384,6 +384,9 @@ class QueueJobs:
     async def claim(self, job_id, now):
         return await self.store.worker_claim(job_id, now)
 
+    async def status(self, job_id):
+        return await self.store.worker_status(job_id)
+
     async def next_conversation_job(self, conversation_id, exclude_id, now):
         return await self.store.worker_next_conversation_job(conversation_id, exclude_id, now)
 

@@ -75,6 +75,9 @@ class WakeJobs:
     async def emit(self, job_id, kind, payload):
         self.events.setdefault(job_id, []).append((kind, payload))
 
+    async def status(self, job_id):
+        return "RUNNING"
+
     async def cancel(self, job_id, now):
         if self.jobs[job_id]["status"] in ("QUEUED", "RETRY", "RUNNING"):
             self.jobs[job_id]["status"] = "CANCELLED"
