@@ -78,6 +78,8 @@ x-ai-env: &ai-env
   CHECKPOINTER: postgres
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
+  # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
+  MEMORY_CONSENT_2_REQUIRED: ${MEMORY_CONSENT_2_REQUIRED:-}
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   # The Bot and Code link to the job page instead of applying.
   APPLY_ON_WEB_ONLY: "true"
