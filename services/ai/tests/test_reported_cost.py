@@ -143,7 +143,7 @@ def test_a_cost_that_cannot_be_right_uses_the_table_with_cache_prices(cost, capl
     usage = {"input_tokens": 20_000, "output_tokens": 100, "cache_read": 15_000, "cache_write": 4_000, "cost_usd": cost}
     # 1,000 x 2 + 100 x 10 + 15,000 x 0.1 + 4,000 x 2.5 micro-dollars
     assert ent.model_cost_micro(SONNET, usage) == 14_500
-    assert "the price table is used" in caplog.text
+    assert "ai.cost_missing" in caplog.text
 
 
 def test_a_request_without_tokens_costs_nothing(caplog):

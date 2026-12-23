@@ -76,4 +76,4 @@ def test_nested_fields_are_rejected():
 
 def test_none_fields_are_omitted():
     payload = log_event("turn.done", user_id="u1", count=2, ok=True, skipped=None)
-    assert payload == {"event": "turn.done", "user_id": "u1", "count": 2, "ok": True}
+    assert payload == {"event": "turn.done", "level": "info", "user_id": "u1", "count": 2, "ok": True}

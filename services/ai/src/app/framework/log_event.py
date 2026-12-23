@@ -16,6 +16,7 @@ MODEL_REFUSED = "model.refused"
 TURN_EMPTY_REPLY = "turn.empty_reply"
 AUDIT_RECORDED = "audit.recorded"
 TASK_FAILED = "task.failed"
+AI_COST_MISSING = "ai.cost_missing"
 
 EVENTS = frozenset(
     {
@@ -29,6 +30,7 @@ EVENTS = frozenset(
         TURN_EMPTY_REPLY,
         AUDIT_RECORDED,
         TASK_FAILED,
+        AI_COST_MISSING,
     }
 )
 
@@ -75,7 +77,7 @@ def log_event(
     """Emit one structured event. Only registered event names and scalar, non-sensitive fields."""
     if event not in EVENTS:
         raise ValueError(f"unregistered log event: {event}")
-    payload: dict[str, Any] = {"event": event}
+    payload: dict[str, Any] = {"event": event, "level": logging.getLevelName(level).lower()}
     for key, value in fields.items():
         lowered = key.lower()
         if lowered in FORBIDDEN_FIELDS or any(part in lowered for part in _FORBIDDEN_PARTS):

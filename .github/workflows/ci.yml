@@ -489,6 +489,9 @@ jobs:
             old=("$RUNNER_TEMP/base-harden.sh")
           fi
           sudo CI=true infra/vps/test/real-logrotate.sh "${old[@]}"
+      # After the purge above, so that sshd changes cannot disturb it.
+      - name: Install the log reader and read with it
+        run: sudo CI=true infra/vps/test/real-push-logs.sh
 
   # Staging: apply pending migrations before any worker/VPS deploy (idempotent on every develop push).
   migrate-staging:

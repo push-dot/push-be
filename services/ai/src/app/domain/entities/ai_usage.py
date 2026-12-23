@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.domain.entities.base import Model
+from app.framework.log_event import AI_COST_MISSING, log_event
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ def model_cost_micro(model: str, usage: dict) -> Fraction:
         return Fraction(str(cost)) * 1_000_000
     if not (usage.get("input_tokens") or usage.get("output_tokens")):
         return Fraction(0)
-    logger.warning("no reported cost for %s, the price table is used", model)
+    log_event(AI_COST_MISSING, level=logging.WARNING, model=model)
     return _table_cost_micro(model, usage)
 
 
