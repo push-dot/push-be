@@ -118,10 +118,11 @@ const checkKey = async (ctx: Ctx, company: KeyCompany, key: string): Promise<voi
       return res.status;
     }, () => 0);
   if (status === 200) {return;}
-  // Only 401 speaks of the key. A 403 can be the region or a permission.
   if (status === 401) {throw new HttpError(422, "CODE_KEY_INVALID", "the company refused this API key", { company });}
   console.error(`code key check: ${company} answered ${status}`);
-  throw new HttpError(502, "CODE_KEY_CHECK_FAILED", "the company did not check the key, it was not saved", { company, reason: status === 403 ? "BLOCKED" : "NO_ANSWER" });
+  // Not about the key alone: it can be the region or a permission.
+  if (status === 403) {throw new HttpError(403, "CODE_KEY_NOT_ALLOWED", "the company blocked the request, the key was not saved", { company });}
+  throw new HttpError(502, "CODE_KEY_CHECK_FAILED", "the company did not answer, the key was not saved", { company });
 };
 
 const SAVE = `INSERT INTO code_api_keys (user_id, company, ciphertext, nonce, last4, status, saved_at)

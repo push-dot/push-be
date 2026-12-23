@@ -3944,7 +3944,7 @@ export interface paths {
         get?: never;
         /**
          * Save an own API key for Code
-         * @description PRO and ULTRA. Needs the agreement for the company first (PUT /api/v1/me/consents/connections/anthropic or openai). The key is checked with the company's model list, which costs nothing, then stored encrypted; it replaces the one before. Any refusal changes nothing: 400 VALIDATION_ERROR (details.field key), 422 CODE_KEY_INVALID, 502 CODE_KEY_CHECK_FAILED (details.reason NO_ANSWER, or BLOCKED when the company blocked the request: trying again does not help), 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version), 403 CONSENT_REQUIRED, 403 PLAN_REQUIRED, 403 FEATURE_DISABLED, 403 TERMS_UPDATE_REQUIRED (details.version), 429 RATE_LIMITED after 5 checks in an hour.
+         * @description PRO and ULTRA. Needs the agreement for the company first (PUT /api/v1/me/consents/connections/anthropic or openai). The key is checked with the company's model list, which costs nothing, then stored encrypted; it replaces the one before. Any refusal changes nothing: 400 VALIDATION_ERROR (details.field key), 422 CODE_KEY_INVALID, 403 CODE_KEY_NOT_ALLOWED (the company blocked the request), 502 CODE_KEY_CHECK_FAILED, 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version), 403 CONSENT_REQUIRED, 403 PLAN_REQUIRED, 403 FEATURE_DISABLED, 403 TERMS_UPDATE_REQUIRED (details.version), 429 RATE_LIMITED after 5 checks in an hour.
          */
         put: operations["putMeCodeKeysByCompany"];
         post?: never;

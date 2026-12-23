@@ -120,14 +120,14 @@ test("a refused key, no answer, a wrong shape and too many tries change nothing"
   const code = async (key: string, http: typeof fetch) => {
     const res = await save(user, "ANTHROPIC", key, { fetch: http });
     assert.equal(JSON.stringify(res.body).includes(MARK), false);
-    return [res.status, res.error?.code, ...(res.error?.details?.reason ? [res.error.details.reason] : [])];
+    return [res.status, res.error?.code];
   };
   const other = `sk-ant-api03-${MARK}-new1`;
   assert.deepEqual(await code(other, company(401)), [422, "CODE_KEY_INVALID"]);
-  assert.deepEqual(await code(other, company(403)), [502, "CODE_KEY_CHECK_FAILED", "BLOCKED"]);
-  assert.deepEqual(await code(other, company(500)), [502, "CODE_KEY_CHECK_FAILED", "NO_ANSWER"]);
-  assert.deepEqual(await code(other, company(302)), [502, "CODE_KEY_CHECK_FAILED", "NO_ANSWER"]);
-  assert.deepEqual(await code(other, offline), [502, "CODE_KEY_CHECK_FAILED", "NO_ANSWER"]);
+  assert.deepEqual(await code(other, company(403)), [403, "CODE_KEY_NOT_ALLOWED"]);
+  assert.deepEqual(await code(other, company(500)), [502, "CODE_KEY_CHECK_FAILED"]);
+  assert.deepEqual(await code(other, company(302)), [502, "CODE_KEY_CHECK_FAILED"]);
+  assert.deepEqual(await code(other, offline), [502, "CODE_KEY_CHECK_FAILED"]);
   // A subscription login, an admin key, a key of another company, a key with a line break.
   for (const key of [`sk-ant-oat01-${MARK}`, `sk-ant-admin01-${MARK}`, OPENAI_KEY, `${KEY}\nx: y`, "short"]) {
     assert.deepEqual(await code(key, company(200)), [400, "VALIDATION_ERROR"]);
