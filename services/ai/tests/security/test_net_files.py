@@ -8,7 +8,6 @@ import socket
 import time
 import zipfile
 import zlib
-from xml.etree import ElementTree
 
 import pytest
 from pypdf import PdfWriter
@@ -145,7 +144,7 @@ def test_net_docx_entity_expansion_is_refused_quickly():
         "<w:body><w:p><w:r><w:t>&l9;</w:t></w:r></w:p></w:body></w:document>"
     )
     started = time.monotonic()
-    with pytest.raises(ElementTree.ParseError):
+    with pytest.raises(ValueError, match="document type"):
         docx_text(_docx(xml))
     assert time.monotonic() - started < 2
 
@@ -158,11 +157,8 @@ def test_net_docx_external_entities_are_not_fetched(tmp_path):
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         "<w:body><w:p><w:r><w:t>&x;</w:t></w:r></w:p></w:body></w:document>"
     )
-    try:
-        text = docx_text(_docx(xml))
-    except Exception:
-        return
-    assert "TOP-SECRET" not in text
+    with pytest.raises(ValueError, match="document type"):
+        docx_text(_docx(xml))
 
 
 def test_net_document_render_never_fetches_urls_in_the_draft(monkeypatch):

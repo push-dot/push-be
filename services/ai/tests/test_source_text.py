@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import io
+import socket
+import zipfile
+
 import pytest
 
 from app.harness.source_text import read_source_text
+from app.infrastructure.doc_render import render_docx
+from app.rag import readers
+from app.rag.readers import DOCX
 from tests.r2_fake import object_key
 
 USER = "88888888-8888-4888-8888-888888888888"
@@ -70,3 +77,92 @@ async def test_a_missing_source_or_bad_id_is_none():
     assert await read_source_text(_Db(None), USER, SOURCE) is None
     assert await read_source_text(_Db(_row("x" * 30)), USER, "not-a-uuid") is None
     assert await read_source_text(None, USER, SOURCE) is None
+
+
+async def test_reads_a_word_file_with_the_registration_number_masked():
+    text = "결제 플랫폼 백엔드 개발자입니다. 900101-1234568"
+    row = {**_row("", mime=DOCX, name="cv.docx"), "object_key": object_key(render_docx([text]))}
+    found = await read_source_text(_Db(row), USER, SOURCE)
+    assert "결제 플랫폼 백엔드 개발자입니다." in found["text"]
+    assert "1234568" not in found["text"]
+
+
+async def test_a_broken_word_file_is_unreadable():
+    found = await read_source_text(_Db(_row("not a zip", mime=DOCX, name="cv.docx")), USER, SOURCE)
+    assert found == {"error": "UNREADABLE_SOURCE"}
+
+
+_W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+_BODY = "결제 플랫폼 백엔드 개발자입니다. 주문 API를 만들었습니다."
+
+
+def _word(text: str = _BODY, *, before: str = "", extra: dict[str, str] | None = None) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "word/document.xml",
+            f"{before}<w:document {_W}><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>")
+        for name, content in (extra or {}).items():
+            archive.writestr(name, content)
+    return buf.getvalue()
+
+
+async def _read_word(data: bytes) -> dict | None:
+    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": object_key(data)}
+    return await read_source_text(_Db(row), USER, SOURCE)
+
+
+async def test_a_small_word_file_that_unpacks_to_a_huge_one_is_refused():
+    data = _word(" " * (readers.MAX_DOCX_XML + 1))
+    assert len(data) < 100_000
+    assert await _read_word(data) == {"error": "UNREADABLE_SOURCE"}
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+@pytest.mark.parametrize("entity", ['SYSTEM "file://{path}"', '"inside"'])
+async def test_a_word_file_that_declares_entities_is_refused(tmp_path, entity, encoding):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP-SECRET")
+    head = f'<?xml version="1.0" encoding="{encoding}"?>'
+    doctype = f"<!DOCTYPE d [<!ENTITY x {entity.format(path=secret)}>]>"
+    xml = f"{head}{doctype}<w:document {_W}><w:p><w:t>{_BODY}&x;</w:t></w:p></w:document>"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("word/document.xml", xml.encode(encoding))
+    assert await _read_word(buf.getvalue()) == {"error": "UNREADABLE_SOURCE"}
+
+
+async def test_a_word_file_with_outside_links_opens_no_connection(monkeypatch):
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("reading a Word file opened a network connection")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    links = (
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="r1" Type="attachedTemplate" Target="http://127.0.0.1:9/t.dotx" TargetMode="External"/>'
+        "</Relationships>")
+    found = await _read_word(_word(extra={
+        "word/_rels/document.xml.rels": links, "word/_rels/settings.xml.rels": links}))
+    assert found == {"title": "cv.docx", "text": _BODY}
+
+
+async def test_a_word_file_cut_in_half_is_unreadable():
+    data = _word()
+    assert await _read_word(data[: len(data) // 2]) == {"error": "UNREADABLE_SOURCE"}
+
+
+async def test_a_word_file_whose_original_was_removed_is_never_opened_again(monkeypatch):
+    """The removal swaps the stored file for its masked text; the reader only knows that new file."""
+    def no_word(_data):
+        raise AssertionError("the original was opened")
+
+    monkeypatch.setattr("app.harness.source_text.docx_text", no_word)
+    masked = f"{_BODY} ******-*******"
+    found = await read_source_text(_Db(_row(masked, name="cv.txt")), USER, SOURCE)
+    assert found == {"title": "cv.txt", "text": masked}
+
+
+async def test_a_word_file_whose_stored_bytes_are_gone_is_unreadable():
+    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": "test/removed"}
+    assert await read_source_text(_Db(row), USER, SOURCE) == {"error": "UNREADABLE_SOURCE"}

@@ -1572,8 +1572,8 @@ async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
     out = await runtime_module._evidence_text(
         rows, USER, ["13131313-1313-4313-8313-131313131313"]
     )
-    assert "UNREADABLE_SOURCE" in out
-    assert "짧음" not in out
+    assert "could not be read" in out and "one plain sentence" in out
+    assert "UNREADABLE_SOURCE" not in out and "짧음" not in out
 
 
 # ---- a new message while a decision card waits closes the card ------------------------------------
