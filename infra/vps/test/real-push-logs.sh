@@ -92,8 +92,21 @@ read_logs reads >/dev/null || fail "the record cannot be read after the clean-up
 echo "== bad settings are taken back"
 echo 'NotASetting yes' >/etc/ssh/sshd_config.d/98-broken.conf
 if bash install-push-logs.sh --key "$key" >"$tmp/out" 2>&1; then fail "a broken sshd config was accepted"; fi
-grep -q 'nothing was reloaded' "$tmp/out" || fail "no word about the refused settings"
+grep -q 'nothing was changed' "$tmp/out" || fail "no word about the broken settings"
 rm /etc/ssh/sshd_config.d/98-broken.conf
+# An sshd that accepts what is there and refuses what the script writes.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/sshd" <<EOF
+#!/bin/sh
+if [ "\$1" = -t ] && [ -e "$tmp/asked" ]; then exit 1; fi
+[ "\$1" != -t ] || touch "$tmp/asked"
+exec $(command -v sshd) "\$@"
+EOF
+chmod 0755 "$tmp/bin/sshd"
+before="$(cat /etc/ssh/sshd_config.d/01-push-logreader.conf)"
+if PATH="$tmp/bin:$PATH" bash install-push-logs.sh --key "$key" >"$tmp/out" 2>&1; then fail "refused settings were accepted"; fi
+grep -q 'nothing was reloaded' "$tmp/out" || fail "no word about the refused settings"
+[ "$(cat /etc/ssh/sshd_config.d/01-push-logreader.conf)" = "$before" ] || fail "the refused settings stay"
 read_logs reads >/dev/null || fail "the reader is gone after a refused install"
 
 wait "$open"

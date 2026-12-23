@@ -39,6 +39,7 @@ case "${1:-}" in
     key="${2:-}"
     [[ "$key" =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+(\ [A-Za-z0-9._@-]+)?$ ]] || die "not an ed25519 public key"
     ssh-keygen -l -f /dev/stdin <<<"$key" >/dev/null || die "not an ed25519 public key"
+    sshd -t || die "sshd refuses the settings that are there now; nothing was changed"
     before="$(allowed root)"
     [ -n "$before" ] || die "sshd has no AllowUsers line; run harden.sh first"
     install -m 0755 -o root -g root "$HERE/bin/push-logs" /usr/local/bin/push-logs
