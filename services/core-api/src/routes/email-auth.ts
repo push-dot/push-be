@@ -5,7 +5,7 @@ import { HttpError, clientIp, asBool, data, fieldError, noContent, randomToken, 
 import { createMailer } from '../mail/mailer.ts';
 import type { Mailer } from '../mail/mailer.ts';
 import { hashPassword, verifyPassword } from "../mail/password.ts";
-import { allow } from "../ratelimit.ts";
+import { allow, ipLimitKey } from "../ratelimit.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { JsonObject } from "../json.ts";
 import type { Ctx } from "../types.ts";
@@ -135,7 +135,7 @@ const signup = async (ctx: Ctx): Promise<Response> => {
   if (termsVersion === null) {throw fieldError("termsVersion", "is not a version that can be agreed to now");}
   // Reference data is a personal feature; employer accounts never opt in.
   const consent = false;
-  await limitEmail(ctx, "signup-ip", clientIp(ctx.request), SIGNUP_IP_PER_MINUTE);
+  await limitEmail(ctx, "signup-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), SIGNUP_IP_PER_MINUTE);
   await limitEmail(ctx, "mail", email, MAIL_PER_MINUTE);
   const existing = await one(ctx.deps.query, "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)", [email]);
   if (existing) {throw emailTaken(existing);}
@@ -158,7 +158,7 @@ const checkSignupCode = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
   const code = codeOf(body);
-  await limitEmail(ctx, "signup-code-ip", clientIp(ctx.request), SIGNUP_CODE_IP_PER_MINUTE);
+  await limitEmail(ctx, "signup-code-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), SIGNUP_CODE_IP_PER_MINUTE);
   const id = await checkMailCode(ctx, "SIGNUP", email, code);
   const pending = await one(ctx.deps.query, "SELECT id FROM email_signups WHERE id = $1::uuid", [id]);
   if (!pending) {throw new HttpError(400, "EMAIL_CODE_INVALID", "code is invalid");}
@@ -225,8 +225,9 @@ const login = async (ctx: Ctx): Promise<Response> => {
   const body = await readObject(ctx.request);
   const email = requireEmail(body.email);
   const password = typeof body.password === "string" ? body.password : "";
-  const ip = clientIp(ctx.request);
-  const pair = `${ip}|${email}`;
+  const address = clientIp(ctx.request);
+  const ip = await ipLimitKey(ctx.env.AI_SHARED_SECRET, address);
+  const pair = await ipLimitKey(ctx.env.AI_SHARED_SECRET, `${address}|${email}`);
   await limitEmail(ctx, "login-ip", ip, LOGIN_IP_PER_MINUTE);
   await limitEmail(ctx, "login", pair, LOGIN_PER_MINUTE);
   await limitEmail(ctx, "login-h", pair, LOGIN_PER_HOUR, 60);

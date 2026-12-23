@@ -1,7 +1,7 @@
 import { isUnique, one, query } from "./db.ts";
 import { actAs, releaseApproval, userForActAs } from "./internal-auth.ts";
 import { HttpError, clientIp, data, errorOf, errorResponse, parseUuid, rateLimited, requestIdOf, traceIdOf } from "./http.ts";
-import { allow, USER_LEASE } from "./ratelimit.ts";
+import { allow, ipLimitKey, USER_LEASE } from "./ratelimit.ts";
 import { deleteAccount, exchange, logout, oauthCallback, oauthStart, refresh, resolveUser } from "./routes/auth.ts";
 import { dispatchAppleAuth } from "./routes/apple-auth.ts";
 import { dispatchEmailAuth } from "./routes/email-auth.ts";
@@ -259,7 +259,7 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       return res;
     }
     if (isPublic(request.method, path, authz)) {
-      if (!(await allow(deps.query, "ip", clientIp(request), 60, now.getTime()))) {
+      if (!(await allow(deps.query, "ip", await ipLimitKey(env.AI_SHARED_SECRET, clientIp(request)), 60, now.getTime()))) {
         return errorOf(rateLimited(now.getTime()), rid);
       }
       const user = isGuestRead(request.method, path) ? guestUser() : anonymous();

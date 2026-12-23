@@ -26,8 +26,9 @@ class _HoldGate(Gate):
         self.answers = list(answers)
         self.totals: list[int] = []
 
-    async def raise_hold(self, job_id, usage_id, total):
+    async def raise_hold(self, job_id, usage_id, total, least=None):
         self.totals.append(total)
+        self.least = least
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
@@ -100,7 +101,8 @@ _READ = {"tool_calls": [{"name": "get_posting", "args": {"id": "a"}, "id": "r1",
 async def test_a_turn_that_runs_out_ends_with_one_short_call_without_tools():
     gate = _HoldGate(None, "BALANCE")
     messages = await _turn(gate, [_READ, {"content": "여기까지 봤어요."}, {"content": "never"}])
-    assert messages[-1].content == "여기까지 봤어요."
+    assert messages[-1].content == (
+        "여기까지 봤어요.\n\n이번 달 사용량을 모두 썼어요. 사용량은 다음 달 1일에 다시 채워져요.")
     assert any(isinstance(m, ToolMessage) for m in messages)
     assert _LC.limits[-1] == CLOSING_MAX_TOKENS
     assert len(ScriptedLC.bound) == 1 and len(ScriptedLC.replies) == 1
@@ -109,6 +111,7 @@ async def test_a_turn_that_runs_out_ends_with_one_short_call_without_tools():
 @pytest.mark.parametrize(("reason", "lang", "said"), [
     ("RUNNING_TURNS", "ko", "다른 답변이 끝나면 다시 보내 주세요."),
     ("BALANCE", "ko", "다음 달 1일에 다시 채워져요."),
+    ("BALANCE", "en", "You've used up this month's usage. It refills on the 1st of next month."),
     ("RUNNING_TURNS", "en", "Please send it again when your other answers are done."),
 ])
 async def test_a_blank_closing_call_is_not_repeated(reason, lang, said):
@@ -134,3 +137,9 @@ async def test_a_closing_call_cut_before_its_first_word_ends_with_the_fixed_sent
     messages = await _turn(_HoldGate("BALANCE"), [cut, cut, {"content": "never"}])
     assert messages[-1].content.endswith("다음 달 1일에 다시 채워져요.")
     assert len(ScriptedLC.replies) == 1
+
+
+async def test_a_closing_answer_cut_in_the_middle_still_ends_with_the_reason():
+    cut = {"content": "공고를 보니", "response_metadata": {"finish_reason": "length"}}
+    messages = await _turn(_HoldGate("BALANCE"), [cut, cut, {"content": "never"}])
+    assert messages[-1].content.endswith("\n\n이번 달 사용량을 모두 썼어요. 사용량은 다음 달 1일에 다시 채워져요.")

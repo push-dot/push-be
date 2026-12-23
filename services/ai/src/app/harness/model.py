@@ -31,6 +31,9 @@ _CALL_TIMEOUT_SECONDS: Final = 180
 
 # The one call that ends a turn whose credits ran out: enough for three sentences and the thinking Claude cannot skip.
 CLOSING_MAX_TOKENS: Final = 1200
+# What must be left for a DeepSeek call when the credits do not reach its worst case: 99 of 100 calls that follow the
+# first one of a turn took less (144 measured on 2026-12-23). core-api credit-multiplier.ts has the floor for the start.
+CALL_FLOOR_MICRO: Final = 2_500
 _TOOL_TOKENS: dict[str, int] = {}
 
 
@@ -138,7 +141,8 @@ class GateModel:
             calls = self.turn.setdefault("open_calls", {})
             calls[asyncio.current_task()] = need
             used = ent.credits_for(self.turn.get("spent", 0))
-            short = await grow(self.job_id, self.turn.get("usage_id"), used + sum(calls.values()))
+            least = used + CALL_FLOOR_MICRO * len(calls) if model.startswith("deepseek/") else None
+            short = await grow(self.job_id, self.turn.get("usage_id"), used + sum(calls.values()), least)
             if short:
                 calls.pop(asyncio.current_task(), None)
                 raise DomainError(402, INSUFFICIENT_CREDITS, "insufficient credits", {"reason": short})

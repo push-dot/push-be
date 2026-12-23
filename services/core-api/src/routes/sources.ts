@@ -205,7 +205,7 @@ export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Respons
  * Career evidence that cites a source keeps the source. The CTE `used` counts that evidence of the
  * caller $1 for the source $2, and a statement that removes the source does so only when `used.n = 0`.
  */
-export const CITING_EVIDENCE = "used AS (SELECT count(*)::int AS n FROM career_evidence WHERE user_id = $1 AND provenance->>'sourceId' = $2::uuid::text)";
+export const CITING_EVIDENCE = "used AS (SELECT count(*)::int AS n FROM career_evidence WHERE user_id = $1 AND NOT archived AND provenance->>'sourceId' = $2::uuid::text)";
 
 export const refuseCited = (used: unknown): void => {
   if (Number(used) > 0) {

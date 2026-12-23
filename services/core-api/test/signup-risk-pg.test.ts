@@ -5,7 +5,7 @@ import { after, before, test } from "node:test";
 
 import { handle } from "../src/handler.ts";
 import { sha256Hex } from "../src/http.ts";
-import { resetLimits } from "../src/ratelimit.ts";
+import { ipLimitKey, resetLimits } from "../src/ratelimit.ts";
 import { readJson } from "../test-support/recorder.ts";
 import { livePg } from './parity/pg.ts';
 import type { LivePg } from './parity/pg.ts';
@@ -42,7 +42,7 @@ const reviewsFor = async (userIds: Array<string>) => {
 };
 
 const clearBucket = async (bucket: string) => {
-  await pg!.query("DELETE FROM rate_limits WHERE bucket LIKE $1", [`signup-risk:${bucket}:%`]);
+  await pg!.query("DELETE FROM rate_limits WHERE bucket LIKE $1", [`signup-risk:${await ipLimitKey(undefined, bucket)}:%`]);
 };
 
 const clearRequest = (id: string, token: string | null = "job-secret"): Request =>

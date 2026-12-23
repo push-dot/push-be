@@ -1,3 +1,4 @@
+import { hmacSha256Hex } from './crypto.ts';
 import { query } from './db.ts';
 import type { Query } from './db.ts';
 
@@ -97,6 +98,10 @@ async function lease(q: Query, bucket: string, limit: number, window: number, ch
     }
   }
 }
+
+/** An address in a rate limit key: a keyed hash, so rate_limits never holds the address itself. */
+export const ipLimitKey = (secret: string | undefined, value: string): Promise<string> =>
+  hmacSha256Hex(secret?.trim() || "local", new TextEncoder().encode(`rate-limit:${value}`));
 
 /** A failed counter must not take the route down; the in-isolate window is the same fallback the Python worker uses. */
 export async function allow(

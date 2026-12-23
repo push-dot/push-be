@@ -5,6 +5,7 @@ import { one, query } from "../db.ts";
 import { QUEUED_STATUS } from "../ai-jobs.ts";
 import { HttpError, asBool, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
 import type { JsonObject } from "../json.ts";
+import { leastMicro, planTier } from "../jobs/config.ts";
 import type { QueueName } from "../jobs/config.ts";
 import { reserveCredits } from "../jobs/credits.ts";
 import { kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
@@ -295,15 +296,18 @@ const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Resp
         ownerId: companyId ?? String(job.user_id),
         now: ctx.now,
       });
-      await reserveCredits(tx, {
+      const amount = BigInt(String(reservation.amount_micro ?? "0"));
+      const onFree = !companyId && planTier(job.plan) === "FREE";
+      const held = await reserveCredits(tx, {
         userId: String(job.user_id),
         companyId,
-        amount: BigInt(String(reservation.amount_micro ?? "0")),
+        amount,
+        least: onFree ? leastMicro("chat", "FREE") : amount,
         now: ctx.now,
       });
       await query(tx,
-        "UPDATE credit_reservations SET status = 'RESERVED', settled_micro = NULL, updated_at = $2 WHERE job_id = $1",
-        [turnId, ctx.now.toISOString()]);
+        "UPDATE credit_reservations SET status = 'RESERVED', settled_micro = NULL, amount_micro = $3, updated_at = $2 WHERE job_id = $1",
+        [turnId, ctx.now.toISOString(), held.toString()]);
     }
     const operationId = await uuid5Url(`push:chat:${turnId}:op`);
     const now = ctx.now.toISOString();

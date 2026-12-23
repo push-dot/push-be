@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { CHAT_HOLD_FLOOR_MICRO } from "../src/credit-multiplier.ts";
 import type { Query, Row } from "../src/db.ts";
 import { HttpError, errorOf } from "../src/http.ts";
 import { checkBackpressure } from "../src/jobs/backpressure.ts";
@@ -75,9 +76,8 @@ test("employer turns go to the push-agent queues and consumer chat stays on the 
 
 test("enqueue rejects when reservation exceeds balance with 402 INSUFFICIENT_CREDITS", async () => {
   const calls: Array<string> = [];
-  const need = estimateMicro("chat", "FREE");
   await assert.rejects(
-    () => enqueueJob(funded(calls, need - 1n), {
+    () => enqueueJob(funded(calls, CHAT_HOLD_FLOOR_MICRO - 1n), {
       type: "chat",
       userId: USER,
       plan: "FREE",
