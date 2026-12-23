@@ -18,7 +18,7 @@ export type RunKind = "code_run" | "project_run";
 export type RunTokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 
 const TABLES = { code_run: "code_run_credits", project_run: "project_run_credits" } as const;
-const MODELS = { code_run: "model", project_run: "'project-run' AS model" } as const;
+const MODELS = { code_run: "model, own_key", project_run: "'project-run' AS model, NULL AS own_key" } as const;
 const COLUMNS = "run_id, user_id, managed_key_hash, created_at, ended_at, charge_rule, table_micro, container_micro, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens";
 
 const FINAL_AFTER_MS = 5 * 60_000;
@@ -75,8 +75,8 @@ export const chargeRun = async (q: Query, kind: RunKind, runId: string, cost: Ru
   }
   await q(
     `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source, cache_read_tokens)
-     VALUES ($1, $2, 'OPENROUTER', $3, true, $4, $5, $6, 'SETTLED', $7, $8, $9)`,
-    [crypto.randomUUID(), userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0]);
+     VALUES ($1, $2, COALESCE($10, 'OPENROUTER'), $3, true, $4, $5, $6, 'SETTLED', $7, $8, $9)`,
+    [crypto.randomUUID(), userId, row.model, row.input_tokens ?? 0, row.output_tokens ?? 0, charged.toString(), now, kind, row.cache_read_tokens ?? 0, row.own_key]);
   return charged;
 };
 

@@ -15,7 +15,9 @@ import { errorForLog } from "./error-log.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
-import { modelFor } from "./models.ts";
+import type { KeyState } from "./key-state.ts";
+import { keyCompanyOf, keySourceOf, modelFor } from "./models.ts";
+import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
 import { callPushAppTool } from "./push-app.ts";
@@ -33,6 +35,8 @@ export interface CodeDeps {
   planOf?: (userId: string) => Promise<string | null>;
   /** The user's agreement to the AI transfer notice now. Every Code model runs at an outside provider. */
   transferOf: (userId: string) => Promise<TransferState>;
+  /** Whether the user saved an API key of this company, and if it still works. */
+  keyStateOf: (userId: string, company: KeyCompany) => Promise<KeyState>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
   nonces?: NonceStore;
   /** Signed calls to core-api as the session user. Needed for the files route. */
@@ -50,6 +54,16 @@ async function allowModel(deps: CodeDeps, userId: string, model: string | null):
   }
 }
 
+/** A run on the user's own key needs a model of a company they saved a working key of. It never falls back to credits. */
+async function allowOwnKey(deps: CodeDeps, userId: string, model: string | null, keySource: KeySource): Promise<void> {
+  if (keySource === "CREDITS") {return;}
+  const company = keyCompanyOf(model ?? "");
+  if (!company) {throw new HttpError(403, "MODEL_NOT_ALLOWED", "this model runs on credits only", { field: "model", reason: "OWN_KEY" });}
+  const state = await deps.keyStateOf(userId, company);
+  if (state === null) {throw new HttpError(409, "CODE_KEY_REQUIRED", "save an API key for this company first", { company });}
+  if (state === "REFUSED") {throw new HttpError(409, "CODE_KEY_REFUSED", "the company refused this API key", { company });}
+}
+
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
 
 interface SessionBody {
@@ -63,6 +77,7 @@ interface SessionBody {
   conversationId: string | null;
   approvalId: string | null;
   model: string | null;
+  keySource: KeySource;
   path: string;
   createdAt: string;
   updatedAt: string;
@@ -80,6 +95,7 @@ function present(session: Session): SessionBody {
     conversationId: session.conversationId,
     approvalId: session.approvalId,
     model: session.model,
+    keySource: session.keySource,
     path: `/code/${session.id}`,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
@@ -88,6 +104,9 @@ function present(session: Session): SessionBody {
 
 /** A new session and every message: what the user writes goes to a model. */
 const TO_MODEL = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/messages\/stream)?$/;
+
+/** Core ends the running turn of a session with an error of its own: the user deleted the API key it runs on. */
+const END_RUN = /^\/internal\/code\/sessions\/([^/]+)\/end$/;
 
 /** Session creates with an Idempotency-Key retry the same session. Everything else is single use. */
 function tracksNonce(method: string, path: string, idempotencyKey: string): boolean {
@@ -176,7 +195,7 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
       }
       verified = { ...verified, plan: live };
     }
-    const internal = path === "/internal/code/sessions";
+    const internal = path === "/internal/code/sessions" || END_RUN.test(path);
     if (internal && verified.audience !== "internal") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
     if (!internal && verified.audience !== "user") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
     if (request.method === "POST" && TO_MODEL.test(path) && !(await deps.transferOf(verified.userId)).agreed) {
@@ -195,6 +214,13 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   const at = now().toISOString();
   if (request.method === "POST" && path === "/internal/code/sessions") {
     return createSession(deps, verified, true, at, rid);
+  }
+  const end = END_RUN.exec(path);
+  if (end && request.method === "POST") {
+    const id = parseUuid(end[1] ?? "");
+    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    if (readJson(verified.rawBody).code !== "CODE_KEY_DELETED") {throw fieldError("code", "must be CODE_KEY_DELETED");}
+    return forward(host, id, verified.userId, "/end", "POST", JSON.stringify({ code: "CODE_KEY_DELETED" }));
   }
   if (path === "/api/v1/code/plugins" && request.method === "GET") {
     return data(200, await listPlugins(store, verified.userId, at), rid);
@@ -239,9 +265,14 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     const body = readJson(verified.rawBody);
     const model = modelFor(verified.plan, body.model, false);
-    await allowModel(deps, verified.userId, model ?? (await store.getSession(id))?.model ?? null);
+    const keySource = keySourceOf(body.keySource);
+    const session = await store.getSession(id);
+    const next = model ?? session?.model ?? null;
+    await allowModel(deps, verified.userId, next);
+    // Another user's session is not looked into: the host answers 404.
+    if (session?.ownerUserId === verified.userId) {await allowOwnKey(deps, verified.userId, next, keySource ?? session.keySource);}
     const attachments = attachmentIds(body.attachments);
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }), undefined, request.signal);
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, keySource, attachments }), undefined, request.signal);
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
@@ -398,6 +429,8 @@ async function createSession(
   }
   const model = modelFor(verified.plan, body.model, true);
   await allowModel(deps, verified.userId, model);
+  const keySource = (internal ? null : keySourceOf(body.keySource)) ?? "CREDITS";
+  await allowOwnKey(deps, verified.userId, model, keySource);
   const attachments = attachmentIds(body.attachments);
   if (attachments.length && !textOf(body).trim()) {throw fieldError("text", "is required with attachments");}
   if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
@@ -417,6 +450,7 @@ async function createSession(
     approvalId: internal ? optionalUuid(body.approvalId, "approvalId") : null,
     botId: internal ? optionalUuid(body.botId, "botId") : null,
     model,
+    keySource,
     idempotencyKey: key,
     at,
   });
@@ -424,7 +458,7 @@ async function createSession(
   if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
   const text = textOf(body);
   if (text.trim() && await startStillPending(store, session)) {
-    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model, attachments }));
+    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model, keySource: session.keySource, attachments }));
     if (!started.ok) {
       const current = await store.getSession(session.id);
       if (inserted && current?.status === "idle") {await store.deleteSession(session.id);}

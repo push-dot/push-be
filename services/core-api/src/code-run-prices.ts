@@ -52,3 +52,6 @@ export const containerCostMicro = (ms: number, instance: string = DEFAULT_CONTAI
   if (rate === undefined) {return null;}
   return ceilDiv(BigInt(Number.isFinite(ms) ? Math.min(Math.max(Math.floor(ms), 0), MAX_RUN_MS) : 0) * rate, 100_000n);
 };
+
+/** Container cost of the longest run on `instance`: all a run on the user's own API key can cost in credits (x RUN_CONTAINER_MULTIPLIER, 1). */
+export const containerHoldMicro = (instance: string): bigint => containerCostMicro(MAX_RUN_MS, instance) ?? 0n;

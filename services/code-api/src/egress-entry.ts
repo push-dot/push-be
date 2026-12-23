@@ -1,6 +1,10 @@
 import type { WorkerEntrypoint } from "cloudflare:workers";
 
+import { ownRunKey } from "./core-runs.ts";
+import { toolEnv } from "./durable.ts";
 import { forwardToOpenRouter, gateRequest, reportBlocked } from "./egress.ts";
+import { forwardOwnKey, reportStop } from "./own-key.ts";
+import type { OwnRun } from "./sandbox.ts";
 import type { CodeEnv } from "./types.ts";
 
 class Unavailable<Env, Props> {
@@ -22,5 +26,19 @@ export class OpenRouterEgress extends Base<unknown, { key?: string }> {
 export class EgressGate extends Base<CodeEnv, { sessionId?: string }> {
   fetch(request: Request): Promise<Response> {
     return gateRequest(request, { report: (host) => reportBlocked(this.env.CODE_SESSIONS, this.ctx.props.sessionId ?? "", host) });
+  }
+}
+
+/** ctx.exports.OwnKeyEgress({ props: { sessionId, run } }): the container's api.anthropic.com and api.openai.com. The key is not in the props. */
+export class OwnKeyEgress extends Base<CodeEnv, { sessionId?: string; run?: OwnRun | null }> {
+  fetch(request: Request): Promise<Response> {
+    const { sessionId = "", run = null } = this.ctx.props;
+    const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
+    return forwardOwnKey(request, {
+      run,
+      key: (own) => ownRunKey(tools, own.userId, own.runId),
+      stop: reportStop(this.env.CODE_SESSIONS, sessionId),
+      refuse: (req) => gateRequest(req, { report: (host) => reportBlocked(this.env.CODE_SESSIONS, sessionId, host) }),
+    });
   }
 }

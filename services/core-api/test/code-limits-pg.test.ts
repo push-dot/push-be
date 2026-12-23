@@ -65,7 +65,7 @@ const time = (value: unknown): number => new Date(String(value)).getTime();
 
 test("a PRO window opens with the first run, refuses at 500 credits, and the next run after 5 hours opens a new one", { skip: URL_ ? false : SKIP }, async () => {
   const user = await person();
-  assert.deepEqual((await limits(user, 0)).data, { limits: [{ limit: "FIVE_HOURS", usedPercent: 0, endsAt: null }, { limit: "WEEK", usedPercent: 0, endsAt: null }], purchasedMicroCredits: 0, blocked: null });
+  assert.deepEqual((await limits(user, 0)).data, { limits: [{ limit: "FIVE_HOURS", usedPercent: 0, endsAt: null }, { limit: "WEEK", usedPercent: 0, endsAt: null }], purchasedMicroCredits: 0, blocked: null, ownKey: null });
   await run(user, 0, credits(300));
   // One micro below the limit still starts, and its use above the limit counts.
   await run(user, 2, credits(200) - 1);
@@ -111,7 +111,7 @@ test("two runs at the same moment: the hold of the first counts, so one starts",
   const both = await Promise.all([start(user, 0), start(user, 0)]);
   assert.equal(both.reduce((sum, one) => sum + one.status, 0), 201 + 429);
   const refused = both.find((one) => one.status === 429);
-  assert.deepEqual(refused?.error?.details, { limit: "FIVE_HOURS", reason: "RUNNING", opensAt: null });
+  assert.deepEqual(refused?.error?.details, { limit: "FIVE_HOURS", reason: "RUNNING", opensAt: null, keySource: "CREDITS" });
   const { runId } = both.find((one) => one.status === 201)!;
   // Ended, not charged yet: its known cost counts, not the hold.
   await db!.pg.query("UPDATE code_run_credits SET ended_at = now(), amount_micro = 1200000, table_micro = 200000, container_micro = 0 WHERE run_id = $1", [runId]);

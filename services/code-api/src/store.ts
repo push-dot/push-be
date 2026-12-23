@@ -5,6 +5,7 @@
 
 import type { JsonObject } from "./http.ts";
 import { isoTimestamp } from "./postgres.ts";
+import type { KeySource } from "./models.ts";
 import type { Action, ActionStatus } from "./actions.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 import type {
@@ -46,6 +47,7 @@ export class MemoryStore implements SessionStore {
       approvalId: row.approvalId,
       botId: row.botId,
       model: row.model,
+      keySource: row.keySource ?? "CREDITS",
       idempotencyKey: row.idempotencyKey,
       outcome: null,
       endedAt: null,
@@ -134,6 +136,15 @@ export class MemoryStore implements SessionStore {
     const session = this.sessions.get(id);
     if (session) {
       session.model = model;
+      session.updatedAt = at;
+    }
+    return Promise.resolve();
+  }
+
+  setKeySource(id: string, keySource: KeySource, at: string): Promise<void> {
+    const session = this.sessions.get(id);
+    if (session) {
+      session.keySource = keySource;
       session.updatedAt = at;
     }
     return Promise.resolve();

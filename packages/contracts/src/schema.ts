@@ -1529,7 +1529,7 @@ export interface paths {
         put?: never;
         /**
          * Create a Code session
-         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. Without the AI transfer agreement: 403 CONSENT_REQUIRED. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. keySource: what pays for the model, CREDITS or OWN_KEY (the caller's own API key). With OWN_KEY the model must be one of the companies in GET /api/v1/me/code-keys: 403 MODEL_NOT_ALLOWED (details.reason OWN_KEY), 409 CODE_KEY_REQUIRED or CODE_KEY_REFUSED (details.company). A run on an own key takes only the server time from the credits and never goes on with credits by itself; its stream can end with error CODE_KEY_REFUSED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED (details.retryAfterSec, null when unknown), CODE_KEY_DELETED or CODE_KEY_CALL_LIMIT, each with details.company, or with what GET /api/v1/me/code-keys gives as reason. Without keySource the session starts with CREDITS. Without the AI transfer agreement: 403 CONSENT_REQUIRED. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB.
          */
         post: operations["postCodeSessions"];
         delete?: never;
@@ -1650,7 +1650,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message and stream the run
-         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. A model here becomes the session's model for this and later runs; without one the session keeps its model. keySource: what pays for the model, CREDITS or OWN_KEY (the caller's own API key). With OWN_KEY the model must be one of the companies in GET /api/v1/me/code-keys: 403 MODEL_NOT_ALLOWED (details.reason OWN_KEY), 409 CODE_KEY_REQUIRED or CODE_KEY_REFUSED (details.company). A run on an own key takes only the server time from the credits and never goes on with credits by itself; its stream can end with error CODE_KEY_REFUSED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED (details.retryAfterSec, null when unknown), CODE_KEY_DELETED or CODE_KEY_CALL_LIMIT, each with details.company, or with what GET /api/v1/me/code-keys gives as reason. It becomes the session's keySource; without one the session keeps its own. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.
          */
         post: operations["postCodeSessionsByIdMessagesStream"];
         delete?: never;
@@ -3914,6 +3914,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/code-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the caller's own API keys for Code
+         * @description One key per company. Shows the company, the last 4 characters, the date and the status, never the key. available false names the reason; saved keys still show and can be deleted. models and defaultModel are what the caller's plan may run on a key of that company.
+         */
+        get: operations["getMeCodeKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/code-keys/{company}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save an own API key for Code
+         * @description PRO and ULTRA. Needs the agreement for the company first (PUT /api/v1/me/consents/connections/anthropic or openai). The key is checked with the company's model list, which costs nothing, then stored encrypted; it replaces the one before. Any refusal changes nothing: 400 VALIDATION_ERROR (details.field key), 422 CODE_KEY_INVALID, 502 CODE_KEY_CHECK_FAILED, 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version), 403 CONSENT_REQUIRED, 403 PLAN_REQUIRED, 403 FEATURE_DISABLED, 403 TERMS_UPDATE_REQUIRED (details.version), 429 RATE_LIMITED after 5 checks in an hour.
+         */
+        put: operations["putMeCodeKeysByCompany"];
+        post?: never;
+        /**
+         * Delete an own API key
+         * @description Works on every plan. Deletes the key at once, withdraws the agreement for the company, and stops the runs that use the key: their stream ends with error CODE_KEY_DELETED.
+         */
+        delete: operations["deleteMeCodeKeysByCompany"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/code-limits": {
         parameters: {
             query?: never;
@@ -4037,7 +4081,7 @@ export interface paths {
         get?: never;
         /**
          * Agree to a connection
-         * @description Before connecting Calendar, Drive or Notion. service is calendar, drive or notion. Agreeing again returns the first record. Disconnecting withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).
+         * @description Before connecting Calendar, Drive or Notion, and before saving an API key of Anthropic or OpenAI for Code. service is calendar, drive, notion, anthropic or openai (the last two also need the plan and terms of GET /api/v1/me/code-keys: 403 PLAN_REQUIRED, TERMS_UPDATE_REQUIRED or FEATURE_DISABLED). Agreeing again returns the first record. Disconnecting, or deleting the key, withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).
          */
         put: operations["putMeConsentsConnectionsByService"];
         post?: never;
@@ -7644,7 +7688,41 @@ export interface components {
             name: string;
             sizeBytes: number;
         };
+        CodeKey: {
+            /** @enum {string} */
+            company: "ANTHROPIC" | "OPENAI";
+            last4: string;
+            /** Format: date-time */
+            savedAt: string;
+            /**
+             * @description REFUSED: the company refused it during a run. Saving a key again makes it OK.
+             * @enum {string}
+             */
+            status: "OK" | "REFUSED";
+        };
+        CodeKeys: {
+            available: boolean;
+            companies: {
+                /** @enum {string} */
+                company: "ANTHROPIC" | "OPENAI";
+                /** @description true: agree before saving a key */
+                consentRequired: boolean;
+                consentVersion: string;
+                defaultModel: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
+                models: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra")[];
+            }[];
+            keys: components["schemas"]["CodeKey"][];
+            /** @description Why own keys cannot be used now. TERMS_UPDATE_REQUIRED: the caller has not agreed to the terms that offer them. */
+            reason: ("NOT_AVAILABLE" | "PLAN_REQUIRED" | "TERMS_UPDATE_REQUIRED") | null;
+            /** @description Credits as the app shows them that 30 minutes of server time cost, rounded up. */
+            serverCreditsPer30Min: number;
+        };
         CodeLimitReached: {
+            /**
+             * @description Which limits: of runs on credits or of runs on the user's own API key. RUNNING is only for CREDITS.
+             * @enum {string}
+             */
+            keySource: "CREDITS" | "OWN_KEY";
             /** @enum {string} */
             limit: "FIVE_HOURS" | "WEEK";
             /** @description When the limit opens again. null with reason RUNNING. */
@@ -7664,6 +7742,16 @@ export interface components {
                 limit: "FIVE_HOURS" | "WEEK";
                 usedPercent: number;
             }[];
+            /** @description The limits of runs on an own API key, counted apart. null while own keys are not available to the caller. */
+            ownKey: {
+                blocked: components["schemas"]["CodeLimitReached"] | null;
+                limits: {
+                    endsAt: string | null;
+                    /** @enum {string} */
+                    limit: "FIVE_HOURS" | "WEEK";
+                    usedPercent: number;
+                }[];
+            } | null;
             /** @description Purchased credits left. Runs go on with them once a limit is used up. */
             purchasedMicroCredits: number;
         };
@@ -7760,6 +7848,11 @@ export interface components {
             endedAt: string | null;
             /** Format: uuid */
             id: string;
+            /**
+             * @description What pays for the model of the next run.
+             * @enum {string}
+             */
+            keySource: "CREDITS" | "OWN_KEY";
             /** @description Model the session runs on. null for sessions made before models were stored. */
             model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
             outcome: components["schemas"]["RunOutcome"] | null;
@@ -7781,6 +7874,11 @@ export interface components {
             events: unknown[];
             /** Format: uuid */
             id: string;
+            /**
+             * @description What pays for the model of the next run.
+             * @enum {string}
+             */
+            keySource: "CREDITS" | "OWN_KEY";
             messages: components["schemas"]["CodeMessage"][];
             /** @description Model the session runs on. null for sessions made before models were stored. */
             model: ("deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra") | null;
@@ -7883,7 +7981,7 @@ export interface components {
             /** @enum {string} */
             language: "ko" | "en";
             /** @enum {string} */
-            service: "calendar" | "drive" | "notion";
+            service: "calendar" | "drive" | "notion" | "anthropic" | "openai";
             version: string;
         };
         Consents: {
@@ -8428,7 +8526,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, AI_TRANSFER_UPDATE_REQUIRED, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_IS_LOGIN, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -12740,6 +12838,8 @@ export interface operations {
                 "application/json": {
                     attachments?: string[];
                     /** @enum {string} */
+                    keySource?: "CREDITS" | "OWN_KEY";
+                    /** @enum {string} */
                     model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra";
                     repoFullName?: string | null;
                     text?: string;
@@ -12964,6 +13064,8 @@ export interface operations {
             content: {
                 "application/json": {
                     attachments?: string[];
+                    /** @enum {string} */
+                    keySource?: "CREDITS" | "OWN_KEY";
                     /** @enum {string} */
                     model?: "deepseek/deepseek-v4.1-flash-1017" | "anthropic/claude-haiku-5-5" | "anthropic/claude-sonnet-5-5" | "openai/gpt-6-luna" | "anthropic/claude-opus-5-5" | "openai/gpt-6.1-terra";
                     text: string;
@@ -17567,6 +17669,81 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMeCodeKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeKeys"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    putMeCodeKeysByCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: "ANTHROPIC" | "OPENAI";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    key: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeKey"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeCodeKeysByCompany: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company: "ANTHROPIC" | "OPENAI";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMeCodeLimits: {
         parameters: {
             query?: never;
@@ -17827,7 +18004,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "calendar" | "drive" | "notion";
+                service: "calendar" | "drive" | "notion" | "anthropic" | "openai";
             };
             cookie?: never;
         };

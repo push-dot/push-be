@@ -565,7 +565,7 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
     await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
-    for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {
+    for (const table of ["vault_secrets", "site_sessions", "site_logins", "code_api_keys", "vault_keys"]) {
       await query(q, `DELETE FROM ${table} WHERE user_id = $1`, [ctx.user.id]);
     }
     await endAllConnections(q, ctx.user.id, ctx.now);

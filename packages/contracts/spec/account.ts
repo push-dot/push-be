@@ -681,8 +681,8 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents/connections/{service}", {
     tag: "consents",
     summary: "Agree to a connection",
-    description: "Before connecting Calendar, Drive or Notion. service is calendar, drive or notion. Agreeing again returns the first record. Disconnecting withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).",
-    params: [pathParam("service", { ...enumOf("calendar", "drive", "notion"), example: "calendar" })],
+    description: "Before connecting Calendar, Drive or Notion, and before saving an API key of Anthropic or OpenAI for Code. service is calendar, drive, notion, anthropic or openai (the last two also need the plan and terms of GET /api/v1/me/code-keys: 403 PLAN_REQUIRED, TERMS_UPDATE_REQUIRED or FEATURE_DISABLED). Agreeing again returns the first record. Disconnecting, or deleting the key, withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).",
+    params: [pathParam("service", { ...enumOf("calendar", "drive", "notion", "anthropic", "openai"), example: "calendar" })],
     body: body(closed({ version: str, language: enumOf("ko", "en") })),
     responses: { 200: ok(ref("ConnectionConsent")) },
   }),
@@ -900,7 +900,7 @@ export const schemas = {
     previous: nullable(obj({ version: str, effectiveOn: date, termsOfServiceUrl: str, privacyPolicyUrl: str })),
   }),
   LegalDocument: obj({ version: str, effectiveOn: date, url: str }),
-  ConnectionConsent: obj({ service: enumOf("calendar", "drive", "notion"), version: str, language: enumOf("ko", "en"), agreedAt: dateTime }),
+  ConnectionConsent: obj({ service: enumOf("calendar", "drive", "notion", "anthropic", "openai"), version: str, language: enumOf("ko", "en"), agreedAt: dateTime }),
   Consents: obj({
     referenceData: bool,
     updatedAt: nullable(dateTime),

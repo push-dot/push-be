@@ -1,6 +1,7 @@
 import type { Action, ActionStatus } from "./actions.ts";
 import type { BlobBucket } from "./blobs.ts";
 import type { JsonObject } from "./http.ts";
+import type { KeySource } from "./models.ts";
 import type { Publish, PublishStatus } from "./publish.ts";
 
 export type SessionStatus = "idle" | "running" | "waiting_input" | "completed" | "failed";
@@ -23,6 +24,8 @@ export interface Session {
   botId: string | null;
   /** Model the session runs on. Null for sessions made before models were stored. */
   model: string | null;
+  /** What pays for the model of the next run. */
+  keySource: KeySource;
   idempotencyKey: string | null;
   /** How the last run ended. Null when it never ran or while a run is going. */
   outcome: SessionOutcome | null;
@@ -41,6 +44,8 @@ export interface NewSession {
   approvalId: string | null;
   botId: string | null;
   model: string | null;
+  /** Default CREDITS. */
+  keySource?: KeySource;
   idempotencyKey: string | null;
   at: string;
 }
@@ -125,6 +130,7 @@ export interface SessionStore {
   /** Gives back both of this run's slots. Missing rows are fine: they expire on their own. */
   releaseRunSlots(holder: string, userId: string): Promise<void>;
   setModel(id: string, model: string, at: string): Promise<void>;
+  setKeySource(id: string, keySource: KeySource, at: string): Promise<void>;
   setPrUrl(id: string, prUrl: string, at: string): Promise<void>;
   addMessage(row: { id: string; sessionId: string; role: MessageRole; body: string; at: string }): Promise<CodeMessage>;
   /** Without a limit, every message. With a limit, the newest rows, oldest first. */

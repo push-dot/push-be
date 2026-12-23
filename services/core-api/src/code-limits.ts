@@ -1,4 +1,5 @@
 import { botTopups } from "./billing/credits.ts";
+import { ownKeysAvailable } from "./code-keys.ts";
 import { runCreditsFor } from "./credit-multiplier.ts";
 import { query } from "./db.ts";
 import type { Query, Row } from "./db.ts";
@@ -23,12 +24,17 @@ const ALL: ReadonlyArray<CodeLimit> = ["FIVE_HOURS", "WEEK"];
 /** What the apps show as one credit. */
 const CREDIT_MICRO = 6000n;
 
-/** In shown credits, by whose model key pays. CODE_LIMITS (same shape, as JSON) replaces it without a new build. */
-const DEFAULT_LIMITS = JSON.stringify({ PUSH: { PRO: { FIVE_HOURS: 500, WEEK: 1500 }, ULTRA: { WEEK: 6000 } } });
+/** Whose key pays the model: ours or the user's own. Each has limits and windows of its own. */
+export type KeyOwner = "PUSH" | "OWN";
+/** In shown credits. CODE_LIMITS (same shape, as JSON) replaces it without a new build. An own-key run only costs container time. */
+const DEFAULT_LIMITS = JSON.stringify({
+  PUSH: { PRO: { FIVE_HOURS: 500, WEEK: 1500 }, ULTRA: { WEEK: 6000 } },
+  OWN: { PRO: { FIVE_HOURS: 25, WEEK: 430 }, ULTRA: { WEEK: 1230 } },
+});
 
-const parsed = (text: string): ReturnType<typeof asJsonObject> | null => {
+const parsed = (text: string, owner: KeyOwner): ReturnType<typeof asJsonObject> | null => {
   try {
-    const plans = asJsonObject(asJsonObject(JSON.parse(text)).PUSH);
+    const plans = asJsonObject(asJsonObject(JSON.parse(text))[owner]);
     const numbers = ["PRO", "ULTRA"].flatMap((plan) => Object.entries(asJsonObject(plans[plan])));
     const good = numbers.length > 0 && numbers.every(([name, value]) => (name === "FIVE_HOURS" || name === "WEEK") && Number.isSafeInteger(value) && Number(value) > 0);
     return good ? plans : null;
@@ -37,15 +43,17 @@ const parsed = (text: string): ReturnType<typeof asJsonObject> | null => {
   }
 };
 
-const limitsOf = (env: CoreEnv, plan: string): Limits => {
-  const own = env.CODE_LIMITS ? parsed(env.CODE_LIMITS) : null;
-  if (env.CODE_LIMITS && !own) {console.error("CODE_LIMITS is not valid, the limits in the code are used");}
-  const limits = asJsonObject((own ?? parsed(DEFAULT_LIMITS))?.[plan.toUpperCase()]);
+const limitsOf = (env: CoreEnv, owner: KeyOwner, plan: string): Limits => {
+  const set = env.CODE_LIMITS ? parsed(env.CODE_LIMITS, owner) : null;
+  if (env.CODE_LIMITS && !set) {console.error(`CODE_LIMITS is not valid for ${owner}, the limits in the code are used`);}
+  const limits = asJsonObject((set ?? parsed(DEFAULT_LIMITS, owner))?.[plan.toUpperCase()]);
   return Object.fromEntries(ALL.flatMap((name) => limits[name] ? [[name, Number(limits[name])]] : []));
 };
 
 interface Cost { used: bigint; held: bigint }
 interface Window { limit: CodeLimit; micro: bigint; from: Date | null; endsAt: Date | null; used: bigint; held: bigint }
+/** What the apps call the two. */
+export const KEY_SOURCE = { PUSH: "CREDITS", OWN: "OWN_KEY" } as const;
 export interface Blocked { limit: CodeLimit; reason: "USED" | "RUNNING"; opensAt: string | null }
 export interface CodeUse {
   windows: Array<Window>;
@@ -56,7 +64,7 @@ export interface CodeUse {
 
 // Every run of a live window started in the last 7 days. A released run never ran, and one that cost nothing does not count.
 const RUNS = `SELECT status, amount_micro, settled_micro, ended_at, table_micro, container_micro, charge_rule, five_hours_from, week_from
-  FROM code_run_credits WHERE user_id = $1 AND created_at > $2 AND NOT from_purchased AND week_from IS NOT NULL
+  FROM code_run_credits WHERE user_id = $1 AND created_at > $2 AND (own_key IS NOT NULL) = $3 AND NOT from_purchased AND week_from IS NOT NULL
     AND (status = 'RESERVED' OR (status = 'SETTLED' AND settled_micro > 0))`;
 
 const big = (value: unknown): bigint => BigInt(String(value ?? 0));
@@ -84,25 +92,27 @@ const windowOf = (rows: Array<Row>, limit: CodeLimit, credits: number, now: Date
   };
 };
 
-const blockedBy = (windows: Array<Window>): Blocked | null => {
+const blockedBy = (windows: Array<Window>, owner: KeyOwner): Blocked | null => {
   // Both used up: the one that opens later is the one the user waits for.
   const full = windows.filter((one) => one.used >= one.micro)
     .reduce<Window | null>((last, one) => (last && Number(last.endsAt) >= Number(one.endsAt) ? last : one), null);
   if (full) {return { limit: full.limit, reason: "USED", opensAt: ts(full.endsAt) };}
+  // The hold of an own-key run is much of its small limit, so only what was used counts: a run may start while anything is left.
+  if (owner === "OWN") {return null;}
   const busy = windows.find((one) => one.used + one.held >= one.micro);
   return busy ? { limit: busy.limit, reason: "RUNNING", opensAt: null } : null;
 };
 
 /** Before a run starts, the caller holds the user row lock: two runs at the same moment must not both see room. */
-export const codeUse = async (q: Query, env: CoreEnv, userId: string, plan: string, now: Date): Promise<CodeUse> => {
-  const { rows } = await query(q, RUNS, [userId, new Date(now.getTime() - LENGTH_MS.WEEK).toISOString()]);
-  const limits = limitsOf(env, plan);
+export const codeUse = async (q: Query, env: CoreEnv, userId: string, plan: string, now: Date, owner: KeyOwner = "PUSH"): Promise<CodeUse> => {
+  const { rows } = await query(q, RUNS, [userId, new Date(now.getTime() - LENGTH_MS.WEEK).toISOString(), owner === "OWN"]);
+  const limits = limitsOf(env, owner, plan);
   const windows = ALL.flatMap((limit) => {
     const credits = limits[limit];
     return credits ? [windowOf(rows, limit, credits, now)] : [];
   });
   return {
-    windows, blocked: blockedBy(windows),
+    windows, blocked: blockedBy(windows, owner),
     from: { FIVE_HOURS: startOf(rows, "FIVE_HOURS", now) ?? now, WEEK: startOf(rows, "WEEK", now) ?? now },
   };
 };
@@ -111,16 +121,22 @@ export const codeUse = async (q: Query, env: CoreEnv, userId: string, plan: stri
 export const purchasedLeft = async (q: Query, env: CoreEnv, userId: string, available: bigint): Promise<bigint> =>
   (await botTopups(q, userId, env.IAP_BOT_PRODUCT_TOPUP, available)).reduce((sum, item) => sum + item.left, 0n);
 
-/** GET /api/v1/me/code-limits. `blocked` is what a run that starts now would be refused with. */
+/** GET /api/v1/me/code-limits. `blocked` is what a run that starts now would be refused with; ownKey is the same for runs on the user's own key. */
 export const getCodeLimits = async (ctx: Ctx): Promise<Response> => {
   const q = ctx.deps.query;
-  const { windows, blocked } = await codeUse(q, ctx.env, ctx.user.id, ctx.user.plan || "FREE", ctx.now);
   const purchased = await purchasedLeft(q, ctx.env, ctx.user.id, await availableMicro(q, ctx.user.id));
+  const shown = async (owner: KeyOwner) => {
+    const { windows, blocked } = await codeUse(q, ctx.env, ctx.user.id, ctx.user.plan || "FREE", ctx.now, owner);
+    return {
+      limits: windows.map(({ limit, micro, endsAt, used }) => ({
+        limit, usedPercent: used >= micro ? 100 : Number((used * 100n) / micro), endsAt: ts(endsAt),
+      })),
+      blocked: !blocked || (blocked.reason === "USED" && purchased > 0n) ? null : { ...blocked, keySource: KEY_SOURCE[owner] },
+    };
+  };
   return data(200, {
-    limits: windows.map(({ limit, micro, endsAt, used }) => ({
-      limit, usedPercent: used >= micro ? 100 : Number((used * 100n) / micro), endsAt: ts(endsAt),
-    })),
+    ...await shown("PUSH"),
     purchasedMicroCredits: Number(purchased),
-    blocked: blocked?.reason === "USED" && purchased > 0n ? null : blocked,
+    ownKey: await ownKeysAvailable(ctx) ? await shown("OWN") : null,
   }, ctx.rid);
 };

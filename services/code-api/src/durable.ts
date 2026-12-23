@@ -7,15 +7,16 @@
 import { neon } from "@neondatabase/serverless";
 
 import { BLOCKED_PATH } from "./egress.ts";
-import { data, errorResponse, requestIdOf } from "./http.ts";
+import { data, errorResponse, isJsonObject, requestIdOf } from "./http.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { ContainerRunner } from "./agent.ts";
+import { STOP_PATH } from "./own-key.ts";
 import { coreRuns } from "./core-runs.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import type { AgentRunner } from "./runner.ts";
 import { containerSandbox, idleMsOf, instanceOf } from "./sandbox.ts";
-import type { ContainerLike, EgressBinding, EgressFactory } from "./sandbox.ts";
+import type { ContainerLike, EgressBinding, EgressFactory, OwnKeyFactory, OwnRun } from "./sandbox.ts";
 import { SessionRuntime, capsOf } from "./session.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
 import type { CodeEnv, SessionNamespace } from "./types.ts";
@@ -29,6 +30,8 @@ interface DoState {
     OpenRouterEgress?: (options: { props: { key: string } }) => EgressBinding;
     /** The allowlist's catch-all entrypoint (egress-entry.ts). */
     EgressGate?: (options: { props: { sessionId: string } }) => EgressBinding;
+    /** The proxy of runs on the user's own API key (egress-entry.ts). */
+    OwnKeyEgress?: (options: { props: { sessionId: string; run: OwnRun | null } }) => EgressBinding;
   };
 }
 
@@ -58,6 +61,8 @@ export class CodeSession {
     const rid = requestIdOf(request);
     // Only the EgressGate reaches this path (through the CODE_SESSIONS binding); the public routes never map to it.
     if (request.method === "POST" && new URL(request.url).pathname === BLOCKED_PATH) {return this.blocked(request, rid);}
+    // Only OwnKeyEgress reaches this one, the same way.
+    if (request.method === "POST" && new URL(request.url).pathname === STOP_PATH) {return this.endOwnRun(request, rid);}
     if (!this.env.DATABASE_URL) {return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid));}
     if (!this.runtime) {
       const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
@@ -65,7 +70,7 @@ export class CodeSession {
       let runner: AgentRunner;
       try {
         const gate = gateOf(this.state, this.env, sessionId);
-        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env), gate);
+        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env), gate, ownKeyOf(this.state, sessionId));
       } catch (error) {
         return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", error instanceof Error ? error.message : "sandbox is not configured", rid));
       }
@@ -89,6 +94,20 @@ export class CodeSession {
     await this.runner?.networkBlocked?.(host);
     return data(202, { ok: true }, rid);
   }
+
+  private async endOwnRun(request: Request, rid: string): Promise<Response> {
+    const body: unknown = await request.json().catch(() => null);
+    if (isJsonObject(body) && typeof body.runId === "string" && typeof body.code === "string") {
+      this.runner?.endOwnRun?.(body.code, { runId: body.runId, retryAfterSec: typeof body.retryAfterSec === "number" ? body.retryAfterSec : null });
+    }
+    return data(202, { ok: true }, rid);
+  }
+}
+
+/** The own-key proxy's factory for this session, or undefined where the worker does not export it: such runs then fail. */
+function ownKeyOf(state: DoState, sessionId: string): OwnKeyFactory | undefined {
+  const make = state.exports?.OwnKeyEgress;
+  return make && ((run) => make({ props: { sessionId, run } }));
 }
 
 /** The key proxy's entrypoint factory, or undefined when CODE_KEY_PROXY is "0". */
@@ -119,9 +138,10 @@ export function gateOf(state: DoState, env: CodeEnv, sessionId: string): EgressB
 
 function runnerOf(
   container: ContainerLike | undefined, tools: ToolEnv, instance: string | undefined, idle: string | undefined, egress: EgressFactory | undefined, gate: EgressBinding | undefined,
+  own: OwnKeyFactory | undefined,
 ): AgentRunner {
   if (!container) {return NO_SANDBOX;}
-  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle), gate), core: (userId) => coreRuns(tools, userId) });
+  return new ContainerRunner({ sandbox: containerSandbox(container, instanceOf(instance), Date.now, egress, idleMsOf(idle), gate, own), core: (userId) => coreRuns(tools, userId) });
 }
 
 function neonQuery(databaseUrl: string): Sql {

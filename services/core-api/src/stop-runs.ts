@@ -1,6 +1,6 @@
 import { query } from "./db.ts";
 import { stopRunKeys } from "./openrouter-keys.ts";
-import { stopCodeSession } from "./routes/code-session.ts";
+import { endCodeSession, stopCodeSession } from "./routes/code-session.ts";
 import { installationToken } from "./routes/github.ts";
 import type { Ctx } from "./types.ts";
 
@@ -56,4 +56,15 @@ export const stopRuns = async (ctx: Ctx): Promise<void> => {
   ctx.deps.waitUntil?.(work);
   await Promise.race([work, late]);
   clearTimeout(timer);
+};
+
+const OWN_KEY_SESSIONS = `SELECT DISTINCT session_id AS id FROM code_run_credits
+  WHERE user_id = $1 AND own_key = $2 AND status = 'RESERVED' AND ended_at IS NULL`;
+
+/** The user deleted the API key of a company: the runs that use it end with CODE_KEY_DELETED. One that cannot be reached gets no key for its next model call. */
+export const stopOwnKeyRuns = async (ctx: Ctx, company: string): Promise<void> => {
+  const { rows } = await query(ctx.deps.query, OWN_KEY_SESSIONS, [ctx.user.id, company]);
+  const ended = await Promise.allSettled(rows.map((row) => endCodeSession(ctx, String(row.id), "CODE_KEY_DELETED")));
+  const left = ended.filter((one) => one.status === "rejected" || !one.value).length;
+  if (left > 0) {console.error(`code keys: ${left} runs could not be stopped`);}
 };

@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, del, noContent, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
+import { get, post, put, del, noContent, ok, okList, obj, closed, arr, str, int, bool, nullable, ref, body, pathParam, query, enumOf, dateTime, uuid, any, sse } from "./shared.ts";
 
 // The gateway checks the user and the plan (PRO or ULTRA), then proxies these to the code-api worker.
 const codeModel = enumOf(
@@ -12,6 +12,11 @@ const codeModel = enumOf(
 );
 
 const MODEL_RULE = "Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement.";
+
+const KEY_COMPANIES = ["ANTHROPIC", "OPENAI"];
+const keySource = enumOf("CREDITS", "OWN_KEY");
+
+const KEY_RULE = "keySource: what pays for the model, CREDITS or OWN_KEY (the caller's own API key). With OWN_KEY the model must be one of the companies in GET /api/v1/me/code-keys: 403 MODEL_NOT_ALLOWED (details.reason OWN_KEY), 409 CODE_KEY_REQUIRED or CODE_KEY_REFUSED (details.company). A run on an own key takes only the server time from the credits and never goes on with credits by itself; its stream can end with error CODE_KEY_REFUSED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED (details.retryAfterSec, null when unknown), CODE_KEY_DELETED or CODE_KEY_CALL_LIMIT, each with details.company, or with what GET /api/v1/me/code-keys gives as reason.";
 
 const ATTACHMENTS_RULE = "attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB.";
 
@@ -27,6 +32,27 @@ export const routes: Array<Route> = [
     summary: "Read how much of the plan's Code limits is used",
     description: "One entry per limit of the plan: PRO has FIVE_HOURS and WEEK, ULTRA only WEEK, FREE none. A window starts with a run; endsAt is null while none is open. blocked is what a run that starts now would be refused with, or null. A run that is going is never stopped by a limit.",
     responses: { 200: ok(ref("CodeLimits")) },
+  }),
+  get("core", "/api/v1/me/code-keys", {
+    tag: "code",
+    summary: "Read the caller's own API keys for Code",
+    description: "One key per company. Shows the company, the last 4 characters, the date and the status, never the key. available false names the reason; saved keys still show and can be deleted. models and defaultModel are what the caller's plan may run on a key of that company.",
+    responses: { 200: ok(ref("CodeKeys")) },
+  }),
+  put("core", "/api/v1/me/code-keys/{company}", {
+    tag: "code",
+    summary: "Save an own API key for Code",
+    description: "PRO and ULTRA. Needs the agreement for the company first (PUT /api/v1/me/consents/connections/anthropic or openai). The key is checked with the company's model list, which costs nothing, then stored encrypted; it replaces the one before. Any refusal changes nothing: 400 VALIDATION_ERROR (details.field key), 422 CODE_KEY_INVALID, 502 CODE_KEY_CHECK_FAILED, 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version), 403 CONSENT_REQUIRED, 403 PLAN_REQUIRED, 403 FEATURE_DISABLED, 403 TERMS_UPDATE_REQUIRED (details.version), 429 RATE_LIMITED after 5 checks in an hour.",
+    params: [pathParam("company", { ...enumOf(...KEY_COMPANIES), example: "ANTHROPIC" })],
+    body: body(closed({ key: str })),
+    responses: { 200: ok(ref("CodeKey")) },
+  }),
+  del("core", "/api/v1/me/code-keys/{company}", {
+    tag: "code",
+    summary: "Delete an own API key",
+    description: "Works on every plan. Deletes the key at once, withdraws the agreement for the company, and stops the runs that use the key: their stream ends with error CODE_KEY_DELETED.",
+    params: [pathParam("company", { ...enumOf(...KEY_COMPANIES), example: "ANTHROPIC" })],
+    responses: { 204: noContent },
   }),
   post("gateway", "/api/v1/code/attachments", {
     tag: "code",
@@ -47,8 +73,8 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions", {
     tag: "code",
     summary: "Create a Code session",
-    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. Without the AI transfer agreement: 403 CONSENT_REQUIRED. ${ATTACHMENTS_RULE}`,
-    body: body(obj({ title: str, repoFullName: nullable(str), text: str, model: codeModel, attachments: attachmentIds }, [])),
+    description: `${MODEL_RULE} Without model the session takes the plan default: PRO anthropic/claude-sonnet-5-5, ULTRA anthropic/claude-opus-5-5. text, when set, starts the first run. ${KEY_RULE} Without keySource the session starts with CREDITS. Without the AI transfer agreement: 403 CONSENT_REQUIRED. ${ATTACHMENTS_RULE}`,
+    body: body(obj({ title: str, repoFullName: nullable(str), text: str, model: codeModel, keySource, attachments: attachmentIds }, [])),
     responses: { 200: ok(ref("CodeSession"), "Idempotent replay"), 201: ok(ref("CodeSession"), "Created") },
   }),
   get("gateway", "/api/v1/code/sessions/{id}", {
@@ -67,9 +93,9 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",
     summary: "Send a message and stream the run",
-    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.`,
+    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. ${KEY_RULE} It becomes the session's keySource; without one the session keeps its own. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.`,
     params: [pathParam("id")],
-    body: body(obj({ text: str, model: codeModel, attachments: attachmentIds }, ["text"])),
+    body: body(obj({ text: str, model: codeModel, keySource, attachments: attachmentIds }, ["text"])),
     responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events") },
   }),
   get("gateway", "/api/v1/code/sessions/{id}/stream/active", {
@@ -166,6 +192,7 @@ const sessionFields = {
     conversationId: nullable(uuid),
     approvalId: nullable(uuid),
     model: { ...nullable(codeModel), description: "Model the session runs on. null for sessions made before models were stored." },
+    keySource: { ...keySource, description: "What pays for the model of the next run." },
     path: str,
     createdAt: dateTime,
     updatedAt: dateTime,
@@ -181,15 +208,42 @@ const attachment = obj({
 });
 
 const LIMIT_NAMES = ["FIVE_HOURS", "WEEK"];
+const limitUse = obj({ limit: enumOf(...LIMIT_NAMES), usedPercent: { type: "integer", minimum: 0, maximum: 100 }, endsAt: nullable(dateTime) });
+
+const codeKey = obj({
+  company: enumOf(...KEY_COMPANIES),
+  last4: str,
+  savedAt: dateTime,
+  status: { ...enumOf("OK", "REFUSED"), description: "REFUSED: the company refused it during a run. Saving a key again makes it OK." },
+});
 
 export const schemas = {
   CodeLimitReached: obj({
     limit: enumOf(...LIMIT_NAMES),
     reason: { ...enumOf("USED", "RUNNING"), description: "USED: the limit is used up. RUNNING: runs that are going hold the rest; try again when one ends, also with purchased credits." },
     opensAt: { ...nullable(dateTime), description: "When the limit opens again. null with reason RUNNING." },
+    keySource: { ...keySource, description: "Which limits: of runs on credits or of runs on the user's own API key. RUNNING is only for CREDITS." },
+  }),
+  CodeKey: codeKey,
+  CodeKeys: obj({
+    available: bool,
+    reason: { ...nullable(enumOf("NOT_AVAILABLE", "PLAN_REQUIRED", "TERMS_UPDATE_REQUIRED")), description: "Why own keys cannot be used now. TERMS_UPDATE_REQUIRED: the caller has not agreed to the terms that offer them." },
+    keys: arr(ref("CodeKey")),
+    companies: arr(obj({
+      company: enumOf(...KEY_COMPANIES),
+      models: arr(codeModel),
+      defaultModel: nullable(codeModel),
+      consentRequired: { ...bool, description: "true: agree before saving a key" },
+      consentVersion: str,
+    })),
+    serverCreditsPer30Min: { ...int, description: "Credits as the app shows them that 30 minutes of server time cost, rounded up." },
   }),
   CodeLimits: obj({
-    limits: arr(obj({ limit: enumOf(...LIMIT_NAMES), usedPercent: { type: "integer", minimum: 0, maximum: 100 }, endsAt: nullable(dateTime) })),
+    limits: arr(limitUse),
+    ownKey: {
+      ...nullable(obj({ limits: arr(limitUse), blocked: nullable(ref("CodeLimitReached")) })),
+      description: "The limits of runs on an own API key, counted apart. null while own keys are not available to the caller.",
+    },
     purchasedMicroCredits: { ...int, description: "Purchased credits left. Runs go on with them once a limit is used up." },
     blocked: { ...nullable(ref("CodeLimitReached")), description: "null also when a limit is used up and purchased credits are left." },
   }),

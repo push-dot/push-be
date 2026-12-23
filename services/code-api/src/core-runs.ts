@@ -45,7 +45,7 @@ export interface PullRequestDraft {
 
 export interface CoreRuns {
   /** Reserves the run's credits (and mints the repository token). A refusal throws before any container work. */
-  start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }): Promise<RunGrant>;
+  start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null; ownKey: boolean; instance: Instance }): Promise<RunGrant>;
   /**
    * The run's OpenRouter key, capped at its reservation. Revoked when the run settles. Core issues one per
    * run and answers 409 to a second call. A failure has already released the reservation.
@@ -54,8 +54,9 @@ export interface CoreRuns {
   /**
    * `instance` is the container size the run used; core prices its time by it. `waive` asks core to
    * make a run that ended without a reply free (up to the daily limit); false sends no such field.
+   * `keyRefused`: the company refused the user's own key, so core uses it no more until the user saves one.
    */
-  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean): Promise<void>;
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -82,6 +83,13 @@ async function postCore(tools: ToolEnv, userId: string, path: string, body: Json
     { method: "POST", path, query: "", body: new TextEncoder().encode(JSON.stringify(body)), idempotencyKey: "" },
   );
   return isJsonObject(answer) ? answer : {};
+}
+
+/** The user's own API key for one model call of a run, counted by core. Only over the CORE binding, and never kept. */
+export async function ownRunKey(tools: ToolEnv, userId: string, runId: string): Promise<string> {
+  const key = stringOf((await postCore(tools, userId, `${BASE}/${runId}/own-key`, {})).key);
+  if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not answer the key");}
+  return key;
 }
 
 /** What a push is about: how a run ended, or an action waiting for approval. */
@@ -119,7 +127,7 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
   return {
     async start(input) {
       const answer = await post(BASE, {
-        runId: input.runId, sessionId: input.sessionId, model: input.model, repoFullName: input.repoFullName,
+        runId: input.runId, sessionId: input.sessionId, model: input.model, repoFullName: input.repoFullName, ownKey: input.ownKey, instance: input.instance,
       });
       const githubToken = stringOf(answer.githubToken) || null;
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
@@ -131,9 +139,10 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       return key;
     },
-    async settle(runId, usage, instance, waive = false) {
+    async settle(runId, usage, instance, waive = false, keyRefused = false) {
       const body: JsonObject = { usage: { ...usage }, instance };
       if (waive) {body.waive = true;}
+      if (keyRefused) {body.keyRefused = true;}
       await post(`${BASE}/${runId}/settle`, body);
     },
     async openPullRequest(runId, draft) {
