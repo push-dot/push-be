@@ -77,8 +77,6 @@ APPROVE_LABELS = {
     "create_comment": "댓글 남기기",
     "follow_user": "팔로우하기",
     "update_my_profile": "프로필 수정",
-    "drive_import_file": "파일 가져오기",
-    "notion_import_page": "페이지 가져오기",
     "draft_posting": "초안 저장",
     "update_posting_draft": "초안 수정",
     "publish_posting": "공고 게시",

@@ -50,6 +50,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   // Code runs: code-api reserves and settles credits, issues the run key, mints the token to push an approved publish, and opens the run's pull request (routes/code-runs.ts).
   [/^\/api\/v1\/internal\/code-runs$/, new Set(["POST"])],
   [/^\/api\/v1\/internal\/code-runs\/[^/]+\/(settle|pull-request|push-token|key|own-key)$/, new Set(["POST"])],
+  // Code attachments: code-api asks what an attached PDF holds (pdf-check.ts).
+  [/^\/api\/v1\/internal\/pdf-check$/, new Set(["POST"])],
   // Code pushes: code-api tells the session owner a run ended or an action waits (routes/code-notifications.ts).
   [/^\/api\/v1\/internal\/notifications\/code$/, new Set(["POST"])],
   // Code publishes: code-api files a published project as a career evidence draft (routes/code-evidence.ts).
@@ -79,7 +81,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
 ];
 
-// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch,
+// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch, the current
+// text of a Drive file or Notion page the user picked,
 // all /api/v1/internal/* code, vault, browser log routes) is a read or infrastructure, not an AI write.
 export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/postings$/, new Set(["POST"])],
@@ -91,8 +94,6 @@ export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string
   [/^\/api\/v1\/me\/profile$/, new Set(["PATCH"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
-  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
-  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/events$/, new Set(["POST"])],
   [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["POST"])],

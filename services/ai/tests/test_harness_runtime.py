@@ -1648,6 +1648,25 @@ async def test_tools_of_a_service_that_is_not_connected_are_not_offered(monkeypa
     assert {"search_calendar_events", "github_read_file", "list_calendar_events"} <= offered[-1]
     assert not {"drive_list_files", "drive_import_file", "notion_import_page"} & offered[-1]
     assert any("아직 연결하지 않은 서비스: Google Drive, Notion." in content for content in seen)
+    assert not any("메모리 스위치" in content for content in seen)
+
+
+@pytest.mark.asyncio
+async def test_the_model_reads_the_memory_switch_when_memory_came_up():
+    seen = []
+
+    class Capture(ScriptedLC):
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(str(message.content) for message in messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    class SwitchOn(Rows):
+        async def fetchval(self, sql, *args):
+            return 1 if "c.conversation_memory" in sql else await super().fetchval(sql, *args)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(HarnessRuntime(service(SwitchOn()), model_cls=Capture), _payload("메모리 켰어. 이거 기억해 줘"))
+    assert any("메모리 스위치: 지금 켜져 있어요." in content for content in seen)
 
 
 async def test_evidence_text_caps_each_document_and_marks_truncation():

@@ -129,21 +129,20 @@ const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string,
 export const createSource = async (ctx: Ctx): Promise<Response> => {
   const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
   const source = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
-  const { fileName, mime, payload, quality, text, removed } = source;
+  const { fileName, mime, payload, quality, removed } = source;
   const sha = hex(await crypto.subtle.digest("SHA-256", payload));
   const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
-  const same = (await query(ctx.deps.query, "SELECT id, file_name, ocr_text FROM sources WHERE user_id = $1 AND object_key = $2 ORDER BY created_at", [ctx.user.id, objectKey])).rows;
+  const same = (await query(ctx.deps.query, "SELECT 1 FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey])).rows;
   await assertStorageRoom(ctx.deps.query, ctx.user.id, same.length > 0 ? 0 : payload.length);
-  // The same file again (library, then chat) stays one file. A scan first stored without its text is not that file.
-  const kept = same.find((row) => row.file_name === fileName && (text === null || row.ocr_text === text));
-  const id = kept ? String(kept.id) : crypto.randomUUID();
+  // Always a new entry, also for the same file: a client deletes the id it got when the person cancels the upload.
+  const id = crypto.randomUUID();
   const docKind = upload.kind.trim().slice(0, 40) || null;
   const bucket = requireFilesBucket(ctx.env.FILES);
   // A queued purge may already have picked this key; drop it before the row that uses it lands.
   await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
   await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
   const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
-  if (!kept) {await insertSource(ctx, stored, objectKey, docKind, source);}
+  await insertSource(ctx, stored, objectKey, docKind, source);
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
     type: "ingest",

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.harness.personal import memories
+from app.harness.personal.memory_consent import switch_note, switch_state
 from app.harness.personal.tools import RecallMemoriesArgs, _recall_memories
 from app.harness.tools import ToolContext
 
@@ -222,8 +223,11 @@ async def test_only_the_new_wording_counts_once_it_is_required(db, monkeypatch):
     await switch(db, user, True, "1.1")
     assert await memories.memory_lines(db, user) == []
     assert (await memories.remember(db, user, "연봉은 6천 이상"))["reason"] == "MEMORY_OFF"
+    assert "꺼져 있어요" in switch_note(await switch_state(db, user))
     await switch(db, user, True, "2.0")
     assert await memories.memory_lines(db, user) == ["원격 근무를 원해요"]
+    assert "켜져 있어요" in switch_note(await switch_state(db, str(user)))
+    assert switch_note(await switch_state(None, user)) is None
 
 
 def test_the_hash_of_a_deleted_memory_is_the_same_in_core(monkeypatch):

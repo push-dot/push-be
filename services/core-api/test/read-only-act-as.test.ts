@@ -121,6 +121,9 @@ test("a READ_ONLY account can still use internal act-as infrastructure routes", 
 const AI_NON_WRITE_POSTS: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/integrations\/google\/sync$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/calendar\/watch$/, new Set(["POST"])],
+  // The current text of a Drive file or Notion page the user picked: a read that also refreshes Push's own copy.
+  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
 ];
 
 const covers = (routes: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]>, pattern: RegExp, writes: Array<string>) =>
@@ -135,5 +138,15 @@ test("every act-as write route is classified as an AI write or an explicit non-w
       covers(AI_WRITE_ROUTES, pattern, writes) || covers(AI_NON_WRITE_POSTS, pattern, writes),
       `classify ${pattern.source} ${writes.join("|")} as an AI write or an AI_NON_WRITE_POSTS entry`,
     );
+  }
+});
+
+test("a READ_ONLY account's Bot still reads a file or page the user picked", async () => {
+  for (const path of ["/api/v1/integrations/drive/import", "/api/v1/integrations/notion/import"]) {
+    resetLimits();
+    const seen: Array<string> = [];
+    const res = await handle(new Request(`https://core.example${path}`, { method: "POST", headers: actAsHeaders, body: "{}" }), env(), deps(readOnlyQuery(seen)));
+    assert.notEqual(await codeOf(res), "READ_ONLY", path);
+    assert.equal(seen.some(isModeQuery), false, `${path} is a read`);
   }
 });

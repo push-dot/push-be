@@ -681,3 +681,32 @@ test("every Core route a Bot tool calls is on the act-as list", () => {
   assert.ok(calls.length > 30, `found only ${calls.length} calls`);
   assert.deepEqual(calls.filter(({ method, path }) => !actAsAllowed(method, path)), []);
 });
+
+test("every internal Core route the Code and browser workers call is on the act-as list", () => {
+  const calls = ["code-api", "browser-worker"].flatMap((service) => {
+    const root = resolve(import.meta.dirname, "../..", service, "src");
+    return readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts") && !name.startsWith("bundles"))
+      .flatMap((name) => {
+        const text = readFileSync(resolve(root, name), "utf8");
+        const base = /const BASE = "([^"]+)"/.exec(text)?.[1] ?? "";
+        return [...text.replaceAll(/const BASE = "[^"]+";/g, "").replaceAll("${BASE}", base).replaceAll("${action.type}", "merge")
+          .matchAll(/["`](\/api\/v1\/internal\/[^"`]+)["`]/g)]
+          .map(([, path = ""]) => ({ file: `${service}/${name}`, path: path.replaceAll(/\$\{[^}]*\}/g, USER) }));
+      });
+  });
+  assert.ok(calls.length > 10, `found only ${calls.length} calls`);
+  assert.deepEqual(calls.filter(({ path }) => !["POST", "GET", "PUT"].some((method) => actAsAllowed(method, path))), []);
+});
+
+test("Code gets the answer of the PDF check through the act-as guard", async () => {
+  resetLimits();
+  const found = { readable: true, scannedPage: false, residentNumber: false, text: null };
+  const res = await handle(new Request("https://core.internal/api/v1/internal/pdf-check", {
+    method: "POST",
+    headers: { "x-push-internal-secret": SECRET, "x-push-act-as": USER, "content-type": "application/json" },
+    body: JSON.stringify({ pdf: btoa("%PDF-1.7") }),
+  }), { ...env(), AI_ORIGIN: "https://ai.example" }, { ...deps(queryFor(null)), fetch: async () => Response.json({ data: found }) });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await jsonOf<{ data: typeof found }>(res)).data, found);
+});
