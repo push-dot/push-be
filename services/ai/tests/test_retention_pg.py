@@ -10,7 +10,7 @@ import uuid
 import pytest
 
 from app import account_purge
-from app.account_purge import purge_deleted
+from app.account_purge import MESSAGE_REPORTS_SQL, RETENTION, purge_deleted
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("RETENTION_PG_URL", "")
@@ -634,17 +634,27 @@ async def _bot_message(db, user):
     return bot, conversation, message
 
 
-async def test_a_report_outlives_its_message_and_goes_after_three_years(db):
-    user = await _user(db)
-    for days in (3 * 366 + 1, 3 * 364):
-        bot, _conversation, message = await _bot_message(db, user)
-        await db.execute(
-            "INSERT INTO message_reports (user_id, bot_id, message_id, reason, note, created_at) "
-            "VALUES ($1, $2, $3, 'wrong', $4, now() - make_interval(days => $5))", user, bot, message, str(days), days)
-        await db.execute("DELETE FROM bots WHERE id = $1", bot)
-    await purge_deleted(db, None)
-    left = await db.fetch("SELECT note, bot_id, message_id FROM message_reports WHERE user_id = $1", user)
-    assert [tuple(r) for r in left] == [(str(3 * 364), None, None)]
+async def test_a_report_outlives_its_message_and_goes_after_three_years():
+    # Committed rows: a key of a row written in the same transaction is checked again, which no real delete meets.
+    conn = await asyncpg.connect(URL)
+    user = await _user(conn)
+    try:
+        for days in (3 * 366 + 1, 3 * 364):
+            bot, _conversation, message = await _bot_message(conn, user)
+            await conn.execute(
+                "INSERT INTO message_reports (user_id, bot_id, message_id, reason, note, created_at) "
+                "VALUES ($1, $2, $3, 'wrong', $4, now() - make_interval(days => $5))",
+                user, bot, message, str(days), days)
+            await conn.execute("DELETE FROM bots WHERE id = $1", bot)
+        await conn.execute(MESSAGE_REPORTS_SQL, RETENTION["report"], 1000)
+        left = await conn.fetch("SELECT note, bot_id, message_id FROM message_reports WHERE user_id = $1", user)
+        assert [tuple(r) for r in left] == [(str(3 * 364), None, None)]
+    finally:
+        await conn.execute("DELETE FROM users WHERE id = $1", user)
+        # The report goes with the account, also when its answer is gone.
+        left = await conn.fetchval("SELECT count(*) FROM message_reports WHERE user_id = $1", user)
+        await conn.close()
+    assert left == 0
 
 
 async def test_archived_evidence_goes_after_30_days(db):
