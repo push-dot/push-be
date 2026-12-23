@@ -123,8 +123,18 @@ async def test_bypass_intake_with_a_page_does_not_stop():
     assert _must_stop({"access_mode": "BYPASS", "inputs": {}}, "intake")
 
 
-async def test_intake_text_followup_sends_the_choice_with_done():
+def _says_flow(monkeypatch):
+    """The small check works and says the text is about the document work."""
+    async def about(*_args):
+        return True
+
+    monkeypatch.setattr(runtime_module, "about_flow", about)
+
+
+async def test_intake_text_followup_sends_the_choice_with_done(monkeypatch):
     from tests.harness_fakes import Rows
+
+    _says_flow(monkeypatch)
 
     rows = Rows({"company_id": None, "resume_state": None})
     runtime = HarnessRuntime(service(rows))
@@ -743,7 +753,7 @@ async def test_gate_model_sends_openrouter_provider_routing_for_the_free_model()
 
     await _gate_model(FreeGate(), Recording).ainvoke([HumanMessage("hi")])
     assert built[0]["extra_body"]["provider"] == {
-        "only": ["together", "fireworks"], "allow_fallbacks": False,
+        "order": ["together", "fireworks"], "only": ["together", "fireworks"], "allow_fallbacks": False,
         "data_collection": "deny"}
 
 
@@ -1087,6 +1097,7 @@ async def _steer_state(monkeypatch, *, resume, tasks=(), text="회사 기술 위
 
 
 async def test_text_mid_flow_with_no_gate_open_steers_the_flow(monkeypatch):
+    _says_flow(monkeypatch)
     state = await _steer_state(monkeypatch, resume={"status": "active", "phase": "analyze"})
     assert state["steer"] == "회사 기술 위주로 봐줘"
 
@@ -1099,6 +1110,8 @@ async def test_no_steer_outside_a_flow_or_for_blank_text(monkeypatch):
 
 async def test_text_at_a_resume_gate_still_answers_it_not_steers(monkeypatch):
     from langgraph.types import Command
+
+    _says_flow(monkeypatch)
 
     gate = SimpleNamespace(interrupts=[SimpleNamespace(value={
         "kind": "RESUME_GATE", "approval_id": "11111111-1111-4111-8111-111111111111"})])
@@ -1211,6 +1224,30 @@ async def test_unrelated_text_closes_the_resume_card_and_reaches_the_agent(monke
 
 
 @pytest.mark.parametrize("text", [
+    "열린 공고를 직무별로 검색해 줘", "내가 앞에서 무슨 할 일을 추가해 달라고 했지?", "공고 다섯 개를 비교해 줘"])
+@pytest.mark.parametrize("answer", [None, "모르겠어요"])
+async def test_a_failed_check_never_leaves_the_message_at_the_card(monkeypatch, text, answer):
+    from langgraph.types import Command
+
+    from app.harness.graph import _route_resume
+
+    state, _rows, _svc, _llm = await _gate_turn(
+        monkeypatch,
+        waiting=_TONE_GATE,
+        resume={"status": "active", "phase": "tone"},
+        text=text,
+        answer=answer,
+        error=None if answer else RuntimeError("small model down"),
+    )
+    assert not isinstance(state, Command)
+    assert _route_resume(state) == "agent"
+    assert "steer" not in state
+    said = [message.content for message in state["messages"]]
+    assert said[0] == text
+    assert "open_card" in said[-1] and "짧게" in said[-1]
+
+
+@pytest.mark.parametrize("text", [
     "사람인 로그인 정보를 저장해 줘",
     "Please save my Sara in.co.kr login info.",
 ])
@@ -1302,20 +1339,6 @@ async def test_unrelated_text_mid_flow_does_not_steer_and_reaches_the_agent(monk
     assert "steer" not in state
     assert state["resume"] == {"status": "cancelled"}
     assert json.loads(rows.conversation["resume_state"]) == {"status": "cancelled"}
-
-
-async def test_intent_model_error_keeps_todays_gate_answer(monkeypatch):
-    from langgraph.types import Command
-
-    state, _rows, _svc, _llm = await _gate_turn(
-        monkeypatch,
-        waiting=_TONE_GATE,
-        resume={"status": "active", "phase": "tone"},
-        text="사람인 로그인 정보를 저장해 줘",
-        error=RuntimeError("boom"),
-    )
-    assert isinstance(state, Command)
-    assert state.resume["text"] == "사람인 로그인 정보를 저장해 줘"
 
 
 async def test_typed_gate_answer_is_stored_once_when_the_turn_ends_at_a_card(monkeypatch):
@@ -1549,8 +1572,8 @@ async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
     out = await runtime_module._evidence_text(
         rows, USER, ["13131313-1313-4313-8313-131313131313"]
     )
-    assert "UNREADABLE_SOURCE" in out
-    assert "짧음" not in out
+    assert "could not be read" in out and "one plain sentence" in out
+    assert "UNREADABLE_SOURCE" not in out and "짧음" not in out
 
 
 # ---- a new message while a decision card waits closes the card ------------------------------------

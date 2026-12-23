@@ -23,7 +23,7 @@ PRO = "anthropic/claude-sonnet-5-5"
 ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
-DEEPSEEK_US = {"only": ["together", "fireworks"], **PIN}
+DEEPSEEK_US = {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **PIN}
 ANTHROPIC_US = {"only": ["anthropic"], **PIN}
 VISION_US = {"only": ["deepinfra"], "zdr": True, **PIN}
 
@@ -167,7 +167,8 @@ async def test_vision_request_body_carries_privacy_preferences():
 
 
 class _Refusing:
-    def __init__(self):
+    def __init__(self, status=404):
+        self.status = status
         self.body = None
         self.calls = 0
 
@@ -176,7 +177,7 @@ class _Refusing:
         self.body = json
 
         class _Resp:
-            status_code = 404
+            status_code = self.status
 
             def json(self):
                 return {"error": {"message": "No allowed providers are available"}}
@@ -194,3 +195,19 @@ async def test_vision_provider_refusal_fails_closed_without_an_unpinned_retry():
         await client.chat("sk", FREE, "", "hi", "low", vision=True)
     assert capture.calls == 1
     assert capture.body["provider"] == VISION_US
+
+
+@pytest.mark.parametrize("model", [FREE, "deepseek/deepseek-v4.1-flash-1214"])
+async def test_both_companies_busy_is_the_normal_error_and_no_third_one_is_named(model):
+    """OpenRouter tries the companies in `order`; with allow_fallbacks off it stops after them."""
+    from app.framework.provider_failure import ProviderHttpError
+
+    client = OpenAIClient(base_url="https://openrouter.ai/api/v1", config=_cfg())
+    capture = _Refusing(429)
+    client._client = capture
+    with pytest.raises(ProviderHttpError) as err:
+        await client.chat("sk", model, "", "hi", "low")
+    assert err.value.status_code == 429
+    assert capture.calls == 1
+    assert capture.body["provider"] == DEEPSEEK_US
+    assert "models" not in capture.body and "route" not in capture.body

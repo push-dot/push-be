@@ -20,7 +20,7 @@ from app.domain.access_mode import AccessMode, resolve_access_mode
 from app.domain.errors import EMPTY_REPLY, INTERNAL, PROVIDER_ERROR, DomainError, failed_reply
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
-from app.framework.untrusted import strip_exfil
+from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
 from app.harness.graph import (
@@ -50,6 +50,7 @@ from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
     SOURCE_TEXT_TOTAL_CAP,
     SOURCE_TEXT_TRUNCATED,
+    UNREADABLE_NOTE,
     read_source_text,
 )
 from app.harness.sources import TurnSources, current_sources, listed
@@ -242,6 +243,16 @@ _RESUME_KEYS = (
 _CLOSED = {"status": "cancelled"}
 
 
+def _open_card_note(title: str, labels: list[str]) -> str:
+    """For a turn where the small check could not say whether the message was meant for the open card."""
+    card = as_data("\n".join([title, *(f"- {label}" for label in labels)]), "open_card")
+    return (
+        "이 메시지를 받기 전에 서류 작업 카드가 열려 있었고, 이제 닫혔어요. 메시지가 카드에 대한 답인지는 확인하지 못했어요.\n"
+        f"{card}\n"
+        "사용자의 메시지에 답해요. 다른 요청이면 그 요청만 처리하고 카드 질문은 다시 하지 않아요. "
+        "카드에 대한 답이 분명할 때만 start_document로 서류 작성을 다시 열어요.")
+
+
 def _answers_gate(text: str) -> bool:
     return text.strip().startswith(_ANSWER_WORDS)
 
@@ -275,7 +286,8 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
         if found is None:
             continue
         if found.get("error"):
-            parts.append(f"{raw}: {found['error']}")
+            code = found["error"]
+            parts.append(f"{raw}: {UNREADABLE_NOTE if code == 'UNREADABLE_SOURCE' else code}")
             continue
         text = str(found.get("text") or "")
         if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:
@@ -615,12 +627,16 @@ class HarnessRuntime:
         )
         flowing_now = _saved_resume((snapshot.values or {}).get("resume")).get("status") == "active"
         other = False
+        open_card = ""
         if (spec.id == "personal" and text.strip() and not code_request
                 and not _already_ran(snapshot, payload.get("job_id"))
                 and (resume_card or (waiting is None and flowing_now))):
             title, labels = await self._card_prompt(waiting)
-            other = (not obvious_flow_reply(text, labels)
-                     and not await about_flow(turn_model.get(), title, labels, text))
+            if not obvious_flow_reply(text, labels):
+                about = await about_flow(turn_model.get(), title, labels, text)
+                other = about is not True
+                if about is None:
+                    open_card = _open_card_note(title, labels)
         # A new message while a decision card waits closes the card; it is not an answer to it.
         # A message about something else closes a resume card the same way.
         closing = other or (
@@ -669,6 +685,8 @@ class HarnessRuntime:
                 conversation = {**conversation, "resume_state": _CLOSED}
                 snapshot = _without_flow(snapshot)
                 state["resume"] = dict(_CLOSED)
+            if open_card:
+                state["messages"] = [*state["messages"], SystemMessage(content=open_card)]
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
             state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]

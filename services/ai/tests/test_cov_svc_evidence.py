@@ -17,6 +17,8 @@ from app.domain.errors import DomainError
 from app.domain.pagination import PageRequest
 from app.domain.services.evidence import EvidenceService
 from app.domain.validators import hash_bytes
+from app.infrastructure.doc_render import render_docx
+from app.rag.readers import DOCX
 from tests import test_cov_svc_fakes as f
 from tests.test_cov_svc_approval import _AsUser
 
@@ -140,6 +142,14 @@ async def test_an_unreadable_pdf_is_the_callers_file_not_an_outage(monkeypatch):
     err = await _raises("UNREADABLE_SOURCE", s._source_text(A, src.id))
     assert err.status == 422
     assert err.details == {"field": "sourceId", "textQuality": "UNREADABLE"}
+
+
+async def test_a_word_file_gives_its_text_and_a_broken_one_is_unreadable():
+    s = _svc()
+    src = s.sources.add(A, render_docx(["Built a payment API."]), mime=DOCX, name="cv.docx")
+    assert "Built a payment API." in await s._source_text(A, src.id)
+    broken = s.sources.add(A, b"not a zip", mime=DOCX, name="cv.docx")
+    await _raises("UNREADABLE_SOURCE", s._source_text(A, broken.id))
 
 
 async def test_a_source_without_its_file_is_unprocessable():

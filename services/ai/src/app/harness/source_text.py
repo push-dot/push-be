@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 from app.domain.resident_number import mask_resident_numbers
 from app.infrastructure.files import stored_bytes
 from app.ingest.pdf_text import read_pdf_text
 from app.ingest.text_quality import UNREADABLE, assess_text_quality
+from app.rag.readers import DOCX, docx_text
 
 # Per-document and total caps for text injected into a plain chat turn. One place, so the runtime
 # and the resume flow cannot drift apart.
 SOURCE_TEXT_PER_DOCUMENT_CAP = 8_000
 SOURCE_TEXT_TOTAL_CAP = 20_000
 SOURCE_TEXT_TRUNCATED = "\n…(길이 제한으로 잘림)"
+UNREADABLE_NOTE = (
+    "This file could not be read: it is damaged or holds no text. Tell the user so in one plain sentence, ask for "
+    "another file or the text itself, and never show an error code. Answer the rest of the message.")
 
 
 def _uuid(value) -> UUID | None:
@@ -57,6 +62,11 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     if mime == "application/pdf":
         try:
             text = await read_pdf_text(content)
+        except Exception:
+            return {"error": "UNREADABLE_SOURCE"}
+    elif mime == DOCX:
+        try:
+            text = mask_resident_numbers(await asyncio.to_thread(docx_text, content))
         except Exception:
             return {"error": "UNREADABLE_SOURCE"}
     elif mime.startswith("text/") or name.lower().endswith((".txt", ".md", ".markdown")):

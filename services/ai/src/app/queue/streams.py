@@ -120,10 +120,13 @@ class StreamQueue:
         return found
 
     async def wake(self, queue: str, job_id: UUID, group: str) -> bool:
-        """Make one delayed job readable now, unless it is already on the stream."""
-        await self.redis.zrem(DELAYED_KEY, self._member(queue, job_id))
+        """Make one delayed job readable now, unless it is already on the stream.
+
+        ``group`` is the one that reads ``queue``. A live job keeps its delay: its message may be about to be acked.
+        """
         if str(job_id) in await self.live_job_ids(queue, group):
             return False
+        await self.redis.zrem(DELAYED_KEY, self._member(queue, job_id))
         await self.add(queue, job_id)
         return True
 
