@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { Query } from "../src/db.ts";
+import { purgeFiles } from "../src/files.ts";
 import { handle } from "../src/handler.ts";
 import { isJsonObject } from "../src/json.ts";
 import { resetLimits } from "../src/ratelimit.ts";
@@ -57,27 +58,44 @@ for (const found of [false, true]) {
 
 const read: typeof fetch = async () => Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null } });
 
-test("the same file sent again stays one file, a file with another name or text does not", { skip: URL_ ? false : SKIP }, async () => {
+test("two uploads of the same file are two entries: deleting one keeps the other, deleting both frees the bytes", { skip: URL_ ? false : SKIP }, async () => {
   if (!db) {throw new Error(SKIP);}
-  const { pg } = db;
+  const { pg, call } = db;
   const user = await db.person("FREE");
-  const options = { env: { FILES: new MemoryBucket(), AI_ORIGIN: "https://ai.example" } };
-  const send = async (fields: Record<string, string>, name: string): Promise<string> => {
-    if (!db) {throw new Error(SKIP);}
+  const bucket = new MemoryBucket();
+  const options = { env: { FILES: bucket, AI_ORIGIN: "https://ai.example" } };
+  const send = async (): Promise<string> => {
     const form = new FormData();
-    for (const [key, value] of Object.entries({ kind: "RESUME", ...fields })) {form.set(key, value);}
-    form.set("file", new File(["%PDF-1.7 resume"], name, { type: "application/pdf" }));
-    const res = await db.call(user, "POST", "/sources", form, { fetch: read }, options);
+    const fields = { kind: "RESUME", textSource: "DEVICE", text: TEXT, fileName: "이력서.pdf", pageCount: "1", residentNumberFound: "false" };
+    for (const [name, value] of Object.entries(fields)) {form.set(name, value);}
+    form.set("file", new File(["%PDF-1.7 resume"], "scan.pdf", { type: "application/pdf" }));
+    const res = await call(user, "POST", "/sources", form, { fetch: read }, options);
     assert.equal(res.status, 201, JSON.stringify(res.body));
     return String(res.data.id);
   };
-  const first = await send({}, "이력서.pdf");
-  assert.equal(await send({}, "이력서.pdf"), first);
-  assert.notEqual(await send({}, "다른 이름.pdf"), first);
-  // The first copy holds no text of the scan, so the one the phone read is stored too, once.
-  const scan = { textSource: "DEVICE", text: TEXT, fileName: "이력서.pdf", pageCount: "1", residentNumberFound: "false" };
-  const scanned = await send(scan, "scan.pdf");
-  assert.notEqual(scanned, first);
-  assert.equal(await send(scan, "scan.pdf"), scanned);
-  assert.equal((await pg.query("SELECT 1 FROM sources WHERE user_id = $1", [user.id])).rows.length, 3);
+  // A client deletes the id it got when the person cancels the upload. That must never be an older entry.
+  const [first, second] = [await send(), await send()];
+  assert.notEqual(second, first);
+  assert.equal(bucket.objects.size, 1);
+  const later = new Date(Date.now() + 60 * 60 * 1000);
+  const remove = async (id: string): Promise<void> => {
+    assert.equal((await call(user, "DELETE", `/sources/${id}`, undefined, {}, options)).status, 204);
+    await purgeFiles(pg.query, { files: bucket }, later);
+  };
+  await remove(second);
+  const file = await handle(new Request(`https://core.example/api/v1/sources/${first}/content`, { headers: { authorization: "Bearer scan-test" } }), { APP_ENV: "production", ...options.env }, {
+    now: () => new Date(),
+    query: async (sql, params = []) => {
+      if (sql.includes("rate_limits")) {return { rows: [{ hits: 1 }], rowCount: 1 };}
+      if (sql.includes("access_tokens")) {
+        return { rows: [{ id: user.id, display_name: "scan", locale: "ko", plan: "FREE", created_at: "2026-01-01T00:00:00Z", token_expires_at: "2099-01-01T00:00:00Z" }], rowCount: 1 };
+      }
+      return pg.query(sql, params);
+    },
+  });
+  assert.equal(file.status, 200);
+  assert.equal(await file.text(), "%PDF-1.7 resume");
+  assert.deepEqual((await pg.query("SELECT ocr_text FROM sources WHERE user_id = $1", [user.id])).rows, [{ ocr_text: TEXT }]);
+  await remove(first);
+  assert.equal(bucket.objects.size, 0);
 });

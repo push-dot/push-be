@@ -103,12 +103,12 @@ def capability_block() -> str:
     if os.environ.get("GOOGLE_DRIVE_ENABLED") == "true":
         lines.append(
             "- Google Drive는 사용자가 연결 화면에서 고른 파일만 읽어요. "
-            "고른 파일은 drive_list_files로 확인해요. "
+            "고른 파일은 drive_list_files로 확인하고 내용은 drive_import_file로 읽어요. "
             f"목록에 없는 파일을 물으면 {SCREENS['connections'].ko}에서 그 파일을 골라 달라고 해요. "
             "Drive를 검색하거나 파일을 고치거나 지울 수는 없어요."
         )
     if os.environ.get("NOTION_ENABLED") == "true":
-        lines.append("- Notion은 사용자가 고른 페이지만 읽어요.")
+        lines.append("- Notion은 사용자가 고른 페이지만 읽어요. 가져온 페이지의 내용은 search_career_context로 찾고, 페이지 주소를 알면 notion_import_page로 지금 내용을 읽어요.")
     if os.environ.get("GITHUB_READ_ENABLED") == "true":
         lines.append("- GitHub 저장소는 읽기만 돼요.")
     return "\n".join(lines)

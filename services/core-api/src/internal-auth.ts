@@ -81,7 +81,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/documents\/[^/]+\/edits$/, new Set(["POST"])],
 ];
 
-// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch,
+// User-data writes the AI makes for an account. Everything else act-as can call (GETs, google sync/watch, the current
+// text of a Drive file or Notion page the user picked,
 // all /api/v1/internal/* code, vault, browser log routes) is a read or infrastructure, not an AI write.
 export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]> = [
   [/^\/api\/v1\/postings$/, new Set(["POST"])],
@@ -93,8 +94,6 @@ export const AI_WRITE_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string
   [/^\/api\/v1\/me\/profile$/, new Set(["PATCH"])],
   [/^\/api\/v1\/calendar\/events$/, new Set(["POST"])],
   [/^\/api\/v1\/calendar\/events\/[^/]+$/, new Set(["PATCH", "DELETE"])],
-  [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
-  [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/google\/events$/, new Set(["POST"])],
   [/^\/api\/v1\/applications\/[^/]+$/, new Set(["PATCH"])],
   [/^\/api\/v1\/posts$/, new Set(["POST"])],

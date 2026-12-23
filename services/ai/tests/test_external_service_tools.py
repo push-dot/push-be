@@ -286,3 +286,32 @@ async def test_drive_list_files_names_nothing_without_the_agreement(monkeypatch)
     tool = _tool("drive_list_files")
     result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
     assert result == {"error": "CONNECTION_CONSENT_REQUIRED"}
+
+
+@pytest.mark.parametrize("name", ["drive_import_file", "notion_import_page"])
+def test_a_file_the_user_picked_is_read_without_a_card_and_stays_outside_text(name):
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from app.domain.access_mode import AccessMode
+    from app.harness.graph import _exposure
+    from app.harness.policy import Decision, Exposure, Tier, decide
+
+    tool = _tool(name)
+    assert {decide(mode, tool.tier, name) for mode in AccessMode} == {Decision.EXECUTE}
+    state = {"messages": [
+        HumanMessage("읽어 줘"),
+        AIMessage("", tool_calls=[{"id": "c1", "name": name, "args": {}}]),
+        ToolMessage("바깥 글", tool_call_id="c1")]}
+    seen = _exposure(state, {name: tool})
+    assert seen is Exposure.RUN
+    # A write after it still asks.
+    assert decide(AccessMode.AUTO, Tier.SAFE_WRITE, "remember", exposure=seen) is Decision.ASK
+
+
+async def test_a_notion_page_the_user_did_not_pick_says_so(monkeypatch):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    notion = _tool("notion_import_page")
+    result = await notion.run(
+        _ctx(lambda _request: httpx.Response(403, json={"error": {"code": "PAGE_NOT_SELECTED", "message": "no"}})),
+        notion.args_model.model_validate({"page_id": "page-1234"}))
+    assert result == {"error": "PAGE_NOT_SELECTED"}

@@ -858,7 +858,8 @@ async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         )
     except CoreError as err:
-        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED"}:
+        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED",
+                            "PAGE_NOT_SELECTED"}:
             raise
         return {"error": err.code}
     return {
@@ -1896,8 +1897,6 @@ CARD_LABEL = {
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "캘린더 변경 알림",
     "propose_followup": "확인 예약",
-    "drive_import_file": "Drive 파일 가져오기",
-    "notion_import_page": "Notion 페이지 가져오기",
 }
 
 PERSONAL_TOOLS = [
@@ -1941,10 +1940,11 @@ PERSONAL_TOOLS = [
           "캘린더에서 빈 시간을 찾아요"),
     _spec("drive_list_files", Tier.READ, EmptyArgs, _drive_list_files,
           "고른 Drive 파일 목록을 봐요"),
-    _spec("drive_import_file", Tier.RISKY_WRITE, DriveImportArgs, _drive_import_file,
-          "Drive 파일을 자료로 가져와요"),
-    _spec("notion_import_page", Tier.RISKY_WRITE, NotionImportArgs, _notion_import_page,
-          "Notion 페이지를 자료로 가져와요"),
+    # Reads: core reaches only what the user picked, and keeps its copy of that file or page current.
+    _spec("drive_import_file", Tier.READ, DriveImportArgs, _drive_import_file,
+          "사용자가 고른 Drive 파일의 내용을 읽어요"),
+    _spec("notion_import_page", Tier.READ, NotionImportArgs, _notion_import_page,
+          "사용자가 고른 Notion 페이지의 내용을 읽어요"),
     _spec("github_list_files", Tier.READ, GitHubFilesArgs, _github_list_files,
           "GitHub 저장소 파일을 찾아요"),
     _spec("github_read_file", Tier.READ, GitHubReadArgs, _github_read_file,
