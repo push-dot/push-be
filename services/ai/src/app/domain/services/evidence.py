@@ -125,6 +125,12 @@ class EvidenceService:
                 return await read_pdf_text(data)
             except Exception:
                 raise unreadable_source() from None
+        from app.rag.readers import DOCX, docx_text
+        if src.mime_type == DOCX:
+            try:
+                return mask_resident_numbers(await asyncio.to_thread(docx_text, data))
+            except Exception:
+                raise unreadable_source() from None
         if src.mime_type.startswith("text/") or src.file_name.lower().endswith(
                 (".txt", ".md", ".markdown")):
             return mask_resident_numbers(data.decode("utf-8", errors="replace"))
