@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from uuid import UUID, uuid4
+from unittest.mock import AsyncMock
 
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
@@ -256,6 +257,7 @@ async def _steer_rows(monkeypatch, *, resume: dict, text: str) -> Rows:
 
 
 async def test_first_message_pasted_posting_is_saved_once(monkeypatch):
+    monkeypatch.setattr("app.harness.runtime.about_flow", AsyncMock(return_value=True))
     text = "예시랩 백엔드 채용\n주요 업무\n- 결제 API\n이 공고로 이력서 분석해 줘"
     rows = await _steer_rows(
         monkeypatch,

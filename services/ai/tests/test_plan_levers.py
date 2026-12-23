@@ -24,7 +24,7 @@ ULTRA = "anthropic/claude-opus-5-5"
 EMPLOYER_ULTRA = "anthropic/claude-fable-5-1"
 PIN = {"allow_fallbacks": False, "data_collection": "deny"}
 DEEPSEEK_US = {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **PIN}
-ANTHROPIC_US = {"order": ["anthropic"], "only": ["anthropic"], **PIN}
+ANTHROPIC_US = {"only": ["anthropic"], **PIN}
 VISION_US = {"only": ["deepinfra"], "zdr": True, **PIN}
 
 

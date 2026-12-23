@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import AsyncMock
 
 import httpx
 from langchain_core.messages import ToolMessage
@@ -139,7 +140,8 @@ async def test_a_retried_job_leaves_the_gate_it_opened_for_the_person():
     assert answered == [], "the retry did not answer the gate with its own question"
 
 
-async def test_a_new_message_still_answers_the_waiting_text_gate():
+async def test_a_new_message_still_answers_the_waiting_text_gate(monkeypatch):
+    monkeypatch.setattr("app.harness.runtime.about_flow", AsyncMock(return_value=True))
     rows = Rows({"company_id": None, "resume_state": {"status": "active", "phase": "mode_select"}})
     seen: list = []
     runtime, _svc = _runtime(rows, seen)

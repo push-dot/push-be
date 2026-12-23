@@ -77,7 +77,7 @@ async def test_chat_sends_auth_messages_and_parses_usage():
     assert req.headers["x-title"] == "push"
     body = json.loads(req.content)
     assert body == {"model": "anthropic/claude-sonnet-5-5", "reasoning": {"effort": "low"},
-                    "provider": {"order": ["anthropic"], "only": ["anthropic"], **PIN},
+                    "provider": {"only": ["anthropic"], **PIN},
                     "messages": [{"role": "system", "content": "be brief"},
                                  {"role": "user", "content": "hi"}]}
     await c.aclose()
@@ -101,7 +101,7 @@ async def test_chat_pins_us_providers_and_exa_search_on_every_request():
     first, second = (json.loads(r.content) for r in seen)
     assert first["provider"] == {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **PIN}
     assert first["plugins"] == [{"id": "web", "engine": "exa"}]
-    assert second["provider"] == {"order": ["anthropic"], "only": ["anthropic"], **PIN}
+    assert second["provider"] == {"only": ["anthropic"], **PIN}
     assert "plugins" not in second
 
 

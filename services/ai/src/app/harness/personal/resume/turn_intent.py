@@ -23,10 +23,10 @@ def obvious_flow_reply(text: str, labels: list[str]) -> bool:
     return any(str(label).strip() and str(label).strip().lower() in lowered for label in labels)
 
 
-async def about_flow(llm: object, title: str, labels: list[str], text: str) -> bool:
+async def about_flow(llm: object, title: str, labels: list[str], text: str) -> bool | None:
     """Whether the typed text answers or adjusts the open document work.
 
-    Unclear output, a timeout, or any error keeps today's behaviour: the text belongs to the flow.
+    None when nobody can say (unclear output, a timeout, any error): the ordinary turn then decides, with the card named.
     """
     options = ", ".join(str(label).strip() for label in labels if str(label).strip()) or "없음"
     prompt = (
@@ -43,7 +43,10 @@ async def about_flow(llm: object, title: str, labels: list[str], text: str) -> b
             _FLOW_TIMEOUT_S,
         )
     except Exception as err:
-        logger.warning("flow check failed, the text stays with the document work: %s", type(err).__name__)
-        return True
-    answer = message_text(reply).strip().upper().rstrip(".!")
-    return answer != "OTHER"
+        logger.warning("flow check failed: %s", type(err).__name__)
+        return None
+    answer = message_text(reply).strip().upper()
+    if not answer.startswith(("FLOW", "OTHER")):
+        logger.warning("flow check gave no clear answer")
+        return None
+    return answer.startswith("FLOW")

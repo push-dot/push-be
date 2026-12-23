@@ -81,7 +81,7 @@ test("a model call is pinned to approved US providers and the container's provid
   assert.equal(sent.headers.get("x-title"), "push");
   const body: unknown = await sent.json();
   assert.ok(isJsonObject(body));
-  assert.deepEqual(body.provider, { order: ["anthropic"], only: ["anthropic"], allow_fallbacks: false, data_collection: "deny" });
+  assert.deepEqual(body.provider, { only: ["anthropic"], allow_fallbacks: false, data_collection: "deny" });
   assert.equal("models" in body, false);
   assert.deepEqual(body.messages, [{ role: "user", content: "hi" }]);
 });
