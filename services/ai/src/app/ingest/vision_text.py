@@ -123,10 +123,12 @@ async def _record_ocr_usage(
     from app.claimctx import LostClaim
     from app.clock import utcnow
     from app.domain import entities as ent
+    from app.framework.models import _apply_usage
     from app.infrastructure.store_ai import AiUsageStore
 
-    meta = getattr(reply, "usage_metadata", None) or {}
-    tokens_in, tokens_out = int(meta.get("input_tokens") or 0), int(meta.get("output_tokens") or 0)
+    usage: dict = {}
+    _apply_usage(reply, usage)
+    tokens_in, tokens_out = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
     try:
         # The id is per source, so a retry that calls the model again adds its real second call.
         await AiUsageStore(db).create(
@@ -138,9 +140,7 @@ async def _record_ocr_usage(
                 managed=True,
                 input_tokens=tokens_in,
                 output_tokens=tokens_out,
-                cost_micro_credits=ent.ai_cost_micro_credits(
-                    "OPENAI", model, tokens_in, tokens_out
-                ),
+                cost_micro_credits=ent.credits_for(ent.model_cost_micro(model, usage)),
                 status=ent.USAGE_SETTLED,
                 created_at=utcnow(),
             )

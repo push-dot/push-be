@@ -110,7 +110,7 @@ class _BilledGate(Gate):
         self.usage.rows[usage_id] = {"status": "RESERVED", "tokens": (0, 0)}
         return usage_id
 
-    async def _settle(self, usage_id, model, input_tokens, output_tokens, generation=None):
+    async def _settle(self, usage_id, model, input_tokens, output_tokens, generation=None, *, cost=None):
         await self.usage.settle(usage_id, input_tokens, output_tokens, 0, generation)
 
     async def _release(self, usage_id, generation=None):

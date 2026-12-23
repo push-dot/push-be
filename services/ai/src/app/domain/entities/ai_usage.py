@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field
 
 from app.domain.entities.base import Model
 
+logger = logging.getLogger(__name__)
+
 AI_PROVIDERS = {"OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"}
 EFFORTS = {"LOW", "MEDIUM", "HIGH", "MAX"}
 
@@ -44,36 +46,27 @@ OPENAI_MODELS = [
                 label="DeepSeek V4.1 Flash 1017"),
 ]
 
-# Model list price in micro-USD per 1M tokens (input, output).
-# A use is charged at CREDIT_MULTIPLIER.
-# Each price is the most expensive standard endpoint among the pinned providers
-# (plan_levers._US_PROVIDERS), read 2026-12-14 from openrouter.ai/api/v1/models/<model>/endpoints.
+# The rule for every AI use: credits taken = the cost OpenRouter reports for the request x CREDIT_MULTIPLIER.
+# This table only estimates holds and stands in for a missing cost (model_cost_micro logs that).
+# Micro-USD per 1M tokens: (input, output, cache read, cache write), the most expensive standard endpoint among the
+# pinned providers (plan_levers._US_PROVIDERS), read 2026-12-23 from openrouter.ai/api/v1/models/<model>/endpoints.
 # Opt-in speed tiers (fast, ultrafast, spot, flex) are left out: a pinned call never asks for them.
-# Cache reads and writes are not metered, so they bill at the input rate (never below real cost).
+# An endpoint without a cache write price bills those tokens as input.
 # Changing a model setting without adding its price here fails test_model_prices.
-# Vision OCR (fix/resume-extract-unreadable, not on develop yet) calls model_free pinned to deepinfra;
-# their standard endpoints are at most 0.098 in / 0.90 out USD (2026-12-14), under the deepseek rate below.
-# That call passes no AiUsageCallback, so it is unmetered: pass model=levers.model when it lands.
-MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
-    # fireworks/us 0.45 / 1.80 USD
-    "deepseek/deepseek-v4.1-flash": (450_000, 1_800_000),
-    "deepseek/deepseek-v4.1-flash-1017": (450_000, 1_800_000),
-    # together 0.24 / 0.96 USD (highest non-speed-tier pinned endpoint, read 2026-12-18)
-    "deepseek/deepseek-v4.1-flash-1214": (240_000, 960_000),
-    # anthropic 0.10 / 0.50 USD
-    "anthropic/claude-haiku-5-5": (100_000, 500_000),
-    # anthropic 2 / 10 USD
-    "anthropic/claude-sonnet-5-5": (2_000_000, 10_000_000),
-    # anthropic 4 / 20 USD
-    "anthropic/claude-opus-5-5": (4_000_000, 20_000_000),
-    # anthropic 10 / 50 USD
-    "anthropic/claude-fable-5-1": (10_000_000, 50_000_000),
-    # openai 0.10 / 0.50 USD
-    "openai/gpt-6-luna": (100_000, 500_000),
-    # openai 1 / 5 USD
-    "openai/gpt-6.1-terra": (1_000_000, 5_000_000),
-    # openai 0.02 USD input only
-    "openai/text-embedding-3-small": (20_000, 0),
+MODEL_MICRO_PER_1M: dict[str, tuple[int, int, int, int]] = {
+    # fireworks/us
+    "deepseek/deepseek-v4.1-flash": (450_000, 1_800_000, 9_000, 450_000),
+    "deepseek/deepseek-v4.1-flash-1017": (450_000, 1_800_000, 9_000, 450_000),
+    # together/us
+    "deepseek/deepseek-v4.1-flash-1214": (300_000, 1_200_000, 6_000, 300_000),
+    # shortcut: five times this above 100,000 prompt tokens, add the step when a turn can get that long.
+    "anthropic/claude-haiku-5-5": (100_000, 500_000, 10_000, 125_000),
+    "anthropic/claude-sonnet-5-5": (2_000_000, 10_000_000, 100_000, 2_500_000),
+    "anthropic/claude-opus-5-5": (4_000_000, 20_000_000, 200_000, 5_000_000),
+    "anthropic/claude-fable-5-1": (10_000_000, 50_000_000, 250_000, 12_500_000),
+    "openai/gpt-6-luna": (100_000, 500_000, 10_000, 125_000),
+    "openai/gpt-6.1-terra": (1_000_000, 5_000_000, 50_000, 1_250_000),
+    "openai/text-embedding-3-small": (20_000, 0, 20_000, 20_000),
 }
 
 
@@ -82,16 +75,40 @@ MODEL_MICRO_PER_1M: dict[str, tuple[int, int]] = {
 CREDIT_MULTIPLIER = Fraction(5, 2)
 
 
-def ai_cost_micro_credits(provider: str, model: str, in_tokens: int, out_tokens: int) -> int:
-    if provider != "OPENAI":
-        return 0
+def _table_cost_micro(model: str, usage: dict) -> Fraction:
     rates = MODEL_MICRO_PER_1M.get(model.removesuffix(":online"))
     if rates is None:
         # A priceless model is a CI failure; at run time bill the dearest rate rather than nothing.
-        logging.getLogger(__name__).error("no price for model %r", model)
+        logger.error("no price for model %r", model)
         rates = max(MODEL_MICRO_PER_1M.values())
-    cost = Fraction(in_tokens * rates[0] + out_tokens * rates[1], 1_000_000)
-    return math.ceil(cost * CREDIT_MULTIPLIER)
+    read, write = usage.get("cache_read") or 0, usage.get("cache_write") or 0
+    fresh = max((usage.get("input_tokens") or 0) - read - write, 0)
+    counts = (fresh, usage.get("output_tokens") or 0, read, write)
+    return Fraction(sum(n * rate for n, rate in zip(counts, rates, strict=True)), 1_000_000)
+
+
+def model_cost_micro(model: str, usage: dict) -> Fraction:
+    """What one request cost, in micro-USD: the cost OpenRouter reported, else the price table and a log line.
+
+    usage: input_tokens (all of them, cached ones too), output_tokens, cache_read, cache_write, cost_usd."""
+    cost = usage.get("cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost) and cost > 0:
+        return Fraction(str(cost)) * 1_000_000
+    if not (usage.get("input_tokens") or usage.get("output_tokens")):
+        return Fraction(0)
+    logger.warning("no reported cost for %s, the price table is used", model)
+    return _table_cost_micro(model, usage)
+
+
+def credits_for(cost_micro: Fraction) -> int:
+    return math.ceil(cost_micro * CREDIT_MULTIPLIER)
+
+
+def ai_cost_micro_credits(provider: str, model: str, in_tokens: int, out_tokens: int) -> int:
+    """An estimate for a hold. A finished request is charged with model_cost_micro."""
+    if provider != "OPENAI":
+        return 0
+    return credits_for(_table_cost_micro(model, {"input_tokens": in_tokens, "output_tokens": out_tokens}))
 
 
 USAGE_RESERVED = "RESERVED"
@@ -119,6 +136,8 @@ class AiUsage(Model):
 
 class AICompletion(BaseModel):
     text: str
+    # What model_cost_micro reads, for a caller that charges the call itself.
+    usage: dict = Field(default_factory=dict, exclude=True)
     input_tokens: int
     output_tokens: int
     usage_id: Optional[UUID] = None

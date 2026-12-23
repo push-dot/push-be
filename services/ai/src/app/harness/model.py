@@ -14,6 +14,7 @@ from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import provider_failure
+from app.framework.tasks import spawn
 from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
 
@@ -65,6 +66,8 @@ class GateModel:
     """Tool-calling chat model behind AIGate. One credit reservation per turn."""
 
     tier: str = "main"
+    # The model of the latest request: the price table's key when its cost is missing.
+    asked: str = ""
 
     def __init__(self, gate, user_id, ai: ent.AiOptions, job_id, turn: dict,
                  tools=(), cls=None, http_async_client=None):
@@ -122,10 +125,14 @@ class GateModel:
         config = self._config()
         model = model or self.ai.model
         web = bool(self.ai.web_search)
+        self.asked = model
         lc = chat_model_for(
             PlanLevers(model, self.ai.effort, "", "", "", 0), permit=self.permit(),
             web_search=web, streaming=True, config=config, cls=self.cls,
             http_async_client=self.http_async_client)
+        if hasattr(lc, "_unreported"):
+            lc._unreported = self.turn.setdefault("unreported", {})
+            self.turn["owner"] = (self.user_id, self.job_id)
         store = getattr(self.gate, "usage", None)
         callback = None
         if store is not None and self.turn.get("usage_id") is not None:
@@ -138,9 +145,10 @@ class GateModel:
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
         return runnable, invoke
 
-    def _add_usage(self, reply) -> None:
+    def _add_usage(self, reply, model: str | None = None) -> None:
         usage: dict = {}
         _apply_usage(reply, usage)
+        self.turn["spent"] = self.turn.get("spent", 0) + ent.model_cost_micro(model or self.asked or self.ai.model, usage)
         self.turn["input_tokens"] = self.turn.get("input_tokens", 0) + usage.get("input_tokens", 0)
         added = usage.get("output_tokens", 0)
         self.turn["output_tokens"] = self.turn.get("output_tokens", 0) + added
@@ -232,6 +240,9 @@ class GateModel:
 
 
 async def settle_turn(gate, turn: dict, ok: bool) -> None:
+    if turn.get("unreported") and hasattr(gate, "charge_unreported"):
+        # OpenRouter knows the cost of a request that was cut a few seconds later; the turn does not wait for it.
+        spawn(gate.charge_unreported(turn), name="ai.charge_unreported")
     usage_id = turn.get("usage_id")
     if usage_id is None:
         return
@@ -240,6 +251,6 @@ async def settle_turn(gate, turn: dict, ok: bool) -> None:
     if ok or turn.get("input_tokens", 0) or turn.get("output_tokens", 0):
         await gate._settle(usage_id, turn.get("model") or "",
                            turn.get("input_tokens", 0), turn.get("output_tokens", 0),
-                           generation)
+                           generation, cost=turn.get("spent", 0))
     else:
         await gate._release(usage_id, generation)

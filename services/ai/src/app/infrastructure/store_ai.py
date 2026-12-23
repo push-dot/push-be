@@ -138,6 +138,13 @@ class AiUsageStore(Store):
             + " RETURNING reservation_gen",
             *values))
 
+    async def add_once(self, u: AiUsage) -> None:
+        await self.q().execute(
+            f"INSERT INTO ai_usage ({_USAGE_COLS}) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING",
+            u.id, u.user_id, u.operation_id, u.provider, u.model, u.managed,
+            u.input_tokens, u.output_tokens, u.cost_micro_credits, u.status, u.created_at)
+
     async def sum_cost_since(self, user_id: UUID, since: datetime) -> int:
         return await self.q().fetchval(
             "SELECT COALESCE(SUM(cost_micro_credits), 0) FROM ai_usage "

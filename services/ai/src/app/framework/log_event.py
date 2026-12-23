@@ -14,6 +14,7 @@ MEMORY_SAVED = "memory.saved"
 STREAM_STALLED = "stream.stalled"
 MODEL_REFUSED = "model.refused"
 TURN_EMPTY_REPLY = "turn.empty_reply"
+TASK_FAILED = "task.failed"
 
 EVENTS = frozenset(
     {
@@ -25,6 +26,7 @@ EVENTS = frozenset(
         STREAM_STALLED,
         MODEL_REFUSED,
         TURN_EMPTY_REPLY,
+        TASK_FAILED,
     }
 )
 
