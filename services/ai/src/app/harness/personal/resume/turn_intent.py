@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 from langchain_core.messages import HumanMessage
 
 from app.harness.memory import _invoke, message_text
+
+logger = logging.getLogger(__name__)
 
 # A reply that answers a waiting card in words rather than by tap.
 _ANSWER_WORDS = ("피드백만", "그만", "취소", "중단", "닫기")
@@ -39,7 +42,8 @@ async def about_flow(llm: object, title: str, labels: list[str], text: str) -> b
             _invoke(llm, [HumanMessage(content=prompt)]),  # type: ignore[no-untyped-call]
             _FLOW_TIMEOUT_S,
         )
-    except Exception:
+    except Exception as err:
+        logger.warning("flow check failed, the text stays with the document work: %s", type(err).__name__)
         return True
     answer = message_text(reply).strip().upper().rstrip(".!")
     return answer != "OTHER"

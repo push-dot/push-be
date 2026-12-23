@@ -81,7 +81,7 @@ test("a model call is pinned to approved US providers and the container's provid
   assert.equal(sent.headers.get("x-title"), "push");
   const body: unknown = await sent.json();
   assert.ok(isJsonObject(body));
-  assert.deepEqual(body.provider, { only: ["anthropic"], allow_fallbacks: false, data_collection: "deny" });
+  assert.deepEqual(body.provider, { order: ["anthropic"], only: ["anthropic"], allow_fallbacks: false, data_collection: "deny" });
   assert.equal("models" in body, false);
   assert.deepEqual(body.messages, [{ role: "user", content: "hi" }]);
 });
@@ -99,7 +99,7 @@ test("deepseek flash is pinned to together and fireworks", async () => {
   assert.ok(sent);
   const body: unknown = await sent.json();
   assert.ok(isJsonObject(body));
-  assert.deepEqual(body.provider, { only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny" });
+  assert.deepEqual(body.provider, { order: ["together", "fireworks"], only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny" });
 });
 
 test("a model with no approved provider is refused and nothing is sent", async () => {
@@ -166,7 +166,7 @@ test("every Code tier model and its OpenRouter id has a provider pin", () => {
     assert.ok(providerFor(routed), `${routed} has no provider pin`);
   }
   assert.deepEqual(providerFor("deepseek/deepseek-v4.1-flash-1017:online"), {
-    only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny",
+    order: ["together", "fireworks"], only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny",
   });
   assert.equal(providerFor("meta/llama"), null);
 });

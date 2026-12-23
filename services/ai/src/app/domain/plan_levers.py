@@ -84,7 +84,8 @@ def provider_for(model: str, *, vision: bool = False) -> dict:
         }
     for name, only in _US_PROVIDERS:
         if base == name or (name.endswith("/") and base.startswith(name)):
-            return {"only": list(only), "allow_fallbacks": False, "data_collection": "deny"}
+            # `order` names the same companies: without it, allow_fallbacks=False stops at the first one, even on a 429.
+            return {"order": list(only), "only": list(only), "allow_fallbacks": False, "data_collection": "deny"}
     from app.domain.errors import not_configured
     raise not_configured("model " + base + " has no approved provider")
 
