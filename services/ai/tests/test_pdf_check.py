@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import io
+import zlib
 from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from PIL import Image, ImageDraw
-from reportlab.lib.utils import ImageReader
-from reportlab.pdfgen.canvas import Canvas
 
 from app.api.routers.internal import router
 from app.ingest import vision_text
@@ -21,38 +18,57 @@ TEXT = "Backend engineer with five years of payment systems"
 NUMBER = "900101-1234567"
 
 
-def _photo(words: str = "SCANNED PAGE") -> ImageReader:
-    image = Image.new("RGB", (600, 800), "white")
-    ImageDraw.Draw(image).text((60, 100), words, fill="black")
-    return ImageReader(image)
+# CI has no library that writes PDFs, so the few objects are written here. A picture is its grey values.
+PHOTO = bytes([255] * 1000 + [0] * 1000)
+WHITE = bytes([255] * 2000)
+
+
+def _file(*pages: tuple[bytes, bytes]) -> bytes:
+    """(drawing commands, grey picture named /P) for each page."""
+    objects = [b"<</Type/Catalog/Pages 2 0 R>>", b"", b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    kids = []
+    for commands, picture in pages:
+        at = len(objects) + 1
+        kids.append(b"%d 0 R" % at)
+        packed = zlib.compress(picture)
+        objects += [
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents %d 0 R"
+            b"/Resources<</Font<</F 3 0 R>>/XObject<</P %d 0 R>>>>>>" % (at + 1, at + 2),
+            b"<</Length %d>>stream\n%s\nendstream" % (len(commands), commands),
+            b"<</Type/XObject/Subtype/Image/Width 40/Height 50/ColorSpace/DeviceGray/BitsPerComponent 8"
+            b"/Filter/FlateDecode/Length %d>>stream\n%s\nendstream" % (len(packed), packed),
+        ]
+    objects[1] = b"<</Type/Pages/Kids[%s]/Count %d>>" % (b" ".join(kids), len(kids))
+    out, starts = b"%PDF-1.7\n", []
+    for number, body in enumerate(objects, 1):
+        starts.append(len(out))
+        out += b"%d 0 obj%s endobj\n" % (number, body)
+    table = b"".join(b"%010d 00000 n \n" % start for start in starts)
+    return out + (b"xref\n0 %d\n0000000000 65535 f \n%strailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF"
+                  % (len(objects) + 1, table, len(objects) + 1, len(out)))
 
 
 def _pdf(*pages) -> bytes:
     """Each page is a list of drawings: a text line or a picture."""
-    out = io.BytesIO()
-    canvas = Canvas(out, pagesize=(600, 800))
+    made = []
     for drawings in pages:
-        for at, item in enumerate(drawings):
-            if isinstance(item, str):
-                canvas.drawString(50, 750 - 20 * at, item)
-            else:
-                canvas.drawImage(item, 0, 0, 600, 800)
-        canvas.showPage()
-    canvas.save()
-    return out.getvalue()
+        commands = [b"BT /F 12 Tf 50 %d Td (%s) Tj ET" % (750 - 20 * at, item.encode()) if isinstance(item, str)
+                    else b"q 600 0 0 800 0 0 cm /P Do Q" for at, item in enumerate(drawings)]
+        made.append((b"\n".join(commands), next((item for item in drawings if isinstance(item, bytes)), WHITE)))
+    return _file(*made)
 
 
 @pytest.mark.parametrize(("pages", "readable", "scanned"), [
     ([[TEXT]], True, False),
-    ([[_photo()]], False, True),
+    ([[PHOTO]], False, True),
     # Readable pages and one scanned page.
-    ([[TEXT], [_photo()], [TEXT]], True, True),
+    ([[TEXT], [PHOTO], [TEXT]], True, True),
     # A page number on a scan does not make it readable text.
-    ([[TEXT], [_photo(), "- 2 -"]], True, True),
+    ([[TEXT], [PHOTO, "- 2 -"]], True, True),
     # A cover with a short title, a blank page and a page of white are no scans.
-    ([["Portfolio"], [], [ImageReader(Image.new("RGB", (60, 80), "white"))], [TEXT]], True, False),
+    ([["Portfolio"], [], [WHITE], [TEXT]], True, False),
     # A picture on a page that has text.
-    ([[_photo(), TEXT]], True, False),
+    ([[PHOTO, TEXT]], True, False),
 ])
 async def test_which_pages_count_as_a_scan(pages, readable, scanned):
     found = await check_pdf(_pdf(*pages))
@@ -60,12 +76,8 @@ async def test_which_pages_count_as_a_scan(pages, readable, scanned):
 
 
 async def test_text_drawn_as_lines_counts_as_a_scan():
-    out = io.BytesIO()
-    canvas = Canvas(out, pagesize=(600, 800))
-    for x in range(50, 500, 20):
-        canvas.line(x, 700, x + 10, 720)
-    canvas.save()
-    assert (await check_pdf(out.getvalue()))["scannedPage"] is True
+    lines = b"\n".join(b"%d 700 m %d 720 l S" % (x, x + 10) for x in range(50, 500, 20))
+    assert (await check_pdf(_file((lines, WHITE))))["scannedPage"] is True
 
 
 async def test_a_number_comes_back_masked():

@@ -54,3 +54,30 @@ for (const found of [false, true]) {
     assert.deepEqual([item.textQuality, item.originalRemovedReason], ["READABLE", found ? "RESIDENT_NUMBER" : null]);
   });
 }
+
+const read: typeof fetch = async () => Response.json({ data: { readable: true, scannedPage: false, residentNumber: false, text: null } });
+
+test("the same file sent again stays one file, a file with another name or text does not", { skip: URL_ ? false : SKIP }, async () => {
+  if (!db) {throw new Error(SKIP);}
+  const { pg } = db;
+  const user = await db.person("FREE");
+  const options = { env: { FILES: new MemoryBucket(), AI_ORIGIN: "https://ai.example" } };
+  const send = async (fields: Record<string, string>, name: string): Promise<string> => {
+    if (!db) {throw new Error(SKIP);}
+    const form = new FormData();
+    for (const [key, value] of Object.entries({ kind: "RESUME", ...fields })) {form.set(key, value);}
+    form.set("file", new File(["%PDF-1.7 resume"], name, { type: "application/pdf" }));
+    const res = await db.call(user, "POST", "/sources", form, { fetch: read }, options);
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+    return String(res.data.id);
+  };
+  const first = await send({}, "이력서.pdf");
+  assert.equal(await send({}, "이력서.pdf"), first);
+  assert.notEqual(await send({}, "다른 이름.pdf"), first);
+  // The first copy holds no text of the scan, so the one the phone read is stored too, once.
+  const scan = { textSource: "DEVICE", text: TEXT, fileName: "이력서.pdf", pageCount: "1", residentNumberFound: "false" };
+  const scanned = await send(scan, "scan.pdf");
+  assert.notEqual(scanned, first);
+  assert.equal(await send(scan, "scan.pdf"), scanned);
+  assert.equal((await pg.query("SELECT 1 FROM sources WHERE user_id = $1", [user.id])).rows.length, 3);
+});

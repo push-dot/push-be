@@ -104,20 +104,8 @@ const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> =>
   };
 };
 
-export const createSource = async (ctx: Ctx): Promise<Response> => {
-  const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
-  const { fileName, mime, payload, quality, text, pageCount, removed } = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
-  const sha = hex(await crypto.subtle.digest("SHA-256", payload));
-  const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
-  const shared = await one(ctx.deps.query, "SELECT 1 AS hit FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey]);
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, shared ? 0 : payload.length);
-  const id = crypto.randomUUID();
-  const docKind = upload.kind.trim().slice(0, 40) || null;
-  const bucket = requireFilesBucket(ctx.env.FILES);
-  // A queued purge may already have picked this key; drop it before the row that uses it lands.
-  await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
-  await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
-  const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
+/** The row of a new file. When it cannot be written, the object is queued for deletion. */
+const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string, docKind: string | null, { quality, text, pageCount, removed }: NewSource): Promise<void> => {
   try {
     try {
       await (quality === "UNKNOWN" ? query(ctx.deps.query,
@@ -136,6 +124,26 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
     await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => undefined);
     throw error;
   }
+};
+
+export const createSource = async (ctx: Ctx): Promise<Response> => {
+  const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const source = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
+  const { fileName, mime, payload, quality, text, removed } = source;
+  const sha = hex(await crypto.subtle.digest("SHA-256", payload));
+  const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
+  const same = (await query(ctx.deps.query, "SELECT id, file_name, ocr_text FROM sources WHERE user_id = $1 AND object_key = $2 ORDER BY created_at", [ctx.user.id, objectKey])).rows;
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, same.length > 0 ? 0 : payload.length);
+  // The same file again (library, then chat) stays one file. A scan first stored without its text is not that file.
+  const kept = same.find((row) => row.file_name === fileName && (text === null || row.ocr_text === text));
+  const id = kept ? String(kept.id) : crypto.randomUUID();
+  const docKind = upload.kind.trim().slice(0, 40) || null;
+  const bucket = requireFilesBucket(ctx.env.FILES);
+  // A queued purge may already have picked this key; drop it before the row that uses it lands.
+  await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
+  await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
+  const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
+  if (!kept) {await insertSource(ctx, stored, objectKey, docKind, source);}
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
     type: "ingest",

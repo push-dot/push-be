@@ -91,10 +91,12 @@ export const botsPg = async (url: string) => {
     resetLimits();
     const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json", ...headersExtra });
     if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
+    // The boundary of a form belongs in the header, so Request writes it.
+    if (body instanceof FormData) {headers.delete("content-type");}
     const res = await handle(new Request("https://core.example/api/v1" + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     }), { ...env, ...envExtra }, { query: queryAs(user, realLimits), transaction: pg.transaction, now: () => new Date(), ...extra });
     const text = await res.text();
     const parsed: unknown = text === "" ? {} : JSON.parse(text);

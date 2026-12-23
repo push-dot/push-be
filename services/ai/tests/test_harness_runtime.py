@@ -1598,7 +1598,56 @@ async def test_plain_chat_injects_attached_source_text(monkeypatch):
         HarnessRuntime(service(rows), model_cls=Capture),
         _payload("이력서 봐줘", context={"evidenceIds": [source_id]}),
     )
-    assert any(text in str(getattr(message, "content", "")) for message in seen)
+    said = [str(getattr(message, "content", "")) for message in seen]
+    block = next(index for index, content in enumerate(said) if text in content)
+    # The file has its name and id, the note says it is the one meant, and it stands right before its message.
+    assert f"resume.txt (document_id: {source_id})" in said[block]
+    assert said[block].startswith("사용자가 바로 다음 메시지에 붙인 파일이에요.")
+    assert said[block + 1] == "이력서 봐줘"
+
+
+async def test_an_attached_file_that_cannot_be_opened_now_is_still_named(monkeypatch):
+    async def broken(*_args):
+        raise RuntimeError("storage")
+
+    monkeypatch.setattr(runtime_module, "read_source_text", broken)
+    source_id = "13131313-1313-4313-8313-131313131313"
+    out = await runtime_module._evidence_text(object(), USER, [source_id])
+    assert source_id in out and "could not be read right now" in out
+
+
+async def test_tools_of_a_service_that_is_not_connected_are_not_offered(monkeypatch):
+    from dataclasses import replace
+
+    from app.harness.personal.tools import enabled_personal_tools
+    from app.harness.registry import REGISTRY
+    from tests.harness_fakes import ScriptedLC
+
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+    monkeypatch.setitem(REGISTRY, "personal", replace(REGISTRY["personal"], tools=enabled_personal_tools()))
+    offered, seen = [], []
+
+    class Capture(ScriptedLC):
+        def bind_tools(self, tools, **kwargs):
+            offered.append({tool.name if hasattr(tool, "name") else tool["function"]["name"] for tool in tools})
+            return super().bind_tools(tools, **kwargs)
+
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(str(message.content) for message in messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    class Connections(Rows):
+        async def fetchrow(self, sql, *args):
+            if "FROM google_drive_connections" in sql:
+                return {"gmail": False, "calendar": True, "drive": False, "notion": False, "github": True}
+            return await super().fetchrow(sql, *args)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(HarnessRuntime(service(Connections()), model_cls=Capture), _payload("내 드라이브 봐줘"))
+    assert {"search_calendar_events", "github_read_file", "list_calendar_events"} <= offered[-1]
+    assert not {"drive_list_files", "drive_import_file", "notion_import_page"} & offered[-1]
+    assert any("아직 연결하지 않은 서비스: Google Drive, Notion." in content for content in seen)
 
 
 async def test_evidence_text_caps_each_document_and_marks_truncation():
@@ -1619,7 +1668,8 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
     ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
     out = await runtime_module._evidence_text(rows, USER, ids)
     assert SOURCE_TEXT_TRUNCATED in out
-    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + 120
+    headings = sum(len(f"### resume.txt (document_id: {source_id})\n\n\n") for source_id in ids)
+    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + headings
 
 
 async def test_evidence_text_reports_an_unreadable_source_instead_of_text():

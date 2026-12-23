@@ -46,6 +46,7 @@ from app.harness.personal.resume.turn_intent import (
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
+from app.harness.personal.connections import unconnected
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
 from app.harness.reply_lang import lang_of_turn, named_document_language, turn_lang
@@ -54,6 +55,7 @@ from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
     SOURCE_TEXT_TOTAL_CAP,
     SOURCE_TEXT_TRUNCATED,
+    UNREAD_NOTES,
     UNREADABLE_NOTE,
     read_source_text,
 )
@@ -297,8 +299,9 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
     for raw in ids:
         try:
             found = await read_source_text(db, user_id, raw)
-        except Exception:
-            continue
+        except Exception as exc:
+            logging.getLogger(__name__).warning("attached file not read: %s", type(exc).__name__)
+            found = {"error": "TRY_AGAIN", "note": UNREAD_NOTES["TRY_AGAIN"]}
         if found is None:
             continue
         if found.get("error"):
@@ -314,7 +317,7 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
             break
         if len(text) > remaining:
             text = text[:remaining] + SOURCE_TEXT_TRUNCATED
-        parts.append(f"### {found.get('title') or raw}\n{text}")
+        parts.append(f"### {found.get('title') or raw} (document_id: {raw})\n{text}")
         total += len(text)
     return "\n\n".join(parts)
 
@@ -722,6 +725,8 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
+            if spec.id == "personal":
+                state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
             if (spec.id == "personal" and state["messages"]
                         and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(

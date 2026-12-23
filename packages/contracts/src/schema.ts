@@ -6027,7 +6027,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. The same bytes with the same file name again answer 201 with the id already stored; no second file appears. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -7247,8 +7247,12 @@ export interface components {
                  * @description When the event was stored. A joined token has the time of its last row.
                  */
                 at: string;
+                /** Format: date-time */
+                endedAt?: string;
                 /** @description Detail lines the client folds as +N줄 */
                 extra?: string[];
+                /** @description What the step is called on the status line */
+                label?: string;
                 name: string;
                 result?: {
                     [key: string]: unknown;
@@ -7257,11 +7261,18 @@ export interface components {
                 resultLine?: string;
                 /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
                 seq: number;
+                /** Format: date-time */
+                startedAt?: string;
                 /**
                  * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
                  * @enum {string}
                  */
                 state: "run" | "ok" | "err" | "wait";
+                /**
+                 * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+                 * @enum {string}
+                 */
+                status?: "running" | "waiting" | "done" | "failed" | "cancelled";
                 summary: string;
                 /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
                 target?: string;
@@ -8070,8 +8081,12 @@ export interface components {
                 /** @enum {string} */
                 type: "think";
             } | {
+                /** Format: date-time */
+                endedAt?: string;
                 /** @description Detail lines the client folds as +N줄 */
                 extra?: string[];
+                /** @description What the step is called on the status line */
+                label?: string;
                 name: string;
                 /** @description What the tool returned: an object, with error when it failed */
                 result?: {
@@ -8081,11 +8096,18 @@ export interface components {
                 resultLine?: string;
                 /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
                 seq: number;
+                /** Format: date-time */
+                startedAt?: string;
                 /**
                  * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
                  * @enum {string}
                  */
                 state: "run" | "ok" | "err" | "wait";
+                /**
+                 * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+                 * @enum {string}
+                 */
+                status?: "running" | "waiting" | "done" | "failed" | "cancelled";
                 summary: string;
                 /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
                 target?: string;
@@ -9428,8 +9450,12 @@ export interface components {
              * @description When the event was stored
              */
             at: string;
+            /** Format: date-time */
+            endedAt?: string;
             /** @description Detail lines the client folds as +N줄 */
             extra?: string[];
+            /** @description What the step is called on the status line */
+            label?: string;
             name: string;
             /** @description What the tool returned: an object, with error when it failed */
             result?: {
@@ -9439,11 +9465,18 @@ export interface components {
             resultLine?: string;
             /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
             seq: number;
+            /** Format: date-time */
+            startedAt?: string;
             /**
              * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
              * @enum {string}
              */
             state: "run" | "ok" | "err" | "wait";
+            /**
+             * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+             * @enum {string}
+             */
+            status?: "running" | "waiting" | "done" | "failed" | "cancelled";
             summary: string;
             /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
             target?: string;
