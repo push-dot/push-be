@@ -209,3 +209,34 @@ async def test_lost_turn_does_not_wake_the_next_job():
     assert result == "lost"
     assert db.next_calls == []
     assert str(SECOND) not in await box.queue.live_job_ids("q:chat", "ai")
+
+
+async def test_a_notify_job_wakes_the_chat_turn_that_waited_for_it():
+    redis = FakeRedis(decode_responses=True)
+    db = WakeJobs()
+    db.jobs[FIRST] = {**queued(FIRST), "type": "notify", "queue": "q:notify"}
+    db.jobs[SECOND] = queued(SECOND, created_at=NOW.replace(microsecond=1))
+    chat = make_worker(redis, db, {})
+
+    async def push(ctx: JobContext):
+        # The user's next message arrives while the push for the last reply goes out.
+        await chat.queue.add("q:chat", SECOND)
+        assert await chat.process(await read_one(chat, SECOND)) == "delayed"
+        return {}
+
+    notify = Worker(
+        StreamQueue(redis), db, "notify", "worker-n", ["q:notify"], {"notify": push}, 1,
+        now=lambda: NOW)
+    await notify.queue.add("q:notify", FIRST)
+    assert await notify.process(await read_one(notify, FIRST)) == "done"
+    await read_one(chat, SECOND)
+
+
+async def test_waking_a_job_whose_message_is_not_acked_yet_keeps_its_delay():
+    redis = FakeRedis(decode_responses=True)
+    box = make_worker(redis, WakeJobs(), {})
+    await box.queue.add("q:chat", SECOND)
+    await read_one(box, SECOND)
+    await box.queue.delay("q:chat", SECOND, NOW)
+    assert await box.queue.wake("q:chat", SECOND, "ai") is False
+    assert await box.queue.promote_due(NOW) == 1
