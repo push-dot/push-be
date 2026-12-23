@@ -44,15 +44,18 @@ export const availableMicro = async (tx: Query, userId: string, companyId?: stri
   return asBig(charged?.balance_after) - settled - reserved;
 };
 
+/** The amount to hold: `amount`, or all that is left when that is at least `least`. Throws 402 below it. */
 export const reserveCredits = async (
   tx: Query,
-  input: { userId: string; companyId?: string; amount: bigint; now?: Date },
-): Promise<void> => {
-  if (input.amount <= 0n) {return;}
+  input: { userId: string; companyId?: string; amount: bigint; least?: bigint; now?: Date },
+): Promise<bigint> => {
+  if (input.amount <= 0n) {return input.amount;}
   const available = await availableMicro(tx, input.userId, input.companyId);
-  if (available < input.amount) {
+  if (available >= input.amount) {return input.amount;}
+  if (available < (input.least ?? input.amount)) {
     throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", {
       resetAt: nextMonthlyReset(input.now ?? new Date()),
     });
   }
+  return available;
 };

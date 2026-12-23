@@ -4,7 +4,7 @@ import type { DbValue, Query, Transaction } from "../db.ts";
 import { isLockTimeout, isUnique, one } from "../db.ts";
 import { HttpError } from "../http.ts";
 import { reserveCredits } from "./credits.ts";
-import { estimateMicro, maxAttempts, queueFor } from './config.ts';
+import { estimateMicro, leastMicro, maxAttempts, queueFor } from './config.ts';
 import type { Audience, JobType, Plan, QueueName } from './config.ts';
 
 import { boundTransaction, ensureMonthlyGrant, lockOwner } from "../billing/credits.ts";
@@ -189,6 +189,7 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
   ];
   const runAfter = input.runAfter;
   const delayed = runAfter !== undefined;
+  const holdAt = params.length;
   if (hold) {params.push(amount.toString());}
   if (delayed) {params.push(runAfter.toISOString());}
   const openSql = delayed ? INSERT_OPEN_DELAYED : INSERT_OPEN;
@@ -210,12 +211,14 @@ export const enqueueJob = async (db: Query, input: EnqueueInput, transaction?: T
         ownerId: input.companyId ?? input.userId,
         now: input.now ?? new Date(),
       });
-      await reserveCredits(tx, {
+      const held = await reserveCredits(tx, {
         userId: input.userId,
         companyId: input.companyId,
         amount,
+        least: leastMicro(input.type, input.plan),
         now: input.now,
       });
+      params[holdAt] = held.toString();
       return one(tx, reserveSql, params);
     });
     if (!row?.id) {throw new HttpError(500, "INTERNAL", "internal error");}
