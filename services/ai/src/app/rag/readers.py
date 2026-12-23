@@ -23,7 +23,11 @@ def docx_text(data: bytes) -> str:
         if info.file_size > MAX_DOCX_XML:
             raise ValueError("docx body is too large")
         # zipfile never inflates past the declared size (a forged one fails the CRC).
-        root = ElementTree.fromstring(archive.read(info))
+        body = archive.read(info)
+    # Word writes no DOCTYPE, and only a DOCTYPE can declare entities.
+    if b"<!DOCTYPE" in body.replace(b"\0", b""):
+        raise ValueError("docx body declares a document type")
+    root = ElementTree.fromstring(body)
     return "\n".join(
         "".join(t.text or "" for t in p.iter(_W + "t")) for p in root.iter(_W + "p")).strip()
 
