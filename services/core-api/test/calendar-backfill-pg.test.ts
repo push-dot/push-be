@@ -21,6 +21,14 @@ const posting = async (company: string, days: number | null): Promise<string> =>
   return id;
 };
 
+/** The backfill for one user: other test files share the database, and it would add events back to their users. */
+const backfillOf = (user: string): string => {
+  const scoped = BACKFILL.replace("WHERE p.deadline IS NOT NULL", `WHERE a.user_id = '${user}' AND p.deadline IS NOT NULL`)
+    .replace("WHERE p.deadline >=", `WHERE k.user_id = '${user}' AND p.deadline >=`);
+  assert.equal(scoped.split(user).length, 3, "both statements are scoped");
+  return scoped;
+};
+
 const events = (user: string) => sql(
   "SELECT id, posting_id, application_id, revision, title, time_zone, source, type, to_char(starts_at AT TIME ZONE 'Asia/Seoul', 'HH24:MI') AS at FROM calendar_events WHERE user_id = $1 ORDER BY title", [user]);
 
@@ -48,7 +56,7 @@ test("the backfill gives old bookmarks and applications their deadline event, on
   await sql("INSERT INTO calendar_events (id, user_id, type, title, starts_at, ends_at, source, posting_id) SELECT gen_random_uuid(), $1, 'DEADLINE', 'old', now(), now(), 'POSTING', $2::uuid", [user.id, both]);
   assert.equal((await events(user.id)).length, 2);
 
-  await sql(BACKFILL);
+  await sql(backfillOf(user.id));
   const first = await events(user.id);
   const byPosting = new Map(first.map((e) => [e.posting_id === null ? null : String(e.posting_id), e]));
   assert.equal(first.length, 5, "the manual event plus one per posting that earns one");
@@ -62,7 +70,7 @@ test("the backfill gives old bookmarks and applications their deadline event, on
   assert.equal(made.title, "백필북마크 Backend");
   assert.deepEqual([made.type, made.source, made.time_zone, made.at], ["DEADLINE", "POSTING", "Asia/Seoul", "23:59"]);
 
-  await sql(BACKFILL);
-  await sql(BACKFILL);
+  await sql(backfillOf(user.id));
+  await sql(backfillOf(user.id));
   assert.deepEqual(await events(user.id), first, "a rerun changes nothing");
 });
