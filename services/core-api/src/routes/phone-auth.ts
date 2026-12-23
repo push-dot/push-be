@@ -161,7 +161,7 @@ export const sendPhoneCode = async (ctx: Ctx, phone: string) => {
   await query(ctx.deps.query, INSERT_CODE, [id, phone, await sha256Hex(`${id}:${code}`), expires.toISOString(), now]);
   const sender = ctx.deps.sms ?? createSmsSender(ctx.env);
   try {
-    await sender.send(phone, code);
+    await sender.send(phone, code, id);
   } catch (error) {
     // A code nobody received must not hold the resend cooldown.
     await query(ctx.deps.query, DROP_CODE, [id]);

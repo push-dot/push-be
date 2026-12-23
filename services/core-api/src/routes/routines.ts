@@ -1,3 +1,4 @@
+import { errorForLog } from "../error-log.ts";
 import { recordAuditEvent } from "../audit.ts";
 import { strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
@@ -544,7 +545,7 @@ export const runRoutines = async (ctx: Ctx): Promise<number> => {
       if (await runRoutine(ctx, routine, now, dbTime)) {queued += 1;}
     } catch (error) {
       console.error(JSON.stringify({
-        routineError: String(routine.id), message: String(error instanceof Error ? error.message : error),
+        routineError: String(routine.id), message: errorForLog(error),
       }));
     }
   }

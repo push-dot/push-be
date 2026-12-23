@@ -8,7 +8,6 @@ import asyncio
 import logging
 import os
 
-from app.api.errors import redact
 from app.infrastructure.images import image_dir
 
 logger = logging.getLogger(__name__)
@@ -186,8 +185,7 @@ async def _purge(pool, sql: str, period: str) -> list[str]:
     try:
         rows = await pool.fetch(sql, RETENTION[period])
     except Exception as exc:
-        logger.warning("%s purge failed; are the migrations applied? err=%s", period,
-                       redact(f"{type(exc).__name__}: {exc}")[:400])
+        logger.warning("%s purge failed; are the migrations applied? err=%s", period, exc)
         return []
     return [r["key"] for r in rows]
 
@@ -200,8 +198,7 @@ async def _sweep(pool, sql: str, period: str) -> None:
             if not tag or int(tag.split()[-1]) < SWEEP_BATCH:
                 return
     except Exception as exc:
-        logger.warning("%s sweep failed; are the migrations applied? err=%s", period,
-                       redact(f"{type(exc).__name__}: {exc}")[:400])
+        logger.warning("%s sweep failed; are the migrations applied? err=%s", period, exc)
 
 
 async def purge_deleted(pool, storage_dir: str | None) -> None:

@@ -5,6 +5,7 @@
  * as images through OpenCode's read tool.
  */
 
+import { errorForLog } from "./error-log.ts";
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
@@ -129,7 +130,7 @@ export async function storeUpload(
     });
   } catch (error) {
     await bucket.delete(objectKey).catch((error_: unknown) => {
-      console.error(`attachment cleanup failed: ${error_ instanceof Error ? error_.message : String(error_)}`);
+      console.error(`attachment cleanup failed: ${errorForLog(error_)}`);
     });
     throw error;
   }

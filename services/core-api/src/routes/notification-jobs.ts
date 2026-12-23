@@ -1,3 +1,4 @@
+import { errorForLog } from "../error-log.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
@@ -494,7 +495,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   try {
     briefings = await runBriefings(ctx);
   } catch (error) {
-    console.error(JSON.stringify({ briefingError: String(error instanceof Error ? error.message : error) }));
+    console.error(JSON.stringify({ briefingError: errorForLog(error) }));
   }
   const deadlineDay = utcDay(ctx.now, 3);
   const lookback = new Date(ctx.now.getTime() - 2 * DAY_MS).toISOString();
@@ -511,7 +512,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
     watched = await claimAndSend(ctx, async (q) => watchNotices(
       (await query(q, DUE_WATCH, [nowIso, lookback, new Date(ctx.now.getTime() - 30 * DAY_MS).toISOString()])).rows));
   } catch (error) {
-    console.error(JSON.stringify({ postingWatchError: String(error instanceof Error ? error.message : error) }));
+    console.error(JSON.stringify({ postingWatchError: errorForLog(error) }));
   }
   const checks = !switchedOff(ctx.env, "BOT_CHECKS_ENABLED");
   let taskReminders = 0;
@@ -519,19 +520,19 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
     if (checks) {taskReminders = await runTaskReminders(ctx);}
   } catch (error) {
     // Before migration 0130 the table is absent; the rest of the hourly run still counts.
-    console.error(JSON.stringify({ taskReminderError: String(error instanceof Error ? error.message : error) }));
+    console.error(JSON.stringify({ taskReminderError: errorForLog(error) }));
   }
   let routines = 0;
   try {
     if (checks) {routines = await runRoutines(ctx);}
   } catch (error) {
-    console.error(JSON.stringify({ routineError: String(error instanceof Error ? error.message : error) }));
+    console.error(JSON.stringify({ routineError: errorForLog(error) }));
   }
   let eventWakes = 0;
   try {
     if (checks) {eventWakes = await runEventTriggers(ctx);}
   } catch (error) {
-    console.error(JSON.stringify({ eventTriggerError: String(error instanceof Error ? error.message : error) }));
+    console.error(JSON.stringify({ eventTriggerError: errorForLog(error) }));
   }
   const counts = { briefings, deadlines, reminders, watched };
   if (taskReminders > 0) {Object.assign(counts, { taskReminders });}

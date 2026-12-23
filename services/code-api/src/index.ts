@@ -1,3 +1,4 @@
+import { errorForLog } from "./error-log.ts";
 import { neon, types } from "@neondatabase/serverless";
 
 import { sweepAttachments } from "./attachments.ts";
@@ -83,7 +84,7 @@ const worker = {
   },
   scheduled(_event: unknown, env: CodeEnv, ctx: { waitUntil: (promise: Promise<unknown>) => void }): void {
     ctx.waitUntil(runScheduled(env).catch((error: unknown) => {
-      console.error(`code-api cron failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code-api cron failed: ${errorForLog(error)}`);
     }));
   },
 };

@@ -1,3 +1,4 @@
+import { errorForLog } from "../error-log.ts";
 import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
@@ -366,7 +367,7 @@ export const runEventTriggers = async (ctx: Ctx): Promise<number> => {
     } catch (error) {
       console.error(JSON.stringify({
         eventTriggerError: `${String(trigger.service)}:${String(trigger.event_type)}`,
-        message: String(error instanceof Error ? error.message : error),
+        message: errorForLog(error),
       }));
     }
   }

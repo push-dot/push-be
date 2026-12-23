@@ -98,8 +98,7 @@ async def sync_documents(svc, user_id, conv,
             synced.append({"document_id": doc.id, "version_id": v.id,
                            "title": doc.title})
         except Exception:
-            logging.getLogger(__name__).exception(
-                "doc sync failed for %s", name)
+            logging.getLogger(__name__).exception("doc sync failed")
     if changed:
         await asyncio.to_thread(map_file.write_text, json.dumps(mapping))
     return synced
@@ -363,8 +362,7 @@ async def _sync_documents_db(
             synced.append({"document_id": doc.id, "version_id": v.id,
                            "title": doc.title})
         except Exception:
-            logging.getLogger(__name__).exception(
-                "doc sync failed for %s", name)
+            logging.getLogger(__name__).exception("doc sync failed")
     if changed:
         await svc.db.q().execute(
             "INSERT INTO workspace_files (conversation_id, name, body, updated_at) "

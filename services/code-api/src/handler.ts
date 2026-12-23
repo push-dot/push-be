@@ -5,6 +5,7 @@
  * in production and an in-process runtime in tests.
  */
 
+import { errorForLog } from "./error-log.ts";
 import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
 import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
@@ -170,7 +171,7 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     return await route(request, url, path, verified, deps, rid);
   } catch (error) {
     if (error instanceof HttpError) {return errorOf(error, rid);}
-    console.error(`code-api failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`code-api failed: ${errorForLog(error)}`);
     return errorResponse(500, "INTERNAL", "internal error", rid);
   }
 }

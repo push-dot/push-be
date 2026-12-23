@@ -565,7 +565,7 @@ class Worker:
                     raise
                 # Shutdown closed the pool first; keep the job's original failure.
                 logger.error(
-                    "job %s failed but the database pool is closed; original error: %r",
+                    "job %s failed but the database pool is closed; original error: %s",
                     job["id"], err,
                 )
                 return "failed"

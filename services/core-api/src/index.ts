@@ -1,3 +1,4 @@
+import { errorForLog } from "./error-log.ts";
 import { Client, neon, types } from "@neondatabase/serverless";
 import { setTag, withSentry } from "@sentry/cloudflare";
 
@@ -76,7 +77,7 @@ const worker = {
       // Only STORAGE_SWEEP_QUEUE=1 queues orphans for deletion; anything else logs what it would queue.
       const mode = env.STORAGE_SWEEP_QUEUE === "1" ? "queue" : "log";
       ctx.waitUntil(sweepOrphans(deps.query, { files: env.FILES, images: env.IMAGES }, new Date(), mode).catch((error: unknown) => {
-        console.error(`scheduled orphan sweep threw: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`scheduled orphan sweep threw: ${errorForLog(error)}`);
       }));
       const request = new Request("https://core.internal/api/v1/internal/memory-tidy/run", {
         method: "POST",
@@ -87,7 +88,7 @@ const worker = {
           if (!res.ok) {console.error(`scheduled job memory-tidy/run failed with status ${res.status}`);}
         },
         (error: unknown) => {
-          console.error(`scheduled job memory-tidy/run threw: ${error instanceof Error ? error.message : String(error)}`);
+          console.error(`scheduled job memory-tidy/run threw: ${errorForLog(error)}`);
         },
       ));
       return;
@@ -103,15 +104,15 @@ const worker = {
           if (!res.ok) {console.error(`scheduled job ${path} failed with status ${res.status}`);}
         },
         (error: unknown) => {
-          console.error(`scheduled job ${path} threw: ${error instanceof Error ? error.message : String(error)}`);
+          console.error(`scheduled job ${path} threw: ${errorForLog(error)}`);
         },
       ));
     }
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
-      console.error(`scheduled vault purge threw: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`scheduled vault purge threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
-      console.error(`scheduled file purge threw: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`scheduled file purge threw: ${errorForLog(error)}`);
     }));
     // Audit records are kept 12 months, records of actions on outside sites 1 year.
     ctx.waitUntil(purgeExpiredAuditPartitions(deps.query, 12).then(
@@ -119,7 +120,7 @@ const worker = {
         if (dropped > 0) {console.info(`scheduled audit retention dropped ${dropped} partitions`);}
       },
       (error: unknown) => {
-        console.error(`scheduled audit retention threw: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`scheduled audit retention threw: ${errorForLog(error)}`);
       },
     ));
     ctx.waitUntil(purgeOldBrowserActions(deps.query).then(
@@ -127,7 +128,7 @@ const worker = {
         if (deleted > 0) {console.info(`scheduled browser action retention deleted ${deleted} rows`);}
       },
       (error: unknown) => {
-        console.error(`scheduled browser action retention threw: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`scheduled browser action retention threw: ${errorForLog(error)}`);
       },
     ));
   },

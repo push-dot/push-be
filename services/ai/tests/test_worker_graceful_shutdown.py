@@ -219,7 +219,7 @@ async def test_fail_path_logs_original_error_when_pool_closed(caplog):
     with caplog.at_level(logging.ERROR, logger="app.queue.worker"):
         outcome = await box.process(msg)
     assert outcome == "failed"
-    assert "original boom" in caplog.text
+    assert "original error: ValueError" in caplog.text
     assert "pool is closed" in caplog.text
 
 

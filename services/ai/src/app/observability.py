@@ -8,6 +8,7 @@ set ``OTEL_EXPORTER_OTLP_ENDPOINT`` to point the same code at a local Agent.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import re
@@ -28,6 +29,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+
+from app.framework import error_log
 
 DEFAULT_DD_SITE: Final = "datadoghq.com"
 DEFAULT_SAMPLE_RATE: Final = 0.1
@@ -90,8 +93,9 @@ def settings_from_env(service_name: str) -> ObservabilitySettings:
 
 
 def quiet_logs() -> None:
-    """Keeps user data out of every log sink. httpx writes each request URL at INFO, and asyncpg prints the
-    values of the failing row (DETAIL) as part of the error."""
+    """Keeps user data out of every log sink (framework/error_log.py). httpx writes each request URL at INFO, and
+    asyncpg prints the values of the failing row (DETAIL) as part of the error, which other code may store."""
+    error_log.install()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         from asyncpg import PostgresError
@@ -180,6 +184,15 @@ def _signal_endpoint(settings: ObservabilitySettings, signal: str) -> str:
     return f"https://otlp.{settings.dd_site}/v1/{signal}"
 
 
+def _text_only(record: logging.LogRecord) -> logging.LogRecord:
+    """The exporter would read the text and the stack of an error from exc_info; it gets the clean line instead."""
+    if not record.exc_info:
+        return record
+    out = copy.copy(record)
+    out.msg, out.args, out.exc_info, out.exc_text = f"{record.getMessage()}\n{record.exc_text or ''}", (), None, None
+    return out
+
+
 def _init_otel(settings: ObservabilitySettings) -> None:
     global _tracer_provider, _logger_provider, _log_handler, _tracer, _httpx_instrumented
 
@@ -214,6 +227,7 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         )
     )
     handler = LoggingHandler(level=logging.INFO, logger_provider=logger_provider)
+    handler.addFilter(_text_only)
     logging.getLogger().addHandler(handler)
 
     _tracer_provider = tracer_provider
@@ -275,8 +289,8 @@ def _leave_model_errors_to_the_app() -> None:
     LangchainIntegration._ignored_exceptions.add(BaseException)  # type: ignore[arg-type]
 
 
-def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
-    """Sentry before_send: drop bodies and query strings, mask credentials and headers."""
+def sanitize_event(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
+    """Sentry before_send: drop bodies, query strings and the text of errors, mask credentials and headers."""
     from app.api.errors import redact
 
     request = event.get("request")
@@ -289,11 +303,7 @@ def sanitize_event(event: dict[str, Any], _hint: Any = None) -> dict[str, Any]:
                 key: "[REDACTED]" if _SENSITIVE_HEADER.match(str(key)) else redact(str(value))
                 for key, value in headers.items()
             }
-    exception = event.get("exception")
-    if isinstance(exception, dict):
-        for value in exception.get("values") or []:
-            if isinstance(value, dict) and isinstance(value.get("value"), str):
-                value["value"] = redact(value["value"])
+    error_log.sentry_values(event, hint)
     return event
 
 
