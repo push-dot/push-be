@@ -1,5 +1,7 @@
 /** Read one public page that needs JavaScript. No cookies, no form, no click, one browser per call. */
 
+import { CoreClient } from "./core.ts";
+import type { BrowserUsageInput } from "./core.ts";
 import { errorForLog } from "./error-log.ts";
 import { isPrivateHost, isRecord } from "./policy.ts";
 import type { BrowserBinding, BrowserEnv } from "./types.ts";
@@ -9,7 +11,14 @@ const QUIET_MS = 8000;
 const MAX_TEXT = 200_000;
 
 export type Rendered = { url: string; text: string };
-export type Renderer = (binding: BrowserBinding, url: string) => Promise<Rendered>;
+/** opened(): the browser is open from now on. lost(): it died under us, so its time is not the user's. */
+export type Meter = { opened: () => void; lost: () => void };
+export type Renderer = (binding: BrowserBinding, url: string, meter: Meter) => Promise<Rendered>;
+export type RenderCaller = { userId: string; charge?: (input: BrowserUsageInput) => Promise<void> };
+
+const CHARGE_TRIES = 3;
+/** The AI service signs with this id when no turn of a user is behind the read. Nobody pays for that. */
+const NOBODY = "00000000-0000-4000-8000-0000000b7075";
 
 export const publicUrl = (raw: unknown): URL | null => {
   try {
@@ -29,10 +38,11 @@ export const mayLoad = (target: string, mainNavigation: boolean, host: string): 
   return url !== null && (!mainNavigation || url.hostname === host);
 };
 
-const renderPage: Renderer = async (binding, url) => {
+const renderPage: Renderer = async (binding, url, meter) => {
   const { launch } = await import("@cloudflare/playwright");
   // No keep_alive: Cloudflare ends an abandoned browser after 60 seconds.
   const browser = await launch(binding);
+  meter.opened();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const read = async (): Promise<Rendered> => {
@@ -54,15 +64,33 @@ const renderPage: Renderer = async (binding, url) => {
     return await Promise.race([read(), late]);
   } finally {
     clearTimeout(timer);
+    if (!browser.isConnected()) {meter.lost();}
     await browser.close().catch(() => undefined);
   }
 };
 
 const refuse = (status: number, code: string): Response => Response.json({ error: { code } }, { status });
 
+/** The time goes to the user of the turn. Core keeps one row per id, so trying again never charges twice. */
+const chargeTime = async (env: BrowserEnv, caller: RenderCaller, ms: number, jobId: string | null): Promise<void> => {
+  if (caller.userId === NOBODY) {return;}
+  const input = { id: crypto.randomUUID(), ms, jobId };
+  const send = caller.charge ?? (async (usage: BrowserUsageInput) => { await new CoreClient(env, caller.userId).recordUsage(usage); });
+  for (let attempt = 1; attempt <= CHARGE_TRIES; attempt += 1) {
+    try {
+      await send(input);
+      return;
+    } catch (error) {
+      // shortcut: a charge that fails three times is lost, in the user's favour; store it in the budget object if that shows up.
+      if (attempt === CHARGE_TRIES) {console.error("browser time not charged", errorForLog(error));}
+    }
+  }
+};
+
 export const handleRender = async (
   rawBody: string,
   env: BrowserEnv,
+  caller: RenderCaller,
   renderer: Renderer = renderPage,
   now: () => number = () => Date.now(),
 ): Promise<Response> => {
@@ -84,12 +112,19 @@ export const handleRender = async (
     return refuse(429, isRecord(granted) && granted.code === "BROWSER_MONTH_LIMIT" ? granted.code : "BROWSER_BUSY");
   }
   const started = now();
+  let openedAt: number | null = null;
+  const meter: Meter = { opened: () => { openedAt = now(); }, lost: () => { openedAt = null; } };
   try {
-    return Response.json(await renderer(env.BROWSER, url.toString()));
+    return Response.json(await renderer(env.BROWSER, url.toString(), meter));
   } catch (error) {
     console.error("render failed", errorForLog(error));
     return refuse(502, "RENDER_FAILED");
   } finally {
-    await call("/release", { lease, usedMs: Math.max(1, now() - started) });
+    const ended = now();
+    await call("/release", { lease, usedMs: Math.max(1, ended - started) });
+    if (openedAt !== null) {
+      const jobId = isRecord(input) && typeof input.jobId === "string" ? input.jobId : null;
+      await chargeTime(env, caller, Math.max(1, ended - openedAt), jobId);
+    }
   }
 };

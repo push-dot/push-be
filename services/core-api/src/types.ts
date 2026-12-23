@@ -145,6 +145,8 @@ export interface CoreEnv {
   IAP_BOT_PRODUCT_TOPUP?: string;
   /** Limits of Code per plan as JSON (code-limits.ts). Unset: the numbers in the code. */
   CODE_LIMITS?: string;
+  /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
+  BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;

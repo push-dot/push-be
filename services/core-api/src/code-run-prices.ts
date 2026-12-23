@@ -25,6 +25,8 @@ export const CONTAINER_MICRO_PER_100_SECONDS: ReadonlyMap<string, bigint> = new 
   ["standard-1", 2056n],
   ["standard-2", 3584n],
 ]);
+/** Cloudflare Browser Run, 0.09 dollars an hour in micro-USD, read 2026-12-23. The setting of the same name replaces it (browser-charge.ts). */
+export const BROWSER_MICRO_PER_HOUR = 90_000n;
 /** The instance of a run whose settle names none (code-api before it sent one). */
 export const DEFAULT_CONTAINER_INSTANCE = "standard-2";
 /** The runner stops a run at 30 minutes, so no run is charged for longer. */

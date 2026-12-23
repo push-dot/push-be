@@ -838,7 +838,7 @@ export const schemas = {
     id: uuid,
     operationId: nullable(uuid),
     provider: str,
-    model: str,
+    model: { type: "string", description: "The model id, or \"browser\" (provider CLOUDFLARE, no tokens) for the time a cloud browser of Bot or chat was open." },
     managed: bool,
     inputTokens: int,
     outputTokens: int,

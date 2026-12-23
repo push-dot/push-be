@@ -67,6 +67,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   // Browser worker: append-only action log (I-10) and the 60s one-time live-view token (J-31).
   [/^\/api\/v1\/internal\/browser\/actions$/, new Set(["POST"])],
   [/^\/api\/v1\/internal\/browser\/viewer-token$/, new Set(["POST"])],
+  // Browser worker: how long a cloud browser of the user was open (browser-charge.ts).
+  [/^\/api\/v1\/internal\/browser\/usage$/, new Set(["POST"])],
   [/^\/api\/v1\/posts\/[^/]+\/comments$/, new Set(["POST"])],
   [/^\/api\/v1\/users\/[^/]+\/follow$/, new Set(["POST"])],
   [/^\/api\/v1\/companies\/me(\/postings)?$/, new Set(["GET"])],

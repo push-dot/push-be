@@ -204,3 +204,28 @@ async def test_a_used_up_month_is_told_and_a_busy_browser_is_waited_for(monkeypa
     page = await web_page.fetch_page("https://jobs.example/job")
     assert (page.text, page.reason) == ("shell", web_page.RENDER_LIMIT_REASON)
     assert 3 in waits
+
+
+async def test_the_browser_time_goes_to_the_user_of_the_running_turn(monkeypatch):
+    from app.browser import worker_client
+    from app.harness.status import Run, current_run
+
+    seen = []
+
+    def handler(request):
+        seen.append((request.headers["x-push-browser-user"], request.read().decode()))
+        return httpx.Response(200, json={})
+
+    client = worker_client.BrowserWorkerClient("https://browser.test", "s", transport=httpx.MockTransport(handler))
+    await client.render("https://jobs.example/job")
+    token = current_run.set(Run(job_id="job-1", since="", announce=False, user_id="user-1"))
+    try:
+        await client.render("https://jobs.example/job")
+        await client.close("user-1")
+    finally:
+        current_run.reset(token)
+    assert seen == [
+        (worker_client._PAGE_READER, '{"url":"https://jobs.example/job"}'),
+        ("user-1", '{"url":"https://jobs.example/job","jobId":"job-1"}'),
+        ("user-1", '{"jobId":"job-1"}'),
+    ]

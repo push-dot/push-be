@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { BrowserBudget, LEASE_MS, MONTH_LIMIT_MS } from "../src/budget.ts";
 import type { BudgetStorage } from "../src/budget.ts";
 import { handleRender, mayLoad, publicUrl } from "../src/render.ts";
+import type { Renderer } from "../src/render.ts";
 import type { BrowserEnv } from "../src/types.ts";
 
 const START = Date.UTC(2026, 11, 22);
@@ -73,21 +74,70 @@ test("the month stops before 8 hours and starts again next month", async () => {
   assert.ok("lease" in await budget.acquire());
 });
 
+const USER = "11111111-1111-4111-8111-111111111111";
+const JOB = "33333333-3333-4333-8333-333333333333";
+const PAGE = JSON.stringify({ url: "https://example.com/", jobId: JOB });
+
 test("a render gives its lease back, also when it fails", async () => {
   const clock = { now: START };
   const budget = budgetAt(clock);
   const now = () => clock.now;
-  const ok = await handleRender('{"url":"https://example.com/"}', envWith(budget), async (_binding, url) => {
+  const caller = { userId: USER, charge: () => Promise.resolve() };
+  const ok = await handleRender(PAGE, envWith(budget), caller, async (_binding, url) => {
     clock.now += 3000;
     return { url, text: "hello" };
   }, now);
   assert.deepEqual(await ok.json(), { url: "https://example.com/", text: "hello" });
-  const failed = await handleRender('{"url":"https://example.com/"}', envWith(budget), async () => {
+  const failed = await handleRender(PAGE, envWith(budget), caller, async () => {
     clock.now += 1000;
     throw new Error("boom");
   }, now);
   assert.equal(failed.status, 502);
   assert.equal(await used(budget), 4000);
-  assert.equal((await handleRender('{"url":"http://localhost/"}', envWith(budget))).status, 400);
-  assert.equal((await handleRender("nope", envWith(budget))).status, 400);
+  assert.equal((await handleRender('{"url":"http://localhost/"}', envWith(budget), caller)).status, 400);
+  assert.equal((await handleRender("nope", envWith(budget), caller)).status, 400);
+});
+
+test("a render charges the time from open to close once: also a page that timed out, not a browser that never opened or died", async () => {
+  const clock = { now: START };
+  const env = envWith(budgetAt(clock));
+  const charged: Array<{ id: string; ms: number; jobId: string | null }> = [];
+  let failures = 0;
+  const charge = async (input: { id: string; ms: number; jobId: string | null }): Promise<void> => {
+    charged.push(input);
+    if (failures > 0) {
+      failures -= 1;
+      throw new Error("core is busy");
+    }
+  };
+  const read = (renderer: Renderer, userId = USER) => handleRender(PAGE, env, { userId, charge }, renderer, () => clock.now);
+  const page: Renderer = async (_binding, url, meter) => {
+    clock.now += 2000;
+    meter.opened();
+    clock.now += 3100;
+    return { url, text: "hello" };
+  };
+
+  await read(page);
+  assert.deepEqual(charged.map(({ ms, jobId }) => [ms, jobId]), [[3100, JOB]]);
+
+  failures = 2;
+  await read(page);
+  assert.deepEqual([charged.length, new Set(charged.slice(1).map((one) => one.id)).size], [4, 1]);
+
+  const timedOut = await read(async (_binding, _url, meter) => {
+    meter.opened();
+    clock.now += 40_000;
+    throw new Error("render took too long");
+  });
+  assert.deepEqual([timedOut.status, charged.at(-1)?.ms, charged.length], [502, 40_000, 5]);
+
+  await read(async () => { throw new Error("no browser"); });
+  await read(async (_binding, _url, meter) => {
+    meter.opened();
+    meter.lost();
+    throw new Error("the browser died");
+  });
+  await read(page, "00000000-0000-4000-8000-0000000b7075");
+  assert.equal(charged.length, 5);
 });

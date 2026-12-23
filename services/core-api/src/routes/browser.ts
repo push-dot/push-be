@@ -6,6 +6,7 @@
  */
 
 import { recordAuditEvent } from "../audit.ts";
+import { recordBrowserUsage } from "../browser-charge.ts";
 import { browserWorkerLiveView } from "../browser-worker.ts";
 import { one, query } from "../db.ts";
 import { HttpError, data, noContent } from "../http.ts";
@@ -15,6 +16,7 @@ import { issueSessionToken, verifySessionToken } from "../vault/session-token.ts
 import { readObject } from "./recruiting-shared.ts";
 
 export const BROWSER_ACTIONS = "/api/v1/internal/browser/actions";
+export const BROWSER_USAGE = "/api/v1/internal/browser/usage";
 export const BROWSER_VIEWER_TOKEN = "/api/v1/internal/browser/viewer-token";
 export const BROWSER_VIEWER = "/api/v1/browser/viewer";
 
@@ -172,11 +174,12 @@ export const consumeViewerToken = async (ctx: Ctx): Promise<Response> => {
 };
 
 export const isBrowserInternal = (path: string): boolean =>
-  path === BROWSER_ACTIONS || path === BROWSER_VIEWER_TOKEN;
+  path === BROWSER_ACTIONS || path === BROWSER_USAGE || path === BROWSER_VIEWER_TOKEN;
 
 export const dispatchBrowserInternal = async (ctx: Ctx, path: string): Promise<Response | null> => {
   if (ctx.request.method !== "POST") {return null;}
   if (path === BROWSER_ACTIONS) {return recordBrowserAction(ctx);}
+  if (path === BROWSER_USAGE) {return recordBrowserUsage(ctx);}
   if (path === BROWSER_VIEWER_TOKEN) {return issueViewerToken(ctx);}
   return null;
 };

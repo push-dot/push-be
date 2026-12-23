@@ -6303,6 +6303,7 @@ export interface components {
             id: string;
             inputTokens: number;
             managed: boolean;
+            /** @description The model id, or "browser" (provider CLOUDFLARE, no tokens) for the time a cloud browser of Bot or chat was open. */
             model: string;
             operationId: string | null;
             outputTokens: number;

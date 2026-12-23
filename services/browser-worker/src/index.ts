@@ -31,7 +31,7 @@ export async function handleWorker(
   const secret = (env.BROWSER_HMAC_SECRET || "").trim();
   const verified = await verifyBrowserRequest(request, secret, nowMs());
   if (verified instanceof Response) {return verified;}
-  if (render) {return handleRender(verified.rawBody, env);}
+  if (render) {return handleRender(verified.rawBody, env, { userId: verified.userId });}
   if (env.BROWSER_SITE_ACTIONS_ENABLED !== "true") {
     return json({ error: { code: "FEATURE_DISABLED", message: "site actions are off" } }, 403);
   }
@@ -45,8 +45,11 @@ export async function handleWorker(
 }
 
 export default {
-  fetch(request: Request, env: BrowserEnv): Promise<Response> {
-    return handleWorker(request, env);
+  fetch(request: Request, env: BrowserEnv, ctx: { waitUntil: (work: Promise<unknown>) => void }): Promise<Response> {
+    const answer = handleWorker(request, env);
+    // A caller that hangs up must not leave the browser open or its time uncharged.
+    ctx.waitUntil(answer.catch(() => undefined));
+    return answer;
   },
 };
 
