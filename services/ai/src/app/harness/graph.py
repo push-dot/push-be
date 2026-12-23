@@ -1288,7 +1288,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     chat.closing(), closing, text_only=True, quiet=plan_only,
                     user_id=str(state.get("user_id") or ""),
                     conversation_id=str(state.get("conversation_id") or ""))
-                if _blank(reply):
+                if _blank(reply) or _content(reply) == LENGTH_NOTICE:
                     text = _CLOSING_TEXTS[short]
                     text = english_text(text) if turn_lang.get() == "en" else text
                     emit({"token": text})

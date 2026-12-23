@@ -291,9 +291,10 @@ class _Db:
         return "UPDATE 1"
 
 
-def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text=None, content=b"%PDF", agreed=True, needs=None):
+def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text=None, content=b"%PDF", agreed=True, needs=None,
+         is_employer=False):
     return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text,
-            "agreed": agreed, "needs": needs}
+            "agreed": agreed, "needs": needs, "is_employer": is_employer}
 
 
 @pytest.mark.parametrize("agreed,code", [(False, "CONSENT_REQUIRED"), (True, "AI_TRANSFER_UPDATE_REQUIRED")])
@@ -311,6 +312,13 @@ async def test_ensure_ocr_text_returns_stored_text_without_calling_the_model(mon
     monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
     db = _Db(_row(ocr_text="stored"))
     assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == "stored"
+    assert db.executed == []
+
+
+async def test_a_scan_of_a_company_account_is_never_sent(monkeypatch):
+    monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
+    db = _Db(_row(is_employer=True))
+    assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == ""
     assert db.executed == []
 
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from app.harness.source_text import UNREAD_NOTES, read_source_text
+from app.infrastructure.doc_render import render_docx
+from app.rag.readers import DOCX
 from tests.r2_fake import object_key
 
 USER = "88888888-8888-4888-8888-888888888888"
@@ -81,3 +83,16 @@ async def test_a_missing_source_or_bad_id_is_none():
     assert await read_source_text(_Db(None), USER, SOURCE) is None
     assert await read_source_text(_Db(_row("x" * 30)), USER, "not-a-uuid") is None
     assert await read_source_text(None, USER, SOURCE) is None
+
+
+async def test_reads_a_word_file_with_the_registration_number_masked():
+    text = "결제 플랫폼 백엔드 개발자입니다. 900101-1234568"
+    row = {**_row("", mime=DOCX, name="cv.docx"), "object_key": object_key(render_docx([text]))}
+    found = await read_source_text(_Db(row), USER, SOURCE)
+    assert "결제 플랫폼 백엔드 개발자입니다." in found["text"]
+    assert "1234568" not in found["text"]
+
+
+async def test_a_broken_word_file_is_unreadable():
+    found = await read_source_text(_Db(_row("not a zip", mime=DOCX, name="cv.docx")), USER, SOURCE)
+    assert found == {"error": "UNREADABLE_SOURCE"}

@@ -323,7 +323,7 @@ async def _invoke(llm, messages):
     model = _SUMMARY_MODEL
     # No reasoning: a reasoning model can spend the whole output on thinking and return no summary.
     lc = chat_model_for(
-        PlanLevers(model, "", "", "", "", 0),
+        PlanLevers(model, "none", "", "", "", 0),
         permit=llm.permit(),
         web_search=False,
         streaming=False,

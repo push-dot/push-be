@@ -59,23 +59,14 @@ class _LLM:
         return AIMessage(content=self.answer or "")
 
 
-async def test_about_flow_is_false_only_on_a_clear_other():
-    assert not await about_flow(
-        _LLM("OTHER"), "어떤 말투로 쓸까요?", _LABELS, "로그인 정보 저장해 줘"
-    )
-    assert not await about_flow(
-        _LLM(" other. "), "어떤 말투로 쓸까요?", _LABELS, "로그인 정보 저장해 줘"
-    )
-    assert await about_flow(_LLM("FLOW"), "어떤 말투로 쓸까요?", _LABELS, "담백하게 써 줘")
-    assert await about_flow(_LLM("OTHER: 다른 요청"), "어떤 말투로 쓸까요?", _LABELS, "다른 요청")
-    assert await about_flow(_LLM("모르겠어요"), "어떤 말투로 쓸까요?", _LABELS, "다른 요청")
+@pytest.mark.parametrize(("said", "about"), [
+    ("FLOW", True), ("flow.", True), ("OTHER", False), ("other.", False), ("OTHER: 다른 요청", False), ("모르겠어요", None), ("", None)])
+async def test_about_flow_says_yes_no_or_unknown(said, about):
+    assert await about_flow(_LLM(said), "어떤 말투로 쓸까요?", _LABELS, "담백하게 써 줘") is about
 
 
-async def test_about_flow_errors_keep_the_flow():
-    assert await about_flow(_LLM(error=RuntimeError("boom")), "질문", _LABELS, "다른 요청")
-    assert await about_flow(None, "질문", _LABELS, "다른 요청")
-
-
-async def test_about_flow_times_out_to_the_flow(monkeypatch):
+async def test_about_flow_is_unknown_when_the_check_fails(monkeypatch):
+    assert await about_flow(_LLM(error=RuntimeError("boom")), "질문", _LABELS, "다른 요청") is None
+    assert await about_flow(None, "질문", _LABELS, "다른 요청") is None
     monkeypatch.setattr(turn_intent, "_FLOW_TIMEOUT_S", 0.01)
-    assert await about_flow(_LLM("OTHER", delay=1), "질문", _LABELS, "다른 요청")
+    assert await about_flow(_LLM("OTHER", delay=1), "질문", _LABELS, "다른 요청") is None

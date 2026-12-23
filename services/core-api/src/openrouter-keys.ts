@@ -9,11 +9,29 @@ const DEFAULT_ORIGIN = "https://openrouter.ai";
 
 const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
 
+/** Keys under this guardrail reach only the providers it lists; it is set up on the OpenRouter account. */
+const PROJECT_GUARDRAIL = "push-project-runs";
+const PROJECT_PROVIDERS = ["anthropic"];
+
+/** The workflow picks its own requests, so only the key itself can hold a project run to the promised provider. */
+const pinProjectKey = async (ctx: Ctx, provisioning: string, hash: string): Promise<void> => {
+  const call = ctx.deps.fetch ?? fetch;
+  const headers = { authorization: `Bearer ${provisioning}`, "content-type": "application/json" };
+  const listed = await call(`${origin(ctx)}/api/v1/guardrails`, { headers });
+  const guardrails = listed.ok ? asJsonObject(await listed.json()).data : [];
+  const guardrail = (Array.isArray(guardrails) ? guardrails : []).map(asJsonObject).find((item) =>
+    item.name === PROJECT_GUARDRAIL && JSON.stringify(item.allowed_providers) === JSON.stringify(PROJECT_PROVIDERS));
+  const assigned = guardrail && await call(`${origin(ctx)}/api/v1/guardrails/${encodeURIComponent(String(guardrail.id))}/assignments/keys`, {
+    method: "POST", headers, body: JSON.stringify({ key_hashes: [hash] }),
+  });
+  if (!assigned || !assigned.ok) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
+};
+
 /**
  * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
  * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80). `store` keeps the hash with the run.
  */
-export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>): Promise<{ key: string; hash: string }> => {
+export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>, kind: "code" | "project" = "code"): Promise<{ key: string; hash: string }> => {
   // Every request of a run goes out with this key, so no key means nothing is sent.
   await requireAgentConsent(ctx, { ownFiles: false });
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
@@ -31,6 +49,7 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, 
   if (!key || !hash) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
   // The caller takes the key back when this or anything after it fails.
   await store(hash);
+  if (kind === "project") {await pinProjectKey(ctx, provisioning, hash);}
   // Taken back before the hash was stored: stopRunKeys did not find this key. Taken back later: it does.
   await requireAgentConsent(ctx, { ownFiles: false });
   return { key, hash };

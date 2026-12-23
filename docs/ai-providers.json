@@ -1,0 +1,23 @@
+{
+  "about": "Which company may receive an AI request, by use and plan. The privacy policy and the consent text name the same companies. Tests in services/ai, services/code-api and services/core-api fail when the code and this table differ. An empty provider list means no AI company receives it.",
+  "uses": [
+    { "use": "chat, documents and scoring", "audience": "PERSONAL", "plans": ["FREE"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["together", "fireworks"] },
+    { "use": "chat, documents and scoring", "audience": "PERSONAL", "plans": ["PRO"], "models": ["anthropic/claude-sonnet-5-5"], "providers": ["anthropic"] },
+    { "use": "chat, documents and scoring", "audience": "PERSONAL", "plans": ["ULTRA"], "models": ["anthropic/claude-opus-5-5"], "providers": ["anthropic"] },
+    { "use": "chat, documents and scoring", "audience": "EMPLOYER", "plans": ["", "BASIC"], "models": ["anthropic/claude-sonnet-5-5"], "providers": ["anthropic"] },
+    { "use": "chat, documents and scoring", "audience": "EMPLOYER", "plans": ["PRO"], "models": ["anthropic/claude-opus-5-5"], "providers": ["anthropic"] },
+    { "use": "chat, documents and scoring", "audience": "EMPLOYER", "plans": ["ULTRA"], "models": ["anthropic/claude-fable-5-1"], "providers": ["anthropic"] },
+    { "use": "second try when the model of a paid plan fails", "audience": "ALL", "plans": ["PAID"], "models": ["anthropic/claude-haiku-5-5"], "providers": ["anthropic"] },
+    { "use": "reading and sorting material", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1214"], "providers": ["together", "fireworks"] },
+    { "use": "conversation summary", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1214"], "providers": ["together", "fireworks"] },
+    { "use": "web search and company research", "audience": "ALL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["together", "fireworks"], "search": ["exa"] },
+    { "use": "scanned documents", "audience": "PERSONAL", "plans": ["ALL"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["deepinfra"] },
+    { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["deepseek/deepseek-v4.1-flash-1017"], "providers": ["together", "fireworks"] },
+    { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5"], "providers": ["anthropic"] },
+    { "use": "Code", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": ["openai/gpt-6-luna"], "providers": ["openai"] },
+    { "use": "Code", "audience": "PERSONAL", "plans": ["ULTRA"], "models": ["anthropic/claude-opus-5-5"], "providers": ["anthropic"] },
+    { "use": "Code", "audience": "PERSONAL", "plans": ["ULTRA"], "models": ["openai/gpt-6.1-terra"], "providers": ["openai"] },
+    { "use": "project runs", "audience": "PERSONAL", "plans": ["PRO", "ULTRA"], "models": [], "providers": ["anthropic"] },
+    { "use": "search index of the user's own material", "audience": "ALL", "plans": ["ALL"], "models": ["BAAI/bge-m3"], "providers": [] }
+  ]
+}

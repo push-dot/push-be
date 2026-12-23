@@ -99,7 +99,7 @@ test("a reply stores parentId and tells the parent author", async () => {
   assert.equal(titles(seen).includes("새 댓글"), true);
 });
 
-test("ai-done is a job route and pushes only when expo is configured", async () => {
+test("ai-done is a job route and pushes with or without an Expo access token", async () => {
   resetLimits();
   const missing = await handle(new Request("https://core.example/api/v1/internal/notifications/ai-done", {
     method: "POST",
@@ -117,7 +117,7 @@ test("ai-done is a job route and pushes only when expo is configured", async () 
   assert.equal(denied.status, 401);
 
   resetLimits();
-  const quiet: Array<string> = [];
+  const quiet: Array<Headers> = [];
   const seen: Array<Call> = [];
   const quietRes = await handle(new Request("https://core.example/api/v1/internal/notifications/ai-done", {
     method: "POST",
@@ -130,10 +130,10 @@ test("ai-done is a job route and pushes only when expo is configured", async () 
     }
     if (sql.includes("INSERT INTO notification_dedupes")) {return { rows: [{ dedupe_key: String(params[0]) }], rowCount: 1 };}
     if (sql.includes("user_settings")) {return { rows: [{ enabled: true }], rowCount: 1 };}
-    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]" }], rowCount: 1 };}
+    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push" }], rowCount: 1 };}
     return empty;
-  }, async (input) => {
-    quiet.push(String(input));
+  }, async (_input, init) => {
+    quiet.push(new Headers(init?.headers));
     return new Response("{}", { status: 200 });
   }));
   assert.equal(quietRes.status, 201);
@@ -141,7 +141,7 @@ test("ai-done is a job route and pushes only when expo is configured", async () 
   assert.ok(inserted);
   assert.equal(inserted.params.includes("AI_DONE"), true);
   assert.equal(inserted.params.includes(USER), true);
-  assert.equal(quiet.length, 0);
+  assert.deepEqual(quiet.map((headers) => headers.has("authorization")), [false]);
 
   resetLimits();
   const pushed: Array<{ url: string; authorization: string; body: string }> = [];
@@ -155,7 +155,7 @@ test("ai-done is a job route and pushes only when expo is configured", async () 
     }
     if (sql.includes("INSERT INTO notification_dedupes")) {return { rows: [{ dedupe_key: String(params[0]) }], rowCount: 1 };}
     if (sql.includes("user_settings")) {return { rows: [{ enabled: true }], rowCount: 1 };}
-    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]" }], rowCount: 1 };}
+    if (sql.includes("user_devices")) {return { rows: [{ token: "ExponentPushToken[abc]", app: "push" }], rowCount: 1 };}
     return empty;
   }, async (input, init) => {
     pushed.push({

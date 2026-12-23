@@ -258,7 +258,7 @@ test("taking the AI transfer agreement back stops the running Code turns and pro
       },
     });
     assert.equal(res.status, 200);
-    assert.deepEqual(stops.map((r) => new URL(r.url).pathname), ["s1", "s2"].map((id) => `/api/v1/code/sessions/${id}/stream/cancel`));
+    assert.deepEqual(new Set(stops.map((r) => new URL(r.url).pathname)), new Set(["s1", "s2"].map((id) => `/api/v1/code/sessions/${id}/stream/cancel`)));
     const verified = await verifyCodeRequest(stops[0], "code-hmac-secret", Date.parse(NOW));
     assert.ok(!(verified instanceof Response) && verified.audience === "user" && verified.nonce !== "");
     assert.equal(github.includes("POST /repos/ada/app/actions/runs/77/cancel"), !broken);

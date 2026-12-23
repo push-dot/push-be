@@ -305,7 +305,7 @@ def test_chat_model_sets_timeout_retries_and_provider_routing():
     assert model.kwargs["timeout"] == 60 and model.kwargs["max_retries"] == 1
     assert model.kwargs["extra_body"] == {
         "reasoning": {"effort": "low"},
-        "provider": {"only": ["together", "fireworks"], **pin}}
+        "provider": {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **pin}}
     online = chat_model(permit=PERMIT, api_key="k", model="anthropic/claude-sonnet-5-5:online", base_url="u",
                         cls=_FakeChatModel)
     assert online.kwargs["extra_body"] == {

@@ -20,6 +20,8 @@ RECEIPTS_KEY = "expo:receipts"
 RECEIPT_AFTER = 15 * 60
 RECEIPT_KEEP = 24 * 60 * 60
 RECEIPT_BATCH = 1000
+# user_devices.app. Each app is an Expo project of its own.
+APPS = ("push", "push-bot")
 
 logger = logging.getLogger(__name__)
 
@@ -133,8 +135,35 @@ def expo_push(token: str, client: httpx.AsyncClient,
               prune: Callable[[list[str]], Awaitable[object]] | None = None,
               remember: Callable[[list[tuple[str, str]]], Awaitable[object]] | None = None):
     async def push(messages: list[dict], refused: Counter[str] | None = None) -> int:
-        """Returns how many Expo took; adds the error codes of the others to `refused`."""
+        """Returns how many Expo took; adds the error codes of the others to `refused`. `app` of a message says which
+        app the device has: Expo refuses a whole request that mixes projects, so each app gets its own request."""
         refused = Counter() if refused is None else refused
+        by_app: dict[str, list[dict]] = {app: [] for app in APPS}
+        for message in messages:
+            app = message.get("app")
+            if app in by_app:
+                by_app[app].append({key: value for key, value in message.items() if key != "app"})
+            else:
+                refused["unknown_app"] += 1
+        if unknown := refused["unknown_app"]:
+            logger.warning("expo push: %d devices skipped, their app is unknown", unknown)
+        taken = 0
+        down: list[tuple[int, ExpoUnavailable]] = []
+        groups = [group for group in by_app.values() if group]
+        for group in groups:
+            try:
+                taken += await send(group, refused)
+            except ExpoUnavailable as err:
+                down.append((len(group), err))
+        if down and len(down) == len(groups):
+            raise down[0][1]
+        # The other app has its push, and a retry of the job would send that one again.
+        for count, err in down:
+            refused["unavailable"] += count
+            logger.warning("expo push: %d not sent, Expo unavailable for one app: %s", count, err)
+        return taken
+
+    async def send(messages: list[dict], refused: Counter[str]) -> int:
         trace_id = current_trace_id()
         if trace_id:
             logger.info(json.dumps(
@@ -248,11 +277,13 @@ def make_notify(query, push):
             "WHERE d.user_id = $1 AND u.deletion_requested_at IS NULL AND ($2 = 'bot' OR d.app = 'push') "
             "AND ($3::text IS NULL OR d.app = $3)", user_id, source, payload.get("app"))
         messages = [
-            {"to": row["token"], "title": title, "body": push_body,
+            {"app": row.get("app"), "to": row["token"], "title": title, "body": push_body,
              "data": data_for(row.get("app"), target)}
             for row in rows]
-        pushed = await push(messages) if messages else 0
-        await query().execute(
-            "UPDATE notifications SET pushed_at = now() WHERE id = $1 AND pushed_at IS NULL", note_id)
-        return {"notificationId": str(note_id), "pushed": pushed}
+        refused: Counter[str] = Counter()
+        pushed = await push(messages, refused) if messages else 0
+        if pushed:
+            await query().execute(
+                "UPDATE notifications SET pushed_at = now() WHERE id = $1 AND pushed_at IS NULL", note_id)
+        return {"notificationId": str(note_id), "pushed": pushed, **({"refused": dict(refused)} if refused else {})}
     return notify

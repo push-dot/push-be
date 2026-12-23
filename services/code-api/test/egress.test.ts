@@ -99,7 +99,7 @@ test("deepseek flash is pinned to together and fireworks", async () => {
   assert.ok(sent);
   const body: unknown = await sent.json();
   assert.ok(isJsonObject(body));
-  assert.deepEqual(body.provider, { only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny" });
+  assert.deepEqual(body.provider, { order: ["together", "fireworks"], only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny" });
 });
 
 test("a model with no approved provider is refused and nothing is sent", async () => {
@@ -166,7 +166,7 @@ test("every Code tier model and its OpenRouter id has a provider pin", () => {
     assert.ok(providerFor(routed), `${routed} has no provider pin`);
   }
   assert.deepEqual(providerFor("deepseek/deepseek-v4.1-flash-1017:online"), {
-    only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny",
+    order: ["together", "fireworks"], only: ["together", "fireworks"], allow_fallbacks: false, data_collection: "deny",
   });
   assert.equal(providerFor("meta/llama"), null);
 });
@@ -187,4 +187,16 @@ test("Code sends only to the companies the policy names (문구와 버전을 먼
   const named: unknown = JSON.parse(readFileSync(new URL("../../../packages/contracts/ai-providers.json", import.meta.url), "utf8"));
   assert.ok(isJsonObject(named));
   assert.deepEqual([...new Set(CODE_PROVIDERS.flatMap(([, only]) => [...only]))].sort(), named.code);
+});
+
+test("docs/ai-providers.json names the providers of every Code model on each plan", () => {
+  const table: unknown = JSON.parse(readFileSync(new URL("../../../docs/ai-providers.json", import.meta.url), "utf8"));
+  assert.ok(isJsonObject(table) && Array.isArray(table.uses));
+  const rows = table.uses.filter(isJsonObject).filter((row) => row.use === "Code");
+  for (const plan of ["PRO", "ULTRA"]) {
+    const listed = rows.flatMap((row) => Array.isArray(row.plans) && row.plans.includes(plan) && Array.isArray(row.models)
+      ? row.models.map((model) => [String(model), row.providers] as const) : []);
+    const code = allowedModels(plan).map((model) => [model, providerFor(model)?.only] as const);
+    assert.deepEqual(new Map(listed), new Map(code));
+  }
 });

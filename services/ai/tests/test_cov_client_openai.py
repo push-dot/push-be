@@ -46,7 +46,7 @@ def _sse(*lines: str) -> httpx.Response:
 
 def test_completion_body_pins_providers_and_adds_reasoning_only_when_set():
     msgs = [{"role": "user", "content": "hi"}]
-    provider = {"only": ["together", "fireworks"], **PIN}
+    provider = {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **PIN}
     assert completion_body(FREE, msgs) == {"model": FREE, "messages": msgs, "provider": provider}
     assert completion_body(FREE, msgs, "high") == {
         "model": FREE, "messages": msgs, "reasoning": {"effort": "high"}, "provider": provider}
@@ -99,7 +99,7 @@ async def test_chat_pins_us_providers_and_exa_search_on_every_request():
     await c.chat(KEY, FREE + ":online", "", "hi")
     await c.chat(KEY, "anthropic/claude-opus-5-5", "", "hi")
     first, second = (json.loads(r.content) for r in seen)
-    assert first["provider"] == {"only": ["together", "fireworks"], **PIN}
+    assert first["provider"] == {"order": ["together", "fireworks"], "only": ["together", "fireworks"], **PIN}
     assert first["plugins"] == [{"id": "web", "engine": "exa"}]
     assert second["provider"] == {"only": ["anthropic"], **PIN}
     assert "plugins" not in second
