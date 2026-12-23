@@ -105,14 +105,15 @@ _EMPTY_NOTE = (
 )
 # The credits cannot cover another full call: one short answer without tools ends the turn.
 _CLOSING_NOTES = {
-    "RUNNING_TURNS": "지금 만들고 있는 다른 답변이 크레딧을 잡고 있어서 이번 답은 여기서 끝내야 해요. 도구를 부르지 말고, "
-                     "지금까지 확인한 내용으로 세 문장 안에 답해요. 다른 답변이 끝나면 다시 보내 달라고 알려요.",
-    "BALANCE": "이번 달 크레딧이 부족해서 이번 답은 여기서 끝내야 해요. 도구를 부르지 말고, 지금까지 확인한 내용으로 "
-               "세 문장 안에 답해요. 크레딧은 다음 달 1일에 다시 채워진다고 알려요.",
+    "RUNNING_TURNS": "지금 만들고 있는 다른 답변이 크레딧을 잡고 있어서 이번 답은 여기서 끝내야 해요. ",
+    "BALANCE": "이번 달 사용량을 모두 써서 이번 답은 여기서 끝내야 해요. ",
 }
+_CLOSING_RULE = ("도구를 부르지 말고, 지금까지 확인한 내용으로 세 문장 안에 답해요. "
+                 "크레딧과 사용량 안내는 답 뒤에 따로 붙으니 답에 쓰지 않아요.")
+# Always the last words of such a turn. The first sentence of BALANCE is the one the app shows for an empty balance.
 _CLOSING_TEXTS = {
     "RUNNING_TURNS": "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.",
-    "BALANCE": "크레딧이 부족해서 여기까지 확인했어요. 크레딧은 다음 달 1일에 다시 채워져요.",
+    "BALANCE": "이번 달 사용량을 모두 썼어요. 사용량은 다음 달 1일에 다시 채워져요.",
 }
 # A blank answer is retried once, and the retry is still a blank answer when it has no text.
 def _blank(reply) -> bool:
@@ -1281,18 +1282,18 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 raise
             reply = None
             if short:
-                closing = [*messages, SystemMessage(content=_CLOSING_NOTES[short])]
+                closing = [*messages, SystemMessage(content=_CLOSING_NOTES[short] + _CLOSING_RULE)]
                 if turn_lang.get() == "en":
                     closing.append(SystemMessage(content=english_note()))
                 reply = await _complete(
                     chat.closing(), closing, text_only=True, quiet=plan_only,
                     user_id=str(state.get("user_id") or ""),
                     conversation_id=str(state.get("conversation_id") or ""))
-                if _blank(reply) or _content(reply) == LENGTH_NOTICE:
-                    text = _CLOSING_TEXTS[short]
-                    text = english_text(text) if turn_lang.get() == "en" else text
-                    emit({"token": text})
-                    reply = AIMessage(content=text)
+                text = _CLOSING_TEXTS[short]
+                text = english_text(text) if turn_lang.get() == "en" else text
+                said = "" if _blank(reply) or _content(reply) == LENGTH_NOTICE else _content(reply).rstrip()
+                emit({"token": f"\n\n{text}" if said and not plan_only else text})
+                reply = AIMessage(content=f"{said}\n\n{text}" if said else text)
             else:
                 async for retry_messages in recovery_messages(messages, remembered, chat):
                     try:
