@@ -41,10 +41,15 @@ async def read_pdf_text(data: bytes) -> str:
 
 async def read_pdf_raw(data: bytes) -> str:
     """``extract_pdf_bytes`` in a child process, unmasked: only for a caller that masks it and says so."""
+    return (await run_child(__file__, data)).decode()
+
+
+async def run_child(script: str, data: bytes) -> bytes:
+    """Runs a reader script of this folder on the PDF. ValueError when it fails or takes too long."""
     async with _READ_SLOTS:
         # -P: the script's directory (app/ingest) must not shadow stdlib or pypdf modules.
         child = await asyncio.create_subprocess_exec(
-            sys.executable, "-P", __file__, str(int(READ_DEADLINE) + 1),
+            sys.executable, "-P", script, str(int(READ_DEADLINE) + 1),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL)
         try:
@@ -57,7 +62,7 @@ async def read_pdf_raw(data: bytes) -> str:
                 await asyncio.shield(child.wait())
     if child.returncode != 0:
         raise ValueError("the PDF cannot be read")
-    return out.decode()
+    return out
 
 
 def _child_main(cpu_seconds: int) -> None:

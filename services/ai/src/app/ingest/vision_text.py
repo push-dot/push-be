@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import logging
+import os
 import struct
 import sys
 from dataclasses import replace
@@ -219,6 +220,11 @@ async def ensure_ocr_text(
     # The policy names DeepInfra for personal accounts only: a company account's scan stays unread.
     if (row["mime_type"] or "") != "application/pdf" or row["is_employer"]:
         return ""
+    store = SourceStore(db)
+    # Off everywhere until SCAN_OCR_ENABLED=true: no page image leaves the server and the file counts as unreadable.
+    if os.environ.get("SCAN_OCR_ENABLED") != "true":
+        await store.set_ocr_text(user_id, source_id, "")
+        return ""
     data = await stored_bytes(row)
     if not data:
         return ""
@@ -234,7 +240,6 @@ async def ensure_ocr_text(
         return ""
     raw = text[:VISION_MAX_CHARS]
     text = mask_resident_numbers(raw)
-    store = SourceStore(db)
     if text != raw:
         await store.drop_original(user_id, source_id, text)
         await store.set_text_quality(user_id, source_id, READABLE)

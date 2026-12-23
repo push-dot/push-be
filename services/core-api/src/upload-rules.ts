@@ -11,8 +11,9 @@ import { employerPlanOf } from "./routes/billing.ts";
 /** Sources and employer conversation attachments. */
 export const DOCUMENT_MAX_BYTES = 20 << 20;
 export const IMAGE_MAX_BYTES = 10 << 20;
-/** Multipart framing adds a few hundred bytes; this slack keeps a file at the limit acceptable. The gateway allows the same. */
-export const FORM_OVERHEAD_BYTES = 64 << 10;
+/** Multipart framing and the text a phone read from a scan (DEVICE_TEXT_MAX_CHARS); a file at the limit still fits. The gateway allows the same. */
+export const FORM_OVERHEAD_BYTES = 512 << 10;
+export const DEVICE_TEXT_MAX_CHARS = 100_000;
 
 export const declaredTooLarge = (request: Request, maxFileBytes: number): boolean =>
   Number(request.headers.get("content-length") || 0) > maxFileBytes + FORM_OVERHEAD_BYTES;
@@ -104,6 +105,15 @@ export const sniffDocument = (b: Uint8Array, declared: string): string | null =>
   if (startsWith(b, [0x50, 0x4b, 0x03, 0x04]) && contains(b, DOCX_PART)) {return DOCX;}
   if (isText(b)) {return declared === "text/markdown" ? "text/markdown" : "text/plain";}
   return null;
+};
+
+const MIN_TEXT_CHARS = 20;
+
+/** The same rule as services/ai/src/app/ingest/text_quality.py: enough characters, hardly any that show nothing. */
+export const isReadableText = (text: string): boolean => {
+  const chars = Array.from(text.replaceAll(/\s/gu, ""));
+  const share = (pattern: RegExp): number => chars.filter((char) => pattern.test(char)).length / chars.length;
+  return chars.length >= MIN_TEXT_CHARS && share(/\p{C}/u) <= 0.05 && share(/\uFFFD/u) <= 0.01;
 };
 
 // One person's bytes: their sources, the application files and bin snapshots that point at them,

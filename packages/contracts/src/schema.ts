@@ -1411,7 +1411,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file for a Code message
-         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
+         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text, or that cannot be read, is 422 UNREADABLE_SOURCE; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
          */
         post: operations["postCodeAttachments"];
         delete?: never;
@@ -6027,7 +6027,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -8498,12 +8498,17 @@ export interface components {
             /** Format: uuid */
             jobId: string;
             mimeType: string;
+            /** @description As on GET /sources. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
             sha256: string;
             size: number;
             /** @enum {string} */
             status: "STORED";
-            /** @enum {string} */
-            textQuality: "UNKNOWN";
+            /**
+             * @description READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done.
+             * @enum {string}
+             */
+            textQuality: "UNKNOWN" | "READABLE";
         };
         DriveFile: {
             id: string;
@@ -21947,9 +21952,26 @@ export interface operations {
             content: {
                 "application/octet-stream": string;
                 "multipart/form-data": {
-                    /** Format: binary */
-                    file: string;
+                    /**
+                     * Format: binary
+                     * @description Required, except with residentNumberFound true, where it is not kept. With textSource it must be a PDF.
+                     */
+                    file?: string;
+                    fileName?: string;
                     kind: string;
+                    pageCount?: number;
+                    /**
+                     * @description true: the phone masked a registration number in the text.
+                     * @enum {string}
+                     */
+                    residentNumberFound?: "true" | "false";
+                    /** @description The text the phone read, pages joined with a blank line, registration numbers already masked. */
+                    text?: string;
+                    /**
+                     * @description The phone read this scan. Needs text, fileName, pageCount and residentNumberFound.
+                     * @enum {string}
+                     */
+                    textSource?: "DEVICE";
                 };
             };
         };

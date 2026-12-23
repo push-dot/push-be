@@ -20,6 +20,7 @@ import { createJob, getJob, listAnalyses, listJobs, patchJob } from "./routes/jo
 import { enqueueDocumentGenerate, enqueueFit, getQueueJob } from "./routes/job-status.ts";
 import { SOURCE_UPLOAD_BODY_CAP, dispatchSources } from "./routes/sources.ts";
 import { dispatchImages, isImageRead } from "./routes/images.ts";
+import { PDF_CHECK, answerPdfCheck } from "./pdf-check.ts";
 import { isMultipart, rawUploadFingerprint, readCapped } from "./upload-body.ts";
 import { dispatchEvidence } from "./routes/evidence.ts";
 import { dispatchExperiments } from "./routes/experiments.ts";
@@ -192,6 +193,11 @@ async function route(request: Request, env: CoreEnv, deps: Deps, rid: string): P
       if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
       const ctx = base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner));
       return (await dispatchCodeRuns(ctx, path)) ?? errorResponse(404, "NOT_FOUND", "resource not found", rid);
+    }
+    if (request.method === "POST" && path === PDF_CHECK) {
+      const runner = await actAs(request, env, deps.query);
+      if (!runner) {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
+      return await answerPdfCheck(base(request, env, deps, rid, url, now, await userForActAs(deps.query, runner)));
     }
     if (path === CODE_NOTIFICATION) {
       const runner = await actAs(request, env, deps.query);

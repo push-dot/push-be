@@ -3,8 +3,8 @@ import { errorResponse, finishError, secretEquals, sha256Hex, unavailable } from
 import { clearLease, isolate } from "../middleware/ratelimit.ts";
 
 // Largest body a worker accepts: a 20 MiB file (core sources and attachments, python evidence uploads)
-// plus the 64 KiB multipart overhead core allows (core-api upload-rules.ts FORM_OVERHEAD_BYTES).
-export const MAX_BODY_BYTES = (20 << 20) + (64 << 10);
+// plus the 512 KiB of other form fields core allows (core-api upload-rules.ts FORM_OVERHEAD_BYTES).
+export const MAX_BODY_BYTES = (20 << 20) + (512 << 10);
 // Act-as headers the AI worker signs. The gateway, not the caller, adds x-push-internal-secret for core.
 const ACT_AS = new Set(["x-push-act-as", "x-push-company", "x-push-approval"]);
 const SIG_WINDOW_S = 60;

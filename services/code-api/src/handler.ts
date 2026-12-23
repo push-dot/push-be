@@ -9,6 +9,7 @@ import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
 import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { checkPdf } from "./core-runs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
 import { errorForLog } from "./error-log.ts";
@@ -244,7 +245,10 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return data(200, await disablePlugin(store, verified.userId, id, at), rid);
   }
   if (path === CODE_ATTACHMENTS_PATH && request.method === "POST") {
-    const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now());
+    const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
+      if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
+      return checkPdf(deps.tools, verified.userId, pdf);
+    });
     return data(201, presentAttachment(stored), rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {

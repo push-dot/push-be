@@ -350,13 +350,21 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/sources", {
     tag: "sources",
     summary: "Upload a source file",
-    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
+    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
     params: [query("kind", { type: "string", minLength: 1 }, "Required for a raw body upload; multipart sends it as a form field")],
     body: {
       required: true,
       content: {
         "multipart/form-data": {
-          schema: obj({ kind: { type: "string", minLength: 1 }, file: { type: "string", format: "binary" } }),
+          schema: obj({
+            kind: { type: "string", minLength: 1 },
+            file: { type: "string", format: "binary", description: "Required, except with residentNumberFound true, where it is not kept. With textSource it must be a PDF." },
+            textSource: { ...enumOf("DEVICE"), description: "The phone read this scan. Needs text, fileName, pageCount and residentNumberFound." },
+            text: { type: "string", maxLength: 100_000, description: "The text the phone read, pages joined with a blank line, registration numbers already masked." },
+            fileName: { type: "string", minLength: 1, maxLength: 200 },
+            pageCount: { type: "integer", minimum: 1, maximum: 20 },
+            residentNumberFound: { ...enumOf("true", "false"), description: "true: the phone masked a registration number in the text." },
+          }, ["kind"]),
         },
         "application/octet-stream": { schema: { type: "string", format: "binary" } },
       },
@@ -646,7 +654,8 @@ export const schemas = {
     size: int,
     sha256: str,
     status: enumOf("STORED"),
-    textQuality: enumOf("UNKNOWN"),
+    textQuality: { ...enumOf("UNKNOWN", "READABLE"), description: "READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done." },
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." },
     jobId: uuid,
   }),
   DocumentsLibraryItem: obj({
