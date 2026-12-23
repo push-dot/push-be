@@ -84,6 +84,10 @@ class MemoryJobs:
     async def emit(self, job_id, kind, payload):
         self.events.setdefault(job_id, []).append((kind, payload))
 
+    async def status(self, job_id):
+        job = self.jobs.get(job_id)
+        return job and job["status"]
+
     async def cancel(self, job_id, now):
         job = self.jobs[job_id]
         if job["status"] in ("QUEUED", "RETRY", "RUNNING"):
@@ -354,11 +358,31 @@ async def test_failure_after_job_left_running_is_not_retried(err):
         db.jobs[FIRST]["status"] = "CANCELLED"  # admin cancel while the LLM call runs
         raise err
 
-    box = worker(redis, db, {"chat": cancelled_meanwhile})
+    released = []
+
+    async def release(_db, job_id):
+        released.append(job_id)
+
+    box = worker(redis, db, {"chat": cancelled_meanwhile}, release=release)
     assert await box.process(await _read_one(box, FIRST)) == "lost"
+    assert released == [FIRST]
     assert db.jobs[FIRST]["status"] == "CANCELLED"
     assert await redis.zcard("q:delayed") == 0
     assert await redis.xpending("q:chat", "ai") == {"pending": 0, "min": None, "max": None, "consumers": []}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "given_back"), [("CANCELLED", [FIRST]), ("DONE", []), ("RUNNING", [])])
+async def test_a_turn_stopped_before_it_ran_gives_its_hold_back(status, given_back):
+    redis, db, released = FakeRedis(decode_responses=True), MemoryJobs(), []
+    db.jobs[FIRST] = {**queued(FIRST), "status": status}
+
+    async def release(_db, job_id):
+        released.append(job_id)
+
+    box = worker(redis, db, {"chat": None}, release=release)
+    assert await box.process(await _read_one(box, FIRST)) == "skip"
+    assert released == given_back
 
 
 @pytest.mark.asyncio

@@ -114,7 +114,8 @@ BEGIN
     ) owner
     WHERE NOT a.attisdropped AND owner.parent IS NOT NULL
       -- A saved link belongs to the user, not the thread: deleting the thread only forgets where it was saved (0151).
-      AND format('%s.%s', a.attrelid::regclass, a.attname) <> 'user_links.conversation_id'
+      -- A report of an AI answer is a complaint record: it is kept for its own period without the bot (0181).
+      AND format('%s.%s', a.attrelid::regclass, a.attname) NOT IN ('user_links.conversation_id', 'message_reports.bot_id')
       AND NOT EXISTS (
           SELECT 1 FROM pg_constraint c
           WHERE c.contype = 'f' AND c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
