@@ -571,6 +571,7 @@ jobs:
       (needs.migrate-check-production.result == 'success' || needs.migrate-check-production.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The servers sign in with SERVER_DATABASE_URL (push_server: rows only); DATABASE_URL, the owner, is for migrations.
     # staging overrides DATABASE_URL, the shared secrets, DEV_AUTH_TOKEN, AI_HOST, AGENT_HOST,
     # DISPATCH_HOST and CORE_ORIGIN; everything else comes from the repository.
     environment: ${{ needs.changes.outputs.stage }}
@@ -658,7 +659,7 @@ jobs:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           # Public host key printed by harden.sh. Required: a scanned key would trust whoever answers.
           VPS_SSH_HOST_KEY: ${{ vars.VPS_SSH_HOST_KEY }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
@@ -873,7 +874,7 @@ jobs:
           # Same Neon URL, HMAC secret, and internal secret the environment gives
           # core and the gateway. CORE_ORIGIN is vars.CORE_ORIGIN (that environment's gateway origin).
           # The check step above already requires all four, so none of these is skipped.
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
@@ -915,7 +916,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
           # Vault data-key wrapper. Set on staging first; an empty value is skipped below and the vault routes answer 503.
           VAULT_MASTER_KEY: ${{ secrets.VAULT_MASTER_KEY }}
@@ -982,7 +983,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}

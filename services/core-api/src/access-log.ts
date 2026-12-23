@@ -24,3 +24,15 @@ export const copyAccessLog = async (db: Query, bucket: Pick<FilesBucket, "put"> 
   }
   return copied;
 };
+
+/** Records older than ACCESS_LOG_DAYS go, from the database and the bucket. A bucket lock, where there is one, wins. */
+export const expireAccessLog = async (db: Query, bucket: Pick<FilesBucket, "delete" | "list"> | undefined, days: number, now: Date): Promise<void> => {
+  if (!bucket) {return;}
+  await query(db, "SELECT access.expire($1::int)", [days]);
+  const before = new Date(now.getTime() - days * 86_400_000).toISOString();
+  for (const table of TABLES) {
+    const { objects } = await bucket.list({ startAfter: `${table}/`, limit: BATCH });
+    const old = objects.flatMap(({ key }) => (key.startsWith(`${table}/`) && key < `${table}/${before}` ? [key] : []));
+    if (old.length > 0) {await bucket.delete(old);}
+  }
+};
