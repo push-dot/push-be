@@ -236,6 +236,19 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
         return amount, used
 
 
+async def charge_late(conn, store, usage, job_id) -> None:
+    """Charge a request whose cost was known only after its job closed: once, never past the balance, and not for a
+    blank answer. Run it in a transaction: the owner row stays locked from the balance read to the write."""
+    if job_id and await conn.fetchval(_EMPTY_REPLY_ENDED, job_id):
+        return
+    company_id = await conn.fetchval("SELECT company_id FROM credit_reservations WHERE job_id = $1", job_id)
+    await lock_owner(conn, usage.user_id, company_id)
+    left = await available_micro(conn, usage.user_id, company_id, unused_holds=True)
+    cost = min(usage.cost_micro_credits, left)
+    if cost > 0:
+        await store.add_once(usage.model_copy(update={"cost_micro_credits": cost}))
+
+
 async def settle_job(conn, job_id, now) -> int:
     """Settle the reservation at actual usage; returns credits handed back."""
     closed = await _close(conn, job_id, now, "SETTLED")

@@ -9,7 +9,7 @@ import os
 import random
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 
@@ -18,7 +18,7 @@ from app.db import DB
 from app.domain.entities import AiUsage
 from app.infrastructure.store_ai import AiUsageStore
 from app.queue.admin import AdminJobs
-from app.queue.credits import ShortBalance, available_micro, raise_hold, release_job, settle_job
+from app.queue.credits import ShortBalance, available_micro, charge_late, raise_hold, release_job, settle_job
 from app.queue.dispatcher import PgJobs
 from tests.permits import PERMIT
 
@@ -877,3 +877,48 @@ async def test_a_company_hold_grows_from_the_company_balance(pg):
 
     assert await raised(pool, jid, 500) is None
     assert await raised(pool, jid, 501) == "BALANCE"
+
+
+def late(user, cost, request="r1"):
+    return usage(user, cost).model_copy(update={"id": uuid5(NAMESPACE_URL, request)})
+
+
+async def charge(pool, row, jid):
+    async with pool.acquire() as conn, conn.transaction():
+        await charge_late(conn, AiUsageStore(SimpleNamespace(q=lambda: conn)), row, jid)
+
+
+async def test_a_cut_request_is_charged_once_after_its_job_closed(pg):
+    pool, user, _ = pg
+    u = await user()
+    await grant(pool, 1000, user=u)
+    jid = await job(pool, u, 500, 100, status="CANCELLED")
+    await release_directly(pool, jid)
+    row = late(u, 40, str(u))
+    await charge(pool, row, jid)
+    await charge(pool, row, jid)
+    assert await available(pool, u) == 860
+
+
+async def test_a_cut_request_never_takes_the_balance_below_zero(pg):
+    pool, user, company = pg
+    u = await user()
+    await grant(pool, 30, user=u)
+    jid = await job(pool, u, 30, 0, status="CANCELLED", reservation="RELEASED")
+    await charge(pool, late(u, 40, str(u)), jid)
+    assert await available(pool, u) == 0
+    member = await user()
+    c = await company(member)
+    await grant(pool, 25, company=c)
+    jid = await job(pool, member, 25, 0, company=c, status="CANCELLED", reservation="RELEASED")
+    await charge(pool, late(member, 40, str(member)), jid)
+    assert await available(pool, None, c) == 0
+
+
+async def test_a_cut_request_of_a_blank_answer_stays_free(pg):
+    pool, user, _ = pg
+    u = await user()
+    await grant(pool, 1000, user=u)
+    jid = await job(pool, u, 500, 0, status="FAILED", reservation="RELEASED", error=empty_reply_error())
+    await charge(pool, late(u, 40, str(u)), jid)
+    assert await available(pool, u) == 1000

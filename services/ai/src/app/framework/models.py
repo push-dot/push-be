@@ -20,14 +20,46 @@ _TIMEOUT_SECONDS: Final = 60
 _MAX_RETRIES: Final = 1
 
 
+def reported_cost(usage: dict, model: str) -> object:
+    """The dollars OpenRouter billed for the model's work. A web search adds its own fee to `cost`; users do not pay it."""
+    if model.endswith(":online"):
+        return (usage.get("cost_details") or {}).get("upstream_inference_cost")
+    return usage.get("cost")
+
+
 @lru_cache(maxsize=1)
 def _asking_model():
-    """ChatOpenAI that asks its permit before each request leaves. The service only calls models from async code."""
+    """ChatOpenAI that asks its permit before each request leaves and keeps the reported cost, which LangChain drops.
+    The service only calls models from async code."""
     from langchain_openai import ChatOpenAI
     from pydantic import PrivateAttr
 
     class ChatOpenAIWithPermit(ChatOpenAI):
         _permit: AiPermit = PrivateAttr()
+        # Request id -> model, for each request that started to answer and did not report its usage (GateModel._open).
+        _unreported: dict[str, str] | None = PrivateAttr(default=None)
+
+        def _keep_cost(self, message, usage: dict | None) -> None:
+            if message is not None and usage:
+                # A list, because merging two chunks joins lists and refuses two different numbers.
+                message.response_metadata["billed_usd"] = [reported_cost(usage, self.model_name)]
+
+        def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
+            made = super()._convert_chunk_to_generation_chunk(chunk, default_chunk_class, base_generation_info)
+            usage = chunk.get("usage")
+            if self._unreported is not None and (request_id := chunk.get("id")):
+                if usage:
+                    self._unreported.pop(request_id, None)
+                else:
+                    self._unreported[request_id] = self.model_name
+            self._keep_cost(getattr(made, "message", None), usage)
+            return made
+
+        def _create_chat_result(self, response, generation_info=None):
+            result = super()._create_chat_result(response, generation_info)
+            for generation in result.generations:
+                self._keep_cost(generation.message, (result.llm_output or {}).get("token_usage"))
+            return result
 
         async def _agenerate(self, *args, **kwargs):
             await self._permit.check()
@@ -113,8 +145,14 @@ def _apply_usage(message, usage: dict) -> None:
             usage["output_tokens"] = meta["output_tokens"]
         elif meta.get("completion_tokens") is not None:
             usage["output_tokens"] = meta["completion_tokens"]
-    finish = (getattr(message, "response_metadata", None) or {}).get(
-        "finish_reason")
+        details = meta.get("input_token_details") or {}
+        usage["cache_read"] = details.get("cache_read") or 0
+        usage["cache_write"] = details.get("cache_creation") or 0
+    response = getattr(message, "response_metadata", None) or {}
+    billed = response.get("billed_usd") or []
+    if billed and all(isinstance(cost, (int, float)) for cost in billed):
+        usage["cost_usd"] = sum(billed)
+    finish = response.get("finish_reason")
     if finish:
         usage["finish"] = finish
 
@@ -155,7 +193,7 @@ async def complete_langchain(chat, key: str, model: str, system: str,
     return ent.AICompletion(
         text=_content(result),
         input_tokens=usage.get("input_tokens", 0),
-        output_tokens=usage.get("output_tokens", 0))
+        output_tokens=usage.get("output_tokens", 0), usage=usage)
 
 
 async def stream_langchain(chat, key: str, model: str, system: str, user: str,

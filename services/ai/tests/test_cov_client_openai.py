@@ -151,7 +151,7 @@ async def test_chat_stream_yields_deltas_and_records_usage_and_finish():
         'data: {"choices":[{"delta":{"role":"assistant"}}]}',
         'data: {"choices":[{"delta":{"content":"Hel"}}]}',
         'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}',
-        'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}}',
+        'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2,"cost":0.00012}}',
         "data: [DONE]",
         'data: {"choices":[{"delta":{"content":"after done"}}]}',
     ))
@@ -159,7 +159,8 @@ async def test_chat_stream_yields_deltas_and_records_usage_and_finish():
     c = _client(handler)
     toks = [t async for t in c.chat_stream(KEY, FREE, "sys", "hi", usage, "high")]
     assert toks == ["Hel", "lo"]
-    assert usage == {"input_tokens": 5, "output_tokens": 2, "finish": "stop"}
+    assert usage == {"input_tokens": 5, "output_tokens": 2, "cache_read": 0, "cache_write": 0,
+                     "cost_usd": 0.00012, "finish": "stop"}
     body = json.loads(seen[0].content)
     assert body["stream"] is True and body["reasoning"] == {"effort": "high"}
     assert body["messages"][0] == {"role": "system", "content": "sys"}

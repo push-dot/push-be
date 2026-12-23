@@ -15,6 +15,7 @@ from app.framework.llm import AiUsageCallback, astructured_reply, chat_model_for
 from app.framework.models import _apply_usage
 from app.framework.permit import AiPermit
 from app.framework.provider_failure import provider_failure
+from app.framework.tasks import spawn
 from app.harness.evidence_loop import stats
 from app.harness.tools import to_structured_tool
 
@@ -95,6 +96,8 @@ class GateModel:
     tier: str = "main"
     # Set only on the closing call: its output limit, and the sign that the hold is not raised for it.
     max_tokens: int | None = None
+    # The model of the latest request: the price table's key when its cost is missing.
+    asked: str = ""
 
     def __init__(self, gate, user_id, ai: ent.AiOptions, job_id, turn: dict,
                  tools=(), cls=None, http_async_client=None):
@@ -134,9 +137,7 @@ class GateModel:
             # One entry per task: subagents call at the same time, and a retry replaces its own first try.
             calls = self.turn.setdefault("open_calls", {})
             calls[asyncio.current_task()] = need
-            used = ent.ai_cost_micro_credits(
-                "OPENAI", self.turn.get("model") or model,
-                self.turn.get("input_tokens", 0), self.turn.get("output_tokens", 0))
+            used = ent.credits_for(self.turn.get("spent", 0))
             short = await grow(self.job_id, self.turn.get("usage_id"), used + sum(calls.values()))
             if short:
                 calls.pop(asyncio.current_task(), None)
@@ -181,10 +182,14 @@ class GateModel:
         model = model or self.ai.model
         await self._cover(messages, model, self.tools if tools else (), config)
         web = bool(self.ai.web_search)
+        self.asked = model
         lc = chat_model_for(
             PlanLevers(model, self.ai.effort, "", "", "", 0), permit=self.permit(),
             web_search=web, streaming=True, config=config, cls=self.cls, max_tokens=self.max_tokens,
             http_async_client=self.http_async_client)
+        if hasattr(lc, "_unreported"):
+            lc._unreported = self.turn.setdefault("unreported", {})
+            self.turn["owner"] = (self.user_id, self.job_id)
         store = getattr(self.gate, "usage", None)
         callback = None
         if store is not None and self.turn.get("usage_id") is not None:
@@ -197,10 +202,11 @@ class GateModel:
         invoke = {"config": {"callbacks": [callback]}} if callback is not None else {}
         return runnable, invoke
 
-    def _add_usage(self, reply) -> None:
+    def _add_usage(self, reply, model: str | None = None) -> None:
         self.turn.get("open_calls", {}).pop(asyncio.current_task(), None)
         usage: dict = {}
         _apply_usage(reply, usage)
+        self.turn["spent"] = self.turn.get("spent", 0) + ent.model_cost_micro(model or self.asked or self.ai.model, usage)
         self.turn["input_tokens"] = self.turn.get("input_tokens", 0) + usage.get("input_tokens", 0)
         added = usage.get("output_tokens", 0)
         self.turn["output_tokens"] = self.turn.get("output_tokens", 0) + added
@@ -292,6 +298,9 @@ class GateModel:
 
 
 async def settle_turn(gate, turn: dict, ok: bool) -> None:
+    if turn.get("unreported") and hasattr(gate, "charge_unreported"):
+        # OpenRouter knows the cost of a request that was cut a few seconds later; the turn does not wait for it.
+        spawn(gate.charge_unreported(turn), name="ai.charge_unreported")
     usage_id = turn.get("usage_id")
     if usage_id is None:
         return
@@ -300,6 +309,6 @@ async def settle_turn(gate, turn: dict, ok: bool) -> None:
     if ok or turn.get("input_tokens", 0) or turn.get("output_tokens", 0):
         await gate._settle(usage_id, turn.get("model") or "",
                            turn.get("input_tokens", 0), turn.get("output_tokens", 0),
-                           generation)
+                           generation, cost=turn.get("spent", 0))
     else:
         await gate._release(usage_id, generation)
