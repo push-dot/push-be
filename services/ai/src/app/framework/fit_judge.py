@@ -103,7 +103,7 @@ async def judge_fit(
     app_config = config if config is not None else load_config()
     levers = levers_for(who, tier, app_config)
     # Reasoning stays on for scoring quality, so the scoring call gets its own output cap: the
-    # global chat cap (4096 on staging) lets reasoning eat the whole budget and cut off the tool call.
+    # global chat cap lets reasoning eat the whole budget and cut off the tool call.
     model = chat_model_for(
         replace(levers, effort=""), permit=permit, streaming=False, config=app_config, cls=cls,
         temperature=0, max_tokens=_MAX_OUTPUT_TOKENS)

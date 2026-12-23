@@ -132,6 +132,23 @@ async def test_the_closing_call_thinks_as_little_as_its_model_allows(model, effo
     assert _LC.efforts[-1] == effort
 
 
+@pytest.mark.parametrize(("model", "effort"), [
+    ("anthropic/claude-opus-5-5", "minimal"),
+    ("deepseek/deepseek-v4.1-flash-1017", "none"),
+])
+async def test_a_continuing_call_keeps_the_tools_and_the_limit_and_thinks_least(model, effort):
+    chat = _model(_HoldGate(None)).bind_tools([])
+    chat.tools = ["tool"]
+    chat.ai = chat.ai.model_copy(update={"model": model})
+    going_on = chat.continuing()
+    assert (going_on.tools, going_on.max_tokens) == (["tool"], None)
+    assert chat.closing().continuing().max_tokens == CLOSING_MAX_TOKENS
+    going_on.tools = []
+    ScriptedLC.replies = []
+    await going_on.ainvoke([HumanMessage("hi")])
+    assert _LC.efforts[-1] == effort
+
+
 async def test_a_closing_call_cut_before_its_first_word_ends_with_the_fixed_sentence():
     cut = {"content": "", "response_metadata": {"finish_reason": "length"}}
     messages = await _turn(_HoldGate("BALANCE"), [cut, cut, {"content": "never"}])

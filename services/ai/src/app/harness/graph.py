@@ -35,6 +35,7 @@ from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness import rejection
+from app.harness.answer_text import AnswerPart
 from app.harness.approval import (
     APPROVE_ALWAYS,
     APPROVING,
@@ -867,19 +868,22 @@ ATTACHED_NOTE = (
     "뒷부분이 잘렸으면 그 id로 get_document를 불러요.\n"
 )
 CONTINUATION_NOTE = (
-    "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
+    "앞선 답변이 중간에 끊겼고, 사용자는 앞부분을 이미 봤어요. 끊긴 곳의 바로 다음 글자부터 이어서 써요. "
+    "단어 중간에서 끊겼으면 그 단어의 남은 글자부터 써요. 이어 쓴다는 안내나 인사말 없이, 이미 쓴 내용을 반복하지 않고, "
+    "말투와 형식은 앞부분과 똑같이 해요."
 )
 FIRST_CHUNK_TIMEOUT_S = 60.0
 CHUNK_IDLE_TIMEOUT_S = 45.0
 
 
 class StreamStalled(RuntimeError):
-    def __init__(self, phase: str, *, attempt: int, emitted: str, generated: str):
+    """emitted: the text of this call that the user has already seen."""
+
+    def __init__(self, phase: str, *, attempt: int, emitted: str):
         super().__init__(f"stream stalled during {phase} (attempt {attempt})")
         self.phase = phase
         self.attempt = attempt
         self.emitted = emitted
-        self.generated = generated
 
 
 def _finish_reason(message) -> str:
@@ -903,22 +907,31 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     user_id: str = "", conversation_id: str = "",
                     first_chunk_timeout: float | None = None,
                     idle_chunk_timeout: float | None = None):
-    stream = getattr(chat, "astream", None)
     job_id = str(getattr(chat, "job_id", "") or "")
     first_limit = FIRST_CHUNK_TIMEOUT_S if first_chunk_timeout is None else first_chunk_timeout
     idle_limit = CHUNK_IDLE_TIMEOUT_S if idle_chunk_timeout is None else idle_chunk_timeout
+    streams = getattr(chat, "astream", None) is not None
+    live = streams and not text_only and not quiet
 
-    async def run_once(run_messages, *, attempt: int, already_emitted: str):
-        finish = ""
-        if stream is None:
-            reply = await chat.ainvoke(run_messages)
-            return reply, _finish_reason(reply), _content(reply), ""
+    async def run_once(source, run_messages, *, attempt: int, before: str, last: bool):
+        """One call; returns its reply, its finish reason and the text it adds after `before`."""
+        part = AnswerPart(before, sentences=last)
+        if not streams:
+            reply = await source.ainvoke(run_messages)
+            finish = _finish_reason(reply)
+            part.feed(_content(reply))
+            part.finish(cut=last and finish == "length")
+            return reply, finish, part.text
+
+        def show(piece: str) -> None:
+            if live and piece:
+                emit({"token": piece})
+
         reply = None
+        finish = ""
         saw_tool = False
-        generated = ""
-        emitted = ""
         received = False
-        iterator = stream(run_messages).__aiter__()
+        iterator = source.astream(run_messages).__aiter__()
         while True:
             limit = idle_limit if received else first_limit
             try:
@@ -931,6 +944,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     with contextlib.suppress(Exception):
                         await aclose()
                 phase = "mid_stream" if received else "first_chunk"
+                shown = part.text if live else ""
                 log_event(
                     STREAM_STALLED,
                     user_id=user_id,
@@ -938,85 +952,47 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     job_id=job_id,
                     phase=phase,
                     attempt=attempt,
-                    emitted_chars=len(already_emitted) + len(emitted),
+                    emitted_chars=len(before) + len(shown),
                 )
-                raise StreamStalled(
-                    phase,
-                    attempt=attempt,
-                    emitted=already_emitted + emitted,
-                    generated=generated,
-                ) from None
+                raise StreamStalled(phase, attempt=attempt, emitted=shown) from None
             received = True
-            reason = _finish_reason(chunk)
-            if reason:
-                finish = reason
-            piece = _content(chunk)
-            generated += piece
-            if not text_only:
-                if _tool_chunk(chunk):
-                    saw_tool = True
-                elif not quiet and not saw_tool and piece:
-                    candidate = generated
-                    if already_emitted:
-                        if already_emitted.startswith(candidate):
-                            candidate = ""
-                        elif candidate.startswith(already_emitted):
-                            candidate = candidate[len(already_emitted):]
-                    delta = candidate[len(emitted):] if candidate.startswith(emitted) else candidate
-                    if delta:
-                        emit({"token": delta})
-                        emitted += delta
+            finish = _finish_reason(chunk) or finish
+            if not saw_tool and _tool_chunk(chunk):
+                show(part.finish())
+                saw_tool = True
+            piece = part.feed(_content(chunk))
+            if not saw_tool:
+                show(piece)
             reply = chunk if reply is None else reply + chunk
-        if already_emitted:
-            if already_emitted.startswith(generated):
-                generated_new = ""
-            elif generated.startswith(already_emitted):
-                generated_new = generated[len(already_emitted):]
-            else:
-                generated_new = generated
-        else:
-            generated_new = generated
-        return reply, finish, generated_new, emitted
+        rest = part.finish(cut=last and finish == "length")
+        if not saw_tool:
+            show(rest)
+        return reply, finish, part.text
 
-    async def run(run_messages):
+    async def run(source, run_messages, *, before: str = "", last: bool = False):
         try:
-            return await run_once(run_messages, attempt=1, already_emitted="")
+            return await run_once(source, run_messages, attempt=1, before=before, last=last)
         except StreamStalled as first:
-            if first.emitted:
-                retry_messages = [
-                    *run_messages,
-                    AIMessage(content=first.emitted),
-                    SystemMessage(content=CONTINUATION_NOTE),
-                ]
-                already = first.emitted
-            else:
-                retry_messages = run_messages
-                already = ""
-            try:
-                reply, finish, generated_new, emitted_now = await run_once(
-                    retry_messages, attempt=2, already_emitted=already)
-            except StreamStalled:
-                emit({"type": "notice", "text": STALL_NOTICE})
-                raise
-            if not already:
-                return reply, finish, generated_new, emitted_now
-            combined = already + generated_new
-            if reply is not None and getattr(reply, "tool_calls", None):
-                return (
-                    AIMessage(content=combined, tool_calls=reply.tool_calls),
-                    finish,
-                    combined,
-                    already + emitted_now,
-                )
-            return AIMessage(content=combined), finish, combined, already + emitted_now
+            shown = first.emitted
+        again = _continued(run_messages, shown)
+        try:
+            reply, finish, text = await run_once(
+                _continuing(source) if shown else source, again, attempt=2, before=before + shown, last=last)
+        except StreamStalled:
+            emit({"type": "notice", "text": STALL_NOTICE})
+            raise
+        if not shown:
+            return reply, finish, text
+        calls = getattr(reply, "tool_calls", None) or []
+        return AIMessage(content=shown + text, tool_calls=calls), finish, shown + text
 
-    reply, finish, _generated, _emitted = await run(messages)
+    reply, finish, _text = await run(chat, messages)
     dropped = False
     if text_only and reply is not None:
         # The cap asks for text only; a tool call here is thrown away, so a blank answer can follow.
         dropped = bool(getattr(reply, "tool_calls", None))
         reply = AIMessage(content=_content(reply))
-    one_shot = stream is None or text_only
+    one_shot = not streams or text_only
     if (
         not quiet
         and one_shot
@@ -1032,19 +1008,9 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             _content(reply), user_id=user_id, conversation_id=conversation_id, job_id=job_id)
     if finish == "length" and not getattr(reply, "tool_calls", None):
         first = _content(reply)
-        extra, extra_finish, _extra_generated, _extra_emitted = await run([
-            *messages,
-            AIMessage(content=first),
-            SystemMessage(content=CONTINUATION_NOTE),
-        ])
-        extra_text = _content(extra) if extra is not None else ""
-        if (
-            not quiet
-            and one_shot
-            and extra is not None
-            and not getattr(extra, "tool_calls", None)
-            and extra_text
-        ):
+        extra, extra_finish, extra_text = await run(
+            _continuing(chat), _continued(messages, first), before=first, last=True)
+        if not quiet and one_shot and not getattr(extra, "tool_calls", None) and extra_text:
             emit({"token": extra_text})
         combined = first + extra_text
         if extra_finish == "content_filter":
@@ -1062,6 +1028,19 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
     meta["dropped_tool_call"] = dropped
     reply.response_metadata = meta
     return reply
+
+
+def _continued(messages, said: str) -> list[Any]:
+    """The request that goes on after `said`; without a word said it is the same request again."""
+    if not said:
+        return [*messages]
+    return [*messages, AIMessage(content=said), SystemMessage(content=CONTINUATION_NOTE)]
+
+
+def _continuing(chat):
+    """The same model with the least thinking: going on needs none, and thinking takes room from the text."""
+    make = getattr(chat, "continuing", None)
+    return chat if make is None else make()
 
 
 def _asks_in_text(state: dict, reply) -> bool:
