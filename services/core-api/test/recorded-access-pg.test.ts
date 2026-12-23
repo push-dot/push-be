@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
-import { copyAccessLog } from "../src/access-log.ts";
+import { copyAccessLog, expireAccessLog } from "../src/access-log.ts";
 import { livePg } from "./parity/pg.ts";
 import type { LivePg } from "./parity/pg.ts";
 
@@ -108,4 +108,49 @@ test("new record lines are copied once, also one that was committed late", { ski
   await add(900_003);
   await assert.rejects(copyAccessLog(db, { put: async () => { throw new Error("bucket down"); } }, new Date()), /bucket down/);
   assert.equal(await copyAccessLog(db, bucket, new Date()), 1, "a failed copy is tried again");
+});
+
+test("records leave after the set days, from the database and the bucket", { skip: !URL_ }, async () => {
+  await as("");
+  assert.ok(pg);
+  await pg.query(`INSERT INTO access.reads (id, who, at, reason, query, copied_at) OVERRIDING SYSTEM VALUE VALUES
+    (900011, 'access_test_old', now() - interval '731 days', 'regression test', 'SELECT 1', now()),
+    (900012, 'access_test_old', now() - interval '731 days', 'regression test', 'SELECT 1', NULL),
+    (900013, 'access_test_old', now() - interval '729 days', 'regression test', 'SELECT 1', now())`);
+  const now = new Date("2029-01-01T00:00:00.000Z");
+  const keys = ["reads/2026-12-31T00:00:00.000Z-a.jsonl", "reads/2027-01-03T00:00:00.000Z-b.jsonl", "results/2026-12-31T00:00:00.000Z-c.jsonl"];
+  const gone: Array<string> = [];
+  const bucket = {
+    list: async (options: { startAfter?: string }) => ({ objects: keys.flatMap((key) => (key > (options.startAfter ?? "") ? [{ key, size: 1, uploaded: now }] : [])), truncated: false }),
+    delete: async (found: string | Array<string>) => { gone.push(...[found].flat()); },
+  };
+  await as("push_server");
+  await expireAccessLog(pg.query, bucket, 730, now);
+  await assert.rejects(expireAccessLog(pg.query, bucket, 30, now), /365 or more/);
+  await as("");
+  const left = await pg.query("SELECT id::text FROM access.reads WHERE who = 'access_test_old' ORDER BY id");
+  assert.deepEqual(left.rows.map((row) => row.id), ["900012", "900013"]);
+  assert.deepEqual(gone, [keys[0], keys[2]]);
+});
+
+test("the server's login changes rows, not tables, migrations or access records", { skip: !URL_ }, async () => {
+  assert.ok(pg);
+  for (const [query, refusal] of [
+    ["CREATE TABLE public.access_test_made (id int)", /permission denied for schema public/],
+    ["ALTER TABLE users ADD COLUMN access_test int", /must be owner/],
+    ["INSERT INTO schema_migrations (name) VALUES ('access-test')", /permission denied/],
+    ["DELETE FROM access.reads", /permission denied/],
+    ["UPDATE access.reads SET reason = 'changed'", /permission denied/],
+    ["SELECT access.ask('regression test', 'SELECT 1')", /permission denied/],
+    ["DELETE FROM bot_audit_events", /permission denied/],
+  ] as const) {
+    await as("push_server");
+    await assert.rejects(pg.query(query), refusal, query);
+  }
+  await as("push_server");
+  const row = await pg.query("UPDATE users SET display_name = 'M' WHERE id = $1 RETURNING display_name", [USER]);
+  assert.equal(row.rows[0]?.display_name, "M");
+  // Checks the month partition with the owner's rights: only the owner may change grants on it.
+  await pg.query("SELECT record_bot_audit_event(gen_random_uuid(), 'access.test', 'test', 'done', 'check', NULL, NULL, NULL, '{}', NULL, now())");
+  await as("");
 });

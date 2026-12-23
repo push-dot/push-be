@@ -29,7 +29,13 @@ async def db():
 
 @pytest.fixture
 def bucket(monkeypatch):
+    from app.infrastructure import files
+
     kept: dict[str, bytes] = {}
+
+    async def get(key):
+        return kept.get(key)
+
 
     async def put(key, data, _content_type):
         kept[key] = data
@@ -37,6 +43,7 @@ def bucket(monkeypatch):
     async def delete(key):
         kept.pop(key, None)
 
+    monkeypatch.setattr(files, "get_object", get)
     monkeypatch.setattr(store_evidence, "put_object", put)
     monkeypatch.setattr(store_evidence, "delete_object", delete)
     return kept
@@ -99,3 +106,21 @@ async def test_the_original_stays_only_for_an_application_that_was_sent_with_it(
     await SourceStore(db).drop_original(user, source, MASKED)
     assert key in bucket
     assert await db.q().fetchval("SELECT object_key FROM sources WHERE id = $1", source) != key
+
+
+async def test_the_bot_reads_only_the_masked_text_of_a_word_file_whose_original_was_removed(db, bucket):
+    from app.harness.source_text import read_source_text
+    from app.infrastructure.doc_render import render_docx
+    from app.rag.readers import DOCX
+
+    user = await person(db)
+    key = f"sources/{user}/sha256/word"
+    bucket[key] = render_docx(["결제 플랫폼 백엔드 개발자입니다. 900101-1234568"])
+    source = await upload(db, user, key)
+    await db.q().execute(
+        "UPDATE sources SET file_name = '이력서.docx', mime_type = $2, ocr_text = NULL WHERE id = $1", source, DOCX)
+    original = bucket[key]
+    await SourceStore(db).drop_original(user, source, "결제 플랫폼 백엔드 개발자입니다. 900101-1******")
+    found = await read_source_text(db, user, source)
+    assert found == {"title": "이력서.txt", "text": "결제 플랫폼 백엔드 개발자입니다. 900101-1******"}
+    assert original not in bucket.values()

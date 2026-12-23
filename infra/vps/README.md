@@ -55,6 +55,7 @@ ls /etc/cron.daily/push-lastlog-clear                   # 있다
 | `VPS_HOST` | VPS IP 또는 호스트 이름 |
 | `VPS_SSH_KEY` | `deploy`용 CI 개인 키(ed25519). 공개 키는 `keys/push-deploy.pub` |
 | `DATABASE_URL` | VPS, `push-be-core`, `push-be` |
+| `SERVER_DATABASE_URL` | 선택. 있으면 VPS와 Worker가 `DATABASE_URL` 대신 쓴다. `push_server` 역할(0179)이라 행을 읽고 쓰기만 하고 테이블은 바꾸지 못한다. 마이그레이션은 계속 `DATABASE_URL`을 쓴다 |
 | `REDIS_PASSWORD` | VPS |
 | `AI_SHARED_SECRET` | VPS, `push-be-core`, `push-be` |
 | `INTERNAL_API_SECRET` | VPS, `push-be-core`, `push-be`. AI 서비스가 act-as 요청에 HMAC 서명을 붙이는 키다. AI는 값을 보내지 않고 게이트웨이가 서명을 확인한 뒤 서비스 바인딩으로 core에 넘긴다 |

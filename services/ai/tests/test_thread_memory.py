@@ -307,14 +307,14 @@ async def test_summary_call_uses_the_cheapest_pinned_model():
         def permit(self):
             return PERMIT
 
-        def _add_usage(self, reply):
-            self.added.append(reply.usage_metadata["input_tokens"])
+        def _add_usage(self, reply, model):
+            self.added.append((reply.usage_metadata["input_tokens"], model))
 
     llm = GateLLM()
     done = await compact(_over_budget(), "기존 요약", llm)
     assert done is not None
     assert seen == ["deepseek/deepseek-v4.1-flash-1214"]
-    assert llm.added == [4]
+    assert llm.added == [(4, "deepseek/deepseek-v4.1-flash-1214")]
 
 
 class UsageLC:

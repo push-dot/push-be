@@ -14,6 +14,9 @@ from app.rag.readers import DOCX, docx_text
 SOURCE_TEXT_PER_DOCUMENT_CAP = 8_000
 SOURCE_TEXT_TOTAL_CAP = 20_000
 SOURCE_TEXT_TRUNCATED = "\n…(길이 제한으로 잘림)"
+UNREADABLE_NOTE = (
+    "This file could not be read: it is damaged or holds no text. Tell the user so in one plain sentence, ask for "
+    "another file or the text itself, and never show an error code. Answer the rest of the message.")
 
 _NOTICE = "Tell the user that you did not read this file because they have not confirmed the notice about sending data abroad; the app shows the notice next to the file. Answer the rest of the message."
 # What the Bot says about a scan that was not read. The codes are source_unread_reason() in SQL.

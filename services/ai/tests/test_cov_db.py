@@ -299,8 +299,17 @@ class _Pool:
         self.closed = True
 
 
-async def test_open_chat_checkpointer_sets_up_saver(monkeypatch):
+@pytest.fixture
+def no_checkpoints_yet(monkeypatch):
+    async def ready(pool, steps):
+        return False
+    monkeypatch.setattr(dbmod, "_checkpoints_ready", ready)
+
+
+async def test_open_chat_checkpointer_sets_up_saver(monkeypatch, no_checkpoints_yet):
     class Saver:
+        MIGRATIONS = ()
+
         def __init__(self, conn):
             self.conn = conn
 
@@ -316,8 +325,10 @@ async def test_open_chat_checkpointer_sets_up_saver(monkeypatch):
     assert pool.kw["kwargs"]["prepare_threshold"] == 0
 
 
-async def test_open_chat_checkpointer_closes_pool_when_setup_fails(monkeypatch):
+async def test_open_chat_checkpointer_closes_pool_when_setup_fails(monkeypatch, no_checkpoints_yet):
     class Saver:
+        MIGRATIONS = ()
+
         def __init__(self, conn):
             pass
 

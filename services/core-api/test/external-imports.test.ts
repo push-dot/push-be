@@ -385,7 +385,7 @@ test("the Google callback returns to the app when consent is denied or no code a
       query, now: () => NOW, fetch: async () => { throw new Error("must not call Google"); },
     });
     assert.equal(res.status, 302);
-    assert.equal(res.headers.get("location"), "push://integrations/google/callback?status=error&reason=authorization_denied");
+    assert.equal(res.headers.get("location"), "push://integrations/google/callback?status=error&reason=authorization_denied&state=state-1");
     assert.equal(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")), false);
   }
 });
@@ -400,7 +400,7 @@ test("the Google callback returns to the app when the token exchange fails", asy
   assert.equal(res.status, 302);
   assert.equal(
     res.headers.get("location"),
-    "http://localhost:5174/integrations/google/callback?status=error&reason=exchange_failed",
+    "http://localhost:5174/integrations/google/callback?status=error&reason=exchange_failed&state=state-1",
   );
   assert.equal(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")), false);
 });
@@ -417,7 +417,7 @@ test("the Google callback still redirects with an integration code", async () =>
     },
   );
   assert.equal(res.status, 302);
-  assert.match(res.headers.get("location") ?? "", /^push:\/\/integrations\/google\/callback\?code=[A-Za-z0-9_-]+$/);
+  assert.match(res.headers.get("location") ?? "", /^push:\/\/integrations\/google\/callback\?code=[A-Za-z0-9_-]+&state=state-1$/);
   assert.ok(calls.some((call) => call.sql.includes("INSERT INTO integration_codes")));
 });
 

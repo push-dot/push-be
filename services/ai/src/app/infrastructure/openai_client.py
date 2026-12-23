@@ -7,6 +7,7 @@ import httpx
 
 from app.domain import entities as ent
 from app.domain.plan_levers import openrouter_route
+from app.framework.models import reported_cost
 from app.framework.provider_failure import ProviderHttpError
 
 
@@ -50,6 +51,15 @@ async def probe_managed_completion(
     return response.status_code == 200
 
 
+def _usage(raw: dict, model: str) -> dict:
+    details = raw.get("prompt_tokens_details") or {}
+    return {
+        "input_tokens": raw.get("prompt_tokens", 0), "output_tokens": raw.get("completion_tokens", 0),
+        "cache_read": details.get("cached_tokens") or 0, "cache_write": details.get("cache_write_tokens") or 0,
+        "cost_usd": reported_cost(raw, model),
+    }
+
+
 def _request_id(resp) -> str | None:
     headers = getattr(resp, "headers", None)
     if headers is None:
@@ -86,7 +96,8 @@ class OpenAIClient:
         return ent.AICompletion(
             text=body["choices"][0]["message"]["content"],
             input_tokens=(body.get("usage") or {}).get("prompt_tokens", 0),
-            output_tokens=(body.get("usage") or {}).get("completion_tokens", 0))
+            output_tokens=(body.get("usage") or {}).get("completion_tokens", 0),
+            usage=_usage(body.get("usage") or {}, model))
 
     async def chat_stream(self, api_key: str, model: str, system: str,
                           user: str, usage: dict, reasoning: str = "",
@@ -121,9 +132,7 @@ class OpenAIClient:
                     break
                 chunk = json.loads(payload)
                 if chunk.get("usage"):
-                    usage["input_tokens"] = chunk["usage"].get("prompt_tokens", 0)
-                    usage["output_tokens"] = chunk["usage"].get(
-                        "completion_tokens", 0)
+                    usage.update(_usage(chunk["usage"], model))
                 for c in chunk.get("choices") or []:
                     if c.get("finish_reason"):
                         usage["finish"] = c["finish_reason"]

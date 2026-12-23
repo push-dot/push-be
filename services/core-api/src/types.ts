@@ -83,6 +83,8 @@ export interface CoreEnv {
   IMAGES?: FilesBucket;
   /** Locked copies of the database access record (access-log.ts). Without it nothing is copied. */
   ACCESS_LOG?: FilesBucket;
+  /** Days the access records stay, in the database and in the bucket. */
+  ACCESS_LOG_DAYS?: string;
   /** "1": the daily sweep queues unreferenced R2 objects for purge. Unset: it only logs them. */
   STORAGE_SWEEP_QUEUE?: string;
   /** code-api service binding. Preferred over CODE_ORIGIN. */
@@ -164,6 +166,8 @@ export interface Deps {
   now?: () => Date;
   fetch?: typeof fetch;
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** Replaced in tests, so a wait takes no time. */
+  sleep?: (ms: number) => Promise<void>;
   mailer?: Mailer;
   sms?: SmsSender;
   stores?: StoreReceipts;

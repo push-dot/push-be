@@ -1,15 +1,17 @@
 /**
- * Prices of the models a Code session can run on, in micro-credits per 1M tokens (input, output).
- * They are services/ai MODEL_MICRO_PER_1M (app/domain/entities/ai_usage.py) for these ids; the
- * code-run-prices test reads that file and fails when the two differ.
+ * A run is charged what OpenRouter reports for its key (run-settle.ts). These prices only size the hold of an ended run and
+ * stand in for a missing cost. Micro-USD per 1M tokens: input, output, cache read, cache write. They are services/ai
+ * MODEL_MICRO_PER_1M (app/domain/entities/ai_usage.py); the code-runs test reads that file and fails when the two differ.
  */
-export const CODE_MODEL_MICRO_PER_1M: ReadonlyMap<string, readonly [bigint, bigint]> = new Map([
-  ["deepseek/deepseek-v4.1-flash-1017", [450_000n, 1_800_000n]],
-  ["anthropic/claude-haiku-5-5", [100_000n, 500_000n]],
-  ["anthropic/claude-sonnet-5-5", [2_000_000n, 10_000_000n]],
-  ["openai/gpt-6-luna", [100_000n, 500_000n]],
-  ["anthropic/claude-opus-5-5", [4_000_000n, 20_000_000n]],
-  ["openai/gpt-6.1-terra", [1_000_000n, 5_000_000n]],
+type Rates = readonly [bigint, bigint, bigint, bigint];
+const SONNET: Rates = [2_000_000n, 10_000_000n, 100_000n, 2_500_000n];
+export const CODE_MODEL_MICRO_PER_1M: ReadonlyMap<string, Rates> = new Map([
+  ["deepseek/deepseek-v4.1-flash-1017", [450_000n, 1_800_000n, 9000n, 450_000n]],
+  ["anthropic/claude-haiku-5-5", [100_000n, 500_000n, 10_000n, 125_000n]],
+  ["anthropic/claude-sonnet-5-5", SONNET],
+  ["openai/gpt-6-luna", [100_000n, 500_000n, 10_000n, 125_000n]],
+  ["anthropic/claude-opus-5-5", [4_000_000n, 20_000_000n, 200_000n, 5_000_000n]],
+  ["openai/gpt-6.1-terra", [1_000_000n, 5_000_000n, 50_000n, 1_250_000n]],
 ]);
 
 export type CodeRunUsage = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number };
@@ -30,19 +32,17 @@ const MAX_RUN_MS = 30 * 60_000;
 
 const ceilDiv = (value: bigint, by: bigint): bigint => (value + by - 1n) / by;
 
-/**
- * Input and cache writes at the input rate, cache reads at a tenth of it (D8), output and reasoning
- * at the output rate. Rounded up to the next micro-credit. Null for a model without a price.
- */
+const tableCost = ([input, output, read, write]: Rates, usage: Omit<CodeRunUsage, "reasoning">): bigint =>
+  ceilDiv(BigInt(usage.input) * input + BigInt(usage.output) * output + BigInt(usage.cacheRead) * read + BigInt(usage.cacheWrite) * write, 1_000_000n);
+
+/** The table cost of a Code run in micro-USD, rounded up; reasoning is billed as output. Null for a model without a price. */
 export const codeRunCostMicro = (model: string, usage: CodeRunUsage): bigint | null => {
   const rates = CODE_MODEL_MICRO_PER_1M.get(model);
-  if (!rates) {return null;}
-  const [input, output] = rates;
-  const scaled = (BigInt(usage.input) + BigInt(usage.cacheWrite)) * input * 10n
-    + BigInt(usage.cacheRead) * input
-    + (BigInt(usage.output) + BigInt(usage.reasoning)) * output * 10n;
-  return ceilDiv(scaled, 10_000_000n);
+  return rates ? tableCost(rates, { ...usage, output: usage.output + usage.reasoning }) : null;
 };
+
+/** The same for a project run. Its workflow names no model, so claude-code-action picks its default, a Sonnet. */
+export const projectRunCostMicro = (usage: Omit<CodeRunUsage, "reasoning">): bigint => tableCost(SONNET, usage);
 
 /** Container cost of a run that was active for `ms` on `instance`, rounded up to the next micro-USD. Null for an instance without a price. */
 export const containerCostMicro = (ms: number, instance: string = DEFAULT_CONTAINER_INSTANCE): bigint | null => {

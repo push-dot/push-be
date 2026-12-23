@@ -1,6 +1,6 @@
 import { asJsonObject, isJsonObject } from "./json.ts";
 import type { JsonObject } from "./json.ts";
-import type { RunUsage } from "./project-run-credits.ts";
+import type { RunTokens } from "./run-settle.ts";
 import type { Ctx } from "./types.ts";
 
 const bufferOf = (bytes: Uint8Array): ArrayBuffer => {
@@ -55,7 +55,7 @@ const count = (value: unknown): number => {
 /** Reads `<name>` from an artifact and maps its `usage` block; missing fields count as 0. */
 export const usageFromArtifact = async (
   ctx: Ctx, token: string, repo: string, artifactId: number, name = "push-evidence.json",
-): Promise<RunUsage | null> => {
+): Promise<RunTokens | null> => {
   const res = await (ctx.deps.fetch ?? fetch)(`https://api.github.com/repos/${repo}/actions/artifacts/${artifactId}/zip`, {
     headers: {
       authorization: `Bearer ${token}`,

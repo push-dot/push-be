@@ -114,6 +114,16 @@ def checkpointer_pool_config() -> dict:
     }
 
 
+async def _checkpoints_ready(pool, steps: int) -> bool:
+    async with pool.connection() as conn:
+        found = await (await conn.execute(
+            "SELECT to_regclass('checkpoint_migrations') IS NOT NULL AS made")).fetchone()
+        if not found["made"]:
+            return False
+        done = await (await conn.execute("SELECT max(v) AS v FROM checkpoint_migrations")).fetchone()
+        return done["v"] is not None and done["v"] >= steps - 1
+
+
 async def open_chat_checkpointer(database_url: str):
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
     from psycopg.rows import dict_row
@@ -133,7 +143,9 @@ async def open_chat_checkpointer(database_url: str):
     await pool.open()
     try:
         saver = AsyncPostgresSaver(conn=pool)
-        await saver.setup()
+        # setup() asks for the right to make tables even when they exist; the server's login does not have it.
+        if not await _checkpoints_ready(pool, len(AsyncPostgresSaver.MIGRATIONS)):
+            await saver.setup()
     except Exception:
         await pool.close()
         raise

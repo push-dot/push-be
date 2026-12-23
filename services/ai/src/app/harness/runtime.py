@@ -54,6 +54,7 @@ from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
     SOURCE_TEXT_TOTAL_CAP,
     SOURCE_TEXT_TRUNCATED,
+    UNREADABLE_NOTE,
     read_source_text,
 )
 from app.harness.sources import TurnSources, current_sources, listed
@@ -301,7 +302,9 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
         if found is None:
             continue
         if found.get("error"):
-            parts.append(f"{raw}: {found['error']} {found.get('note', '')}".rstrip())
+            code = found["error"]
+            said = UNREADABLE_NOTE if code == "UNREADABLE_SOURCE" else f"{code} {found.get('note', '')}".rstrip()
+            parts.append(f"{raw}: {said}")
             continue
         text = str(found.get("text") or "")
         if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:

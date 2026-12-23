@@ -6,7 +6,7 @@ import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
-import { copyAccessLog } from "./access-log.ts";
+import { copyAccessLog, expireAccessLog } from "./access-log.ts";
 import { reportAiBalance } from "./ai-balance.ts";
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
@@ -18,6 +18,7 @@ import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
+import { settleDueRuns } from "./run-settle.ts";
 import {
   errorForLog, logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -115,8 +116,14 @@ const worker = {
     ctx.waitUntil(reportAiBalance(env).catch((error: unknown) => {
       console.error(`scheduled balance report threw: ${errorForLog(error)}`);
     }));
+    ctx.waitUntil(settleDueRuns({ env, deps }).catch((error: unknown) => {
+      console.error(`scheduled run settlement threw: ${errorForLog(error)}`);
+    }));
     ctx.waitUntil(copyAccessLog(deps.query, env.ACCESS_LOG, new Date()).catch((error: unknown) => {
       console.error(`scheduled access log copy threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(expireAccessLog(deps.query, env.ACCESS_LOG, Number(env.ACCESS_LOG_DAYS ?? "730"), new Date()).catch((error: unknown) => {
+      console.error(`scheduled access log expiry threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
       console.error(`scheduled vault purge threw: ${errorForLog(error)}`);

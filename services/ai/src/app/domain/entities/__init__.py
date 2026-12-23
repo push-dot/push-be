@@ -14,6 +14,8 @@ from app.domain.entities.ai_usage import (
     AiOptions,
     AiUsage,
     ai_cost_micro_credits,
+    credits_for,
+    model_cost_micro,
     valid_ai_provider,
     valid_effort,
 )
@@ -423,6 +425,8 @@ __all__ = [
     "TestResults",
     "User",
     "ai_cost_micro_credits",
+    "credits_for",
+    "model_cost_micro",
     "annotations",
     "can_patch_stage",
     "can_transition_launch",
