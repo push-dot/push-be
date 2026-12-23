@@ -105,6 +105,8 @@ export interface CoreEnv {
   MEMORY_CONSENT_2_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
+  /** "true": companies can open postings. Off, a posting can only be a draft or closed. The AI service has the same setting. */
+  REAL_POSTINGS_ENABLED?: string;
   /** "true": users who agreed to terms 1.4 can use their own API key for Code (code-keys.ts). */
   OWN_CODE_KEYS_ENABLED?: string;
   /** Model calls one own-key run may make. Default 500. */

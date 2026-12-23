@@ -6,7 +6,7 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "../test/parity/pg.ts";
 
 const NOW = "2026-11-12T00:00:00.000Z";
-const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true" };
+const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true", REAL_POSTINGS_ENABLED: "true" };
 
 export type Person = { id: string; plan: string; companyId?: string };
 type Answer = {

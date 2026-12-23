@@ -63,7 +63,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/postings", {
     tag: "postings",
     summary: "Create a posting",
-    description: "Requires membership in a verified company (403 otherwise). Response includes member fields (status, applicantCount, newApplicantCount, createdBy, draftSource).",
+    description: "Requires membership in a verified company (403 otherwise). Response includes member fields (status, applicantCount, newApplicantCount, createdBy, draftSource). 409 POSTINGS_NOT_AVAILABLE unless status is DRAFT while the server does not take open postings.",
     body: body(obj(postingWriteFields, ["title", "jobCategory", "careerMin", "location", "employmentType", "description"])),
     responses: { 201: ok(ref("PostingDetail"), "Created") },
   }),
@@ -105,7 +105,7 @@ export const routes: Array<Route> = [
   patch("core", "/api/v1/postings/{id}", {
     tag: "postings",
     summary: "Update a posting",
-    description: "Verified company members only. Optimistic concurrency via expectedRevision (409 REVISION_CONFLICT with details.currentRevision). A closed posting cannot be set back to OPEN. The response sets bookmarked and applied to false, newApplicantCount to 0, and createdBy to null.",
+    description: "Verified company members only. Optimistic concurrency via expectedRevision (409 REVISION_CONFLICT with details.currentRevision). A closed posting cannot be set back to OPEN. 409 POSTINGS_NOT_AVAILABLE when the posting would be open after the change while the server does not take open postings. The response sets bookmarked and applied to false, newApplicantCount to 0, and createdBy to null.",
     params: [pathParam("id")],
     body: body(obj({ expectedRevision: int, ...postingWriteFields }, ["expectedRevision"])),
     responses: { 200: ok(ref("PostingDetail")) },

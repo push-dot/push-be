@@ -1,7 +1,7 @@
 import { HttpError } from "./http.ts";
 import type { CoreEnv } from "./types.ts";
 
-type Switch = "BOT_CHECKS_ENABLED" | "MEMORY_TIDY_ENABLED" | "COMPANY_MAIL_ENABLED" | "PROJECT_RUNS_ENABLED" | "OWN_CODE_KEYS_ENABLED";
+type Switch = "BOT_CHECKS_ENABLED" | "MEMORY_TIDY_ENABLED" | "COMPANY_MAIL_ENABLED" | "PROJECT_RUNS_ENABLED" | "OWN_CODE_KEYS_ENABLED" | "REAL_POSTINGS_ENABLED";
 
 /** Off on production until the switch is "true"; on in development and on staging. */
 export const switchedOff = (env: Pick<CoreEnv, "APP_ENV" | Switch>, name: Switch): boolean =>

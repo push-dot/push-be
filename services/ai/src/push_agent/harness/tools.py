@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Literal
 from urllib.parse import urlencode
 from uuid import UUID
@@ -278,6 +279,20 @@ EMPLOYER_TOOLS = [
           lambda _args: "/api/v1/posts", write=True,
           body_of=lambda args: args.model_dump()),
 ]
+
+
+_OPENS_POSTING = frozenset({"publish_posting", "update_published_posting"})
+
+
+def postings_off() -> bool:
+    """Off on production until REAL_POSTINGS_ENABLED=true. Core has the same setting and refuses."""
+    return (os.environ.get("APP_ENV", "production") != "development"
+            and os.environ.get("REAL_POSTINGS_ENABLED") != "true")
+
+
+def enabled_employer_tools() -> list[ToolSpec]:
+    return [tool for tool in EMPLOYER_TOOLS
+            if not (tool.name in _OPENS_POSTING and postings_off())]
 
 
 class StartPostingArgs(BaseModel):

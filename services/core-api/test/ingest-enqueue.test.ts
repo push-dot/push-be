@@ -14,7 +14,7 @@ const jsonOf = <T>(res: Response): Promise<T> => res.json();
 
 const queued = (params: Array<unknown>): Array<Row> => [{ id: String(params[0]), queue: String(params[2]) }];
 
-const ENV = { APP_ENV: "production" };
+const ENV = { APP_ENV: "production", REAL_POSTINGS_ENABLED: "true" };
 const DOC = "d0000000-0000-4000-8000-000000000003";
 const COMPANY = "c0000000-0000-4000-8000-000000000001";
 
