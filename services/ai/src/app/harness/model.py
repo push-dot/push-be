@@ -28,8 +28,8 @@ def stub_reply(text: str) -> str:
 _CALL_TIMEOUT_SECONDS: Final = 180
 
 
-# The one call that ends a turn whose credits ran out: enough for three sentences.
-CLOSING_MAX_TOKENS: Final = 400
+# The one call that ends a turn whose credits ran out: enough for three sentences and the thinking Claude cannot skip.
+CLOSING_MAX_TOKENS: Final = 1200
 _TOOL_TOKENS: dict[str, int] = {}
 
 
@@ -116,8 +116,10 @@ class GateModel:
 
     def closing(self):
         """The same model without tools for one short last answer; it runs on whatever balance is left."""
-        model = GateModel(self.gate, self.user_id, self.ai, self.job_id, self.turn,
-                          (), self.cls, self.http_async_client)
+        # The least thinking each model takes: Claude refuses "none", DeepSeek thinks at length on "minimal".
+        effort = "MINIMAL" if self.ai.model.startswith("anthropic/") else "NONE"
+        model = GateModel(self.gate, self.user_id, self.ai.model_copy(update={"effort": effort}),
+                          self.job_id, self.turn, (), self.cls, self.http_async_client)
         model.max_tokens = CLOSING_MAX_TOKENS
         return model
 

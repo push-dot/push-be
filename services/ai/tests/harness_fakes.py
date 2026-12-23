@@ -94,6 +94,7 @@ class ScriptedLC:
             content=reply.get("content") or "",
             tool_calls=reply.get("tool_calls") or [],
             usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            response_metadata=reply.get("response_metadata") or {},
         )
 
 

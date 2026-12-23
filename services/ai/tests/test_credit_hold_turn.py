@@ -33,14 +33,16 @@ class _HoldGate(Gate):
 
 class _LC(ScriptedLC):
     limits: list = []
+    efforts: list = []
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         _LC.limits.append(kwargs.get("max_tokens") or kwargs.get("max_completion_tokens"))
+        _LC.efforts.append((kwargs.get("extra_body") or {}).get("reasoning", {}).get("effort"))
 
 
 def _model(gate) -> GateModel:
-    _LC.limits, ScriptedLC.bound = [], []
+    _LC.limits, _LC.efforts, ScriptedLC.bound = [], [], []
     return GateModel(gate, USER, ent.AiOptions(**managed_ai()), "job", {}, cls=_LC)
 
 
@@ -112,4 +114,23 @@ async def test_a_turn_that_runs_out_ends_with_one_short_call_without_tools():
 async def test_a_blank_closing_call_is_not_repeated(reason, lang, said):
     messages = await _turn(_HoldGate(reason), [{"content": " "}, {"content": "never"}], lang)
     assert messages[-1].content.endswith(said)
+    assert len(ScriptedLC.replies) == 1
+
+
+@pytest.mark.parametrize(("model", "effort"), [
+    ("anthropic/claude-opus-5-5", "minimal"),
+    ("deepseek/deepseek-v4.1-flash-1017", "none"),
+])
+async def test_the_closing_call_thinks_as_little_as_its_model_allows(model, effort):
+    chat = _model(_HoldGate(None))
+    chat.ai = chat.ai.model_copy(update={"model": model})
+    ScriptedLC.replies = []
+    await chat.closing().ainvoke([HumanMessage("hi")])
+    assert _LC.efforts[-1] == effort
+
+
+async def test_a_closing_call_cut_before_its_first_word_ends_with_the_fixed_sentence():
+    cut = {"content": "", "response_metadata": {"finish_reason": "length"}}
+    messages = await _turn(_HoldGate("BALANCE"), [cut, cut, {"content": "never"}])
+    assert messages[-1].content.endswith("다음 달 1일에 다시 채워져요.")
     assert len(ScriptedLC.replies) == 1
