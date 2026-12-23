@@ -221,7 +221,7 @@ class AIGate:
         await self.db.run(work)
         return out
 
-    async def raise_hold(self, job_id, usage_id, total: int) -> str | None:
+    async def raise_hold(self, job_id, usage_id, total: int, least: int | None = None) -> str | None:
         """See queue/credits.py raise_hold. A busy owner row lets the call go: the close still writes off what the
         balance does not cover."""
         if queue_backend() != "redis" or not job_id:
@@ -232,7 +232,7 @@ class AIGate:
 
         async def work():
             nonlocal short
-            short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow())
+            short = await raise_hold(self.db.q(), UUID(str(job_id)), usage_id, total, utcnow(), least=least)
 
         try:
             await self.db.run(work)

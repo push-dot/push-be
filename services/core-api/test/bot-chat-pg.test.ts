@@ -651,3 +651,48 @@ test("a queued status speaks the language of the message", async (t) => {
     assert.equal(viaJson<JsonObject>(status[0].payload).text, item.expected);
   }
 });
+
+/** Leaves the user exactly `left` micro-credits; the month's plan credits are granted first. */
+const leaveMicro = async (userId: string, left: number): Promise<void> => {
+  await db!.pg.query(
+    "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status) SELECT gen_random_uuid(), $1::uuid, 'OPENAI', 'm', true, 1, 1, balance_after - $2::bigint, 'SETTLED' FROM billing_ledger WHERE user_id = $1::uuid ORDER BY seq DESC LIMIT 1",
+    [userId, left]);
+};
+const holds = (userId: string) => rows("SELECT status, amount_micro FROM credit_reservations WHERE user_id = $1::uuid ORDER BY created_at", [userId]);
+
+test("a free user with less than the hold starts a turn on what is left", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("FREE");
+  const bot = await companyBot(user, "LittleLeft");
+  const first = await sendTurn(user, bot.id);
+  await db.pg.query("UPDATE ai_jobs SET status = 'FAILED', updated_at = now() WHERE id = $1::uuid", [first]);
+  await db.pg.query("UPDATE credit_reservations SET status = 'RELEASED' WHERE job_id = $1::uuid", [first]);
+  await leaveMicro(user.id, 20_000);
+
+  const retried = await retryTurn(user, bot.id, first);
+  assert.equal(retried.status, 202);
+  assert.deepEqual(await holds(user.id), [{ status: "RESERVED", amount_micro: "20000" }]);
+
+  await db.pg.query("UPDATE ai_jobs SET status = 'DONE' WHERE id = $1::uuid", [first]);
+  await db.pg.query("UPDATE credit_reservations SET status = 'SETTLED' WHERE job_id = $1::uuid", [first]);
+  await sendTurn(user, bot.id);
+  assert.deepEqual(await holds(user.id), [{ status: "SETTLED", amount_micro: "20000" }, { status: "RESERVED", amount_micro: "20000" }]);
+
+  const second = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "질문" });
+  assert.deepEqual([second.status, second.error?.code], [402, "INSUFFICIENT_CREDITS"]);
+  assert.match(JSON.stringify(second.error), /"reason":"RUNNING_TURNS"/);
+});
+
+test("below the floor, and on a paid plan below its hold, the turn is refused", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  for (const [plan, left] of [["FREE", 9999], ["PRO", 20_000]] as const) {
+    const user = await db.person(plan);
+    const bot = await companyBot(user, `Refused${plan}`);
+    const first = await sendTurn(user, bot.id);
+    await db.pg.query("UPDATE credit_reservations SET status = 'SETTLED' WHERE job_id = $1::uuid", [first]);
+    await leaveMicro(user.id, left);
+    const refused = await call(user, "POST", `/bots/${bot.id}/messages/stream`, { text: "질문" });
+    assert.deepEqual([refused.status, refused.error?.code], [402, "INSUFFICIENT_CREDITS"], plan);
+    assert.match(JSON.stringify(refused.error), /"reason":"BALANCE"/);
+  }
+});

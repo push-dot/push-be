@@ -133,10 +133,11 @@ async def available_micro(conn, user_id, company_id, *, unused_holds: bool = Fal
     return int(await conn.fetchval(_UNCOMMITTED_COMPANY if unused_holds else _AVAILABLE_COMPANY, company_id))
 
 
-async def raise_hold(conn, job_id, usage_id, total: int, now) -> str | None:
+async def raise_hold(conn, job_id, usage_id, total: int, now, *, least: int | None = None) -> str | None:
     """Grow a chat turn's hold to `total` (what the turn used plus the most its open calls can cost) plus what the job
     spent outside the turn. usage_id is the turn's own ai_usage row: it has only the last call until the turn ends, and
-    `total` already has it. None when it is covered, else RUNNING_TURNS (other running work holds the credits) or BALANCE.
+    `total` already has it. When the balance does not reach `total` but does reach `least`, the hold takes all that is
+    left. None when it is covered, else RUNNING_TURNS (other running work holds the credits) or BALANCE.
     Run it in a transaction: the owner row stays locked from the balance read to the write, so two turns never both
     take the last credits."""
     hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
@@ -155,6 +156,10 @@ async def raise_hold(conn, job_id, usage_id, total: int, now) -> str | None:
     if company_id is None:
         runs = int(await conn.fetchval(_RUN_HOLDS, user_id))
         available, others = available - runs, others + runs
+    if available < more and least is not None:
+        everything = goal - more + max(available, 0)
+        if everything >= int(hold["others"]) + least:
+            goal, more = everything, max(available, 0)
     if available < more:
         logger.info("hold of job %s stays at %d, wanted %d, available %d, other holds %d",
                     job_id, int(hold["amount_micro"]), goal, available, others)

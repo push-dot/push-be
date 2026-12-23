@@ -13,5 +13,12 @@ export const creditsFor = (costMicroUsd: bigint): bigint => (costMicroUsd * TENT
  */
 export const CHAT_HOLD_MICRO = { FREE: 100_000n, BASIC: 250_000n, PRO: 250_000n, ULTRA: 500_000n };
 
+/**
+ * With less than its hold left, a turn on the free plan's DeepSeek model starts on what is left, down to this: the
+ * dearest of 14 turns measured on 2026-12-23 took 9,234. services/ai harness/model.py CALL_FLOOR_MICRO is the same for
+ * the calls after it.
+ */
+export const CHAT_HOLD_FLOOR_MICRO = 10_000n;
+
 /** The micro-USD a number of micro-credits pays for, rounded down: a run key's spend limit. */
 export const costCoveredBy = (micro: bigint): bigint => (micro * 10n) / TENTHS;

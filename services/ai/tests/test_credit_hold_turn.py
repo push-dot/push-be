@@ -26,8 +26,9 @@ class _HoldGate(Gate):
         self.answers = list(answers)
         self.totals: list[int] = []
 
-    async def raise_hold(self, job_id, usage_id, total):
+    async def raise_hold(self, job_id, usage_id, total, least=None):
         self.totals.append(total)
+        self.least = least
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 

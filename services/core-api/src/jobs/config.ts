@@ -1,4 +1,4 @@
-import { CHAT_HOLD_MICRO, creditsFor } from "../credit-multiplier.ts";
+import { CHAT_HOLD_FLOOR_MICRO, CHAT_HOLD_MICRO, creditsFor } from "../credit-multiplier.ts";
 import { HttpError } from "../http.ts";
 
 export type JobType = "chat" | "employer_ai" | "document" | "fit" | "ingest" | "notify";
@@ -65,6 +65,10 @@ export const estimateMicro = (type: JobType, plan: Plan): bigint => {
   if (plan === "PRO") {return creditsFor(base + base / 2n);}
   return creditsFor(base);
 };
+
+/** The least a job may hold when the balance does not cover its estimate. A chat job on FREE runs on DeepSeek. */
+export const leastMicro = (type: JobType, plan: Plan): bigint =>
+  type === "chat" && plan === "FREE" ? CHAT_HOLD_FLOOR_MICRO : estimateMicro(type, plan);
 
 export const queueDepthLimit = (plan: Plan): number => DEPTH_LIMIT[plan];
 
