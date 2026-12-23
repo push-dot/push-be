@@ -45,6 +45,7 @@ def assert_openrouter_policy(body: dict) -> None:
     assert isinstance(provider, dict), "OpenRouter provider preferences are missing"
     only = provider.get("only")
     assert isinstance(only, list) and only, "provider.only must be a non-empty list"
+    assert provider.get("order", only) == only, "provider.order must name the same companies as provider.only"
     assert provider.get("allow_fallbacks") is False, "provider.allow_fallbacks must be false"
 
 
