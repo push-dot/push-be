@@ -34,7 +34,7 @@ CONTAINER = {
 }
 EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done", "tool.held", "tool.retried",
           "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
-          "task.failed", "ai.cost_missing"}
+          "task.failed", "ai.cost_missing", "error"}
 ERRORS = {
     "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
     "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
@@ -50,11 +50,15 @@ ERRORS = {
     "UndefinedFunctionError", "UndefinedTableError", "UniqueViolationError",
     # httpx, openai, redis, pydantic, ours
     "APIConnectionError", "APIError", "APIStatusError", "APITimeoutError", "AuthenticationError", "BadRequestError",
-    "BusyLoadingError", "ConnectError", "ConnectTimeout", "DomainError", "HTTPStatusError", "InternalServerError",
+    "BusyLoadingError", "ConnectError", "ConnectTimeout", "CoreError", "DomainError", "HTTPStatusError", "InternalServerError",
     "JobCancelled", "JobFailed", "LostClaim", "NotFoundError", "PermissionDeniedError", "PoolTimeout", "RateLimitError",
     "ReadError", "ReadTimeout", "RemoteProtocolError", "ResponseError", "StreamStalled", "ValidationError", "WriteError",
     "WriteTimeout",
 }
+# SQLSTATE and HTTP status of an error line (services/ai framework/error_log.py).
+CODES = {"22P02", "23502", "23503", "23505", "23514", "25P02", "40001", "40P01", "42501", "42703", "42P01", "53300",
+         "55P03", "57014", "57P01", "400", "401", "402", "403", "404", "408", "409", "413", "422", "429", "500", "502",
+         "503", "504"}
 JOB_TYPES = {"chat", "employer_ai", "document", "fit", "ingest", "notify"}
 QUEUES = {f"q:{name}{tail}" for name in ("chat", "agent", "document", "ingest", "notify") for tail in ("", ":priority")}
 # Text fields: the only words that come out.
@@ -70,6 +74,7 @@ WORDS = {
     "reason": {"content_filter", "TOOL_FAILED"},
     "finish_reason": {"stop", "length", "tool_calls", "content_filter", "error"},
     "error_type": ERRORS,
+    "code": CODES,
     "task": {"dispatcher.sweep", "dispatcher.alerts", "dispatcher.provider", "dispatcher.promote", "worker.loop",
              "worker.heartbeat", "jobs.token_flush", "ai.charge_unreported"},
     "model": {"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214",

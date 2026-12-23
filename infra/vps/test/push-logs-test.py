@@ -160,6 +160,14 @@ class Read(unittest.TestCase):
         self.assertIn('"shown": 0, "not_shown": {"push-bot": 3}', self.run_it("read staging 60 0 long enough")[1])
 
 
+class ErrorLine(unittest.TestCase):
+    def test_an_error_line_of_the_service_shows_type_and_code_only(self):
+        line = '{"event":"error","error_type":"UniqueViolationError","code":"23505","at":["app/kim.py:1"],"caused_by":[{"error_type":"x"}]}'
+        self.assertEqual(logs.clean(line), {"event": "error", "error_type": "UniqueViolationError", "code": "23505"})
+        self.assertEqual(logs.clean('{"event":"error","error_type":"ValueError","code":"01012345678"}'),
+                         {"event": "error", "error_type": "ValueError", "hidden": ["code"]})
+
+
 if __name__ == "__main__":
     os.environ.pop("SSH_ORIGINAL_COMMAND", None)
     unittest.main()
