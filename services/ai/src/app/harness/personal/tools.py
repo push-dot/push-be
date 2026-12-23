@@ -803,6 +803,8 @@ async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any
         user_id=ctx.user_id,
         company_id=ctx.company_id,
     )
+    if result.get("consentRequired") is True:
+        return {"error": "CONNECTION_CONSENT_REQUIRED"}
     raw = result.get("files")
     files = [
         {

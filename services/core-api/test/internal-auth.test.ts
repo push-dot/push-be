@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { actAsAllowed } from "../src/internal-auth.ts";
@@ -667,4 +669,15 @@ test("a failure before the route ran gives the card back, and a replay never re-
   assert.equal(replay.status, 200, "a finished call under the same key answers from its record");
   assert.equal(replay.wrote, 0, "without running the write again");
   assert.deepEqual(replay.released, [], "and keeps the card spent");
+});
+
+test("every Core route a Bot tool calls is on the act-as list", () => {
+  const ai = resolve(import.meta.dirname, "../../ai/src");
+  const calls = readdirSync(ai, { recursive: true, encoding: "utf8" })
+    .filter((name) => /^(app|push_agent)\/harness\/.*\.py$/.test(name))
+    .flatMap((name) => [...readFileSync(resolve(ai, name), "utf8")
+      .matchAll(/"(GET|POST|PATCH|PUT|DELETE)",\s*(?:lambda \w+:\s*)?f?"(\/api\/v1\/[^"?]*)/g)]
+      .map(([, method = "", path = ""]) => ({ name, method, path: path.replaceAll(/\{[^}]*\}/g, "11111111-1111-4111-8111-111111111111") })));
+  assert.ok(calls.length > 30, `found only ${calls.length} calls`);
+  assert.deepEqual(calls.filter(({ method, path }) => !actAsAllowed(method, path)), []);
 });
