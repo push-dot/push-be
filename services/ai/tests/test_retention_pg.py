@@ -613,3 +613,108 @@ async def test_a_toss_key_alert_reaches_the_operator_after_a_week_and_other_aler
     await alert("TOSS_KEY_DELETE", "8 days")
     await alert("TOSS_STUCK", "1 minute")
     assert await jobs.open_billing_alerts() == before + 2
+
+
+async def _user(db):
+    uid = uuid.uuid4()
+    await db.execute(
+        "INSERT INTO users (id, provider, provider_subject, display_name) VALUES ($1, 'test', $2, 'a')", uid, str(uid))
+    return uid
+
+
+async def _bot_message(db, user):
+    bot, conversation, message = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    await db.execute(
+        "INSERT INTO bots (id, user_id, kind, company_name, display_name) VALUES ($1, $2, 'company', $3, 'b')",
+        bot, user, str(bot))
+    await db.execute("INSERT INTO conversations (id, user_id, bot_id) VALUES ($1, $2, $3)", conversation, user, bot)
+    await db.execute(
+        "INSERT INTO messages (id, user_id, conversation_id, role, text) VALUES ($1, $2, $3, 'ASSISTANT', 't')",
+        message, user, conversation)
+    return bot, conversation, message
+
+
+async def test_a_report_outlives_its_message_and_goes_after_three_years(db):
+    user = await _user(db)
+    for days in (3 * 366 + 1, 3 * 364):
+        bot, _conversation, message = await _bot_message(db, user)
+        await db.execute(
+            "INSERT INTO message_reports (user_id, bot_id, message_id, reason, note, created_at) "
+            "VALUES ($1, $2, $3, 'wrong', $4, now() - make_interval(days => $5))", user, bot, message, str(days), days)
+        await db.execute("DELETE FROM bots WHERE id = $1", bot)
+    await purge_deleted(db, None)
+    left = await db.fetch("SELECT note, bot_id, message_id FROM message_reports WHERE user_id = $1", user)
+    assert [tuple(r) for r in left] == [(str(3 * 364), None, None)]
+
+
+async def test_archived_evidence_goes_after_30_days(db):
+    user = await _user(db)
+    for title, archived, days in (("old", True, 31), ("recent", True, 29), ("kept", False, 400)):
+        await db.execute(
+            "INSERT INTO career_evidence (id, user_id, kind, title, source_text, archived, updated_at) "
+            "VALUES ($1, $2, 'PROJECT', $3, 'x', $4, now() - make_interval(days => $5))",
+            uuid.uuid4(), user, title, archived, days)
+    await purge_deleted(db, None)
+    left = await db.fetch("SELECT title FROM career_evidence WHERE user_id = $1 ORDER BY title", user)
+    assert [r["title"] for r in left] == ["kept", "recent"]
+
+
+async def test_finished_operations_lose_their_contents_and_keep_the_usage(db):
+    user = await _user(db)
+    for kind, status, days in (("old", "SUCCEEDED", 31), ("recent", "SUCCEEDED", 29), ("waiting", "NEEDS_INPUT", 31)):
+        operation = uuid.uuid4()
+        await db.execute(
+            "INSERT INTO operations (id, user_id, type, status, result, input_request, updated_at) "
+            "VALUES ($1, $2, $3, $4, '{\"a\": 1}', '{\"q\": 1}', now() - make_interval(days => $5))",
+            operation, user, kind, status, days)
+        await db.execute(
+            "INSERT INTO ai_usage (id, user_id, operation_id, provider, model, managed, input_tokens, output_tokens, "
+            "cost_micro_credits, status) VALUES ($1, $2, $3, 'OPENAI', 'm', true, 1, 1, 5, 'SETTLED')",
+            uuid.uuid4(), user, operation)
+    await purge_deleted(db, None)
+    rows = await db.fetch(
+        "SELECT type, result IS NULL AND input_request IS NULL AS blank FROM operations WHERE user_id = $1", user)
+    assert {r["type"]: r["blank"] for r in rows} == {"old": True, "recent": False, "waiting": False}
+    assert await db.fetchval("SELECT count(*) FROM ai_usage WHERE user_id = $1", user) == 3
+
+
+async def test_a_project_run_loses_prompt_device_and_folder_30_days_after_its_end(db):
+    user = await _user(db)
+    # The run's parents do not matter here.
+    await db.execute("SET LOCAL session_replication_role = replica")
+    for name, days in (("old", 31), ("recent", 29), ("open", None)):
+        await db.execute(
+            "INSERT INTO cli_runs (id, user_id, project_id, application_id, provider, working_directory, executable, "
+            "prompt, payload_hash, state, device_id, finished_at) VALUES ($1, $2, $1, $1, $3, '/Users/a/b', 'x', 'do it', "
+            "'h', 'RUNNING', 'd1', now() - make_interval(days => $4))", uuid.uuid4(), user, name, days)
+    await purge_deleted(db, None)
+    rows = await db.fetch("SELECT provider, prompt, device_id, working_directory FROM cli_runs WHERE user_id = $1", user)
+    kept = ("do it", "d1", "/Users/a/b")
+    assert {r["provider"]: tuple(r)[1:] for r in rows} == {"old": ("", None, ""), "recent": kept, "open": kept}
+
+
+async def test_records_of_bot_checks_go_after_30_days(db):
+    user = await _user(db)
+    bot, _conversation, _message = await _bot_message(db, user)
+    for slot, status, days in (("old", "DONE", 31), ("recent", "FAILED", 29), ("ahead", "QUEUED", 31)):
+        await db.execute(
+            "INSERT INTO bot_wakeups (user_id, bot_id, dedupe_key, slot_key, scheduled_for, status, updated_at) "
+            "VALUES ($1, $2, $3, $4, now(), $5, now() - make_interval(days => $6))",
+            user, bot, f"{user}:{slot}", slot, status, days)
+    await purge_deleted(db, None)
+    left = await db.fetch("SELECT slot_key FROM bot_wakeups WHERE user_id = $1 ORDER BY slot_key", user)
+    assert [r["slot_key"] for r in left] == ["ahead", "recent"]
+
+
+async def test_notification_keys_of_a_purged_user_go_and_do_not_come_back(db):
+    gone, live, item = uuid.uuid4(), await _user(db), uuid.uuid4()
+    keys = [f"{kind}:{user}:{item}" for user in (gone, live) for kind in ("deadline", "watch:closed", "watch:new")]
+    other = f"remind:{item}"
+    for key in [*keys, other]:
+        await db.execute("INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, now())", key)
+    await purge_deleted(db, None)
+    left = await db.fetch("SELECT dedupe_key FROM notification_dedupes WHERE dedupe_key LIKE '%' || $1", str(item))
+    assert {r["dedupe_key"] for r in left} == {*keys[3:], other}
+    # A live user's removed watch key still comes back (0081).
+    await db.execute("DELETE FROM notification_dedupes WHERE dedupe_key = $1", keys[5])
+    assert await db.fetchval("SELECT count(*) FROM notification_dedupes WHERE dedupe_key = $1", keys[5]) == 1

@@ -2,7 +2,7 @@ import { isReviewLogin, isReviewPhone } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import { HttpError, clientIp, data, fieldError, rateLimited, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
-import { allow } from "../ratelimit.ts";
+import { allow, ipLimitKey } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
 import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
@@ -128,7 +128,7 @@ const capSends = async (ctx: Ctx): Promise<void> => {
   const ipDaily = key.endsWith("::/64")
     ? envInt(ctx.env.PHONE_SEND_IP_DAILY, DEFAULT_IP_DAILY, 100_000)
     : envInt(ctx.env.PHONE_SEND_IPV4_DAILY, DEFAULT_IPV4_DAILY, 100_000);
-  if (!(await allow(ctx.deps.query, "phone-send-ip", key, ipDaily, nowMs, 1, DAY_MINUTES))) {
+  if (!(await allow(ctx.deps.query, "phone-send-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, key), ipDaily, nowMs, 1, DAY_MINUTES))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: windowLeft(nowMs, DAY_MINUTES) });
   }
   // A hard global deny would let one sender lock everyone out, so past the cap this only raises a cost alarm.

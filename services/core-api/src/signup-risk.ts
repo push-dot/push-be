@@ -2,7 +2,7 @@ import { recordAuditEvent } from "./audit.ts";
 import { query } from "./db.ts";
 import { clientIp, sha256Hex } from "./http.ts";
 import { errorForLog } from "./observability.ts";
-import { allow } from "./ratelimit.ts";
+import { allow, ipLimitKey } from "./ratelimit.ts";
 import type { Ctx } from "./types.ts";
 
 export const RISK_WINDOW_MINUTES = 10;
@@ -62,7 +62,7 @@ export const noteSignup = async (ctx: Ctx, userId: string, email: string | null)
     const bucket = ipBucket(clientIp(ctx.request));
     if (bucket === "unknown") {return;}
     const within = await allow(
-      ctx.deps.query, "signup-risk", bucket, RISK_BURST - 1, ctx.now.getTime(), 1, RISK_WINDOW_MINUTES,
+      ctx.deps.query, "signup-risk", await ipLimitKey(ctx.env.AI_SHARED_SECRET, bucket), RISK_BURST - 1, ctx.now.getTime(), 1, RISK_WINDOW_MINUTES,
     );
     if (within) {return;}
     await query(ctx.deps.query,

@@ -5,7 +5,7 @@ import { beforeEach, test } from "node:test";
 import type { Query, Row } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
 import type { Deps } from '../src/handler.ts';
-import { allow, resetLimits } from "../src/ratelimit.ts";
+import { allow, ipLimitKey, resetLimits } from "../src/ratelimit.ts";
 
 const readJson = async <T>(res: Response): Promise<T> => {
   const body: T = await res.json();
@@ -115,7 +115,9 @@ test("ratelimit: public routes are limited per client ip at 60/min", async () =>
     method: "POST", headers: { "x-forwarded-for": "203.0.113.9, 10.0.0.1" }, body: "{}",
   }), { APP_ENV: "production" }, { query, now: () => new Date(T0) });
   assert.equal(res.status, 429);
-  assert.deepEqual(seen.find((c) => c.sql.includes("rate_limits"))?.params, [`ip:203.0.113.9:${WINDOW}`, WINDOW * 60 + 120, 60]);
+  assert.deepEqual(seen.find((c) => c.sql.includes("rate_limits"))?.params,
+    [`ip:${await ipLimitKey(undefined, "203.0.113.9")}:${WINDOW}`, WINDOW * 60 + 120, 60]);
+  assert.equal(JSON.stringify(seen).includes("203.0.113.9"), false, "the address itself is not stored");
 });
 
 const connectionDown: Deps["query"] = async () => { throw new Error("connection reset"); };

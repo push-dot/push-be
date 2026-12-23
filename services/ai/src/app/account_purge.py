@@ -24,8 +24,10 @@ RETENTION = {
     "search_query": "30 days",   # search_queries (term only, no user): after created_at
     "email_signup": "1 day",     # unverified email signups with no live verify mail left
     "payment": "5 years",        # payment records whose owner was purged (전자상거래법)
-    "report": "3 years",         # offer_reports (전자상거래법 불만·분쟁 기록)
-    "document": "30 days",      # deleted materials: archived documents, links, material_bin rows
+    "report": "3 years",         # offer_reports, message_reports (전자상거래법 불만·분쟁 기록)
+    "document": "30 days",      # deleted materials: archived documents and evidence, links, material_bin rows
+    "finished_work": "30 days",  # contents of finished operations, project runs and Bot checks: after they ended
+    "orphan_dedupe": "0 days",   # notification_dedupes keys that name a purged user
     "profile_change": "30 days",  # profile_changes: the values kept for 되돌리기, after the change
     "memory_tombstone": "30 days",  # user_memory_tombstones (a keyed hash): after the user deleted the memory
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
@@ -144,6 +146,10 @@ REPORTS_SQL = (
     "DELETE FROM offer_reports WHERE ctid IN (SELECT ctid FROM offer_reports "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
 )
+MESSAGE_REPORTS_SQL = (
+    "DELETE FROM message_reports WHERE ctid IN (SELECT ctid FROM message_reports "
+    "WHERE created_at < now() - $1::text::interval LIMIT $2)"
+)
 # Archive (core-api documents.ts) only sets status = ARCHIVED. After the retention
 # period the row is hard-deleted. Versions, exports, shares and revision proposals
 # reference the document or its versions with ON DELETE CASCADE, so one parent
@@ -161,6 +167,37 @@ LINKS_SQL = (
 MATERIAL_BIN_SQL = (
     "DELETE FROM material_bin WHERE ctid IN (SELECT ctid FROM material_bin "
     "WHERE deleted_at < now() - $1::text::interval LIMIT $2)"
+)
+
+# Archive (core-api evidence.ts) only sets the flag; the vectors cascade. An archived row never changes again.
+EVIDENCE_SQL = (
+    "DELETE FROM career_evidence WHERE ctid IN (SELECT ctid FROM career_evidence "
+    "WHERE archived AND updated_at < now() - $1::text::interval LIMIT $2)"
+)
+# The row stays, because the month's ai_usage rows cascade from it; what the user and the AI wrote goes.
+OPERATIONS_SQL = (
+    "UPDATE operations SET result = NULL, error = NULL, input_request = NULL, pending_payload = NULL "
+    "WHERE ctid IN (SELECT ctid FROM operations WHERE status NOT IN ('QUEUED', 'RUNNING', 'NEEDS_INPUT') "
+    "AND updated_at < now() - $1::text::interval AND (result IS NOT NULL OR error IS NOT NULL "
+    "OR input_request IS NOT NULL OR pending_payload IS NOT NULL) LIMIT $2)"
+)
+# The row stays for the run's credits and evidence.
+PROJECT_RUNS_SQL = (
+    "UPDATE cli_runs SET prompt = '', device_id = NULL, working_directory = '' "
+    "WHERE ctid IN (SELECT ctid FROM cli_runs WHERE finished_at < now() - $1::text::interval "
+    "AND (prompt <> '' OR device_id IS NOT NULL OR working_directory <> '') LIMIT $2)"
+)
+# The limits a day and the event checks look back one day at most (core-api routines.ts, event-wakeups.ts).
+WAKEUPS_SQL = (
+    "DELETE FROM bot_wakeups WHERE ctid IN (SELECT ctid FROM bot_wakeups "
+    "WHERE status NOT IN ('QUEUED', 'RUNNING') AND updated_at < now() - $1::text::interval LIMIT $2)"
+)
+# The keys with a user id: deadline:<user>:.., watch:closed:<user>:.., watch:new:<user>:.. (core-api notification-jobs.ts).
+ORPHAN_DEDUPES_SQL = (
+    "DELETE FROM notification_dedupes WHERE dedupe_key IN (SELECT d.dedupe_key FROM notification_dedupes d "
+    "WHERE d.dedupe_key ~ '^(deadline|watch:closed|watch:new):[0-9a-f-]{36}:' "
+    "AND d.created_at <= now() - $1::text::interval AND NOT EXISTS (SELECT 1 FROM users u "
+    "WHERE u.id::text = substring(d.dedupe_key from '^(?:deadline|watch:closed|watch:new):([0-9a-f-]{36}):')) LIMIT $2)"
 )
 
 PROFILE_CHANGES_SQL = (
@@ -205,7 +242,7 @@ async def _sweep(pool, sql: str, period: str) -> None:
     try:
         for _ in range(SWEEP_ROUNDS):
             tag = await pool.execute(sql, RETENTION[period], SWEEP_BATCH)
-            # A short batch ("DELETE n") means nothing past the period is left.
+            # A short batch ("DELETE n", "UPDATE n") means nothing past the period is left.
             if not tag or int(tag.split()[-1]) < SWEEP_BATCH:
                 return
     except Exception as exc:
@@ -240,7 +277,13 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, EMAIL_SIGNUPS_SQL, "email_signup")
     await sweep_payment_records(pool)
     await _sweep(pool, REPORTS_SQL, "report")
+    await _sweep(pool, MESSAGE_REPORTS_SQL, "report")
     await _sweep(pool, DOCUMENTS_SQL, "document")
+    await _sweep(pool, EVIDENCE_SQL, "document")
+    await _sweep(pool, OPERATIONS_SQL, "finished_work")
+    await _sweep(pool, PROJECT_RUNS_SQL, "finished_work")
+    await _sweep(pool, WAKEUPS_SQL, "finished_work")
+    await _sweep(pool, ORPHAN_DEDUPES_SQL, "orphan_dedupe")
     await _sweep(pool, LINKS_SQL, "document")
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
     await _sweep(pool, PROFILE_CHANGES_SQL, "profile_change")

@@ -1,7 +1,7 @@
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, clientIp, data, sha256Hex } from "../http.ts";
-import { allow } from "../ratelimit.ts";
+import { allow, ipLimitKey } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
 import { emailTaken } from "./auth.ts";
 import { checkBusiness, readBusiness } from "./companies.ts";
@@ -50,7 +50,7 @@ export const missingStep = (row: Row): "BUSINESS" | "PHONE" | null => {
 };
 
 const limit = async (ctx: Ctx, kind: string): Promise<void> => {
-  if (!(await allow(ctx.deps.query, kind, clientIp(ctx.request), STEPS_PER_MINUTE, ctx.now.getTime()))) {
+  if (!(await allow(ctx.deps.query, kind, await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), STEPS_PER_MINUTE, ctx.now.getTime()))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: 60 });
   }
 };
