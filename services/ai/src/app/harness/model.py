@@ -120,12 +120,21 @@ class GateModel:
     def permit(self) -> AiPermit:
         return AiPermit(getattr(getattr(self.gate, "db", None), "q", None), self.user_id)
 
-    def closing(self):
-        """The same model without tools for one short last answer; it runs on whatever balance is left."""
+    def _least_thinking(self, tools=()):
         # The least thinking each model takes: Claude refuses "none", DeepSeek thinks at length on "minimal".
         effort = "MINIMAL" if self.ai.model.startswith("anthropic/") else "NONE"
         model = GateModel(self.gate, self.user_id, self.ai.model_copy(update={"effort": effort}),
-                          self.job_id, self.turn, (), self.cls, self.http_async_client)
+                          self.job_id, self.turn, tools, self.cls, self.http_async_client)
+        model.max_tokens = self.max_tokens
+        return model
+
+    def continuing(self):
+        """The same model and tools with the least thinking, to go on with an answer that was cut."""
+        return self._least_thinking(self.tools)
+
+    def closing(self):
+        """The same model without tools for one short last answer; it runs on whatever balance is left."""
+        model = self._least_thinking()
         model.max_tokens = CLOSING_MAX_TOKENS
         return model
 

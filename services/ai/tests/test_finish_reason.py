@@ -75,15 +75,15 @@ async def test_content_filter_emits_one_notice_and_never_retries(caplog):
 async def test_length_twice_continues_once_and_warns():
     FinishStream.scripts = [
         [("부분1", None), ("부분2", "length")],
-        [("이어1", None), ("이어2", "length")],
+        [("이어요. ", None), ("이어2", "length")],
     ]
     FinishStream.calls = 0
     svc = service()
     items = await run(HarnessRuntime(svc, model_cls=FinishStream), _payload())
     assert FinishStream.calls == 2
-    assert _tokens(items) == ["부분1", "부분2", "이어1", "이어2"]
+    assert _tokens(items) == ["부분1", "부분2", "이어요."]
     assert _notices(items) == [{"type": "notice", "text": "답변이 길어 일부가 잘렸어요."}]
-    assert svc.messages[-1].text == "부분1부분2이어1이어2\n\n답변이 길어 일부가 잘렸어요."
+    assert svc.messages[-1].text == "부분1부분2이어요.\n\n답변이 길어 일부가 잘렸어요."
 
 
 async def test_length_then_stop_joins_the_continuation_without_a_notice():
