@@ -301,7 +301,7 @@ async def _invoke(llm, messages):
         cls=getattr(llm, "cls", None),
     )
     reply = await lc.ainvoke(messages)
-    llm._add_usage(reply)
+    llm._add_usage(reply, model)
     return reply
 
 

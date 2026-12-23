@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional
+from fractions import Fraction
+from typing import Final, Optional
 from uuid import UUID, uuid4, uuid5
+
+import httpx
 
 from app.claimctx import LostClaim
 from app.clock import utcnow
@@ -32,6 +36,8 @@ from app.infrastructure.store_operations import OperationStore
 from app.jobs import queue_backend
 
 _SEARCH_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+# OpenRouter has the cost of a cut request on record about 5 seconds later (2026-12-23).
+_RECORD_DELAYS_S: Final = (5, 10, 30, 60)
 _USAGE_NS = UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
 
 
@@ -62,6 +68,17 @@ def validate_ai_options(ai: Optional[ent.AiOptions]) -> None:
         raise validation_field("ai.effort", "unsupported effort")
 
 
+def _cost_of(model: str, c: ent.AICompletion) -> Fraction:
+    return ent.model_cost_micro(
+        model, {"input_tokens": c.input_tokens, "output_tokens": c.output_tokens, **c.usage})
+
+
+def _credits(model: str, input_tokens: int, output_tokens: int, cost: Fraction | None) -> int:
+    if cost is None:
+        cost = ent.model_cost_micro(model, {"input_tokens": input_tokens, "output_tokens": output_tokens})
+    return ent.credits_for(cost)
+
+
 class AIGate:
     def __init__(self, db: DB, managed_key: str, chat, config=None):
         self.db = db
@@ -82,15 +99,14 @@ class AIGate:
 
     async def _meter(self, user_id: Optional[UUID], model: str,
                      input_tokens: int, output_tokens: int,
-                     job_id=None) -> None:
+                     job_id=None, *, cost: Fraction | None = None) -> None:
         if user_id is None:
             return
         row = ent.AiUsage(
             id=usage_row_id(job_id, "meter:" + model), user_id=user_id,
             provider="OPENAI", model=model, managed=True,
             input_tokens=input_tokens, output_tokens=output_tokens,
-            cost_micro_credits=ent.ai_cost_micro_credits(
-                "OPENAI", model, input_tokens, output_tokens),
+            cost_micro_credits=_credits(model, input_tokens, output_tokens, cost),
             status=ent.USAGE_SETTLED, created_at=utcnow())
         try:
             # A queue job's meter rows join the job, so its settle counts them against the reservation.
@@ -129,7 +145,7 @@ class AIGate:
         except Exception:
             return ""
         await self._meter(user_id, model or _SEARCH_MODEL,
-                          c.input_tokens, c.output_tokens, job_id)
+                          c.input_tokens, c.output_tokens, job_id, cost=_cost_of(name, c))
         return c.text
 
     async def check(self, user_id: UUID, ai: Optional[ent.AiOptions]) -> None:
@@ -205,16 +221,63 @@ class AIGate:
         await self.db.run(work)
         return out
 
+    async def charge_unreported(self, turn: dict, transport=None) -> None:
+        """Charge the turn's requests that were cut before they reported their usage, at the cost OpenRouter has on
+        record a few seconds later. One it never answers for stays free."""
+        if not self.managed_key:
+            return
+        user_id, job_id = turn["owner"]
+        waiting = turn["unreported"]
+        url = str(getattr(self._levers_config(), "ai_base_url", "")).rstrip("/") + "/generation"
+        async with httpx.AsyncClient(transport=transport, timeout=10) as client:
+            for delay in _RECORD_DELAYS_S:
+                await asyncio.sleep(delay)
+                for request_id, model in list(waiting.items()):
+                    try:
+                        answer = await client.get(
+                            url, params={"id": request_id}, headers={"Authorization": "Bearer " + self.managed_key})
+                    except httpx.HTTPError:
+                        continue
+                    if answer.status_code != 200:
+                        continue
+                    record = answer.json().get("data") or {}
+                    usage = {
+                        "input_tokens": record.get("native_tokens_prompt") or 0,
+                        "output_tokens": record.get("native_tokens_completion") or 0,
+                        "cache_read": record.get("native_tokens_cached") or 0,
+                        # The recorded cost of a web search request also has the search fee.
+                        "cost_usd": None if model.endswith(":online") else record.get("total_cost"),
+                    }
+                    waiting.pop(request_id, None)
+                    await self._charge_late(user_id, job_id, request_id, model, usage)
+                if not waiting:
+                    return
+        logging.getLogger(__name__).warning("%d cut requests have no cost on record and stay free", len(waiting))
+
+    async def _charge_late(self, user_id, job_id, request_id: str, model: str, usage: dict) -> None:
+        from app.queue.credits import charge_late
+
+        row = ent.AiUsage(
+            id=uuid5(_USAGE_NS, "push:ai-usage:request:" + request_id), user_id=user_id,
+            provider="OPENAI", model=model, managed=True,
+            input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
+            cost_micro_credits=ent.credits_for(ent.model_cost_micro(model, usage)),
+            status=ent.USAGE_SETTLED, created_at=utcnow())
+
+        async def work():
+            await charge_late(self.db.q(), self.usage, row, job_id)
+
+        await self.db.run(work)
+
     async def _settle(self, usage_id: Optional[UUID], model: str,
                       input_tokens: int, output_tokens: int,
-                      generation: int | None = None) -> None:
+                      generation: int | None = None, *, cost: Fraction | None = None) -> None:
         if usage_id is None:
             return
         try:
             await self.usage.settle(
                 usage_id, input_tokens, output_tokens,
-                ent.ai_cost_micro_credits("OPENAI", model,
-                                          input_tokens, output_tokens),
+                _credits(model, input_tokens, output_tokens, cost),
                 generation)
         except LostClaim:
             await self._release(usage_id, generation)
@@ -275,7 +338,7 @@ class AIGate:
         except Exception:
             raise provider_error("web search failed")
         await self._meter(user_id, _SEARCH_MODEL,
-                          c.input_tokens, c.output_tokens, job_id)
+                          c.input_tokens, c.output_tokens, job_id, cost=_cost_of(_SEARCH_MODEL, c))
         return "\n\n[웹 검색 결과]\n" + c.text
 
     async def _route(self, user_id: UUID, ai: ent.AiOptions):
@@ -361,7 +424,7 @@ class AIGate:
             # Cancellation must not leave the reservation counting against the allowance.
             await self._release(usage_id, generation)
             raise
-        await self._settle(usage_id, model, c.input_tokens, c.output_tokens, generation)
+        await self._settle(usage_id, model, c.input_tokens, c.output_tokens, generation, cost=_cost_of(model, c))
         return c.model_copy(update={"usage_id": usage_id})
 
     async def stream(self, user_id: UUID, ai: ent.AiOptions,
@@ -405,8 +468,7 @@ class AIGate:
                 if chat_stream is None:
                     c = await chat.chat(key, model, system, user, reasoning,
                                         headers)
-                    usage["input_tokens"] = c.input_tokens
-                    usage["output_tokens"] = c.output_tokens
+                    usage.update({"input_tokens": c.input_tokens, "output_tokens": c.output_tokens, **c.usage})
                     yield c.text
                 else:
                     async for tok in chat_stream(
@@ -415,7 +477,8 @@ class AIGate:
                         yield tok
             await self._settle(usage_id, model,
                                usage.get("input_tokens", 0),
-                               usage.get("output_tokens", 0), generation)
+                               usage.get("output_tokens", 0), generation,
+                               cost=ent.model_cost_micro(model, usage))
             settled = True
         except DomainError as err:
             if err.code == "PROVIDER_ERROR":

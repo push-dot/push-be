@@ -98,22 +98,21 @@ def parse_structured(reply, schema):
         return None
 
 
-def _usage_tokens(response) -> tuple[int, int]:
-    found = None
+def _call_usage(response) -> dict:
+    """What model_cost_micro reads, from one finished call."""
+    from app.framework.models import _apply_usage
+
+    found: dict = {}
     for batch in getattr(response, "generations", None) or []:
         for gen in batch or []:
-            meta = getattr(getattr(gen, "message", None), "usage_metadata", None) or {}
-            if meta.get("input_tokens") is None and meta.get("output_tokens") is None:
-                continue
-            found = (int(meta.get("input_tokens") or 0), int(meta.get("output_tokens") or 0))
-    if found is not None:
-        return found
-    output = getattr(response, "llm_output", None) or {}
-    usage = output.get("token_usage") or output.get("usage") or {}
-    return (
-        int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0),
-        int(usage.get("output_tokens") or usage.get("completion_tokens") or 0),
-    )
+            _apply_usage(getattr(gen, "message", None), found)
+    if found.get("input_tokens") is None and found.get("output_tokens") is None:
+        output = getattr(response, "llm_output", None) or {}
+        usage = output.get("token_usage") or output.get("usage") or {}
+        found["input_tokens"] = usage.get("input_tokens") or usage.get("prompt_tokens")
+        found["output_tokens"] = usage.get("output_tokens") or usage.get("completion_tokens")
+    return {**found, "input_tokens": int(found.get("input_tokens") or 0),
+            "output_tokens": int(found.get("output_tokens") or 0)}
 
 
 def _callback_type():
@@ -123,7 +122,7 @@ def _callback_type():
     from langchain_core.callbacks import AsyncCallbackHandler
 
     from app.claimctx import LostClaim
-    from app.domain.entities.ai_usage import ai_cost_micro_credits
+    from app.domain.entities.ai_usage import credits_for, model_cost_micro
     from app.domain.errors import DomainError
 
     class _AiUsageCallback(AsyncCallbackHandler):
@@ -182,13 +181,13 @@ def _callback_type():
         async def on_llm_end(self, response, *, run_id, **kwargs):
             if not await self._finish(run_id, "settled") or self.reservation_id is None:
                 return
-            incoming, outgoing = _usage_tokens(response)
+            usage = _call_usage(response)
             try:
                 await self.store.settle(
                     self.reservation_id,
-                    incoming,
-                    outgoing,
-                    ai_cost_micro_credits("OPENAI", self.model, incoming, outgoing),
+                    usage["input_tokens"],
+                    usage["output_tokens"],
+                    credits_for(model_cost_micro(self.model, usage)),
                     self.generation,
                 )
             except LostClaim:

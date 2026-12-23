@@ -45,8 +45,8 @@ def test_every_configured_or_used_model_has_a_price():
 
 
 def test_every_price_is_positive_for_input():
-    for model, (inp, out) in MODEL_MICRO_PER_1M.items():
-        assert inp > 0 and out >= 0, model
+    for model, (inp, out, read, write) in MODEL_MICRO_PER_1M.items():
+        assert inp > 0 and out >= 0 and 0 < read <= inp <= write, model
 
 
 def test_deepseek_cost_is_the_real_cost_times_the_multiplier():
@@ -60,7 +60,7 @@ def test_online_suffix_prices_like_the_base_model():
 
 def test_unknown_model_bills_the_dearest_rate():
     assert ai_cost_micro_credits("OPENAI", "no/such-model", 1_000_000, 0) == max(
-        i for i, _ in MODEL_MICRO_PER_1M.values()) * CREDIT_MULTIPLIER
+        rates[0] for rates in MODEL_MICRO_PER_1M.values()) * CREDIT_MULTIPLIER
 
 
 def test_core_api_chat_reserve_covers_the_p95():

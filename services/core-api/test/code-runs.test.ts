@@ -413,7 +413,7 @@ test("a run start never hands out the user token", async () => {
 test("Code model prices equal services/ai MODEL_MICRO_PER_1M", () => {
   const python = readFileSync(new URL("../../ai/src/app/domain/entities/ai_usage.py", import.meta.url), "utf8");
   for (const [model, [input, output]] of CODE_MODEL_MICRO_PER_1M) {
-    const match = new RegExp(String.raw`"${model.replaceAll(".", String.raw`\.`)}": \(([\d_]+), ([\d_]+)\)`).exec(python);
+    const match = new RegExp(String.raw`"${model.replaceAll(".", String.raw`\.`)}": \(([\d_]+), ([\d_]+)[,)]`).exec(python);
     assert.ok(match, `${model} has no price in ai_usage.py`);
     assert.equal(BigInt(match[1].replaceAll("_", "")), input, model);
     assert.equal(BigInt(match[2].replaceAll("_", "")), output, model);
