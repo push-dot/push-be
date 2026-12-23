@@ -1650,7 +1650,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message and stream the run
-         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.
+         * @description Optional model. Code is PRO and ULTRA only. PRO may pick deepseek/deepseek-v4.1-flash-1017, anthropic/claude-haiku-5-5, anthropic/claude-sonnet-5-5 or openai/gpt-6-luna; ULTRA adds anthropic/claude-opus-5-5 and openai/gpt-6.1-terra. A model above the plan is 403 MODEL_NOT_ALLOWED with details.requiredPlan; an unknown id is 400 VALIDATION_ERROR. An openai/ model, chosen now or stored on the session, needs the current AI transfer notice: 403 AI_TRANSFER_UPDATE_REQUIRED with details.version, or 403 CONSENT_REQUIRED without any agreement. A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. attachments: optional list of up to 10 ids from POST /api/v1/code/attachments, each the caller's own and not used by another message, at most 25 MiB together; they need text. The run copies them into the workspace (.push-attachments/, not committed) and names them in the prompt; images and PDFs reach the model through its read tool. 400 VALIDATION_ERROR (field attachments) for a bad, unknown or used id, 413 PAYLOAD_TOO_LARGE over 25 MiB. Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.
          */
         post: operations["postCodeSessionsByIdMessagesStream"];
         delete?: never;
@@ -3914,6 +3914,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/code-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how much of the plan's Code limits is used
+         * @description One entry per limit of the plan: PRO has FIVE_HOURS and WEEK, ULTRA only WEEK, FREE none. A window starts with a run; endsAt is null while none is open. blocked is what a run that starts now would be refused with, or null. A run that is going is never stopped by a limit.
+         */
+        get: operations["getMeCodeLimits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/commented-posts": {
         parameters: {
             query?: never;
@@ -4081,7 +4101,11 @@ export interface paths {
          * @description The email must be the one the newest code was sent to. 400 EMAIL_CODE_INVALID (details.attemptsLeft on a wrong code), 400 EMAIL_CODE_EXPIRED, 429 RATE_LIMITED with details.reason TOO_MANY_ATTEMPTS.
          */
         post: operations["postMeContactEmail"];
-        delete?: never;
+        /**
+         * Delete the contact email
+         * @description Removes the contact email. The login email stays. Safe to repeat.
+         */
+        delete: operations["deleteMeContactEmail"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4121,7 +4145,11 @@ export interface paths {
          * @description Send the code with POST /auth/phone/send. The number is checked against other accounts only after the code matches, so a wrong code never says whether a number is registered. 409 PHONE_TAKEN (details.conflict PHONE, details.provider phone, details.canMoveDocuments) when another personal account has the number. The code stays open, and the same code again with moveDocuments=true moves the number and its phone login to this account. canMoveDocuments true: that account logs in by phone only, so its live documents (latest version, no application) and files are copied here first. canMoveDocuments false: it has another login, so only the number moves and moved is {documents: 0, files: 0}. The other account keeps its own rows. Same 400/429 code errors as /auth/phone/verify.
          */
         post: operations["postMeContactPhone"];
-        delete?: never;
+        /**
+         * Delete the contact phone
+         * @description Removes the number and its phone login from the account. 409 PHONE_IS_LOGIN when the phone is the account's only login. The contact in applications already sent does not change. Safe to repeat.
+         */
+        delete: operations["deleteMeContactPhone"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4945,6 +4973,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/suggestions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a routine suggestion
+         * @description Removes the suggestion and its text. The same item is not suggested again for 30 days.
+         */
+        delete: operations["deleteMeSuggestionsById"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/suggestions/{id}/dismiss": {
         parameters: {
             query?: never;
@@ -4974,6 +5022,26 @@ export interface paths {
         /** Mark a routine suggestion done */
         post: operations["postMeSuggestionsByIdDone"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a bot task
+         * @description Removes the task and its events.
+         */
+        delete: operations["deleteMeTasksById"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7575,6 +7643,29 @@ export interface components {
             name: string;
             sizeBytes: number;
         };
+        CodeLimitReached: {
+            /** @enum {string} */
+            limit: "FIVE_HOURS" | "WEEK";
+            /** @description When the limit opens again. null with reason RUNNING. */
+            opensAt: string | null;
+            /**
+             * @description USED: the limit is used up. RUNNING: runs that are going hold the rest; try again when one ends, also with purchased credits.
+             * @enum {string}
+             */
+            reason: "USED" | "RUNNING";
+        };
+        CodeLimits: {
+            /** @description null also when a limit is used up and purchased credits are left. */
+            blocked: components["schemas"]["CodeLimitReached"] | null;
+            limits: {
+                endsAt: string | null;
+                /** @enum {string} */
+                limit: "FIVE_HOURS" | "WEEK";
+                usedPercent: number;
+            }[];
+            /** @description Purchased credits left. Runs go on with them once a limit is used up. */
+            purchasedMicroCredits: number;
+        };
         CodeMessage: {
             /** @description Files attached to this message */
             attachments: components["schemas"]["CodeAttachment"][];
@@ -8336,7 +8427,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, AI_TRANSFER_UPDATE_REQUIRED, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, AI_TRANSFER_UPDATE_REQUIRED, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FILES_UNAVAILABLE, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NOTION_RECONNECT_REQUIRED, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_REQUIRED, PHONE_IS_LOGIN, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -17475,6 +17566,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getMeCodeLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["CodeLimits"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getMeCommentedPosts: {
         parameters: {
             query?: {
@@ -17834,6 +17948,29 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteMeContactEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Contact"];
+                    };
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postMeContactEmailSend: {
         parameters: {
             query?: never;
@@ -17922,6 +18059,36 @@ export interface operations {
                         };
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeContactPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["Contact"];
+                    };
+                };
+            };
+            /** @description PHONE_IS_LOGIN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -19461,6 +19628,40 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    deleteMeSuggestionsById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     postMeSuggestionsByIdDismiss: {
         parameters: {
             query?: never;
@@ -19523,6 +19724,40 @@ export interface operations {
                         };
                     };
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteMeTasksById: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: {
+                            deleted: boolean;
+                        };
+                    };
+                };
+            };
+            /** @description NOT_FOUND */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

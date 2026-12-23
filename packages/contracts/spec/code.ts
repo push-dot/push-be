@@ -22,6 +22,12 @@ const ACTION_STATUSES = ["PENDING", "DONE", "DISCARDED", "FAILED"];
 const RUN_OUTCOME = { outcome: nullable(ref("RunOutcome")), endedAt: nullable(dateTime) };
 
 export const routes: Array<Route> = [
+  get("core", "/api/v1/me/code-limits", {
+    tag: "code",
+    summary: "Read how much of the plan's Code limits is used",
+    description: "One entry per limit of the plan: PRO has FIVE_HOURS and WEEK, ULTRA only WEEK, FREE none. A window starts with a run; endsAt is null while none is open. blocked is what a run that starts now would be refused with, or null. A run that is going is never stopped by a limit.",
+    responses: { 200: ok(ref("CodeLimits")) },
+  }),
   post("gateway", "/api/v1/code/attachments", {
     tag: "code",
     summary: "Upload a file for a Code message",
@@ -61,7 +67,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/code/sessions/{id}/messages/stream", {
     tag: "code",
     summary: "Send a message and stream the run",
-    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run.`,
+    description: `${MODEL_RULE} A model here becomes the session's model for this and later runs; without one the session keeps its model. Without the AI transfer agreement: 403 CONSENT_REQUIRED, also in a session that began with it; a run that is going stops when the agreement is taken back. ${ATTACHMENTS_RULE} Frames are id: <seq> + data: <json> with the event kind in type. A status frame with phase network_blocked is sent once per blocked host per run. Before a run starts the plan's Code limit is checked (GET /api/v1/me/code-limits). Used up and no purchased credits left: the run ends with an error frame, code CODE_LIMIT_REACHED and details CodeLimitReached. The status frame with phase running and the done frame carry purchasedCredits true when the run takes purchased credits.`,
     params: [pathParam("id")],
     body: body(obj({ text: str, model: codeModel, attachments: attachmentIds }, ["text"])),
     responses: { 200: sse({ event: any, network_blocked: ref("CodeNetworkBlocked") }, "Run events") },
@@ -174,7 +180,19 @@ const attachment = obj({
   createdAt: dateTime,
 });
 
+const LIMIT_NAMES = ["FIVE_HOURS", "WEEK"];
+
 export const schemas = {
+  CodeLimitReached: obj({
+    limit: enumOf(...LIMIT_NAMES),
+    reason: { ...enumOf("USED", "RUNNING"), description: "USED: the limit is used up. RUNNING: runs that are going hold the rest; try again when one ends, also with purchased credits." },
+    opensAt: { ...nullable(dateTime), description: "When the limit opens again. null with reason RUNNING." },
+  }),
+  CodeLimits: obj({
+    limits: arr(obj({ limit: enumOf(...LIMIT_NAMES), usedPercent: { type: "integer", minimum: 0, maximum: 100 }, endsAt: nullable(dateTime) })),
+    purchasedMicroCredits: { ...int, description: "Purchased credits left. Runs go on with them once a limit is used up." },
+    blocked: { ...nullable(ref("CodeLimitReached")), description: "null also when a limit is used up and purchased credits are left." },
+  }),
   CodeSession: obj(sessionFields),
   CodePublish: obj({
     id: uuid,

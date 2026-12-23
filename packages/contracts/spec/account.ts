@@ -330,6 +330,18 @@ export const routes: Array<Route> = [
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(obj({ email: str, verified: { type: "boolean", const: true } })) },
   }),
+  del("core", "/api/v1/me/contact/phone", {
+    tag: "auth",
+    summary: "Delete the contact phone",
+    description: "Removes the number and its phone login from the account. 409 PHONE_IS_LOGIN when the phone is the account's only login. The contact in applications already sent does not change. Safe to repeat.",
+    responses: { 200: ok(ref("Contact")), 409: { description: "PHONE_IS_LOGIN" } },
+  }),
+  del("core", "/api/v1/me/contact/email", {
+    tag: "auth",
+    summary: "Delete the contact email",
+    description: "Removes the contact email. The login email stays. Safe to repeat.",
+    responses: { 200: ok(ref("Contact")) },
+  }),
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",

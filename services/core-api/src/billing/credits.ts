@@ -192,19 +192,30 @@ export const keyLevel = async (q: Query, companyId: string, key: string): Promis
 
 // Bot top-ups this user bought (PURCHASE rows whose reference is the store transaction), newest first, and whether a REFUND row
 // has already closed them. Purchased credits never expire.
-const BOT_TOPUPS = "SELECT l.reference_id, l.amount_micro_credits, EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type = 'REFUND' AND r.reference_id = l.reference_id) AS closed FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND s.product_id = $2 ORDER BY l.seq DESC";
+const BOT_TOPUPS = "SELECT l.reference_id, l.amount_micro_credits, (SELECT -r.amount_micro_credits FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type = 'REFUND' AND r.reference_id = l.reference_id) AS refunded, EXISTS (SELECT 1 FROM billing_ledger r WHERE r.user_id = l.user_id AND r.type = 'REFUND' AND r.reference_id = l.reference_id) AS closed FROM billing_ledger l JOIN iap_subscriptions s ON s.original_transaction_id = l.reference_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.type = 'PURCHASE' AND s.product_id = $2 ORDER BY l.seq DESC";
 
 export interface TopupLeft { reference: string; left: bigint; closed: boolean }
-interface TopupRow { reference: string; amount: bigint; closed: boolean }
+interface TopupRow { reference: string; amount: bigint; closed: boolean; refunded?: bigint }
+
+// Code runs that took purchased credits past a limit while plan credits were left (code-limits.ts).
+const CODE_FROM_TOPUPS = "SELECT COALESCE(SUM(CASE status WHEN 'SETTLED' THEN settled_micro ELSE amount_micro END), 0) AS taken FROM code_run_credits WHERE user_id = $1 AND from_purchased AND status <> 'RELEASED'";
 
 /**
  * What is unspent of each open top-up. Plan credits are spent first, then top-ups oldest first, so the available balance covers
  * the newest top-ups first and the plan credits only with what is beyond them. A closed top-up has nothing left.
+ * `taken` came out of the top-ups before the plan credits were used up: it leaves the oldest first.
  */
-export const topupsLeft = (rows: Array<TopupRow>, available: bigint): Array<TopupLeft> => {
+export const topupsLeft = (rows: Array<TopupRow>, available: bigint, taken = 0n): Array<TopupLeft> => {
+  let owed = taken;
+  const amounts = rows.map((row) => (row.closed ? row.amount - (row.refunded ?? row.amount) : row.amount));
+  for (let index = amounts.length - 1; index >= 0; index -= 1) {
+    const paid = owed < amounts[index] ? owed : amounts[index];
+    owed -= paid;
+    amounts[index] -= paid;
+  }
   let pool = available > 0n ? available : 0n;
-  return rows.map((row) => {
-    const left = row.closed ? 0n : (pool < row.amount ? pool : row.amount);
+  return rows.map((row, index) => {
+    const left = row.closed ? 0n : (pool < amounts[index] ? pool : amounts[index]);
     pool -= left;
     return { reference: row.reference, left, closed: row.closed };
   });
@@ -216,6 +227,9 @@ export const botTopups = async (q: Query, userId: string, productId: string | un
     reference: String(row.reference_id),
     amount: BigInt(String(row.amount_micro_credits)),
     closed: row.closed === true,
+    refunded: BigInt(String(row.refunded ?? 0)),
   }));
-  return topupsLeft(rows, available);
+  if (rows.length === 0) {return [];}
+  const taken = await one(q, CODE_FROM_TOPUPS, [userId]);
+  return topupsLeft(rows, available, BigInt(String(taken?.taken ?? 0)));
 };

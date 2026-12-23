@@ -158,7 +158,7 @@ test("start reserves the plan cap and mints the repository token, and issues no 
   const { res, json, calls, fetched } = await call("/api/v1/internal/code-runs", START, { sessionRepo: "ada/app" });
   assert.equal(res.status, 201);
   const { timingMs, ...grant } = json.data ?? {};
-  assert.deepEqual(grant, { runId: RUN, reservedMicro: "15000000", githubToken: "ghs_installation" });
+  assert.deepEqual(grant, { runId: RUN, reservedMicro: "15000000", purchasedCredits: false, githubToken: "ghs_installation" });
   // Step timings only: numbers, no token.
   assert.deepEqual(Object.keys(timingMs ?? {}).sort(), ["github", "lookup", "reserve", "stale"]);
   assert.ok(Object.values(timingMs ?? {}).every((value) => typeof value === "number" && value >= 0));

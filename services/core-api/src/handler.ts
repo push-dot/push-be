@@ -8,6 +8,7 @@ import { dispatchEmailAuth } from "./routes/email-auth.ts";
 import { dispatchPhoneAuth } from "./routes/phone-auth.ts";
 import { refuseSwitchedOff } from "./switches.ts";
 import { dispatchCompanyVerification } from "./routes/company-verification.ts";
+import { getCodeLimits } from "./code-limits.ts";
 import { dispatchContact } from "./routes/contact.ts";
 import { dispatchToss, runTossRenewals } from "./routes/toss-billing.ts";
 import { appleWebhook, billingStatus, googleWebhook, ledger, verifyIap } from "./routes/billing.ts";
@@ -378,6 +379,7 @@ export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   if (method === "POST" && path === "/api/v1/billing/webhook/app-store") {return appleWebhook(ctx);}
   if (method === "POST" && path === "/api/v1/billing/webhook/google-play") {return googleWebhook(ctx);}
 
+  if (method === "GET" && path === "/api/v1/me/code-limits") {return getCodeLimits(ctx);}
   if (method === "GET" && path === "/api/v1/ai/usage/summary") {return usageSummary(ctx);}
   if (method === "GET" && path === "/api/v1/ai/usage") {return listUsage(ctx);}
   const queueJob = path.match(/^\/api\/v1\/ai\/jobs\/([^/]+)$/);

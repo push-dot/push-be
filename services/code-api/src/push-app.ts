@@ -223,7 +223,7 @@ export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { c
     const err = isJsonObject(payload) && isJsonObject(payload.error) ? payload.error : null;
     const code = err && typeof err.code === "string" ? err.code : "TOOL_FAILED";
     const message = err && typeof err.message === "string" ? err.message : "tool call failed";
-    throw new HttpError(response.status, code, message);
+    throw new HttpError(response.status, code, message, err?.details ?? null);
   }
   if (isJsonObject(payload) && "data" in payload) {return payload.data;}
   if (payload === null || isJsonObject(payload)) {return payload ?? {};}

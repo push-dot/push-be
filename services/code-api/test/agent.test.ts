@@ -195,6 +195,7 @@ class FakeCore implements CoreRuns {
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
   timing: JsonObject | null = null;
+  purchased = false;
   /** Each call, in order: start, key (when asked), keyed (when answered), settle. */
   calls: Array<string> = [];
   keys: Array<string> = [];
@@ -208,7 +209,7 @@ class FakeCore implements CoreRuns {
     this.calls.push("start");
     if (this.failStart) {return Promise.reject(this.failStart);}
     this.started.push(input);
-    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
+    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, purchasedCredits: this.purchased, timing: this.timing });
   }
 
   async key(runId: string) {
@@ -442,6 +443,27 @@ test("no credits: the run fails with the core error and nothing starts in the sa
   assert.equal(sandbox.readied, 0);
   assert.deepEqual(core.calls, ["start"]);
   assert.equal(core.settled.length, 0);
+});
+
+test("a used up Code limit ends the run with the limit and the time it opens; other refusals keep their details to themselves", async () => {
+  const core = new FakeCore();
+  const details = { limit: "FIVE_HOURS", reason: "USED", opensAt: "2026-12-23T09:00:00Z" };
+  core.failStart = new HttpError(429, "CODE_LIMIT_REACHED", "code limit reached", details);
+  const refused = await run(new FakeSandbox([]), core);
+  assert.equal(refused.outcome, "failed");
+  assert.deepEqual([refused.events.at(-1)?.payload.code, refused.events.at(-1)?.payload.details], ["CODE_LIMIT_REACHED", details]);
+  core.failStart = new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", { reason: "RUNNING_TURNS" });
+  assert.equal((await run(new FakeSandbox([]), core)).events.at(-1)?.payload.details, undefined);
+});
+
+test("a run on purchased credits says so when it starts and when it is done", async () => {
+  for (const purchased of [true, false]) {
+    const core = new FakeCore();
+    core.purchased = purchased;
+    const { events } = await run(new FakeSandbox([text("Done."), step(1, 1)]), core);
+    const said = events.flatMap((event) => (event.payload.purchasedCredits ? [event.payload.phase ?? event.kind] : []));
+    assert.deepEqual(said, purchased ? ["running", "done"] : []);
+  }
 });
 
 test("the agent waits for both the key and the container: the container starts before the key answers", async () => {
@@ -1131,7 +1153,7 @@ test("core's start answer gives the run its repository token and only the number
   };
   const core = coreRuns({ secret: "s".repeat(32), origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
   const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" });
-  assert.deepEqual(grant, { githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
+  assert.deepEqual(grant, { githubToken: GH_TOKEN, purchasedCredits: false, timing: { lookup: 80, github: 640 } });
   assert.equal(await core.key("r"), OR_KEY);
   assert.deepEqual(sent.map((item) => item.path), ["/api/v1/internal/code-runs", "/api/v1/internal/code-runs/r/key"]);
   assert.equal(sent[1]?.body, "{}");

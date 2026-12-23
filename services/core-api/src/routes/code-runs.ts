@@ -20,6 +20,7 @@ import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
 import { CODE_MODEL_MICRO_PER_1M, CONTAINER_MICRO_PER_100_SECONDS, DEFAULT_CONTAINER_INSTANCE, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
 import type { CodeRunUsage } from "../code-run-prices.ts";
+import { codeUse, purchasedLeft } from "../code-limits.ts";
 import { RUN_CHARGE_RULE } from "../credit-multiplier.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
@@ -103,20 +104,29 @@ const release = (ctx: Ctx, runId: string) =>
   query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
     [runId, ctx.now.toISOString()]);
 
-const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: string }): Promise<bigint> => {
+type Reserved = { amount: bigint; purchased: boolean };
+
+const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: string }): Promise<Reserved> => {
   const cap = RUN_CAP_MICRO.get(ctx.user.plan.toUpperCase()) ?? 0n;
   return withTransaction(ctx, async (q) => {
+    await lockOwner(q, "PERSONAL", ctx.user.id);
     const available = await availableMicro(q, ctx.user.id);
-    const amount = available < cap ? available : cap;
+    const { blocked, from } = await codeUse(q, ctx.env, ctx.user.id, ctx.user.plan, ctx.now);
+    const left = available > 0n && blocked?.reason === "USED" ? await purchasedLeft(q, ctx.env, ctx.user.id, available) : 0n;
+    const purchased = left > 0n;
+    if (available > 0n && blocked && !purchased) {throw new HttpError(429, "CODE_LIMIT_REACHED", "the Code limit is reached", blocked);}
+    const most = purchased ? left : available;
+    const amount = most < cap ? most : cap;
     if (amount <= 0n) {throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");}
     const now = ctx.now.toISOString();
     const row = await one(q,
-      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, charge_rule, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $7, $6, $6)
+      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, charge_rule, created_at, updated_at, five_hours_from, week_from, from_purchased)
+       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $7, $6, $6, $8, $9, $10)
        ON CONFLICT (run_id) DO NOTHING RETURNING amount_micro`,
-      [input.runId, input.sessionId, ctx.user.id, input.model, amount.toString(), now, RUN_CHARGE_RULE]);
+      [input.runId, input.sessionId, ctx.user.id, input.model, amount.toString(), now, RUN_CHARGE_RULE,
+        purchased ? null : from.FIVE_HOURS.toISOString(), purchased ? null : from.WEEK.toISOString(), purchased]);
     if (!row) {throw new HttpError(409, "RUN_ALREADY_RESERVED", "this run already reserved credits");}
-    return amount;
+    return { amount, purchased };
   });
 };
 
@@ -166,7 +176,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
   lap("reserve");
   try {
     const githubToken = await minting;
-    return data(201, { runId, reservedMicro: reserved.toString(), githubToken, timingMs }, ctx.rid);
+    return data(201, { runId, reservedMicro: reserved.amount.toString(), purchasedCredits: reserved.purchased, githubToken, timingMs }, ctx.rid);
   } catch (error) {
     await release(ctx, runId);
     throw error;

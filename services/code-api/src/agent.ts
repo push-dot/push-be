@@ -655,6 +655,7 @@ export class ContainerRunner implements AgentRunner {
       const { base, files } = prepared.value;
       const running: JsonObject = { phase: "running", model };
       if (repo) {running.branch = branch;}
+      if (grant.purchasedCredits) {running.purchasedCredits = true;}
       await emit({ kind: "status", payload: running });
       const prompt = promptWithAttachments(input.prompt, files);
       const texts: Array<string> = [];
@@ -701,6 +702,7 @@ export class ContainerRunner implements AgentRunner {
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
       if (publishId) {done.publishId = publishId;}
+      if (grant.purchasedCredits) {done.purchasedCredits = true;}
       ms.commit = this.nowMs() - agentDone;
       done.timing = timing();
       await emit({ kind: "done", payload: done });
@@ -1069,6 +1071,10 @@ function lastLines(lines: Array<string>): string {
 function failureOf(error: unknown, timedOut: boolean, scrub: (text: string) => string): JsonObject {
   if (timedOut) {return { code: "RUN_TIMEOUT", message: "the run took longer than 30 minutes" };}
   if (error instanceof RunError || error instanceof SandboxError) {return { code: error.code, message: scrub(error.message) };}
-  if (error instanceof HttpError) {return { code: error.code, message: scrub(error.message) };}
+  if (error instanceof HttpError) {
+    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
+    if (error.code === "CODE_LIMIT_REACHED" && isJsonObject(error.details)) {failure.details = error.details;}
+    return failure;
+  }
   return { code: "RUN_FAILED", message: "the run failed" };
 }

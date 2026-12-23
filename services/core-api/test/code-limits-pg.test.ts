@@ -1,0 +1,170 @@
+// The 5 hour and weekly limits of Code on a migrated Postgres (BILLING_PG_URL). Numbers are in shown credits, 6,000 micro each.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+
+import type { CoreEnv } from "../src/handler.ts";
+import { asJsonObject } from "../src/json.ts";
+import { botsPg } from "../test-support/bots-pg.ts";
+import type { BotsPg, Person } from "../test-support/bots-pg.ts";
+
+const URL_ = process.env.BILLING_PG_URL;
+const SKIP = "set BILLING_PG_URL to a migrated Postgres";
+const SECRET = "code-limits-secret";
+const HOUR = 3_600_000;
+const NOW = Date.now();
+const PRODUCT = "push.bot.credits.topup";
+const MODEL = "deepseek/deepseek-v4.1-flash-1017";
+
+let db: BotsPg | undefined;
+before(async () => { if (URL_) {db = await botsPg(URL_);} });
+after(async () => { await db?.close(); });
+
+const credits = (shown: number): number => shown * 6000;
+const at = (hours: number): Date => new Date(NOW + hours * HOUR);
+
+const person = async (plan = "PRO", balance = 100_000_000): Promise<Person> => {
+  const user = await db!.person(plan);
+  await db!.pg.query("INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) VALUES (gen_random_uuid(), $1, 'PURCHASE', $2, $2, 'plan-credits', now())", [user.id, balance]);
+  return user;
+};
+
+const topup = async (user: Person, micro: number): Promise<void> => {
+  const reference = `topup-${crypto.randomUUID()}`;
+  await db!.pg.query("INSERT INTO iap_subscriptions (id, user_id, platform, original_transaction_id, product_id, status) VALUES (gen_random_uuid(), $1, 'APP_STORE', $2, $3, 'CONSUMED')", [user.id, reference, PRODUCT]);
+  await db!.pg.query(`INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at)
+    SELECT gen_random_uuid(), $1, 'PURCHASE', $2::bigint, (SELECT balance_after FROM billing_ledger WHERE user_id = $1 ORDER BY seq DESC LIMIT 1) + $2::bigint, $3, now()`, [user.id, micro, reference]);
+};
+
+const start = async (user: Person, hours: number, env: Partial<CoreEnv> = {}) => {
+  const [runId, sessionId] = [crypto.randomUUID(), crypto.randomUUID()];
+  await db!.pg.query("INSERT INTO code.code_sessions (id, owner_user_id, title, status, created_at, updated_at) VALUES ($1, $2, 'Code', 'running', now(), now())", [sessionId, user.id]);
+  const res = await db!.call(user, "POST", "/internal/code-runs", { runId, sessionId, model: MODEL, repoFullName: null }, { now: () => at(hours) },
+    { env: { INTERNAL_API_SECRET: SECRET, IAP_BOT_PRODUCT_TOPUP: PRODUCT, ...env }, headers: { "x-push-internal-secret": SECRET, "x-push-act-as": user.id } });
+  return { ...res, runId };
+};
+
+/** The charge of a run, as the hourly job writes it. */
+const charged = (runId: string, micro: number) =>
+  db!.pg.query("UPDATE code_run_credits SET status = 'SETTLED', settled_micro = $2 WHERE run_id = $1", [runId, micro]);
+const run = async (user: Person, hours: number, micro: number): Promise<void> => {
+  const started = await start(user, hours);
+  assert.equal(started.status, 201, JSON.stringify(started.body));
+  await charged(started.runId, micro);
+};
+const limits = async (user: Person, hours: number, env: Partial<CoreEnv> = {}) => {
+  const { data } = await db!.call(user, "GET", "/me/code-limits", undefined, { now: () => at(hours) }, { env: { IAP_BOT_PRODUCT_TOPUP: PRODUCT, ...env } });
+  const list = Array.isArray(data.limits) ? data.limits.map(asJsonObject) : [];
+  return {
+    data, purchased: data.purchasedMicroCredits, blocked: data.blocked === null ? null : asJsonObject(data.blocked),
+    used: Object.fromEntries(list.map((one) => [String(one.limit), one.usedPercent])),
+    ends: Object.fromEntries(list.map((one) => [String(one.limit), one.endsAt])),
+  };
+};
+const iso = (hours: number): number => at(hours).getTime();
+const time = (value: unknown): number => new Date(String(value)).getTime();
+
+test("a PRO window opens with the first run, refuses at 500 credits, and the next run after 5 hours opens a new one", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  assert.deepEqual((await limits(user, 0)).data, { limits: [{ limit: "FIVE_HOURS", usedPercent: 0, endsAt: null }, { limit: "WEEK", usedPercent: 0, endsAt: null }], purchasedMicroCredits: 0, blocked: null });
+  await run(user, 0, credits(300));
+  // One micro below the limit still starts, and its use above the limit counts.
+  await run(user, 2, credits(200) - 1);
+  const almost = await limits(user, 3);
+  assert.deepEqual([almost.used, almost.blocked], [{ FIVE_HOURS: 99, WEEK: 33 }, null]);
+  await run(user, 3, credits(100));
+  const full = await limits(user, 4);
+  assert.equal(full.used.FIVE_HOURS, 100);
+  assert.deepEqual([full.blocked?.limit, full.blocked?.reason, time(full.blocked?.opensAt)], ["FIVE_HOURS", "USED", iso(5)]);
+  const refused = await start(user, 4.9);
+  assert.equal(refused.status, 429);
+  assert.equal(refused.error?.code, "CODE_LIMIT_REACHED");
+  assert.deepEqual(refused.error?.details, full.blocked);
+  const open = await start(user, 5);
+  assert.equal(open.status, 201);
+  assert.equal(open.data.purchasedCredits, false);
+  await charged(open.runId, credits(60));
+  const next = await limits(user, 6);
+  assert.deepEqual(next.used, { FIVE_HOURS: 12, WEEK: 43 });
+  assert.deepEqual([time(next.ends.FIVE_HOURS), time(next.ends.WEEK)], [iso(10), iso(7 * 24)]);
+});
+
+test("the week counts over many 5 hour windows, and the later end is the one that is named", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  for (const day of [0, 24, 48]) {await run(user, day, credits(500));}
+  const both = await start(user, 49);
+  assert.deepEqual([both.status, both.error?.details.limit, time(both.error?.details.opensAt)], [429, "WEEK", iso(7 * 24)]);
+  assert.equal((await start(user, 7 * 24)).status, 201);
+});
+
+test("ULTRA has no 5 hour limit, FREE has none", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person("ULTRA");
+  await run(user, 0, credits(3000));
+  const state = await limits(user, 1);
+  assert.deepEqual(state.used, { WEEK: 50 });
+  await run(user, 1, credits(3000));
+  assert.equal((await start(user, 2)).error?.details.limit, "WEEK");
+  assert.deepEqual((await limits(await db!.person("FREE"), 0)).data.limits, []);
+});
+
+test("two runs at the same moment: the hold of the first counts, so one starts", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  const both = await Promise.all([start(user, 0), start(user, 0)]);
+  assert.equal(both.reduce((sum, one) => sum + one.status, 0), 201 + 429);
+  const refused = both.find((one) => one.status === 429);
+  assert.deepEqual(refused?.error?.details, { limit: "FIVE_HOURS", reason: "RUNNING", opensAt: null });
+  const { runId } = both.find((one) => one.status === 201)!;
+  // Ended, not charged yet: its known cost counts, not the hold.
+  await db!.pg.query("UPDATE code_run_credits SET ended_at = now(), amount_micro = 1200000, table_micro = 200000, container_micro = 0 WHERE run_id = $1", [runId]);
+  const state = await limits(user, 0.1);
+  assert.deepEqual([state.used.FIVE_HOURS, state.blocked], [20, null]);
+  assert.equal((await start(user, 0.1)).status, 201);
+});
+
+test("a run that never started and a free blank run count for nothing and open no window", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  const released = await start(user, 0);
+  await db!.pg.query("UPDATE code_run_credits SET status = 'RELEASED' WHERE run_id = $1", [released.runId]);
+  await run(user, 1, 0);
+  assert.equal((await limits(user, 2)).ends.FIVE_HOURS, null);
+  await run(user, 2, credits(1));
+  assert.equal(time((await limits(user, 2)).ends.FIVE_HOURS), iso(7));
+});
+
+test("past the limit a run takes purchased credits only, says so, and they are really gone", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  await topup(user, credits(100));
+  await run(user, 0, credits(500));
+  const state = await limits(user, 1);
+  assert.deepEqual([state.used.FIVE_HOURS, state.purchased, state.blocked], [100, credits(100), null]);
+  const first = await start(user, 1);
+  assert.deepEqual([first.status, first.data.purchasedCredits, first.data.reservedMicro], [201, true, String(credits(100))]);
+  await charged(first.runId, credits(70));
+  // The plan credits are far from used up, yet 70 of the 100 purchased ones are spent.
+  const later = await limits(user, 2);
+  assert.deepEqual([later.purchased, later.used.WEEK], [credits(30), 33]);
+  const second = await start(user, 2);
+  assert.equal(second.data.reservedMicro, String(credits(30)));
+  await charged(second.runId, credits(30));
+  assert.equal((await start(user, 3)).error?.details.reason, "USED");
+  assert.equal((await db!.call(user, "GET", "/billing", undefined, {}, { env: { IAP_BOT_PRODUCT_TOPUP: PRODUCT } })).data.topupMicroCredits, 0);
+});
+
+test("purchased credits stay untouched while another run only holds the limit", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  await topup(user, credits(100));
+  assert.equal((await start(user, 0)).status, 201);
+  assert.equal((await limits(user, 0)).blocked?.reason, "RUNNING");
+  assert.equal((await start(user, 0)).error?.details.reason, "RUNNING");
+});
+
+test("CODE_LIMITS replaces the numbers; a broken value keeps those in the code", { skip: URL_ ? false : SKIP }, async (t) => {
+  const user = await person();
+  await run(user, 0, credits(250));
+  const own = JSON.stringify({ PUSH: { PRO: { WEEK: 1000 }, ULTRA: { WEEK: 1 } } });
+  assert.deepEqual((await limits(user, 1, { CODE_LIMITS: own })).used, { WEEK: 25 });
+  const errors = t.mock.method(console, "error", () => undefined);
+  for (const bad of ["{", "{}", JSON.stringify({ PUSH: { PRO: { WEEK: -1 } } })]) {
+    assert.equal(Object.keys((await limits(user, 1, { CODE_LIMITS: bad })).used).length, 2);
+  }
+  assert.equal(errors.mock.callCount(), 3);
+});

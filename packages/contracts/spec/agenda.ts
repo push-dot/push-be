@@ -1,5 +1,5 @@
 import type { Route } from "./shared.ts";
-import { get, post, ref, obj, closed, str, int, uuid, dateTime, nullable, enumOf, arr, body, ok, pathParam, query } from "./shared.ts";
+import { get, post, del, bool, ref, obj, closed, str, int, uuid, dateTime, nullable, enumOf, arr, body, ok, pathParam, query } from "./shared.ts";
 
 const section = enumOf("needs_me", "in_progress", "done_today");
 const taskStatus = enumOf("open", "waiting", "done", "canceled");
@@ -59,6 +59,13 @@ export const routes: Array<Route> = [
       query("cursor", str, "Opaque cursor from the section's nextCursor"),
     ],
     responses: { 200: ok(ref("AgendaPage")), 400: { description: "VALIDATION_ERROR" } },
+  }),
+  del("core", "/api/v1/me/tasks/{id}", {
+    tag: "me",
+    summary: "Delete a bot task",
+    description: "Removes the task and its events.",
+    params: [pathParam("id")],
+    responses: { 200: ok(obj({ deleted: bool })), 404: { description: "NOT_FOUND" } },
   }),
   post("ai", "/api/v1/me/tasks/{id}/status", {
     tag: "me",

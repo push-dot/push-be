@@ -14,6 +14,8 @@ import type { ToolEnv } from "./session.ts";
 export interface RunGrant {
   /** GitHub App installation token for the session's repository. Null when the session has none. */
   githubToken: string | null;
+  /** The plan's Code limit is used up, so this run takes purchased credits. */
+  purchasedCredits?: boolean;
   /** How long each step of core's start took, in ms (core-api code-runs.ts timingMs). Null when core sent none. */
   timing?: JsonObject | null;
 }
@@ -121,7 +123,7 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       });
       const githubToken = stringOf(answer.githubToken) || null;
       if (input.repoFullName && !githubToken) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a repository token");}
-      return { githubToken, timing: stepsOf(answer.timingMs) };
+      return { githubToken, purchasedCredits: answer.purchasedCredits === true, timing: stepsOf(answer.timingMs) };
     },
     async key(runId) {
       const answer = await post(`${BASE}/${runId}/key`, {});

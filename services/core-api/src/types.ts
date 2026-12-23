@@ -143,6 +143,8 @@ export interface CoreEnv {
   IAP_BOT_PRODUCT_PRO?: string;
   IAP_BOT_PRODUCT_ULTRA?: string;
   IAP_BOT_PRODUCT_TOPUP?: string;
+  /** Limits of Code per plan as JSON (code-limits.ts). Unset: the numbers in the code. */
+  CODE_LIMITS?: string;
   STORE_SANDBOX_USER_IDS?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;
