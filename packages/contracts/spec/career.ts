@@ -759,8 +759,8 @@ export const routes: Array<Route> = [
   get("core", "/api/v1/integrations/notion/pages", {
     tag: "integrations",
     summary: "List the Notion pages the user picked for import",
-    description: "K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
-    responses: { 200: ok(obj({ pageIds: arr(str) })) },
+    description: "K-07: the page ids import may read, sorted, and in pages the same ids with the title of the imported copy (empty while a page is not imported). 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+    responses: { 200: ok(obj({ pageIds: arr(str), pages: arr(obj({ id: str, title: str })) })) },
   }),
   put("core", "/api/v1/integrations/notion/pages", {
     tag: "integrations",

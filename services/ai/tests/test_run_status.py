@@ -239,7 +239,7 @@ def test_every_tool_of_both_harnesses_says_what_it_does_while_it_runs():
 def test_every_tool_status_is_a_short_noun_phrase_in_progress():
     for name, text in TOOL_STATUS.items():
         assert text.endswith("는 중"), name
-        limit = 22 if name in {"create_google_event", "notion_import_page"} else 14
+        limit = 22 if name in {"create_google_event", "notion_list_pages", "notion_import_page"} else 14
         assert len(text) <= limit, name
         assert not any(mark in text for mark in ".!?_"), name
         assert "에이전트" not in text, name

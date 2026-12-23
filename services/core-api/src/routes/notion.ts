@@ -489,12 +489,14 @@ export const notionPages = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
   await notionConnection(ctx);
   const selected = await query(ctx.deps.query,
-    "SELECT page_id FROM notion_page_selections WHERE user_id = $1 ORDER BY page_id", [ctx.user.id]);
-  const pageIds = selected.rows
-    .map((row) => normalizePageId(String(row.page_id)))
-    .filter((pageId): pageId is string => pageId !== null)
-    .sort();
-  return data(200, { pageIds }, ctx.rid);
+    `SELECT p.page_id, s.file_name FROM notion_page_selections p
+     LEFT JOIN sources s ON s.user_id = p.user_id AND s.origin = 'NOTION' AND s.external_id = p.page_id
+     WHERE p.user_id = $1 ORDER BY p.page_id`, [ctx.user.id]);
+  const pages = selected.rows.flatMap((row) => {
+    const id = normalizePageId(String(row.page_id));
+    return id ? [{ id, title: String(row.file_name ?? "") }] : [];
+  });
+  return data(200, { pageIds: pages.map((page) => page.id).sort(), pages }, ctx.rid);
 };
 
 export const putNotionPages = async (ctx: Ctx): Promise<Response> => {

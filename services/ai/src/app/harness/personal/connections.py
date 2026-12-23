@@ -11,7 +11,7 @@ _SERVICES = {
     "calendar": ("Google 캘린더",
                  {"search_calendar_events", "find_free_slots", "create_google_event", "watch_calendar"}),
     "drive": ("Google Drive", {"drive_list_files", "drive_import_file"}),
-    "notion": ("Notion", {"notion_import_page"}),
+    "notion": ("Notion", {"notion_list_pages", "notion_import_page"}),
     "github": ("GitHub", {"github_list_files", "github_read_file"}),
 }
 

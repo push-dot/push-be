@@ -50,6 +50,7 @@ _TIERS = {
     "propose_followup": Tier.RISKY_WRITE,
     "drive_list_files": Tier.READ,
     "drive_import_file": Tier.READ,
+    "notion_list_pages": Tier.READ,
     "notion_import_page": Tier.READ,
     "github_list_files": Tier.READ,
     "github_read_file": Tier.READ,

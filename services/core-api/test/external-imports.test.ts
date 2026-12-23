@@ -275,7 +275,7 @@ test("a PUT replaces the picked Notion pages and GET returns them sorted unique"
     if (sql.startsWith("SELECT 1 FROM notion_connections")) {return [{ "?column?": 1 }];}
     if (sql.startsWith("DELETE FROM notion_page_selections")) {stored.clear(); return [];}
     if (sql.startsWith("INSERT INTO notion_page_selections")) {stored.add(String(params[1])); return [];}
-    if (sql.startsWith("SELECT page_id FROM notion_page_selections")) {
+    if (sql.startsWith("SELECT p.page_id, s.file_name FROM notion_page_selections")) {
       return [...stored].sort().map((pageId) => ({ page_id: pageId }));
     }
     return null;

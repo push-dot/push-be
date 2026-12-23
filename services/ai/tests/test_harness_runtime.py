@@ -1646,7 +1646,7 @@ async def test_tools_of_a_service_that_is_not_connected_are_not_offered(monkeypa
     ScriptedLC.replies = [{"content": "네"}]
     await run(HarnessRuntime(service(Connections()), model_cls=Capture), _payload("내 드라이브 봐줘"))
     assert {"search_calendar_events", "github_read_file", "list_calendar_events"} <= offered[-1]
-    assert not {"drive_list_files", "drive_import_file", "notion_import_page"} & offered[-1]
+    assert not {"drive_list_files", "drive_import_file", "notion_list_pages", "notion_import_page"} & offered[-1]
     assert any("아직 연결하지 않은 서비스: Google Drive, Notion." in content for content in seen)
     assert not any("메모리 스위치" in content for content in seen)
 

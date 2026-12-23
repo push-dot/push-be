@@ -31970,7 +31970,7 @@
     },
     "/api/v1/integrations/notion/pages": {
       "get": {
-        "description": "K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
+        "description": "K-07: the page ids import may read, sorted, and in pages the same ids with the title of the imported copy (empty while a page is not imported). 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.",
         "operationId": "getIntegrationsNotionPages",
         "responses": {
           "200": {
@@ -31985,10 +31985,29 @@
                             "type": "string"
                           },
                           "type": "array"
+                        },
+                        "pages": {
+                          "items": {
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
                         }
                       },
                       "required": [
-                        "pageIds"
+                        "pageIds",
+                        "pages"
                       ],
                       "type": "object"
                     }

@@ -315,3 +315,30 @@ async def test_a_notion_page_the_user_did_not_pick_says_so(monkeypatch):
         _ctx(lambda _request: httpx.Response(403, json={"error": {"code": "PAGE_NOT_SELECTED", "message": "no"}})),
         notion.args_model.model_validate({"page_id": "page-1234"}))
     assert result == {"error": "PAGE_NOT_SELECTED"}
+
+
+async def test_the_picked_notion_pages_are_listed_with_the_id_the_import_takes(monkeypatch):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    page = "01234567-89ab-cdef-0123-456789abcdef"
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"data": {"pageIds": [page], "pages": [{"id": page, "title": "등산 계획"}]}})
+
+    tool = _tool("notion_list_pages")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert seen == [("GET", "/api/v1/integrations/notion/pages")]
+    assert result["pages"][0]["id"] == page
+    assert result["pages"][0]["title"].startswith('<data source="notion">')
+    assert "등산 계획" in result["pages"][0]["title"]
+
+
+@pytest.mark.parametrize("code", ["NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED"])
+async def test_the_notion_list_says_why_it_cannot_answer(monkeypatch, code):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    tool = _tool("notion_list_pages")
+    result = await tool.run(
+        _ctx(lambda _request: httpx.Response(409, json={"error": {"code": code, "message": "no"}})),
+        tool.args_model.model_validate({}))
+    assert result == {"error": code}

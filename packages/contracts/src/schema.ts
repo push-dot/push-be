@@ -3428,7 +3428,7 @@ export interface paths {
         };
         /**
          * List the Notion pages the user picked for import
-         * @description K-07: the page ids import may read, sorted. 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.
+         * @description K-07: the page ids import may read, sorted, and in pages the same ids with the title of the imported copy (empty while a page is not imported). 403 FEATURE_DISABLED unless Notion is enabled; 403 NOT_CONNECTED until the user connects Notion.
          */
         get: operations["getIntegrationsNotionPages"];
         /**
@@ -16729,6 +16729,10 @@ export interface operations {
                     "application/json": {
                         data: {
                             pageIds: string[];
+                            pages: {
+                                id: string;
+                                title: string;
+                            }[];
                         };
                     };
                 };
