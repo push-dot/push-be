@@ -344,6 +344,9 @@ test("a user deletes a suggestion and a task; the key of the suggestion stays hi
   const suggestion = await idOf("INSERT INTO bot_suggestions (user_id, item_key, title, body) VALUES ($1, 'suggestion:x', '제목', '내용') RETURNING id");
   const task = await idOf("INSERT INTO bot_tasks (user_id, title) VALUES ($1, '할 일') RETURNING id");
   await pg.query("INSERT INTO bot_task_events (task_id, user_id, to_status, revision) VALUES ($1, $2, 'open', 1)", [task, user.id]);
+  for (const [person, key] of [[user, "suggestion:x"], [user, "suggestion:y"], [other, "suggestion:x"]] as const) {
+    await pg.query("INSERT INTO suggestion_outcomes (user_id, item_key, outcome, idempotency_key) VALUES ($1, $2, 'started', gen_random_uuid()::text)", [person.id, key]);
+  }
   for (const path of [`/me/suggestions/${suggestion}`, `/me/tasks/${task}`]) {
     assert.equal((await db.call(other, "DELETE", path)).status, 404);
     assert.equal((await db.call(user, "DELETE", path)).status, 200);
@@ -352,6 +355,9 @@ test("a user deletes a suggestion and a task; the key of the suggestion stays hi
   for (const table of ["bot_suggestions", "bot_tasks", "bot_task_events"]) {
     assert.equal((await pg.query(`SELECT 1 FROM ${table} WHERE user_id = $1`, [user.id])).rows.length, 0, table);
   }
+  const outcomes = async (id: string) => (await pg.query("SELECT item_key FROM suggestion_outcomes WHERE user_id = $1", [id])).rows.map((row) => row.item_key);
+  assert.deepEqual(await outcomes(user.id), ["suggestion:y"]);
+  assert.deepEqual(await outcomes(other.id), ["suggestion:x"]);
   const hidden = await pg.query("SELECT action FROM check_feedback WHERE user_id = $1 AND item_key = 'suggestion:x' AND expires_at > now() + interval '29 days'", [user.id]);
   assert.deepEqual(hidden.rows.map((row) => row.action), ["hide"]);
 });

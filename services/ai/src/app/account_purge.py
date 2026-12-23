@@ -29,6 +29,7 @@ RETENTION = {
     "orphan_dedupe": "0 days",   # notification_dedupes keys that name a purged user
     "profile_change": "30 days",  # profile_changes: the values kept for 되돌리기, after the change
     "memory_tombstone": "30 days",  # user_memory_tombstones (a keyed hash): after the user deleted the memory
+    "hidden_suggestion": "0 days",  # check_feedback: after expires_at, 30 days after the user hid it
     "conversation_memory": "365 days",  # conversation_memories (Bot 대화 기억): after created_at
 }
 
@@ -209,6 +210,10 @@ MEMORY_TOMBSTONES_SQL = (
     "DELETE FROM user_memory_tombstones WHERE ctid IN (SELECT ctid FROM user_memory_tombstones "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
 )
+CHECK_FEEDBACK_SQL = (
+    "DELETE FROM check_feedback WHERE ctid IN (SELECT ctid FROM check_feedback "
+    "WHERE expires_at < now() - $1::text::interval LIMIT $2)"
+)
 CONVERSATION_MEMORIES_SQL = (
     "DELETE FROM conversation_memories WHERE ctid IN (SELECT ctid FROM conversation_memories "
     "WHERE created_at < now() - $1::text::interval LIMIT $2)"
@@ -285,6 +290,7 @@ async def purge_deleted(pool, storage_dir: str | None) -> None:
     await _sweep(pool, MATERIAL_BIN_SQL, "document")
     await _sweep(pool, PROFILE_CHANGES_SQL, "profile_change")
     await _sweep(pool, MEMORY_TOMBSTONES_SQL, "memory_tombstone")
+    await _sweep(pool, CHECK_FEEDBACK_SQL, "hidden_suggestion")
     await _sweep(pool, CONVERSATION_MEMORIES_SQL, "conversation_memory")
     if storage_dir and keys:
         # Up to 50 users' files: keep the unlinks off the event loop.

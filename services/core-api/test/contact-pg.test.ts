@@ -208,6 +208,9 @@ test("two quick move submits move once and keep the other account marked for del
 test("a contact email is deleted, and deleting it again is fine", { skip: URL_ ? false : SKIP }, async () => {
   const user = await bare();
   await db!.pg.query("UPDATE users SET contact_email = 'gone@push.app', contact_email_verified_at = now() WHERE id = $1", [user.id]);
+  for (const purpose of ["CONTACT", "COMPANY"]) {
+    await db!.pg.query("INSERT INTO contact_email_codes (id, user_id, email, code_hash, expires_at, sent_at, purpose) VALUES (gen_random_uuid(), $1, 'gone@push.app', 'h', now(), now() - interval '2 minutes', $2)", [user.id, purpose]);
+  }
   for (let i = 0; i < 2; i += 1) {
     const gone = await db!.call(user, "DELETE", "/me/contact/email");
     assert.equal(gone.status, 200);
@@ -215,6 +218,19 @@ test("a contact email is deleted, and deleting it again is fine", { skip: URL_ ?
   }
   const { rows } = await db!.pg.query("SELECT contact_email, contact_email_verified_at FROM users WHERE id = $1", [user.id]);
   assert.deepEqual([rows[0].contact_email, rows[0].contact_email_verified_at], [null, null]);
+  const codes = await db!.pg.query("SELECT purpose FROM contact_email_codes WHERE user_id = $1", [user.id]);
+  assert.deepEqual(codes.rows.map((row) => row.purpose), ["COMPANY"]);
+});
+
+test("deleting the contact email right after a code was sent removes the address, closes the code and keeps the resend wait", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await bare();
+  const mails: Array<Mail> = [];
+  assert.equal((await db!.call(user, "POST", "/me/contact/email/send", { email: "work@push.app" }, mailTo(mails))).status, 202);
+  assert.equal((await db!.call(user, "DELETE", "/me/contact/email")).status, 200);
+  const { rows } = await db!.pg.query("SELECT email FROM contact_email_codes WHERE user_id = $1", [user.id]);
+  assert.deepEqual(rows.map((row) => row.email), [""]);
+  assert.equal((await db!.call(user, "POST", "/me/contact/email", { email: "work@push.app", code: /(\d{6})/.exec(mails[0]?.text ?? "")?.[1] ?? "" })).error?.code, "EMAIL_CODE_INVALID");
+  assert.equal((await db!.call(user, "POST", "/me/contact/email/send", { email: "work@push.app" }, mailTo(mails))).status, 429);
 });
 
 test("a phone that is the only login stays; with another login nothing of the number stays in the account", { skip: URL_ ? false : SKIP }, async () => {
