@@ -151,6 +151,8 @@ export interface CoreEnv {
   IAP_BOT_PRODUCT_TOPUP?: string;
   /** Limits of Code per plan as JSON (code-limits.ts). Unset: the numbers in the code. */
   CODE_LIMITS?: string;
+  /** The most credits a going Code run counts with in the limits (code-limits.ts). Default 100. */
+  CODE_RUNNING_CREDITS?: string;
   /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
   BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;

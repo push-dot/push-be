@@ -130,7 +130,8 @@ test("a rate limit is waited for once, at most 20 seconds, with the key asked ag
 test("the company's error text never reaches the container; each kind has its own end", async () => {
   const cases: Array<[number, string, string | null, number]> = [
     [401, `Incorrect API key provided: ${KEY}`, "CODE_KEY_REFUSED", 403],
-    [403, "permission_error", "CODE_KEY_REFUSED", 403],
+    [403, "permission_error", "CODE_KEY_NOT_ALLOWED", 403],
+    [403, "unsupported_country_region_territory", "CODE_KEY_NOT_ALLOWED", 403],
     [402, "billing_error", "CODE_KEY_NO_FUNDS", 403],
     [429, "insufficient_quota", "CODE_KEY_NO_FUNDS", 403],
     [400, "Your credit balance is too low to access the API", "CODE_KEY_NO_FUNDS", 403],

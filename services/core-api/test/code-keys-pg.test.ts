@@ -124,6 +124,7 @@ test("a refused key, no answer, a wrong shape and too many tries change nothing"
   };
   const other = `sk-ant-api03-${MARK}-new1`;
   assert.deepEqual(await code(other, company(401)), [422, "CODE_KEY_INVALID"]);
+  assert.deepEqual(await code(other, company(403)), [502, "CODE_KEY_CHECK_FAILED"]);
   assert.deepEqual(await code(other, company(500)), [502, "CODE_KEY_CHECK_FAILED"]);
   assert.deepEqual(await code(other, company(302)), [502, "CODE_KEY_CHECK_FAILED"]);
   assert.deepEqual(await code(other, offline), [502, "CODE_KEY_CHECK_FAILED"]);

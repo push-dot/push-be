@@ -32,6 +32,10 @@ const DEFAULT_LIMITS = JSON.stringify({
   OWN: { PRO: { FIVE_HOURS: 25, WEEK: 430 }, ULTRA: { WEEK: 1230 } },
 });
 
+/** The most credits a run that is going counts with in the limits, not its whole hold: a normal run takes less. CODE_RUNNING_CREDITS replaces it. */
+const RUNNING_CREDITS = 100;
+const runningMicro = (raw: string | undefined): bigint => BigInt(raw && /^[1-9]\d{0,5}$/.test(raw) ? raw : RUNNING_CREDITS) * CREDIT_MICRO;
+
 const parsed = (text: string, owner: KeyOwner): ReturnType<typeof asJsonObject> | null => {
   try {
     const plans = asJsonObject(asJsonObject(JSON.parse(text))[owner]);
@@ -69,11 +73,11 @@ const RUNS = `SELECT status, amount_micro, settled_micro, ended_at, table_micro,
 
 const big = (value: unknown): bigint => BigInt(String(value ?? 0));
 
-/** An ended run counts with its known cost until it is charged, one that is going with its hold. */
-const costOf = (row: Row): Cost => {
+/** An ended run counts with its known cost until it is charged, one that is going with its hold, up to `most`. */
+const costOf = (row: Row, most: bigint): Cost => {
   if (row.status === "SETTLED") {return { used: big(row.settled_micro), held: 0n };}
   const hold = big(row.amount_micro);
-  if (!row.ended_at || big(row.table_micro) === 0n) {return { used: 0n, held: hold };}
+  if (!row.ended_at || big(row.table_micro) === 0n) {return { used: 0n, held: hold < most ? hold : most };}
   const cost = runCreditsFor({ model: big(row.table_micro), container: big(row.container_micro) }, Number(row.charge_rule));
   return { used: cost < hold ? cost : hold, held: 0n };
 };
@@ -83,9 +87,9 @@ const startOf = (rows: Array<Row>, limit: CodeLimit, now: Date): Date | null => 
   return latest + LENGTH_MS[limit] > now.getTime() ? new Date(latest) : null;
 };
 
-const windowOf = (rows: Array<Row>, limit: CodeLimit, credits: number, now: Date): Window => {
+const windowOf = (rows: Array<Row>, limit: CodeLimit, credits: number, running: bigint, now: Date): Window => {
   const from = startOf(rows, limit, now);
-  const costs = rows.flatMap((row) => (new Date(String(row[COLUMN[limit]])).getTime() === from?.getTime() ? [costOf(row)] : []));
+  const costs = rows.flatMap((row) => (new Date(String(row[COLUMN[limit]])).getTime() === from?.getTime() ? [costOf(row, running)] : []));
   return {
     limit, micro: BigInt(credits) * CREDIT_MICRO, from, endsAt: from && new Date(from.getTime() + LENGTH_MS[limit]),
     used: costs.reduce((sum, cost) => sum + cost.used, 0n), held: costs.reduce((sum, cost) => sum + cost.held, 0n),
@@ -97,7 +101,7 @@ const blockedBy = (windows: Array<Window>, owner: KeyOwner): Blocked | null => {
   const full = windows.filter((one) => one.used >= one.micro)
     .reduce<Window | null>((last, one) => (last && Number(last.endsAt) >= Number(one.endsAt) ? last : one), null);
   if (full) {return { limit: full.limit, reason: "USED", opensAt: ts(full.endsAt) };}
-  // The hold of an own-key run is much of its small limit, so only what was used counts: a run may start while anything is left.
+  // A hold is much of the small limit of own-key runs, so only what was used counts: a run may start while anything is left.
   if (owner === "OWN") {return null;}
   const busy = windows.find((one) => one.used + one.held >= one.micro);
   return busy ? { limit: busy.limit, reason: "RUNNING", opensAt: null } : null;
@@ -109,7 +113,7 @@ export const codeUse = async (q: Query, env: CoreEnv, userId: string, plan: stri
   const limits = limitsOf(env, owner, plan);
   const windows = ALL.flatMap((limit) => {
     const credits = limits[limit];
-    return credits ? [windowOf(rows, limit, credits, now)] : [];
+    return credits ? [windowOf(rows, limit, credits, runningMicro(env.CODE_RUNNING_CREDITS), now)] : [];
   });
   return {
     windows, blocked: blockedBy(windows, owner),

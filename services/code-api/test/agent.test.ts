@@ -1789,6 +1789,7 @@ test("a refused key, no money, a rate limit and core's refusals end the run with
   const limit = answer(429, "rate_limit_error", { "retry-after": "3" });
   const cases: Array<{ company?: Array<() => Response>; core?: HttpError; code: string; details: JsonObject; calls: number; keyRefused?: boolean }> = [
     { company: [answer(401, `Incorrect API key provided: ${USER_KEY}`)], code: "CODE_KEY_REFUSED", details: {}, calls: 1, keyRefused: true },
+    { company: [answer(403, "unsupported_country_region_territory")], code: "CODE_KEY_NOT_ALLOWED", details: {}, calls: 1 },
     { company: [answer(429, "insufficient_quota")], code: "CODE_KEY_NO_FUNDS", details: {}, calls: 1 },
     { company: [limit, limit], code: "CODE_KEY_RATE_LIMITED", details: { retryAfterSec: 3 }, calls: 2 },
     { core: new HttpError(429, "CODE_KEY_CALL_LIMIT", "x"), code: "CODE_KEY_CALL_LIMIT", details: {}, calls: 0 },

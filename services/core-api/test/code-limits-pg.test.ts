@@ -106,18 +106,33 @@ test("ULTRA has no 5 hour limit, FREE has none", { skip: URL_ ? false : SKIP }, 
   assert.deepEqual((await limits(await db!.person("FREE"), 0)).data.limits, []);
 });
 
-test("two runs at the same moment: the hold of the first counts, so one starts", { skip: URL_ ? false : SKIP }, async () => {
+test("a run that is going counts with at most 100 credits, so PRO runs go side by side until the limit is near", { skip: URL_ ? false : SKIP }, async () => {
   const user = await person();
+  const first = await start(user, 0);
+  // The hold on the month's credits stays whole.
+  assert.equal(first.data.reservedMicro, String(credits(2000)));
+  assert.equal((await start(user, 0)).status, 201);
+  await charged(first.runId, credits(350));
+  assert.equal((await limits(user, 0.1)).blocked, null);
+  // 350 used and two going: 550 of 500.
+  assert.equal((await start(user, 0.1)).status, 201);
+  assert.deepEqual((await start(user, 0.1)).error?.details, { limit: "FIVE_HOURS", reason: "RUNNING", opensAt: null, keySource: "CREDITS" });
+  assert.equal((await limits(user, 0.1, { CODE_RUNNING_CREDITS: "50" })).blocked, null);
+  assert.equal((await limits(user, 0.1, { CODE_RUNNING_CREDITS: "x" })).blocked?.reason, "RUNNING");
+});
+
+test("two runs at the same moment near the limit: the first counts, so one starts", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  await run(user, 0, credits(400));
   const both = await Promise.all([start(user, 0), start(user, 0)]);
   assert.equal(both.reduce((sum, one) => sum + one.status, 0), 201 + 429);
   const refused = both.find((one) => one.status === 429);
   assert.deepEqual(refused?.error?.details, { limit: "FIVE_HOURS", reason: "RUNNING", opensAt: null, keySource: "CREDITS" });
   const { runId } = both.find((one) => one.status === 201)!;
   // Ended, not charged yet: its known cost counts, not the hold.
-  await db!.pg.query("UPDATE code_run_credits SET ended_at = now(), amount_micro = 1200000, table_micro = 200000, container_micro = 0 WHERE run_id = $1", [runId]);
+  await db!.pg.query("UPDATE code_run_credits SET ended_at = now(), amount_micro = 1200000, table_micro = 100000, container_micro = 0 WHERE run_id = $1", [runId]);
   const state = await limits(user, 0.1);
-  assert.deepEqual([state.used.FIVE_HOURS, state.blocked], [20, null]);
-  assert.equal((await start(user, 0.1)).status, 201);
+  assert.deepEqual([state.used.FIVE_HOURS, state.blocked], [90, null]);
 });
 
 test("a run that never started and a free blank run count for nothing and open no window", { skip: URL_ ? false : SKIP }, async () => {
@@ -152,6 +167,7 @@ test("past the limit a run takes purchased credits only, says so, and they are r
 test("purchased credits stay untouched while another run only holds the limit", { skip: URL_ ? false : SKIP }, async () => {
   const user = await person();
   await topup(user, credits(100));
+  await run(user, 0, credits(400));
   assert.equal((await start(user, 0)).status, 201);
   assert.equal((await limits(user, 0)).blocked?.reason, "RUNNING");
   assert.equal((await start(user, 0)).error?.details.reason, "RUNNING");

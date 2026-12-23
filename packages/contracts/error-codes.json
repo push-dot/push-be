@@ -28,6 +28,7 @@
   "CODE_KEY_CHECK_FAILED": {"status":[502],"retry":true,"ko":"지금은 키를 확인할 수 없어 저장하지 않았어요. 잠시 뒤에 다시 해 주세요.","en":"We couldn't check the key, so it wasn't saved. Please try again shortly."},
   "CODE_KEY_DELETED": {"status":[409],"ko":"API 키를 지워서 작업을 멈췄어요.","en":"The run stopped because the API key was deleted."},
   "CODE_KEY_INVALID": {"status":[422],"ko":"이 키는 쓸 수 없어요. 키를 다시 확인해 주세요.","en":"This key doesn't work. Please check it and try again."},
+  "CODE_KEY_NOT_ALLOWED": {"status":[403],"ko":"AI 회사에서 이 요청을 막았어요. 그 회사 계정의 권한을 확인하거나 Push 크레딧으로 계속할 수 있어요.","en":"The AI company blocked this request. Check your account's permissions there or continue with Push credits."},
   "CODE_KEY_NO_FUNDS": {"status":[402],"ko":"API 키의 잔액이나 지출 한도를 다 썼어요. 키를 만든 곳에서 확인해 주세요.","en":"This API key is out of balance or over its spending limit. Check it where you created the key."},
   "CODE_KEY_RATE_LIMITED": {"status":[429],"retry":true,"ko":"API 키의 요청 한도를 넘었어요. 잠시 뒤에 다시 보내 주세요.","en":"This API key hit its rate limit. Please send it again shortly."},
   "CODE_KEY_REFUSED": {"status":[409],"ko":"AI 회사가 이 API 키를 거절했어요. 키를 다시 저장해 주세요.","en":"The AI company refused this API key. Please save it again."},

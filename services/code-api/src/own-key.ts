@@ -132,7 +132,9 @@ export async function forwardOwnKey(request: Request, deps: OwnKeyDeps): Promise
     const said = await res.text().catch(() => "");
     if (res.status < 500 && NO_FUNDS.test(said)) {return end("CODE_KEY_NO_FUNDS");}
     if (res.status === 402) {return end("CODE_KEY_NO_FUNDS");}
-    if (res.status === 401 || res.status === 403) {return end("CODE_KEY_REFUSED");}
+    if (res.status === 401) {return end("CODE_KEY_REFUSED");}
+    // Also the answer to a region the company does not serve, so the key itself can be good: it stays usable.
+    if (res.status === 403) {return end("CODE_KEY_NOT_ALLOWED");}
     if (res.status === 429) {
       const after = retryAfter(res);
       if (waited || (after ?? 0) > MAX_WAIT_SEC) {return end("CODE_KEY_RATE_LIMITED", after);}
