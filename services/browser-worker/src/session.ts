@@ -9,6 +9,7 @@ import { CoreClient } from "./core.ts";
 import type { BrowserActionInput } from "./core.ts";
 import { CloudflareBrowserDriver, DriverError } from "./driver.ts";
 import type { BrowserDriver, DriverSnapshot, FieldFill } from "./driver.ts";
+import { errorForLog } from "./error-log.ts";
 import {
   allowedDomainsFor,
   detectBlocker,
@@ -184,7 +185,7 @@ export class BrowserSession {
     try {
       await this.core().recordAction({ ...rest, ...this.actionTarget(url) });
     } catch (error) {
-      console.error("browser action record failed", error instanceof Error ? error.message : String(error));
+      console.error("browser action record failed", errorForLog(error));
     }
   }
 
@@ -275,7 +276,7 @@ export class BrowserSession {
     } catch (error) {
       const code = error instanceof DriverError ? error.code : "BROWSER_ERROR";
       if (!(error instanceof DriverError)) {
-        console.error("browser session error", error instanceof Error ? error.message : String(error));
+        console.error("browser session error", errorForLog(error));
       }
       const status = code === "NO_SESSION" ? 404 : code === "BAD_ELEMENT" ? 400 : 500;
       return json({ error: { code } }, status);
@@ -495,7 +496,7 @@ export class BrowserSession {
         await this.core().saveStorage(domain, state);
       }
     } catch (error) {
-      console.error("browser session save failed", error instanceof Error ? error.message : String(error));
+      console.error("browser session save failed", errorForLog(error));
     } finally {
       await driver.close();
     }

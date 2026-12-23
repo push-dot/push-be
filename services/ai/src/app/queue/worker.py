@@ -573,7 +573,7 @@ class Worker:
                 # Shutdown closed the pool first; keep the job's original failure.
                 logger.error(
                     "job %s failed but the database pool is closed; original error: %s",
-                    job["id"], error_text(err),
+                    job["id"], err,
                 )
                 return "failed"
             if info is None:

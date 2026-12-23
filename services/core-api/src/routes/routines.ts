@@ -6,7 +6,7 @@ import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { enqueueResumeJob } from "../ai-jobs.ts";
 import { asJsonObject } from "../json.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import { recordCheckFeedback } from "./check-feedback.ts";
 import { ensureEventTriggers } from "./event-triggers.ts";

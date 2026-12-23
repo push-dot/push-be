@@ -1,5 +1,6 @@
 /** Read one public page that needs JavaScript. No cookies, no form, no click, one browser per call. */
 
+import { errorForLog } from "./error-log.ts";
 import { isPrivateHost, isRecord } from "./policy.ts";
 import type { BrowserBinding, BrowserEnv } from "./types.ts";
 
@@ -86,7 +87,7 @@ export const handleRender = async (
   try {
     return Response.json(await renderer(env.BROWSER, url.toString()));
   } catch (error) {
-    console.error("render failed", error instanceof Error ? error.message : String(error));
+    console.error("render failed", errorForLog(error));
     return refuse(502, "RENDER_FAILED");
   } finally {
     await call("/release", { lease, usedMs: Math.max(1, now() - started) });

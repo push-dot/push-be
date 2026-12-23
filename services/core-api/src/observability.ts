@@ -6,7 +6,10 @@
  */
 
 import { captureException, captureMessage, withScope } from "@sentry/cloudflare";
-import type { ErrorEvent } from "@sentry/cloudflare";
+import type { ErrorEvent, EventHint } from "@sentry/cloudflare";
+
+import { codeOf, errorDetail, typeOf } from "./error-log.ts";
+import type { ErrorDetail } from "./error-log.ts";
 
 export type AppCrashEvent = {
   message: string;
@@ -42,8 +45,6 @@ const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
 const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/invite\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 
-type ErrorDetail = { type: string; message: string; stack: string };
-
 type LogFields = { [key: string]: string | number | ErrorDetail };
 
 const text = (value: string | undefined): string => (value || "").trim();
@@ -72,7 +73,8 @@ export function sentryOptions(config: ObservabilityConfig) {
       urlQueryParams: false,
       httpBodies: [],
     },
-    beforeSend(event: ErrorEvent): ErrorEvent {
+    beforeSend(event: ErrorEvent, hint?: EventHint): ErrorEvent {
+      sentryValues(event, hint);
       if (event.request) {
         delete event.request.headers;
         delete event.request.data;
@@ -81,11 +83,28 @@ export function sentryOptions(config: ObservabilityConfig) {
       }
       if (event.transaction) {event.transaction = redact(event.transaction);}
       for (const crumb of event.breadcrumbs ?? []) {
-        if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url);}
+        if (typeof crumb.data?.url === "string") {crumb.data.url = redact(crumb.data.url).split("?")[0];}
       }
       return event;
     },
   };
+}
+
+/** Takes the text of errors out of a Sentry event. The event always goes out, with its types and frames. */
+function sentryValues(event: ErrorEvent, hint?: EventHint): void {
+  const codes = new Map<string, string>();
+  let error = hint?.originalException;
+  for (let depth = 0; depth < 5 && error instanceof Error; depth += 1) {
+    if (!codes.has(typeOf(error))) {codes.set(typeOf(error), codeOf(error));}
+    error = error.cause;
+  }
+  for (const value of event.exception?.values ?? []) {
+    value.value = codes.get(value.type ?? "") ?? "";
+    for (const frame of value.stacktrace?.frames ?? []) {delete frame.vars;}
+  }
+  // captureException of something that is no Error: Sentry makes the text of it, or its fields, the event.
+  delete event.extra?.__serialized__;
+  if (event.message && event.tags?.source !== "app") {event.message = "a value that is no Error was thrown";}
 }
 
 /** Reports an exception: structured console log, Sentry capture, and a Datadog log when configured. */
@@ -149,6 +168,8 @@ export function captureAppCrash(report: AppCrashEvent): void {
   withScope((scope) => {
     scope.setTag("source", "app");
     for (const [key, value] of Object.entries(report.tags)) {scope.setTag(key, value);}
+    // The app's type alone would put every TypeError into one issue.
+    scope.setFingerprint(["app", report.message, ...report.stack.split("\n").slice(0, 3)]);
     scope.setExtra("stack", report.stack);
     for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
     captureMessage(report.message, "error");
@@ -157,26 +178,6 @@ export function captureAppCrash(report: AppCrashEvent): void {
 
 export function redact(value: string): string {
   return value.replaceAll(SECRET_PATH, "$1***").replaceAll(SECRET_ASSIGN, "$1=***").replaceAll(URL_USERINFO, "$1");
-}
-
-const SQLSTATE = /^[0-9A-Z]{5}$/;
-
-/** Error text safe to log or store: a database error keeps only its SQLSTATE, constraint and table, never row values. */
-export function errorForLog(error: unknown): string {
-  if (typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" && SQLSTATE.test(error.code)) {
-    const named: Array<string> = [];
-    if ("constraint" in error && typeof error.constraint === "string") {named.push(`constraint=${error.constraint}`);}
-    if ("table" in error && typeof error.table === "string") {named.push(`table=${error.table}`);}
-    return ["database error " + error.code, ...named].join(" ");
-  }
-  return redact(error instanceof Error ? error.message : String(error)).slice(0, 500);
-}
-
-function errorDetail(error: unknown): ErrorDetail {
-  if (error instanceof Error) {
-    return { type: error.name, message: redact(error.message), stack: redact(error.stack || "") };
-  }
-  return { type: typeof error, message: redact(String(error)), stack: "" };
 }
 
 function pathOf(request: Request): string {

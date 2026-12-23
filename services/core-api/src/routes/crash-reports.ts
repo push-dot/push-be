@@ -1,3 +1,4 @@
+import { placesOf } from "../error-log.ts";
 import { codePoints, data, fieldError, rateLimited } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { captureAppCrash } from "../observability.ts";
@@ -13,6 +14,9 @@ const HOUR_MINUTES = 60;
 const STACK_MAX_BYTES = 65_536;
 const BREADCRUMBS_MAX = 50;
 const BREADCRUMB_MAX_CHARS = 500;
+
+// The text after the type can hold what the user typed.
+const CRASH_TYPE = /^[A-Za-z_$][\w$]{0,56}(?:Error|Exception)\b/;
 
 const requiredText = (body: JsonObject, field: string, max: number): string => {
   const value = body[field];
@@ -61,8 +65,8 @@ const createCrashReport = async (ctx: Ctx): Promise<Response> => {
     throw rateLimited(ctx.now.getTime(), "too many crash reports", { reason: "TOO_MANY_REPORTS", maxPerHour: MAX_PER_HOUR }, HOUR_MINUTES);
   }
   const event: AppCrashEvent = {
-    message: scrubPii(message),
-    stack: scrubPii(stack, { stack: true }),
+    message: CRASH_TYPE.exec(message)?.[0] ?? "app crash",
+    stack: placesOf(stack, message).join("\n"),
     breadcrumbs: breadcrumbs.map((crumb) => scrubPii(crumb)),
     tags: {
       appVersion: scrubPii(appVersion),

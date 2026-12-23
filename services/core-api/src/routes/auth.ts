@@ -5,7 +5,7 @@ import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../d
 import type { Row } from "../db.ts";
 import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
-import { errorForLog } from "../observability.ts";
+import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
 import { noteSignup } from "../signup-risk.ts";

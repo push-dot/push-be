@@ -1,4 +1,4 @@
-import { errorForLog } from "./observability.ts";
+import { errorForLog } from "./error-log.ts";
 import { lockOwner } from "./billing/credits.ts";
 import { creditsFor } from "./credit-multiplier.ts";
 import { one, query } from "./db.ts";

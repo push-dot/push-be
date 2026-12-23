@@ -1,3 +1,4 @@
+import { errorForLog } from "./error-log.ts";
 import type { Query } from "./handler.ts";
 
 const DEFAULT_DELAYS_MS = [100, 400];
@@ -51,9 +52,7 @@ export const withNeonRetry = (
       } catch (error) {
         if (!isRetryable(error, text) || retries >= delays.length) {throw error;}
         retries += 1;
-        const code = typeof error === "object" && error !== null ? codeOf(error) : "";
-        const message = typeof error === "object" && error !== null ? messageOf(error) : "";
-        console.warn(JSON.stringify({ dbRetry: retries, code, message }));
+        console.warn(JSON.stringify({ dbRetry: retries, error: errorForLog(error) }));
         await sleep(delays[retries - 1]);
       }
     }

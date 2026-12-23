@@ -11,7 +11,8 @@ import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from
 import type { BlobBucket } from "./blobs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
-import { HttpError, data, errorForLog, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
+import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
 import { modelFor } from "./models.ts";

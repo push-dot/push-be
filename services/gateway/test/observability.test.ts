@@ -125,7 +125,7 @@ test("an unhandled exception keeps the 500, logs it redacted, and reaches Sentry
   assert.equal(logged.headers, undefined);
   const error = logged.error;
   assertBody<Record<string, string>>(error);
-  assert.ok(!error.message.includes("hunter2"));
+  assert.ok(!JSON.stringify(error).includes("hunter2"));
   assert.ok(!JSON.stringify(logged).includes("top-secret"));
 
   assert.equal(calls.length, 1);

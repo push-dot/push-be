@@ -2194,7 +2194,7 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 return_exceptions=True)
             failed = [item for item in checked if isinstance(item, BaseException)]
             if failed:
-                logging.getLogger(__name__).warning("fact check failed: %r", failed[0])
+                logging.getLogger(__name__).warning("fact check failed: %s", failed[0])
                 # Not checked is not "nothing found": the user is told; no redo for it.
                 found.append(finding("P1", "fact_unchecked", "사실 대조를 끝내지 못했어요"))
             return found + [{"level": "P0", "rule": "fact_mismatch", "detail": item["sentence"]}

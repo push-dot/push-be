@@ -28,15 +28,15 @@ const validBody = () => ({
 
 const fixedNow = () => new Date("2026-12-21T00:00:00.000Z");
 
-test("a valid report answers 202 and forwards one event with PII scrubbed", async (t) => {
+test("a valid report answers 202 and forwards one event with its type and places, not its text", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
   const events: Array<AppCrashEvent> = [];
 
   const res = await db.call(user, "POST", "/me/crash-reports", {
     ...validBody(),
-    message: "user a@b.com 010-1234-5678",
-    stack: "Error: boom\n    at f (Bearer xyz.abc.def)",
+    message: "SyntaxError: Unexpected token 저는 결제 a@b.com 010-1234-5678",
+    stack: "SyntaxError: Unexpected token 저는 결제 a@b.com 010-1234-5678\n    at parse (index.ios.bundle:10:5)\n    at f (Bearer xyz.abc.def)",
     breadcrumbs: ["opened screen", "mailed a@b.com"],
   }, { crash: (event) => events.push(event) });
 
@@ -44,8 +44,10 @@ test("a valid report answers 202 and forwards one event with PII scrubbed", asyn
   assert.deepEqual(res.data, { accepted: true });
   assert.equal(events.length, 1);
   assert.equal(events[0].tags.platform, "ios");
+  assert.equal(events[0].message, "SyntaxError");
+  assert.equal(events[0].stack, "parse index.ios.bundle:10:5");
   const forwarded = JSON.stringify(events[0]);
-  for (const secret of ["a@b.com", "010-1234-5678", "xyz.abc.def"]) {
+  for (const secret of ["a@b.com", "010-1234-5678", "xyz.abc.def", "저는 결제"]) {
     assert.equal(forwarded.includes(secret), false, secret);
   }
 });
