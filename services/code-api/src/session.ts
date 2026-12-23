@@ -5,6 +5,7 @@
  * mid-run replays from Postgres (or the memory store) and then follows live.
  */
 
+import { errorForLog } from "./error-log.ts";
 import { RunOutputCap } from "./output-caps.ts";
 import { MAX_BODY, MAX_TITLE, coreActions, presentAction, sameProposal, targetUrl } from "./actions.ts";
 import type { Action, ActionDraft, ActionTarget, MergeDetails } from "./actions.ts";
@@ -157,7 +158,7 @@ export class SessionRuntime {
     const rid = requestIdOf(request);
     return this.route(request, rid).catch((error: unknown) => {
       if (error instanceof HttpError) {return errorOf(error, rid);}
-      console.error(`code session failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code session failed: ${errorForLog(error)}`);
       return errorResponse(500, "INTERNAL", "internal error", rid);
     });
   }
@@ -262,7 +263,7 @@ export class SessionRuntime {
     this.finished.set(sessionId, task);
     this.waitUntil?.(task);
     void task.catch((error: unknown) => {
-      console.error(`code session ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.error(`code session ${sessionId} failed: ${errorForLog(error)}`);
     });
     return startSeq;
   }

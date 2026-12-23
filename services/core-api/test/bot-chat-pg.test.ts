@@ -296,3 +296,48 @@ test("find in chat returns the matching messages newest first, each with its tur
   assert.equal((await call(user, "GET", `/bots/${bot.id}/transcript/matches`)).status, 400);
   assert.equal((await call(await db.person("PRO"), "GET", `/bots/${bot.id}/transcript/matches?q=x`)).status, 404, "another user's bot");
 });
+
+/** Leaves the user exactly `left` micro-credits; the month's plan credits are granted first. */
+const leaveMicro = async (userId: string, left: number): Promise<void> => {
+  await db!.pg.query(
+    "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status) SELECT gen_random_uuid(), $1::uuid, 'OPENAI', 'm', true, 1, 1, balance_after - $2::bigint, 'SETTLED' FROM billing_ledger WHERE user_id = $1::uuid ORDER BY seq DESC LIMIT 1",
+    [userId, left]);
+};
+const holds = async (userId: string) =>
+  (await db!.pg.query("SELECT status, amount_micro::text FROM credit_reservations WHERE user_id = $1::uuid ORDER BY created_at", [userId])).rows;
+const ask = (user: Person, botId: string) => call(user, "POST", `/bots/${botId}/messages/stream`, { text: "질문" });
+
+/** A user with a Bot, one finished turn and `left` micro-credits. */
+const withLeft = async (plan: "FREE" | "PRO", left: number): Promise<{ user: Person; botId: string }> => {
+  const user = await db!.person(plan);
+  const bot = await companyBot(user, `Left${plan}${left}`);
+  assert.equal((await ask(user, bot.id)).status, 202);
+  await db!.pg.query("UPDATE ai_jobs SET status = 'DONE' WHERE user_id = $1::uuid", [user.id]);
+  await db!.pg.query("UPDATE credit_reservations SET status = 'SETTLED' WHERE user_id = $1::uuid", [user.id]);
+  await leaveMicro(user.id, left);
+  return { user, botId: bot.id };
+};
+
+test("a free user with less than the hold starts a turn on what is left", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { user, botId } = await withLeft("FREE", 20_000);
+  assert.equal((await ask(user, botId)).status, 202);
+  assert.deepEqual(await holds(user.id), [{ status: "SETTLED", amount_micro: "312500" }, { status: "RESERVED", amount_micro: "20000" }]);
+});
+
+test("two turns at the same moment on little left: one starts, one is refused, and no more than the balance is held", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const { user, botId } = await withLeft("FREE", 15_000);
+  const answers = await Promise.all([ask(user, botId), ask(user, botId)]);
+  assert.deepEqual(new Set(answers.map((a) => a.status)), new Set([202, 402]));
+  assert.deepEqual((await holds(user.id)).slice(1), [{ status: "RESERVED", amount_micro: "15000" }]);
+});
+
+test("below the floor, and on a paid plan below its hold, the turn is refused", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  for (const [plan, left] of [["FREE", 9999], ["PRO", 1_499_999]] as const) {
+    const { user, botId } = await withLeft(plan, left);
+    const refused = await ask(user, botId);
+    assert.deepEqual([refused.status, refused.error?.code], [402, "INSUFFICIENT_CREDITS"], plan);
+  }
+});

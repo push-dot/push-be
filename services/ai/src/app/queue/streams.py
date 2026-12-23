@@ -74,7 +74,7 @@ class StreamQueue:
                 queue, raw = str(member).split("|", 1)
                 job_id = UUID(raw)
             except ValueError:
-                logger.warning("dropping a malformed delayed member %r", member)
+                logger.warning("dropping a malformed delayed member")
                 await self.redis.zrem(DELAYED_KEY, member)
                 continue
             # ZREM is the claim: a concurrent promoter that loses gets 0 and skips.

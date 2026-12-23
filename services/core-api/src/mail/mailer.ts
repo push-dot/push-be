@@ -60,6 +60,6 @@ export const createMailer = (env: MailEnv, fetchImpl?: typeof fetch): Mailer => 
     const from = env.MAIL_FROM || "noreply@push.local";
     // The body carries live verify/reset/invite tokens and the recipient is personal data; only a development worker may print them.
     const dev = env.APP_ENV === "development";
-    console.info(`[mail] ${from} -> ${dev ? mail.to : "(redacted)"} ${mail.subject} ${dev ? mail.text : "(not sent: no mail provider)"}`);
+    console.info(`[mail] ${from} -> ${dev ? `${mail.to} ${mail.subject} ${mail.text}` : "(not sent: no mail provider)"}`);
   },
 });

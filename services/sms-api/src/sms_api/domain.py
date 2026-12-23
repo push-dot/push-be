@@ -11,4 +11,5 @@ class SendResult(Enum):
     UNREACHABLE = "SENS_UNREACHABLE"
 
 
-Send = Callable[[str, str], SendResult]
+# The number, the text, and the id core gave this send: the only one of the three that a log may name.
+Send = Callable[[str, str, str], SendResult]

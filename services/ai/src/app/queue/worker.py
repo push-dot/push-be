@@ -380,6 +380,7 @@ class Worker:
         now = self.now()
         job = await self.db.claim(msg.job_id, now)
         if job is None:
+            await self._release_cancelled(msg.job_id)
             await self.queue.ack(msg.queue, self.group, msg.id)
             return "skip"
         home = self._home(job, msg)
@@ -406,6 +407,8 @@ class Worker:
                     delay_s=random.uniform(LOCK_BUSY_MIN_S, LOCK_BUSY_MAX_S))
                 outcome = "delayed"
             else:
+                if outcome == "lost":
+                    await self._release_cancelled(job["id"])
                 if outcome != "delayed" and not lost.is_set():
                     await self._wake_next(job)
             logger.info(json.dumps({
@@ -418,6 +421,12 @@ class Worker:
                 **get_datadog_trace_context(),
             }, ensure_ascii=False))
         return outcome
+
+    async def _release_cancelled(self, job_id) -> None:
+        """The hold of a turn stopped before it ran, or while its first call was being booked, goes back at once
+        instead of at the dispatcher's next reconcile."""
+        if await self.db.status(job_id) == "CANCELLED":
+            await self.release(self.db, job_id)
 
     def _home(self, job, msg: Message) -> str | None:
         """The other service's stream for a turn this worker has no handler for.
@@ -556,7 +565,7 @@ class Worker:
                     raise
                 # Shutdown closed the pool first; keep the job's original failure.
                 logger.error(
-                    "job %s failed but the database pool is closed; original error: %r",
+                    "job %s failed but the database pool is closed; original error: %s",
                     job["id"], err,
                 )
                 return "failed"

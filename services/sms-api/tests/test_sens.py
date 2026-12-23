@@ -72,13 +72,15 @@ class SensTest(unittest.TestCase):
         self.assertIs(send(post, text=""), SendResult.INVALID_REQUEST)
         self.assertEqual(post.calls, [])
 
-    def test_failure_log_masks_the_number_and_omits_the_text(self):
-        with self.assertLogs("sms-api", "ERROR") as logs:
-            send(Recorder(401))
-        line = " ".join(logs.output)
-        self.assertIn("+821****78", line)
-        self.assertNotIn("+821012345678", line)
-        self.assertNotIn("123456", line)
+    def test_failure_log_names_the_send_and_no_part_of_the_number_or_text(self):
+        for post in (Recorder(401), Recorder(error=TimeoutError("+821012345678"))):
+            with self.assertLogs("sms-api", "ERROR") as logs:
+                sens_sender(KEYS, post)("+821012345678", "[Push] 123456", "send-id-1")
+            line = " ".join(logs.output)
+            self.assertIn("for send send-id-1", line)
+            self.assertNotIn("+821", line)
+            self.assertNotIn("5678", line)
+            self.assertNotIn("123456", line)
 
 
 if __name__ == "__main__":

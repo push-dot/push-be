@@ -1,4 +1,5 @@
 import { createSocialAccount } from "./phone-auth.ts";
+import { errorForLog } from "../error-log.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
@@ -559,7 +560,7 @@ export async function deleteAccount(ctx: Ctx): Promise<Response> {
   await markForDeletion(ctx);
   const appleCode = await appleCodeFrom(ctx.request);
   // Best effort: the account is already marked for deletion, so a failed Apple call must not undo it.
-  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, error instanceof Error ? error.message : error));}
+  if (appleCode) {await revokeAppleGrant(ctx, appleCode).catch((error: unknown) => console.error(`auth: apple revoke failed for ${ctx.user.id}`, errorForLog(error)));}
   return new Response(null, { status: 204, headers: { "x-request-id": ctx.rid } });
 }
 

@@ -47,10 +47,6 @@ def signature(secret_key: str, access_key: str, path: str, timestamp: str) -> st
     return base64.b64encode(hmac.new(secret_key.encode(), message, hashlib.sha256).digest()).decode()
 
 
-def mask(phone: str) -> str:
-    return f"{phone[:4]}****{phone[-2:]}"
-
-
 def ipv4_connection(address: tuple[str, int], timeout: float | None = None, source_address: tuple[str, int] | None = None) -> socket.socket:
     host, port = address
     error: OSError = OSError(f"no IPv4 address for {host}")
@@ -96,7 +92,7 @@ def _failure(error: OSError) -> SendResult:
 
 
 def sens_sender(keys: SensKeys | None, post: Post = urlopen_status, clock: Callable[[], float] = time.time) -> Send:
-    def send(to: str, text: str) -> SendResult:
+    def send(to: str, text: str, send_id: str = "") -> SendResult:
         if keys is None:
             return SendResult.NOT_CONFIGURED
         number = _KR_NUMBER.fullmatch(to)
@@ -127,10 +123,10 @@ def sens_sender(keys: SensKeys | None, post: Post = urlopen_status, clock: Calla
             status = post(request, TIMEOUT_S)
         except OSError as error:
             result = _failure(error)
-            log.error("[sms-api] sens %s to %s", result.value, mask(to))
+            log.error("[sms-api] sens %s for send %s", result.value, send_id or "-")
             return result
         if status != 202:
-            log.error("[sms-api] sens status %s to %s", status, mask(to))
+            log.error("[sms-api] sens status %s for send %s", status, send_id or "-")
             return SendResult.REJECTED
         return SendResult.SENT
 

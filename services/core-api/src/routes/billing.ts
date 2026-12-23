@@ -1,3 +1,4 @@
+import { errorForLog } from "../error-log.ts";
 import { DISPLAY_MICRO, STRIPE_LAPSED, botTopups, boundTransaction, currentStore, ensureMonthlyGrant, grantMicro, grantStorePeriod, lockOwner, monthGranted, storeCutoff, storeExpiry, topupMicro } from "../billing/credits.ts";
 import { availableMicro, reservedMicro } from "../jobs/credits.ts";
 import { createStoreReceipts, googlePlayPubsub } from '../billing/stores.ts';
@@ -174,7 +175,7 @@ const refreshStore = async (ctx: Ctx): Promise<string | undefined> => {
     });
     return storeExpiry((await currentStore(ctx.deps.query, ctx.user.id, ctx.now))?.expires_at) ?? expiry;
   } catch (error) {
-    console.error(JSON.stringify({ billing: "store refresh failed", error: String(error) }));
+    console.error(JSON.stringify({ billing: "store refresh failed", error: errorForLog(error) }));
     return expiry;
   }
 };

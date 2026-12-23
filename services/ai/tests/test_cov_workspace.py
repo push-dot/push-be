@@ -198,7 +198,8 @@ async def test_sync_documents_logs_failures_and_skips(root, caplog):
             SimpleNamespace(document_svc=_Docs(fail_create=True)), USER, conv,
             ["03_resume.md"])
     assert synced == []
-    assert "doc sync failed for 03_resume.md" in caplog.text
+    assert "doc sync failed" in caplog.text
+    assert "03_resume" not in caplog.text
     assert not (ws.workspace_dir(conv.id, conv.title) / ".docs.json").exists()
 
 
