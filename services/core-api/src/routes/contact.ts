@@ -37,6 +37,18 @@ const DROP_PHONE_LOGIN = "DELETE FROM user_identities WHERE user_id = $1 AND pro
 const MARK_DELETED = "UPDATE users SET deletion_requested_at = $2 WHERE id = $1";
 const DROP_OLD_PHONE_LOGINS = "DELETE FROM user_identities WHERE user_id = $1 AND provider = 'phone' AND provider_subject <> $2";
 
+const DROP_EMAIL = "UPDATE users SET contact_email = NULL, contact_email_verified_at = NULL WHERE id = $1";
+// An account made by phone keeps the number in provider_subject too; its oldest other login takes that place.
+const DROP_PHONE = `WITH other AS (
+    SELECT i.provider, i.provider_subject FROM user_identities i WHERE i.user_id = $1 AND i.provider <> 'phone'
+      AND NOT EXISTS (SELECT 1 FROM users x WHERE x.id <> $1 AND x.provider = i.provider AND x.provider_subject = i.provider_subject)
+    ORDER BY i.created_at, i.provider LIMIT 1)
+  UPDATE users u SET phone = NULL,
+    provider = CASE WHEN u.provider = 'phone' THEN (SELECT provider FROM other) ELSE u.provider END,
+    provider_subject = CASE WHEN u.provider = 'phone' THEN (SELECT provider_subject FROM other) ELSE u.provider_subject END
+  WHERE u.id = $1 AND (u.provider <> 'phone' OR EXISTS (SELECT 1 FROM other)) RETURNING u.id`;
+const DROP_PHONE_LOGINS = "DELETE FROM user_identities WHERE user_id = $1 AND provider = 'phone'";
+
 const text = (value: unknown): string | null => (value === null || value === undefined || value === "" ? null : String(value));
 
 const personal = (ctx: Ctx): void => {
@@ -138,9 +150,30 @@ const verifyEmail = async (ctx: Ctx): Promise<Response> => {
   return data(200, { email, verified: true }, ctx.rid);
 };
 
+const deleteEmail = async (ctx: Ctx): Promise<Response> => {
+  personal(ctx);
+  await query(ctx.deps.query, DROP_EMAIL, [ctx.user.id]);
+  return getContact(ctx);
+};
+
+/** The phone goes with its login. An account that has no other login would be locked out, so it keeps the number. */
+const deletePhone = async (ctx: Ctx): Promise<Response> => {
+  personal(ctx);
+  if (!(await contactOf(ctx)).phone) {return getContact(ctx);}
+  await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    if (!(await one(q, DROP_PHONE, [ctx.user.id]))) {
+      throw new HttpError(409, "PHONE_IS_LOGIN", "this phone is the only login of the account");
+    }
+    await query(q, DROP_PHONE_LOGINS, [ctx.user.id]);
+  });
+  return getContact(ctx);
+};
+
 export const dispatchContact = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   if (path === CONTACT_PATH) {return method === "GET" ? getContact(ctx) : null;}
+  if (method === "DELETE" && path === PHONE_PATH) {return deletePhone(ctx);}
+  if (method === "DELETE" && path === EMAIL_PATH) {return deleteEmail(ctx);}
   if (method !== "POST") {return null;}
   if (path === PHONE_PATH) {return verifyPhone(ctx);}
   if (path === EMAIL_SEND_PATH) {return sendEmail(ctx);}

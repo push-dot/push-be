@@ -297,16 +297,14 @@ export const patchRoutine = async (ctx: Ctx, rawId: string): Promise<Response> =
   return data(200, routineDto(row), ctx.rid);
 };
 
+const auditDelete = async (ctx: Ctx, eventCode: string, step: string, targetId: string): Promise<void> => {
+  await recordAuditEvent(ctx.deps.query, { eventCode, trigger: "user", step, actor: { kind: "user", userId: ctx.user.id }, targetId });
+};
+
 export const deleteRoutine = async (ctx: Ctx, rawId: string): Promise<Response> => {
   await ownRoutine(ctx, rawId);
   await query(ctx.deps.query, "DELETE FROM bot_routines WHERE id = $1 AND user_id = $2", [rawId, ctx.user.id]);
-  await recordAuditEvent(ctx.deps.query, {
-    eventCode: "bot.routine.deleted",
-    trigger: "user",
-    step: "deleteRoutine",
-    actor: { kind: "user", userId: ctx.user.id },
-    targetId: rawId,
-  });
+  await auditDelete(ctx, "bot.routine.deleted", "deleteRoutine", rawId);
   return data(200, { deleted: true }, ctx.rid);
 };
 
@@ -436,6 +434,27 @@ const setSuggestionStatus = async (
   return data(200, { id, status }, ctx.rid);
 };
 
+/** The row goes. Its key alone stays hidden for 30 days, as after a dismiss, so that the bot does not write it again. */
+const deleteSuggestion = async (ctx: Ctx, rawId: string): Promise<Response> => {
+  const id = requireUuid(rawId, "id");
+  await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    const row = await one(q, "DELETE FROM bot_suggestions WHERE id = $1 AND user_id = $2 RETURNING item_key", [id, ctx.user.id]);
+    if (!row) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    await recordCheckFeedback(q, { userId: ctx.user.id, itemKey: String(row.item_key), action: "hide", now: ctx.now });
+  });
+  await auditDelete(ctx, "bot.suggestion.deleted", "deleteSuggestion", id);
+  return data(200, { deleted: true }, ctx.rid);
+};
+
+const deleteTask = async (ctx: Ctx, rawId: string): Promise<Response> => {
+  const id = requireUuid(rawId, "id");
+  // Its events go with it (ON DELETE CASCADE).
+  const row = await one(ctx.deps.query, "DELETE FROM bot_tasks WHERE id = $1 AND user_id = $2 RETURNING id", [id, ctx.user.id]);
+  if (!row) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+  await auditDelete(ctx, "bot.task.deleted", "deleteTask", id);
+  return data(200, { deleted: true }, ctx.rid);
+};
+
 export const dispatchRoutines = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const followups = path.match(/^\/api\/v1\/internal\/bots\/([^/]+)\/followups$/);
   if (followups && ctx.request.method === "POST") {return proposeFollowup(ctx, followups[1]);}
@@ -444,6 +463,10 @@ export const dispatchRoutines = async (ctx: Ctx, path: string): Promise<Response
   const suggestion = path.match(/^\/api\/v1\/me\/suggestions\/([^/]+)\/(dismiss|done)$/);
   if (suggestion && ctx.request.method === "POST") {
     return setSuggestionStatus(ctx, suggestion[1], suggestion[2] === "done" ? "done" : "dismissed");
+  }
+  const owned = path.match(/^\/api\/v1\/me\/(suggestions|tasks)\/([^/]+)$/);
+  if (owned && ctx.request.method === "DELETE") {
+    return owned[1] === "tasks" ? deleteTask(ctx, owned[2]) : deleteSuggestion(ctx, owned[2]);
   }
   const collection = path.match(/^\/api\/v1\/bots\/([^/]+)\/routines$/);
   if (collection) {
