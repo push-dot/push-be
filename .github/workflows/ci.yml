@@ -75,7 +75,7 @@ jobs:
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
           if match '^(services/ai/|infra/vps/|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
-          if match '^(docs/ai-providers\.json|services/code-api/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
+          if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
           deploy=false
           stage=production
           while IFS='=' read -r key value; do
@@ -414,6 +414,10 @@ jobs:
           npm ci
           npm run test:coverage -w code-api
           npm run typecheck -w code-api
+      - name: Test browser worker
+        run: |
+          npm test -w push-be-browser-worker
+          npm run typecheck -w push-be-browser-worker
 
   bundle-code-api:
     needs: changes
@@ -960,6 +964,18 @@ jobs:
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"
+      # Staging only: production reads pages with the browser on the VPS. It reports browser time to core, signed with INTERNAL_API_SECRET.
+      - name: Deploy browser worker
+        if: env.WRANGLER_ENV != ''
+        working-directory: services/browser-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+        run: |
+          set -euo pipefail
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV
+          printf '%s' "$INTERNAL_API_SECRET" | npm exec --no-install -- wrangler secret put INTERNAL_API_SECRET $WRANGLER_ENV
       - name: Deploy gateway worker
         working-directory: services/gateway
         env:
