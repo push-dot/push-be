@@ -5,9 +5,12 @@ import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
 
+/** What a call about a run key needs: the hourly job has no request and no user. */
+export type KeyCtx = Pick<Ctx, "env" | "deps">;
+
 const DEFAULT_ORIGIN = "https://openrouter.ai";
 
-const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
+const origin = (ctx: KeyCtx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
 
 /** Keys under this guardrail reach only the providers it lists; it is set up on the OpenRouter account. */
 const PROJECT_GUARDRAIL = "push-project-runs";
@@ -56,7 +59,7 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, 
 };
 
 /** Turns a key off. Unlike a deleted key it still tells what it spent, so the run can be charged. */
-const disableRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => {
+export const disableRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -81,8 +84,8 @@ export const stopRunKeys = async (ctx: Ctx): Promise<void> => {
   if (left > 0) {console.error(`consent: ${left} run keys could not be turned off`);}
 };
 
-/** Revokes a run key after the workflow completes. A missing key counts as revoked. */
-export const revokeRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => {
+/** Deletes a run key once its spend is charged or not needed. A missing key counts as revoked. */
+export const revokeRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -96,7 +99,7 @@ export const revokeRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => 
 };
 
 /** What a run key has spent so far, in micro-USD (rounded up), or null when OpenRouter does not answer. */
-export const runKeyUsageMicro = async (ctx: Ctx, hash: string): Promise<bigint | null> => {
+export const runKeyUsageMicro = async (ctx: KeyCtx, hash: string): Promise<bigint | null> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return null;}
   const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {

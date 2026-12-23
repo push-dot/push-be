@@ -5,7 +5,7 @@
  *
  * POST /api/v1/internal/code-runs                   reserve credits, mint the repo token (alongside)
  * POST /api/v1/internal/code-runs/{id}/key           issue the run's OpenRouter key capped at its reservation, once
- * POST /api/v1/internal/code-runs/{id}/settle        charge the tokens and the container time, revoke the key
+ * POST /api/v1/internal/code-runs/{id}/settle        end the run; its key's spend and the container time are charged after (run-settle.ts)
  * POST /api/v1/internal/code-runs/{id}/pull-request  open (or find) the pull request for the run's branch
  * POST /api/v1/internal/code-runs/{id}/push-token    mint a repository token to push the run's approved publish
  *
@@ -26,10 +26,10 @@ import { HttpError, data, fieldError, requireUuid } from "../http.ts";
 import { availableMicro } from "../jobs/credits.ts";
 import { lockOwner } from "../billing/credits.ts";
 import type { JsonObject } from "../json.ts";
-import { issueRunKey, revokeRunKey, runKeyUsageMicro } from "../openrouter-keys.ts";
-import { creditsFor } from "../credit-multiplier.ts";
+import { issueRunKey } from "../openrouter-keys.ts";
 import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
+import { chargeRun, dropRunKey, endRun, settleLeftRuns, settleSoon } from "../run-settle.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
 import type { TokenScope } from "./github.ts";
@@ -39,8 +39,6 @@ export const CODE_RUNS = "/api/v1/internal/code-runs";
 const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const BRANCH = /^push\/code-[0-9a-f]{8}$/;
 const BASE_BRANCH = /^[A-Za-z0-9._/-]{1,200}$/;
-/** A run is capped at 30 minutes. A reservation older than this belongs to a run whose runner died. */
-const STALE_MS = 45 * 60_000;
 const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
 /** Blank runs a user gets free per KST day; the rest are charged as usual. */
 const FREE_BLANK_RUNS = 3;
@@ -100,60 +98,9 @@ export const publishToken = async (ctx: Ctx, repo: string, permissions: Permissi
   return { token: await installationToken(ctx, installationId, { repo, permissions }), as: "app" };
 };
 
-/** Charges a model cost in micro-USD at CREDIT_MULTIPLIER, up to the reservation. */
-const charge = async (q: Query, ctx: Ctx, run: { runId: string; model: string }, cost: bigint, usage: CodeRunUsage | null): Promise<bigint | null> => {
-  const now = ctx.now.toISOString();
-  const claimed = await one(q,
-    `UPDATE code_run_credits
-       SET status = 'SETTLED', settled_micro = LEAST($2::bigint, amount_micro),
-           input_tokens = $3, output_tokens = $4, cache_read_tokens = $5, cache_write_tokens = $6, updated_at = $7
-     WHERE run_id = $1 AND user_id = $8 AND status = 'RESERVED'
-     RETURNING settled_micro`,
-    [run.runId, creditsFor(cost).toString(), usage?.input ?? null, usage ? usage.output + usage.reasoning : null,
-      usage?.cacheRead ?? null, usage?.cacheWrite ?? null, now, ctx.user.id]);
-  if (!claimed) {return null;}
-  const charged = BigInt(String(claimed.settled_micro ?? "0"));
-  await one(q,
-    `INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at, source, cache_read_tokens)
-     VALUES ($1, $2, 'OPENROUTER', $3, true, $4, $5, $6, 'SETTLED', $7, 'code_run', $8)`,
-    [crypto.randomUUID(), ctx.user.id, run.model, usage?.input ?? 0, usage ? usage.output + usage.reasoning : 0,
-      charged.toString(), now, usage?.cacheRead ?? 0]);
-  return charged;
-};
-
-const revokeKey = async (ctx: Ctx, runId: string, hash: string): Promise<void> => {
-  if (await revokeRunKey(ctx, hash)) {
-    await query(ctx.deps.query, "UPDATE code_run_credits SET key_revoked = true, updated_at = $2 WHERE run_id = $1",
-      [runId, ctx.now.toISOString()]);
-  }
-};
-
 const release = (ctx: Ctx, runId: string) =>
   query(ctx.deps.query, "UPDATE code_run_credits SET status = 'RELEASED', updated_at = $2 WHERE run_id = $1 AND status = 'RESERVED'",
     [runId, ctx.now.toISOString()]);
-
-/**
- * Settles this user's reservations whose runner never reported back, at what their key spent.
- * One whose spend OpenRouter cannot tell stays reserved and is tried again on the next run.
- */
-const settleStale = async (ctx: Ctx): Promise<void> => {
-  const cutoff = new Date(ctx.now.getTime() - STALE_MS).toISOString();
-  const stale = await query(ctx.deps.query,
-    "SELECT run_id, model, managed_key_hash FROM code_run_credits WHERE user_id = $1 AND status = 'RESERVED' AND created_at < $2",
-    [ctx.user.id, cutoff]);
-  for (const row of stale.rows) {
-    const runId = String(row.run_id);
-    const hash = String(row.managed_key_hash ?? "");
-    if (!hash) {
-      await release(ctx, runId);
-      continue;
-    }
-    const spent = await runKeyUsageMicro(ctx, hash);
-    if (spent === null) {continue;}
-    await withTransaction(ctx, (q) => charge(q, ctx, { runId, model: String(row.model) }, spent, null));
-    await revokeKey(ctx, runId, hash);
-  }
-};
 
 const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: string }): Promise<bigint> => {
   const cap = RUN_CAP_MICRO.get(ctx.user.plan.toUpperCase()) ?? 0n;
@@ -212,7 +159,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
     })
     : Promise.resolve(null);
   minting.catch(() => undefined);
-  await settleStale(ctx);
+  await settleLeftRuns(ctx, ctx.user.id);
   lap("stale");
   const reserved = await reserve(ctx, { runId, sessionId, model });
   lap("reserve");
@@ -233,7 +180,7 @@ const startRun = async (ctx: Ctx): Promise<Response> => {
 const issueKey = async (ctx: Ctx, runId: string): Promise<Response> => {
   await strictBody(ctx.request, {});
   const began = Date.now();
-  // Claims the key slot: '' marks a key being issued until its hash is stored (settle and stale read '' as no key).
+  // Claims the key slot: '' marks a key being issued until its hash is stored (run-settle.ts reads '' as no key).
   const claimed = await one(ctx.deps.query,
     `UPDATE code_run_credits SET managed_key_hash = '', updated_at = $3
       WHERE run_id = $1 AND user_id = $2 AND status = 'RESERVED' AND managed_key_hash IS NULL
@@ -253,7 +200,7 @@ const issueKey = async (ctx: Ctx, runId: string): Promise<Response> => {
     });
     return data(201, { runId, openrouterKey: issued.key, timingMs: { key: Date.now() - began } }, ctx.rid);
   } catch (error) {
-    if (hash) {await revokeKey(ctx, runId, hash);}
+    if (hash) {await dropRunKey(ctx, "code_run", runId, hash);}
     await release(ctx, runId);
     throw error;
   }
@@ -304,20 +251,24 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
   // The reservation is made when the run starts, so start to settle is the time its container was active.
   const container = containerCostMicro(ctx.now.getTime() - new Date(String(row.created_at)).getTime(), instance);
   if (tokens === null || container === null) {throw new HttpError(500, "INTERNAL", "internal error");}
-  const cost = tokens + container;
-  const chargeRun = (q: Query): Promise<bigint | null> => charge(q, ctx, { runId, model }, cost, usage);
-  const charged = waive
-    ? await withTransaction(ctx, async (q) => {
-      await lockOwner(q, "PERSONAL", ctx.user.id);
-      const free = await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString());
-      // A free blank run keeps its token counts in both rows, so our own cost stays visible.
-      return free < FREE_BLANK_RUNS ? charge(q, ctx, { runId, model }, 0n, usage) : chargeRun(q);
-    })
-    : await withTransaction(ctx, chargeRun);
-  const hash = String(row.managed_key_hash ?? "");
-  if (hash && row.key_revoked !== true) {await revokeKey(ctx, runId, hash);}
-  const settled = charged ?? BigInt(String(row.settled_micro ?? "0"));
-  return data(200, { runId, status: charged === null ? String(row.status) : "SETTLED", chargedMicro: settled.toString() }, ctx.rid);
+  const run = { id: runId, userId: ctx.user.id };
+  const counted = { ...usage, output: usage.output + usage.reasoning };
+  const waived = waive && await withTransaction(ctx, async (q) => {
+    await lockOwner(q, "PERSONAL", ctx.user.id);
+    if (await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString()) >= FREE_BLANK_RUNS) {return false;}
+    // A free blank run keeps its token counts in both rows, so our own cost stays visible.
+    return await endRun({ env: ctx.env, deps: { ...ctx.deps, query: q } }, "code_run", run, counted, { table: 0n, container: 0n })
+      && await chargeRun(q, "code_run", runId, 0n, ctx.now) !== null;
+  });
+  if (waived) {
+    const hash = String(row.managed_key_hash ?? "");
+    if (hash) {await dropRunKey(ctx, "code_run", runId, hash);}
+    return data(200, { runId, status: "SETTLED", chargedMicro: "0" }, ctx.rid);
+  }
+  // The charge follows in settleSoon, when the number of the run's key is final.
+  const ended = await endRun(ctx, "code_run", run, counted, { table: tokens, container });
+  if (ended) {settleSoon(ctx, "code_run", runId);}
+  return data(200, { runId, status: ended ? "ENDED" : String(row.status), chargedMicro: String(row.settled_micro ?? "0") }, ctx.rid);
 };
 
 const githubHeaders = (token: string) => ({

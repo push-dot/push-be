@@ -5,7 +5,7 @@ import type { Ctx } from "../types.ts";
 // A run whose worker died leaves the session "running"; after this long without a write it counts as ended.
 const RUN_ENDED_AFTER = "1 hour";
 const BUSY = `(s.status = 'running' AND s.updated_at > now() - interval '${RUN_ENDED_AFTER}'
-  OR EXISTS (SELECT 1 FROM code_run_credits r WHERE r.session_id = s.id AND r.status = 'RESERVED' AND r.created_at > now() - interval '${RUN_ENDED_AFTER}'))`;
+  OR EXISTS (SELECT 1 FROM code_run_credits r WHERE r.session_id = s.id AND r.status = 'RESERVED' AND r.ended_at IS NULL AND r.created_at > now() - interval '${RUN_ENDED_AFTER}'))`;
 const FIND = `SELECT s.id, ${BUSY} AS busy FROM code.code_sessions s WHERE s.id = $1 AND s.owner_user_id = $2`;
 // The files go first: their session_id would only be emptied. Triggers queue the stored bytes for deletion.
 const DELETE = `WITH gone AS (DELETE FROM code.code_attachments WHERE session_id = $1 AND owner_user_id = $2)

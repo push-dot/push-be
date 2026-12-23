@@ -18,6 +18,7 @@ import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
 import { purgeOldGoogleEvents } from "./routes/integrations.ts";
 import { retryRevocations } from "./oauth-revocations.ts";
+import { settleDueRuns } from "./run-settle.ts";
 import {
   errorForLog, logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -114,6 +115,9 @@ const worker = {
     }
     ctx.waitUntil(reportAiBalance(env).catch((error: unknown) => {
       console.error(`scheduled balance report threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(settleDueRuns({ env, deps }).catch((error: unknown) => {
+      console.error(`scheduled run settlement threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(copyAccessLog(deps.query, env.ACCESS_LOG, new Date()).catch((error: unknown) => {
       console.error(`scheduled access log copy threw: ${errorForLog(error)}`);

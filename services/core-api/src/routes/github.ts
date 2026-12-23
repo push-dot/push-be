@@ -8,8 +8,10 @@ import { revokeUserAuthorization, storeUserAuthorization, userAuthorization } fr
 import { HttpError, data, noContent, randomToken } from "../http.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
-import { managedKeyOf, markKeyRevoked, releaseRunCredits, settleRunCredits } from "../project-run-credits.ts";
-import { revokeRunKey } from "../openrouter-keys.ts";
+import { projectRunCostMicro } from "../code-run-prices.ts";
+import { disableRunKey } from "../openrouter-keys.ts";
+import { managedKeyOf, releaseRunCredits } from "../project-run-credits.ts";
+import { dropRunKey, endRun, settleSoon } from "../run-settle.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import type { Ctx } from "../types.ts";
 
@@ -379,9 +381,15 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
   }
   if (run.key_mode) {await deleteRunSecretFor(ctx, run, repo);}
   const managed = await managedKeyOf(ctx, String(run.id));
-  if (managed && !managed.revoked && await revokeRunKey(ctx, managed.hash)) {await markKeyRevoked(ctx, String(run.id));}
+  const liveKey = managed && !managed.revoked ? managed.hash : null;
+  // A disabled key still tells what the run spent; a deleted one does not.
+  if (liveKey) {await disableRunKey(ctx, liveKey);}
+  const free = async (): Promise<void> => {
+    await releaseRunCredits(ctx, String(run.id));
+    if (liveKey) {await dropRunKey(ctx, "project_run", String(run.id), liveKey);}
+  };
   if (!succeeded) {
-    if (run.key_mode === "CREDIT") {await releaseRunCredits(ctx, String(run.id));}
+    if (run.key_mode === "CREDIT") {await free();}
     return;
   }
   const { artifact, token } = await artifactOf(ctx, String(run.user_id), repo, workflowRunId);
@@ -390,8 +398,10 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
   const artifactSha = digest.startsWith("sha256:") ? digest.slice(7) : (digest || null);
   if (run.key_mode === "CREDIT") {
     const usage = artifactId !== null && token ? await usageFromArtifact(ctx, token, repo, artifactId) : null;
-    if (usage) {await settleRunCredits(ctx, { id: String(run.id), user_id: String(run.user_id) }, usage);}
-    else {await releaseRunCredits(ctx, String(run.id));}
+    if (!usage) {await free();}
+    else if (await endRun(ctx, "project_run", { id: String(run.id), userId: String(run.user_id) }, usage, { table: projectRunCostMicro(usage), container: 0n })) {
+      settleSoon(ctx, "project_run", String(run.id));
+    }
   }
   await query(ctx.deps.query,
     `INSERT INTO project_evidence (id, user_id, revision, project_id, run_id, commit_url, commit_sha, test_results, metrics, summary, status, verification_method, verified_at, career_evidence_id, created_at, updated_at, run_url, artifact_id, artifact_sha256)

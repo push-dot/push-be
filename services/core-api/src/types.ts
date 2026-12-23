@@ -166,6 +166,8 @@ export interface Deps {
   now?: () => Date;
   fetch?: typeof fetch;
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** Replaced in tests, so a wait takes no time. */
+  sleep?: (ms: number) => Promise<void>;
   mailer?: Mailer;
   sms?: SmsSender;
   stores?: StoreReceipts;
