@@ -56,8 +56,8 @@ const appRedirect = (params: Record<string, string>, rid: string): Response =>
     headers: { location: `${APP_REDIRECT}?${new URLSearchParams(params)}`, "x-request-id": rid },
   });
 
-const errorRedirect = (reason: string, rid: string): Response =>
-  appRedirect({ status: "error", reason }, rid);
+const errorRedirect = (reason: string, state: string, rid: string): Response =>
+  appRedirect({ status: "error", reason, state }, rid);
 
 export const driveConnect = async (ctx: Ctx): Promise<Response> => {
   if (!enabled(ctx)) {throw featureOff();}
@@ -120,13 +120,13 @@ export const driveCallback = async (ctx: Ctx): Promise<Response> => {
     throw unauthenticated("state expired");
   }
   if (ctx.url.searchParams.get("error") || !code) {
-    return errorRedirect("authorization_denied", ctx.rid);
+    return errorRedirect("authorization_denied", state, ctx.rid);
   }
   const userId = String(rec.user_id);
   const ids = pickedIds(ctx.url.searchParams.get("picked_file_ids") ?? "");
-  if (ids.length === 0) {return errorRedirect("no_files", ctx.rid);}
+  if (ids.length === 0) {return errorRedirect("no_files", state, ctx.rid);}
   if (ids.length > MAX_PER_PICK || ids.length + await countDriveFiles(ctx, userId) > MAX_FILES) {
-    return errorRedirect("too_many_files", ctx.rid);
+    return errorRedirect("too_many_files", state, ctx.rid);
   }
   const tokens = await tokenRequest(ctx, {
     client_id: String(ctx.env.GOOGLE_CLIENT_ID),
@@ -135,9 +135,9 @@ export const driveCallback = async (ctx: Ctx): Promise<Response> => {
     redirect_uri: String(rec.redirect_uri),
     grant_type: "authorization_code",
   }).catch(() => null);
-  if (!tokens) {return errorRedirect("exchange_failed", ctx.rid);}
+  if (!tokens) {return errorRedirect("exchange_failed", state, ctx.rid);}
   if (!tokens.scope.split(/\s+/).includes(DRIVE_SCOPE)) {
-    return errorRedirect("exchange_failed", ctx.rid);
+    return errorRedirect("exchange_failed", state, ctx.rid);
   }
   const payload = JSON.stringify({
     accessToken: tokens.accessToken,
@@ -150,7 +150,7 @@ export const driveCallback = async (ctx: Ctx): Promise<Response> => {
   await query(ctx.deps.query,
     "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at, used_at, created_at) VALUES ($1,$2,$3,$4::jsonb,$5,NULL,$6)",
     [integrationCode, userId, rec.code_challenge, JSON.stringify({ ciphertext: sealed.ct, nonce: sealed.nonce }), addMs(ctx, CODE_TTL_MS), ts(ctx.now)]);
-  return appRedirect({ code: integrationCode }, ctx.rid);
+  return appRedirect({ code: integrationCode, state }, ctx.rid);
 };
 
 const inBatches = async <T>(items: Array<T>, size: number, task: (item: T) => Promise<void>): Promise<void> => {

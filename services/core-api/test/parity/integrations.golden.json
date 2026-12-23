@@ -324,12 +324,12 @@
  {
   "name": "callback web",
   "status": 302,
-  "location": "http://localhost:5174/integrations/google/callback?code=AdaX00ahQ56ENntHEa4vaaLUE9fofdygIFJeAsZc1jM"
+  "location": "http://localhost:5174/integrations/google/callback?code=AdaX00ahQ56ENntHEa4vaaLUE9fofdygIFJeAsZc1jM&state=state-ok"
  },
  {
   "name": "callback default",
   "status": 302,
-  "location": "push://integrations/google/callback?code=jv7LSht3ZU_iJ3PdnepIRb7aF3r6WIgW1Yur9r-PJO0"
+  "location": "push://integrations/google/callback?code=jv7LSht3ZU_iJ3PdnepIRb7aF3r6WIgW1Yur9r-PJO0&state=state-default"
  },
  {
   "name": "callback reused",

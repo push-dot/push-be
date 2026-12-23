@@ -409,7 +409,10 @@ const pick = async (
   if (ids.length > 0) {params.set("picked_file_ids", ids.join(","));}
   const callback = await request(`${CALLBACK}?${params.toString()}`, { db, fetch: fetchImpl, env: opts.env });
   const location = callback.headers.get("location") ?? "";
-  const integrationCode = new URLSearchParams(location.split("?")[1] ?? "").get("code") ?? "";
+  const returned = new URLSearchParams(location.split("?")[1] ?? "");
+  // The app accepts the return only with the state it was given, exactly once.
+  assert.deepEqual(returned.getAll("state"), [connected.data.state]);
+  const integrationCode = returned.get("code") ?? "";
   return { verifier, connect, callback, location, integrationCode };
 };
 
@@ -495,7 +498,7 @@ test("callback reports authorization_denied", async () => {
   const google = fakeGoogle();
   const res = await request(`${CALLBACK}?state=state-1&error=access_denied`, { db, fetch: google.fetch });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=authorization_denied`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=authorization_denied&state=state-1`);
   assert.equal(google.calls.length, 0);
 });
 
@@ -505,7 +508,7 @@ test("callback reports no_files", async () => {
   const google = fakeGoogle();
   const res = await request(`${CALLBACK}?state=state-1&code=code-1`, { db, fetch: google.fetch });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=no_files`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=no_files&state=state-1`);
   assert.equal(google.calls.length, 0);
 });
 
@@ -519,7 +522,7 @@ test("callback refuses 21 picked files before calling Google", async () => {
     fetch: google.fetch,
   });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=too_many_files`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=too_many_files&state=state-1`);
   assert.equal(google.calls.length, 0);
 });
 
@@ -533,7 +536,7 @@ test("callback refuses one pick that would pass 100 stored files", async () => {
     fetch: google.fetch,
   });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=too_many_files`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=too_many_files&state=state-1`);
   assert.equal(google.calls.length, 0);
 });
 
@@ -546,7 +549,7 @@ test("callback reports exchange_failed for a token error", async () => {
     fetch: google.fetch,
   });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=exchange_failed`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=exchange_failed&state=state-1`);
 });
 
 test("callback reports exchange_failed when the grant lacks drive.file", async () => {
@@ -560,7 +563,7 @@ test("callback reports exchange_failed when the grant lacks drive.file", async (
     fetch: google.fetch,
   });
   assert.equal(res.status, 302);
-  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=exchange_failed`);
+  assert.equal(res.headers.get("location"), `${APP_REDIRECT}?status=error&reason=exchange_failed&state=state-1`);
 });
 
 test("a used, expired, wrong-purpose or userless state is 401", async () => {

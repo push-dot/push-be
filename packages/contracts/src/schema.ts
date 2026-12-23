@@ -2836,7 +2836,7 @@ export interface paths {
         };
         /**
          * Google Drive picker callback
-         * @description Google redirects here after the picker. Consumes the state, checks the picked ids (at most 20 per pick and 100 stored files), exchanges the code and redirects to push://integrations/drive/callback?code=<integration code>. Errors redirect with status=error and reason: authorization_denied (the user cancelled or sent no code), no_files (no usable picked_file_ids), too_many_files (more than 20 picked, or more than 100 with the stored files), exchange_failed (token request failed or the grant lacks drive.file). A used, expired, wrong-purpose or userless state is 401 UNAUTHENTICATED.
+         * @description Google redirects here after the picker. Consumes the state, checks the picked ids (at most 20 per pick and 100 stored files), exchanges the code and redirects to push://integrations/drive/callback?code=<integration code>&state=<state>. Every redirect carries &state=<state>. Errors redirect with status=error and reason: authorization_denied (the user cancelled or sent no code), no_files (no usable picked_file_ids), too_many_files (more than 20 picked, or more than 100 with the stored files), exchange_failed (token request failed or the grant lacks drive.file). A used, expired, wrong-purpose or userless state is 401 UNAUTHENTICATED.
          */
         get: operations["getIntegrationsDriveCallback"];
         put?: never;
@@ -3163,7 +3163,7 @@ export interface paths {
         };
         /**
          * Google OAuth callback
-         * @description Google redirects here. Redirects to the client redirectUri with ?code=<integrationCode> (valid 60 seconds). When the user cancels or sends no code it redirects with status=error&reason=authorization_denied. A failed token exchange redirects with status=error&reason=exchange_failed. 503 NOT_CONFIGURED when Google is not configured.
+         * @description Google redirects here. Redirects to the client redirectUri with ?code=<integrationCode>&state=<state> (valid 60 seconds). When the user cancels or sends no code it redirects with status=error&reason=authorization_denied. A failed token exchange redirects with status=error&reason=exchange_failed. Every redirect carries &state=<state>. 503 NOT_CONFIGURED when Google is not configured.
          */
         get: operations["getIntegrationsGoogleCallback"];
         put?: never;
@@ -3368,7 +3368,7 @@ export interface paths {
         };
         /**
          * Notion OAuth callback
-         * @description Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>. When the user cancels or sends no code it redirects with status=error&reason=authorization_denied&state=<state>. A failed token exchange redirects with status=error&reason=exchange_failed.
+         * @description Notion redirects here. Exchanges the code for the user's access token, stores it sealed, and redirects to push://integrations/notion/callback?status=connected&state=<state>. When the user cancels or sends no code it redirects with status=error&reason=authorization_denied&state=<state>. A failed token exchange redirects with status=error&reason=exchange_failed&state=<state>.
          */
         get: operations["getIntegrationsNotionCallback"];
         put?: never;
