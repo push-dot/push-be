@@ -193,7 +193,7 @@ test("key issues one key capped at the run's reservation and stores its hash", a
   assert.ok(claim?.sql.includes("status = 'RESERVED' AND managed_key_hash IS NULL"));
   assert.deepEqual(claim?.params.slice(0, 2), [RUN, USER]);
   const key = fetched.find((item) => item.url.endsWith("/api/v1/keys"));
-  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 6 });  // 15M micro-credits pay for $6 at x2.5
+  assert.deepEqual(JSON.parse(key?.body ?? "{}"), { name: `push-run-${RUN}`, limit: 5 });  // 15M micro-credits pay for $5 at x 3
   const stored = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits SET managed_key_hash = $2"));
   assert.deepEqual(stored?.params.slice(0, 2), [RUN, "hash-1"]);
   assert.equal(JSON.stringify(logged).includes("sk-or-v1-issued"), false);
@@ -295,12 +295,12 @@ test("start refuses an unknown model, another repository, a missing GitHub insta
 
 test("a reservation left by a dead runner is settled at its key's spend on the next start", async () => {
   const { res, calls, fetched } = await call("/api/v1/internal/code-runs", START, {
-    sessionRepo: "ada/app", keyUsage: 0.123456, stale: [{ run_id: "old-run", model: "anthropic/claude-opus-5-5", managed_key_hash: "old-hash", user_id: USER, created_at: "2026-12-15T23:00:00.000Z" }],
+    sessionRepo: "ada/app", keyUsage: 0.123456, stale: [{ run_id: "old-run", charge_rule: 2, model: "anthropic/claude-opus-5-5", managed_key_hash: "old-hash", user_id: USER, created_at: "2026-12-15T23:00:00.000Z" }],
   });
   assert.equal(res.status, 201);
   const settled = calls.find((item) => item.sql.includes("'SETTLED'") && item.params[0] === "old-run");
-  // $0.123456 of key spend, charged x2.5.
-  assert.equal(settled?.params[1], "308640");
+  // $0.123456 of key spend, charged x 3.
+  assert.equal(settled?.params[1], "370368");
   const usage = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));
   assert.equal(usage?.params[2], "anthropic/claude-opus-5-5");
   assert.ok(fetched.some((item) => item.method === "DELETE" && item.url.endsWith("/old-hash")));
@@ -312,8 +312,8 @@ test("settle ends the run with its token counts and estimate, and charges nothin
   const { res, json, calls, fetched } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage }, { run: reserved() });
   assert.equal(res.status, 200);
   assert.deepEqual(json.data, { runId: RUN, status: "ENDED", chargedMicro: "0" });
-  // Table: 1000 x 2 + 10000 x 0.1 + 600 x 10 = 9000 micro-USD; 600 s of standard-2 at 35.84 = 21,504. Hold: (2 x 9000 + 21,504) x 2.5.
-  assert.deepEqual(ended(calls), ["98760", "9000", "21504", 1000, 600, 10_000, 0]);
+  // Table: 1000 x 2 + 10000 x 0.1 + 600 x 10 = 9000 micro-USD; 600 s of standard-2 at 35.84 = 21,504. Hold: 2 x 9000 x 3 + 21,504. The last value is the hold of a run of rule 1: (2 x 9000 + 21,504) x 2.5.
+  assert.deepEqual(ended(calls), ["75504", "9000", "21504", 1000, 600, 10_000, 0, "98760"]);
   assert.equal(calls.some((item) => item.sql.includes("'SETTLED'") || item.sql.startsWith("INSERT INTO ai_usage")), false);
   assert.equal(fetched.some((item) => item.method === "DELETE"), false);
   const bad = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage: { ...usage, input: -1 } }, { run: reserved() });
@@ -346,7 +346,7 @@ test("settle with waive charges 0, keeps the token counts, and a second settle c
   const { res, json, calls } = await call(`/api/v1/internal/code-runs/${RUN}/settle`, { usage, waive: true }, world);
   assert.equal(res.status, 200);
   assert.deepEqual(json.data, { runId: RUN, status: "SETTLED", chargedMicro: "0" });
-  assert.deepEqual(ended(calls), [null, "0", "0", 1000, 600, 10_000, 0]);
+  assert.deepEqual(ended(calls), [null, "0", "0", 1000, 600, 10_000, 0, null]);
   const update = calls.find((item) => item.sql.startsWith("UPDATE code_run_credits") && item.sql.includes("'SETTLED'"));
   assert.deepEqual(update?.params, [RUN, "0", NOW]);
   const row = calls.find((item) => item.sql.startsWith("INSERT INTO ai_usage"));

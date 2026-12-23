@@ -1,5 +1,5 @@
 import { requireAgentConsent } from "./agent-consent.ts";
-import { costCoveredBy } from "./credit-multiplier.ts";
+import { runModelCostCoveredBy } from "./credit-multiplier.ts";
 import { query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
@@ -32,14 +32,14 @@ const pinProjectKey = async (ctx: Ctx, provisioning: string, hash: string): Prom
 
 /**
  * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
- * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80). `store` keeps the hash with the run.
+ * for at RUN_MODEL_MULTIPLIER (PRO 12M micro = $4.00). `store` keeps the hash with the run.
  */
 export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>, kind: "code" | "project" = "code"): Promise<{ key: string; hash: string }> => {
   // Every request of a run goes out with this key, so no key means nothing is sent.
   await requireAgentConsent(ctx, { ownFiles: false });
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {throw new HttpError(503, "NOT_CONFIGURED", "the credit path is not configured");}
-  const limit = Number(costCoveredBy(amountMicro)) / 1_000_000;
+  const limit = Number(runModelCostCoveredBy(amountMicro)) / 1_000_000;
   const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys`, {
     method: "POST",
     headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },

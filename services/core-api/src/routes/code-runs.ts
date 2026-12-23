@@ -20,6 +20,7 @@ import { strictBody, strictObject } from "../body.ts";
 import type { Body } from "../body.ts";
 import { CODE_MODEL_MICRO_PER_1M, CONTAINER_MICRO_PER_100_SECONDS, DEFAULT_CONTAINER_INSTANCE, codeRunCostMicro, containerCostMicro } from "../code-run-prices.ts";
 import type { CodeRunUsage } from "../code-run-prices.ts";
+import { RUN_CHARGE_RULE } from "../credit-multiplier.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
@@ -110,10 +111,10 @@ const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: str
     if (amount <= 0n) {throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");}
     const now = ctx.now.toISOString();
     const row = await one(q,
-      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $6, $6)
+      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, charge_rule, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'RESERVED', $7, $6, $6)
        ON CONFLICT (run_id) DO NOTHING RETURNING amount_micro`,
-      [input.runId, input.sessionId, ctx.user.id, input.model, amount.toString(), now]);
+      [input.runId, input.sessionId, ctx.user.id, input.model, amount.toString(), now, RUN_CHARGE_RULE]);
     if (!row) {throw new HttpError(409, "RUN_ALREADY_RESERVED", "this run already reserved credits");}
     return amount;
   });
@@ -258,7 +259,7 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
     if (await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString()) >= FREE_BLANK_RUNS) {return false;}
     // A free blank run keeps its token counts in both rows, so our own cost stays visible.
     return await endRun({ env: ctx.env, deps: { ...ctx.deps, query: q } }, "code_run", run, counted, { table: 0n, container: 0n })
-      && await chargeRun(q, "code_run", runId, 0n, ctx.now) !== null;
+      && await chargeRun(q, "code_run", runId, { model: 0n, container: 0n }, ctx.now) !== null;
   });
   if (waived) {
     const hash = String(row.managed_key_hash ?? "");

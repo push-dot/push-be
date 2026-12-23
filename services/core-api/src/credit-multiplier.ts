@@ -1,7 +1,12 @@
-/** Credits charged per micro-USD of model cost. services/ai ai_usage.py CREDIT_MULTIPLIER is the same value. */
+/** Credits charged per micro-USD of cost. services/ai ai_usage.py has the same three values. */
 export const CREDIT_MULTIPLIER = 2.5;
+/** The model cost of a Code or project run. */
+export const RUN_MODEL_MULTIPLIER = 3;
+/** The container time of a Code run. */
+export const RUN_CONTAINER_MULTIPLIER = 1;
 
-const TENTHS = BigInt(CREDIT_MULTIPLIER * 10);
+const tenths = (multiplier: number): bigint => BigInt(multiplier * 10);
+const TENTHS = tenths(CREDIT_MULTIPLIER);
 
 /** Micro-credits charged for a cost in micro-USD, rounded up. */
 export const creditsFor = (costMicroUsd: bigint): bigint => (costMicroUsd * TENTHS + 9n) / 10n;
@@ -20,5 +25,15 @@ export const CHAT_HOLD_MICRO = { FREE: 100_000n, BASIC: 250_000n, PRO: 250_000n,
  */
 export const CHAT_HOLD_FLOOR_MICRO = 10_000n;
 
-/** The micro-USD a number of micro-credits pays for, rounded down: a run key's spend limit. */
-export const costCoveredBy = (micro: bigint): bigint => (micro * 10n) / TENTHS;
+export type RunCost = { model: bigint; container: bigint };
+
+/** The rule a new run is charged by; its row keeps it (charge_rule). Rule 1 took both costs x CREDIT_MULTIPLIER. */
+export const RUN_CHARGE_RULE = 2;
+
+/** Micro-credits charged for a run's costs in micro-USD: added first, rounded up once. */
+export const runCreditsFor = ({ model, container }: RunCost, rule = RUN_CHARGE_RULE): bigint => rule === 1
+  ? creditsFor(model + container)
+  : (model * tenths(RUN_MODEL_MULTIPLIER) + container * tenths(RUN_CONTAINER_MULTIPLIER) + 9n) / 10n;
+
+/** The model cost in micro-USD that a run's micro-credits pay for, rounded down: the spend limit of its key. */
+export const runModelCostCoveredBy = (micro: bigint): bigint => (micro * 10n) / tenths(RUN_MODEL_MULTIPLIER);

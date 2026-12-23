@@ -15,6 +15,8 @@ from app.domain.entities.ai_usage import (
     DENIED_MODELS,
     MODEL_CHECKS,
     MODEL_MICRO_PER_1M,
+    RUN_CONTAINER_MULTIPLIER,
+    RUN_MODEL_MULTIPLIER,
 )
 from app.domain.plan_levers import _US_PROVIDERS, levers_for
 
@@ -102,6 +104,17 @@ def test_every_price_is_positive_for_input():
 def test_deepseek_cost_is_the_real_cost_times_the_multiplier():
     # 1,206 in / 2,048 out at 0.45 / 1.80 USD per 1M = 4,229.1 micro-USD, x2.5 rounded up.
     assert ai_cost_micro_credits("OPENAI", "deepseek/deepseek-v4.1-flash", 1_206, 2_048) == 10_573
+
+
+def test_the_three_credit_rates_are_the_same_in_core():
+    text = (REPO / "services/core-api/src/credit-multiplier.ts").read_text()
+    core = {name: float(value) for name, value in re.findall(r"^export const (\w+_MULTIPLIER) = ([\d.]+);", text, re.M)}
+    assert core == {
+        "CREDIT_MULTIPLIER": CREDIT_MULTIPLIER,
+        "RUN_MODEL_MULTIPLIER": RUN_MODEL_MULTIPLIER,
+        "RUN_CONTAINER_MULTIPLIER": RUN_CONTAINER_MULTIPLIER,
+    }
+    assert (CREDIT_MULTIPLIER, RUN_MODEL_MULTIPLIER, RUN_CONTAINER_MULTIPLIER) == (2.5, 3, 1)
 
 
 def test_online_suffix_prices_like_the_base_model():

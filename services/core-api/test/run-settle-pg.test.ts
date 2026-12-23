@@ -1,9 +1,11 @@
-// What a Code or project run costs, on a migrated Postgres (BILLING_PG_URL): the spend of its own key x 2.5, charged once.
+// What a Code or project run costs, on a migrated Postgres (BILLING_PG_URL): the spend of its own key x 3 and the container time x 1, charged once.
+// A run from before 2026-12-23 keeps charge_rule 1: both x 2.5.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { Row } from "../src/db.ts";
 import type { CoreEnv } from "../src/handler.ts";
+import { RUN_CHARGE_RULE } from "../src/credit-multiplier.ts";
 import { availableMicro } from "../src/jobs/credits.ts";
 import type { KeyCtx } from "../src/openrouter-keys.ts";
 import { closeSoon, endRun, settleDueRuns, settleLeftRuns } from "../src/run-settle.ts";
@@ -45,15 +47,15 @@ const world = (usage: () => number | string | undefined, at = new Date()) => {
   return { ctx, calls, waits, finish: async () => { await Promise.all(work); } };
 };
 
-const reserved = async (user: Person, kind: RunKind, held = HELD, minutesAgo = 5): Promise<string> => {
+const reserved = async (user: Person, kind: RunKind, held = HELD, minutesAgo = 5, rule = RUN_CHARGE_RULE): Promise<string> => {
   const id = crypto.randomUUID();
   const at = new Date(Date.now() - minutesAgo * MINUTE).toISOString();
   if (kind === "code_run") {
     const session = crypto.randomUUID();
     await db!.pg.query("INSERT INTO code.code_sessions (id, owner_user_id, title, status, created_at, updated_at) VALUES ($1, $2, 'Code', 'completed', now(), now())", [session, user.id]);
     await db!.pg.query(
-      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, managed_key_hash, created_at, updated_at)
-       VALUES ($1, $2, $3, 'deepseek/deepseek-v4.1-flash-1017', $4, 'RESERVED', 'hash', $5, $5)`, [id, session, user.id, held, at]);
+      `INSERT INTO code_run_credits (run_id, session_id, user_id, model, amount_micro, status, managed_key_hash, created_at, updated_at, charge_rule)
+       VALUES ($1, $2, $3, 'deepseek/deepseek-v4.1-flash-1017', $4, 'RESERVED', 'hash', $5, $5, $6)`, [id, session, user.id, held, at, rule]);
     return id;
   }
   const plan = crypto.randomUUID();
@@ -62,8 +64,8 @@ const reserved = async (user: Person, kind: RunKind, held = HELD, minutesAgo = 5
     "INSERT INTO cli_runs (id, user_id, project_id, provider, runner, state, prompt, payload_hash, created_at, updated_at) VALUES ($1, $2, $3, 'PUSH', 'GITHUB_ACTIONS', 'VERIFIED', 'p', 'h', $4, $4)",
     [id, user.id, plan, at]);
   await db!.pg.query(
-    "INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, managed_key_hash, created_at, updated_at) VALUES ($1, $2, $3, 'RESERVED', 'hash', $4, $4)",
-    [id, user.id, held, at]);
+    "INSERT INTO project_run_credits (run_id, user_id, amount_micro, status, managed_key_hash, created_at, updated_at, charge_rule) VALUES ($1, $2, $3, 'RESERVED', 'hash', $4, $4, $5)",
+    [id, user.id, held, at, rule]);
   return id;
 };
 const paid = async (plan = "PRO", balance = 5_000_000): Promise<Person> => {
@@ -79,16 +81,19 @@ const usageRows = async (user: Person): Promise<Array<Row>> =>
 const end = (ctx: KeyCtx, kind: RunKind, user: Person, id: string, container = 0n): Promise<boolean> =>
   endRun(ctx, kind, { id, userId: user.id }, TOKENS, { table: 2000n, container });
 
-for (const [kind, container, charge] of [["code_run", 4000n, 35_000], ["project_run", 0n, 25_000]] as const) {
-  test(`a ${kind} is charged the spend of its key x 2.5 once, however often it is settled`, async (t) => {
+for (const [kind, rule, container, held, charge] of [
+  ["code_run", 2, 4000n, 16_000n, 34_000], ["project_run", 2, 0n, 12_000n, 30_000],
+  ["code_run", 1, 4000n, 20_000n, 35_000], ["project_run", 1, 0n, 10_000n, 25_000],
+] as const) {
+  test(`a ${kind} of rule ${rule} is charged once by its own rule, however often it is settled`, async (t) => {
     if (!db) {return t.skip(SKIP);}
     const user = await paid();
-    const id = await reserved(user, kind);
+    const id = await reserved(user, kind, HELD, 5, rule);
     const { ctx, calls, finish } = world(() => 0.01);
     assert.equal(await end(ctx, kind, user, id, container), true);
     assert.equal(await end(ctx, kind, user, id, container), false);
     // The hold is down to twice the estimate at once, so the next message is not refused.
-    assert.equal(await availableMicro(db.pg.query, user.id), 5_000_000n - (4000n + container) * 5n / 2n);
+    assert.equal(await availableMicro(db.pg.query, user.id), 5_000_000n - held);
     closeSoon(ctx, kind, id);
     await finish();
     assert.deepEqual(calls, ["PATCH"]);
@@ -117,7 +122,7 @@ test("no run is charged in the first five minutes, when a late request can still
   assert.equal((await row("code_run", id)).status, "RESERVED");
   assert.deepEqual(early.calls, []);
   await settleDueRuns(world(() => 0.02, later(6)).ctx);
-  assert.equal(Number((await row("code_run", id)).settled_micro), 50_000);
+  assert.equal(Number((await row("code_run", id)).settled_micro), 60_000);
 });
 
 test("a stopped run without a token count holds twice what its key spent so far", async (t) => {
@@ -130,10 +135,10 @@ test("a stopped run without a token count holds twice what its key spent so far"
   closeSoon(ctx, "code_run", id);
   await finish();
   assert.deepEqual(waits, [8000]);
-  assert.equal(Number((await row("code_run", id)).amount_micro), 60_000);
+  assert.equal(Number((await row("code_run", id)).amount_micro), 64_000);
   // More than the hold came in late: it is still charged.
   await settleDueRuns(world(() => 0.05, later(6)).ctx);
-  assert.equal(Number((await row("code_run", id)).settled_micro), 135_000);
+  assert.equal(Number((await row("code_run", id)).settled_micro), 154_000);
 });
 
 for (const [name, usage] of [["zero", 0], ["missing", undefined], ["not a number", "n/a"]] as const) {
@@ -146,7 +151,7 @@ for (const [name, usage] of [["zero", 0], ["missing", undefined], ["not a number
     assert.equal((await row("code_run", id)).status, "RESERVED");
     const errors = t.mock.method(console, "error", () => undefined);
     await settleDueRuns(world(() => usage, later(11)).ctx);
-    assert.equal(Number((await row("code_run", id)).settled_micro), 15_000);
+    assert.equal(Number((await row("code_run", id)).settled_micro), 10_000);
     assert.ok(errors.mock.calls.some((call) => String(call.arguments[0]).startsWith("run cost missing, charged by the price table: code_run")));
   });
 }
@@ -177,7 +182,7 @@ test("a Code run whose runner died is charged its key's spend before the next ru
   const dead = await reserved(user, "code_run", HELD, 46);
   const alive = await reserved(user, "code_run", HELD, 20);
   await settleLeftRuns(world(() => 0.01).ctx, user.id);
-  assert.equal(Number((await row("code_run", dead)).settled_micro), 25_000);
+  assert.equal(Number((await row("code_run", dead)).settled_micro), 30_000);
   assert.equal((await row("code_run", alive)).status, "RESERVED");
 });
 
@@ -190,5 +195,5 @@ test("a session is free to delete once its run ended, and the open charge stays"
   await end(world(() => 0.01).ctx, "code_run", user, id);
   assert.equal((await db.call(user, "DELETE", path)).status, 204);
   await settleDueRuns(world(() => 0.01, later(6)).ctx);
-  assert.deepEqual((await usageRows(user)).map((one) => one.cost), [25_000]);
+  assert.deepEqual((await usageRows(user)).map((one) => one.cost), [30_000]);
 });
