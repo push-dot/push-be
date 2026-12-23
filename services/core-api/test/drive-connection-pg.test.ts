@@ -79,3 +79,41 @@ test("disconnect deletes the connection, picked files, imported sources and rag_
 
   await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
 });
+
+test("the Bot lists and reads a picked Drive file as the user", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const key = await masterKey(MASTER);
+  const access = await encryptAes(key, "access-token", user.id, "google");
+  await db.pg.query(
+    `INSERT INTO google_drive_connections (user_id, access_ciphertext, access_nonce, token_expires_at, needs_reauth, created_at, updated_at)
+     VALUES ($1::uuid, decode($2, 'base64'), decode($3, 'base64'), now() + interval '1 hour', false, now(), now())`,
+    [user.id, bytesToBase64(access.ciphertext), bytesToBase64(access.nonce)]);
+  await db.pg.query(
+    `INSERT INTO google_drive_files (user_id, file_id, name, mime_type, status, picked_at, updated_at)
+     VALUES ($1::uuid, $2, '이력서', 'text/plain', 'READY', now(), now())`, [user.id, FILE]);
+  const drive: typeof fetch = async (input) => new URL(input instanceof Request ? input.url : String(input)).searchParams.get("alt") === "media"
+    ? new Response("원격 근무 경험", { headers: { "content-type": "text/plain" } })
+    : Response.json({ id: FILE, name: "이력서", mimeType: "text/plain", size: "20" });
+  // The headers of the AI service, so the calls go through the act-as allow-list.
+  const asBot = {
+    env: {
+      GOOGLE_DRIVE_ENABLED: "true", GOOGLE_CLIENT_ID: "client", GOOGLE_CLIENT_SECRET: "secret",
+      TOKEN_ENCRYPTION_KEY: MASTER, INTERNAL_API_SECRET: "internal-secret",
+    },
+    headers: { "x-push-internal-secret": "internal-secret", "x-push-act-as": user.id },
+  };
+  const listed = await db.call(user, "GET", "/integrations/drive", undefined, { fetch: drive }, asBot);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.match(JSON.stringify(listed.data.files), new RegExp(`"id":"${FILE}".*"status":"READY"`));
+
+  const early = await db.call(user, "POST", "/integrations/drive/import", { fileId: FILE }, { fetch: drive }, asBot);
+  assert.equal(early.error?.code, "CONNECTION_CONSENT_REQUIRED");
+  await db.pg.query(
+    `INSERT INTO connection_consents (id, user_id, service, version, language, agreed_at) VALUES (gen_random_uuid(), $1::uuid, 'drive', '1.0', 'ko', now())`, [user.id]);
+  const read = await db.call(user, "POST", "/integrations/drive/import", { fileId: FILE }, { fetch: drive }, asBot);
+  assert.equal(read.status, 200, JSON.stringify(read.body));
+  assert.equal(read.data.text, "원격 근무 경험");
+
+  await db.pg.query("DELETE FROM users WHERE id = $1::uuid", [user.id]);
+});

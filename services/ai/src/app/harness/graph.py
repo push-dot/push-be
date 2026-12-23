@@ -160,6 +160,8 @@ class HarnessState(TypedDict, total=False):
     # Approval cards the user declined this turn; see harness/rejection.py.
     declines: int
     declined_tools: list[str]
+    # Outside services the user has not connected (personal/connections.py).
+    unconnected: list[str]
     bot: dict[str, Any] | None
     # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
     own_posting: dict[str, Any] | None
@@ -558,6 +560,7 @@ def tool_bundle(state: dict[str, Any], names: Any,
     tools it does not declare are left out; read tools always stay.
     """
     from app.harness.personal.code_session import PLAN_READ_TOOLS
+    from app.harness.personal.connections import hidden_tools
 
     def finish(available: set[str]) -> set[str]:
         guide_tools = state.get("guide_tools")
@@ -569,6 +572,7 @@ def tool_bundle(state: dict[str, Any], names: Any,
     connected = state.get("connected_tools")
     if isinstance(connected, (list, tuple, set, frozenset)):
         available &= {str(name) for name in connected}
+    available -= hidden_tools(state.get("unconnected"))
     if state.get("plan_write"):
         return finish(available & set(PLAN_READ_TOOLS))
     quick = state.get("quick_start")
@@ -824,7 +828,7 @@ def _safe_result(result) -> dict | None:
 
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
                 retried: bool = False, started_at: str | None = None,
-                label: str | None = None) -> dict:
+                label: str | None = None, declined: bool = False) -> dict:
     now = _utc_now()
     text = finished_summary(summary) if state == "ok" else summary
     event = {
@@ -834,7 +838,9 @@ def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | N
         "summary": text if len(text) <= 80 else text[:79] + "…",
         "tier": tier,
         "label": label or tool_status(name),
-        "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
+        # A client drops a frame whose state it does not know, so a declined card stays "err" there.
+        "status": ("cancelled" if declined
+                   else {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state]),
         "startedAt": started_at or now,
     }
     if state in ("ok", "err"):
@@ -854,6 +860,11 @@ def _tool_chunk(chunk) -> bool:
 REFUSAL_NOTICE = "이 요청은 AI 제공사가 답하지 않았어요"
 LENGTH_NOTICE = "답변이 길어 일부가 잘렸어요."
 STALL_NOTICE = "응답이 멈춰 잠시 중단됐어요. 다시 시도해 주세요."
+ATTACHED_NOTE = (
+    "사용자가 바로 다음 메시지에 붙인 파일이에요. '이 파일'은 이 파일이에요. 내용이 아래에 있으니 서류 목록에서 "
+    "다시 찾거나 어느 파일인지 묻지 말고 이 내용으로 답해요. 이름이 같은 파일이 더 있어도 document_id로 구분해요. "
+    "뒷부분이 잘렸으면 그 id로 get_document를 불러요.\n"
+)
 CONTINUATION_NOTE = (
     "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
 )
@@ -1171,9 +1182,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
             attached = (state.get("context") or {}).get("evidenceText")
             if attached:
-                # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
                 attached_block = SystemMessage(
-                    content=as_data(attached, "attached_sources", None))
+                    content=ATTACHED_NOTE + as_data(attached, "attached_sources", None))
         about = None if background else (spec.context(state) if spec.context is not None else None)
         remembered = "" if background else (state.get("summary") or "").strip()
         extras: list[SystemMessage] = []
@@ -1183,8 +1193,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         extras.append(SystemMessage(content=now_note(datetime.now(UTC))))
         if about:
             extras.append(SystemMessage(content=about))
+        from app.harness.personal.connections import unconnected_note
+
+        missing = unconnected_note(state.get("unconnected"), structured)
+        if missing:
+            extras.append(SystemMessage(content=missing))
         if attached_block is not None:
-            extras.append(attached_block)
+            # Next to the message it came with, after the earlier turns.
+            asked_at = max((i for i, m in enumerate(rest) if isinstance(m, HumanMessage)), default=0)
+            rest = [*rest[:asked_at], attached_block, *rest[asked_at:]]
         if past_block is not None:
             extras.append(past_block)
         if topics_block is not None:
@@ -1471,7 +1488,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
                   used: int) -> Command:
         result = rejection.declined()
-        emit(_tool_event(name, "err", summary, tier, result))
+        emit(_tool_event(name, "err", summary, tier, result, declined=True))
         return _tool_command(
             state,
             [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],

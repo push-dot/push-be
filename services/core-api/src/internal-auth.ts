@@ -35,6 +35,7 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   [/^\/api\/v1\/integrations\/google\/messages(\/[^/]+)?$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/google\/events$/, new Set(["GET", "POST"])],
   [/^\/api\/v1\/integrations\/google\/calendar\/watch$/, new Set(["POST"])],
+  [/^\/api\/v1\/integrations\/drive$/, new Set(["GET"])],
   [/^\/api\/v1\/integrations\/drive\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/notion\/import$/, new Set(["POST"])],
   [/^\/api\/v1\/integrations\/github\/(repo-files|contents)$/, new Set(["GET"])],

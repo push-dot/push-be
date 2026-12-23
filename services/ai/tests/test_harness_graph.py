@@ -333,8 +333,11 @@ async def test_resume_reject_skips():
     ])
     graph, _db = _graph(model, runs)
     await _events(graph, _input("AUTO"))
-    await _events(graph, Command(resume={"option_id": "reject"}))
+    events = await _events(graph, Command(resume={"option_id": "reject"}))
     assert runs == []
+    # A client keeps only the states it knows, so the choice shows in `status`.
+    assert [(event["state"], event["status"]) for event in events if event.get("type") == "tool"] == [
+        ("err", "cancelled")]
     tool_messages = [
         message for message in model.seen[-1]
         if isinstance(message, ToolMessage)

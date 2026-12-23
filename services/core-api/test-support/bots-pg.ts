@@ -6,7 +6,7 @@ import { resetLimits } from "../src/ratelimit.ts";
 import { livePg } from "../test/parity/pg.ts";
 
 const NOW = "2026-11-12T00:00:00.000Z";
-const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true" };
+const env: CoreEnv = { APP_ENV: "production", BOT_CHECKS_ENABLED: "true", COMPANY_MAIL_ENABLED: "true", PROJECT_RUNS_ENABLED: "true", REAL_POSTINGS_ENABLED: "true" };
 
 export type Person = { id: string; plan: string; companyId?: string };
 type Answer = {
@@ -91,10 +91,12 @@ export const botsPg = async (url: string) => {
     resetLimits();
     const headers = new Headers({ authorization: "Bearer bots-pg", "content-type": "application/json", ...headersExtra });
     if (method === "POST") {headers.set("idempotency-key", crypto.randomUUID());}
+    // The boundary of a form belongs in the header, so Request writes it.
+    if (body instanceof FormData) {headers.delete("content-type");}
     const res = await handle(new Request("https://core.example/api/v1" + path, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     }), { ...env, ...envExtra }, { query: queryAs(user, realLimits), transaction: pg.transaction, now: () => new Date(), ...extra });
     const text = await res.text();
     const parsed: unknown = text === "" ? {} : JSON.parse(text);

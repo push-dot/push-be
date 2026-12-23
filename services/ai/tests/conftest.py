@@ -8,6 +8,7 @@ import os
 
 # Code and the site tools are off on production, which is the default; their own tests turn them off again.
 os.environ.setdefault("CODE_ENABLED", "true")
+os.environ.setdefault("REAL_POSTINGS_ENABLED", "true")
 
 from push_agent.harness.spec import register  # noqa: E402
 

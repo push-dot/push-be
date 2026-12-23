@@ -74,3 +74,8 @@ export function parseUuid(value: string): string | null {
   return UUID_RE.test(value) ? value.toLowerCase() : null;
 }
 
+export function base64Of(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x80_00) {binary += String.fromCodePoint(...bytes.subarray(i, i + 0x80_00));}
+  return btoa(binary);
+}

@@ -377,7 +377,7 @@
     "size": 20,
     "sha256": "023874a4991eb404b2ec6c43d136999f73c24b88f6fab29aaba3adcc1f70d740",
     "status": "STORED",
-    "textQuality": "UNKNOWN"
+    "textQuality": "UNKNOWN","originalRemovedReason":null
    }
   }
  },

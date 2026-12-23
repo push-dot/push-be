@@ -1411,7 +1411,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a file for a Code message
-         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
+         * @description multipart/form-data with a `file` part, max 10 MiB. Accepted: png, jpeg, gif and webp images, PDF, and UTF-8 text (code, markdown, json and so on); the type comes from the bytes. A PDF with a page that is a picture of text, or that cannot be read, is 422 UNREADABLE_SOURCE; 503 TEMPORARILY_UNAVAILABLE when the PDF could not be checked. A registration number in a text file is masked, and a PDF with one is stored as its masked text: the answer then has kind text, mediaType text/plain and a name ending in .txt. 415 UNSUPPORTED_MEDIA_TYPE otherwise, 413 PAYLOAD_TOO_LARGE over 10 MiB or over the per-user quota (300 files, 500 MiB; uploads no message used are removed after 24 hours). Pass the returned id in attachments on a message or session create.
          */
         post: operations["postCodeAttachments"];
         delete?: never;
@@ -5203,7 +5203,7 @@ export interface paths {
         put?: never;
         /**
          * Create a posting
-         * @description Requires membership in a verified company (403 otherwise). Response includes member fields (status, applicantCount, newApplicantCount, createdBy, draftSource).
+         * @description Requires membership in a verified company (403 otherwise). Response includes member fields (status, applicantCount, newApplicantCount, createdBy, draftSource). 409 POSTINGS_NOT_AVAILABLE unless status is DRAFT while the server does not take open postings.
          */
         post: operations["postPostings"];
         delete?: never;
@@ -5271,7 +5271,7 @@ export interface paths {
         head?: never;
         /**
          * Update a posting
-         * @description Verified company members only. Optimistic concurrency via expectedRevision (409 REVISION_CONFLICT with details.currentRevision). A closed posting cannot be set back to OPEN. The response sets bookmarked and applied to false, newApplicantCount to 0, and createdBy to null.
+         * @description Verified company members only. Optimistic concurrency via expectedRevision (409 REVISION_CONFLICT with details.currentRevision). A closed posting cannot be set back to OPEN. 409 POSTINGS_NOT_AVAILABLE when the posting would be open after the change while the server does not take open postings. The response sets bookmarked and applied to false, newApplicantCount to 0, and createdBy to null.
          */
         patch: operations["patchPostingsById"];
         trace?: never;
@@ -6027,7 +6027,7 @@ export interface paths {
         put?: never;
         /**
          * Upload a source file
-         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
+         * @description Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. The same bytes with the same file name again answer 201 with the id already stored; no second file appears. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.
          */
         post: operations["postSources"];
         delete?: never;
@@ -7247,8 +7247,12 @@ export interface components {
                  * @description When the event was stored. A joined token has the time of its last row.
                  */
                 at: string;
+                /** Format: date-time */
+                endedAt?: string;
                 /** @description Detail lines the client folds as +N줄 */
                 extra?: string[];
+                /** @description What the step is called on the status line */
+                label?: string;
                 name: string;
                 result?: {
                     [key: string]: unknown;
@@ -7257,11 +7261,18 @@ export interface components {
                 resultLine?: string;
                 /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
                 seq: number;
+                /** Format: date-time */
+                startedAt?: string;
                 /**
                  * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
                  * @enum {string}
                  */
                 state: "run" | "ok" | "err" | "wait";
+                /**
+                 * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+                 * @enum {string}
+                 */
+                status?: "running" | "waiting" | "done" | "failed" | "cancelled";
                 summary: string;
                 /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
                 target?: string;
@@ -8070,8 +8081,12 @@ export interface components {
                 /** @enum {string} */
                 type: "think";
             } | {
+                /** Format: date-time */
+                endedAt?: string;
                 /** @description Detail lines the client folds as +N줄 */
                 extra?: string[];
+                /** @description What the step is called on the status line */
+                label?: string;
                 name: string;
                 /** @description What the tool returned: an object, with error when it failed */
                 result?: {
@@ -8081,11 +8096,18 @@ export interface components {
                 resultLine?: string;
                 /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
                 seq: number;
+                /** Format: date-time */
+                startedAt?: string;
                 /**
                  * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
                  * @enum {string}
                  */
                 state: "run" | "ok" | "err" | "wait";
+                /**
+                 * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+                 * @enum {string}
+                 */
+                status?: "running" | "waiting" | "done" | "failed" | "cancelled";
                 summary: string;
                 /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
                 target?: string;
@@ -8498,12 +8520,17 @@ export interface components {
             /** Format: uuid */
             jobId: string;
             mimeType: string;
+            /** @description As on GET /sources. */
+            originalRemovedReason: "RESIDENT_NUMBER" | null;
             sha256: string;
             size: number;
             /** @enum {string} */
             status: "STORED";
-            /** @enum {string} */
-            textQuality: "UNKNOWN";
+            /**
+             * @description READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done.
+             * @enum {string}
+             */
+            textQuality: "UNKNOWN" | "READABLE";
         };
         DriveFile: {
             id: string;
@@ -8526,7 +8553,7 @@ export interface components {
         };
         Error: {
             error: {
-                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
+                /** @description Stable code; the full list with user sentences is packages/contracts/error-codes.json: ACCESS_PATH_LOCKED, ACCESS_PATH_REQUIRED, ACCOUNT_DELETING, ACTION_NOT_PENDING, ADMIN_TRANSFER_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED, APPLICATION_WITHDRAWN, APPLY_CONSENT_REQUIRED, APPROVAL_ALREADY_RESOLVED, APPROVAL_EXPIRED, APPROVAL_REQUIRED, APPROVAL_STALE, APPROVAL_SUPERSEDED, ATTACHMENT_GONE, ATTACHMENT_IN_USE, BAD_SITE, BILLING_MISCONFIGURED, BLOCKED, BOT_ACCESS_REQUIRED, BOT_LIMIT, BRANCH_PROTECTED, BUSINESS_NOT_VERIFIED, BYOK_DAILY_LIMIT, CHECKS_FAILING, CODE_BUSY, CODE_KEY_CALL_LIMIT, CODE_KEY_CHECK_FAILED, CODE_KEY_DELETED, CODE_KEY_INVALID, CODE_KEY_NOT_ALLOWED, CODE_KEY_NO_FUNDS, CODE_KEY_RATE_LIMITED, CODE_KEY_REFUSED, CODE_KEY_REQUIRED, CODE_LIMIT_REACHED, CODE_UNAVAILABLE, COMPANY_EXISTS, COMPANY_NOT_VERIFIED, CONFLICT, CONNECTION_CONSENT_REQUIRED, CONSENT_REQUIRED, CONTACT_REQUIRED, DEFAULT_BOT_PROTECTED, DOCUMENT_NOT_FINALIZED, EMAIL_CODE_EXPIRED, EMAIL_CODE_INVALID, EMAIL_IN_USE, EMAIL_NOT_VERIFIED, EMAIL_TAKEN, FEATURE_DISABLED, FILES_UNAVAILABLE, FILE_NOT_CHECKED, FILE_ORIGINAL_REMOVED, FOLLOWUP_LIMIT, FORBIDDEN, FREE_MAIL_DOMAIN, GITHUB_API_ERROR, GITHUB_CALL_FAILED, GITHUB_NOT_CONNECTED, GITHUB_PERMISSION_REQUIRED, GITHUB_PUSH_FAILED, GITHUB_REPO_NOT_ALLOWED, GOOGLE_COOKIE_REFUSED, HANDOVER_EXPIRED, IDEMPOTENCY_CONFLICT, IDENTITY_NOT_ACCEPTED, INSUFFICIENT_CREDITS, INTEGRATION_REQUIRED, INTERNAL, INVALID_CREDENTIALS, INVALID_TRANSITION, INVITE_EXHAUSTED, INVITE_USED, JOB_FAILED, KEY_PROXY_UNAVAILABLE, MODEL_KEY_ERROR, MODEL_NOT_ALLOWED, MODEL_REQUIRED, NEEDS_PERSON, NEEDS_REAUTH, NOTION_RECONNECT_REQUIRED, NOT_CONFIGURED, NOT_CONNECTED, NOT_FOUND, NOT_INSTALLED, NOT_RUNNING, NO_ACTIVE_STREAM, NO_PUBLISH, PAGE_NOT_SELECTED, PAYLOAD_TOO_LARGE, PAYMENTS_DISABLED, PAYMENT_FAILED, PAYMENT_IN_PROGRESS, PHONE_CODE_EXPIRED, PHONE_CODE_INVALID, PHONE_IS_LOGIN, PHONE_REQUIRED, PHONE_TAKEN, PLAN_REQUIRED, POSTINGS_NOT_AVAILABLE, PROVIDER_ERROR, PR_NOT_FROM_SESSION, PR_NOT_MERGEABLE, PUBLISH_NOT_PENDING, PUBLISH_UNAVAILABLE, QUEUE_BUSY, RATE_LIMITED, READ_ONLY, REAUTH_REQUIRED, REFRESH_EXPIRED, REFRESH_REVOKED, REPLAYED, REPO_LOCKED, REPO_REQUIRED, REQUEST_EXPIRED, REQUEST_NOT_FOUND, REQUEST_NOT_PENDING, REVISION_CONFLICT, RUN_ALREADY_RESERVED, RUN_IN_PROGRESS, RUN_KEY_ISSUED, RUN_NOT_RESERVED, RUN_START_FAILED, SAMPLE_POSTING, SEAT_LIMIT, SECRET_KIND_REFUSED, SECRET_NOT_FOUND, SESSION_BUSY, SESSION_NOT_FOUND, SESSION_REPLACED, SHARING_UNAVAILABLE, SIGNUP_STEP_REQUIRED, SITE_NOT_CONNECTED, STORAGE_QUOTA_EXCEEDED, TASK_BLOCKED, TASK_CLOSED, TEMPORARILY_UNAVAILABLE, TERMS_REQUIRED, TERMS_UPDATE_REQUIRED, TOKEN_EXPIRED, TOO_MANY_FAILURES, TURN_ANSWERED, TURN_CANCELLED, TURN_NOT_LATEST, UNAUTHENTICATED, UNAUTHORIZED, UNREADABLE_SOURCE, UNSUPPORTED_CLAIM, UNSUPPORTED_FILE, UNSUPPORTED_MEDIA_TYPE, UPGRADE_REQUIRED, UPSTREAM, VALIDATION_ERROR */
                 code: string;
                 details: {
                     [key: string]: unknown;
@@ -9423,8 +9450,12 @@ export interface components {
              * @description When the event was stored
              */
             at: string;
+            /** Format: date-time */
+            endedAt?: string;
             /** @description Detail lines the client folds as +N줄 */
             extra?: string[];
+            /** @description What the step is called on the status line */
+            label?: string;
             name: string;
             /** @description What the tool returned: an object, with error when it failed */
             result?: {
@@ -9434,11 +9465,18 @@ export interface components {
             resultLine?: string;
             /** @description chat_events id; send back as ?after= or Last-Event-ID to resume */
             seq: number;
+            /** Format: date-time */
+            startedAt?: string;
             /**
              * @description run is sent just before the tool executes, then ok or err. wait is the approval pause.
              * @enum {string}
              */
             state: "run" | "ok" | "err" | "wait";
+            /**
+             * @description state in words. cancelled: the user declined the card; state is err then, and nothing failed.
+             * @enum {string}
+             */
+            status?: "running" | "waiting" | "done" | "failed" | "cancelled";
             summary: string;
             /** @description What the tool worked on, e.g. a file name or 회사 · 직무 */
             target?: string;
@@ -21947,9 +21985,26 @@ export interface operations {
             content: {
                 "application/octet-stream": string;
                 "multipart/form-data": {
-                    /** Format: binary */
-                    file: string;
+                    /**
+                     * Format: binary
+                     * @description Required, except with residentNumberFound true, where it is not kept. With textSource it must be a PDF.
+                     */
+                    file?: string;
+                    fileName?: string;
                     kind: string;
+                    pageCount?: number;
+                    /**
+                     * @description true: the phone masked a registration number in the text.
+                     * @enum {string}
+                     */
+                    residentNumberFound?: "true" | "false";
+                    /** @description The text the phone read, pages joined with a blank line, registration numbers already masked. */
+                    text?: string;
+                    /**
+                     * @description The phone read this scan. Needs text, fileName, pageCount and residentNumberFound.
+                     * @enum {string}
+                     */
+                    textSource?: "DEVICE";
                 };
             };
         };

@@ -36,7 +36,7 @@ const NOW = "2026-10-21T00:00:00.000Z";
 type Call = { sql: string; params: Array<unknown> };
 type Err = { error: { code: string; details: { currentRevision?: unknown; reason?: unknown } } };
 
-const env = (): CoreEnv => ({ APP_ENV: "production", MANAGED_AI: "1" });
+const env = (): CoreEnv => ({ APP_ENV: "production", REAL_POSTINGS_ENABLED: "true", MANAGED_AI: "1" });
 
 const deps = (query: Deps["query"]): Deps => ({ query, now: () => new Date(NOW) });
 
@@ -1487,7 +1487,7 @@ const POSTING = "11111111-1111-4111-8111-111111111111";
 const APP = "22222222-2222-4222-8222-222222222222";
 const FILE = "33333333-3333-4333-8333-333333333333";
 const NOW = new Date("2026-10-21T00:00:00Z");
-const ENV = { APP_ENV: "production" };
+const ENV = { APP_ENV: "production", REAL_POSTINGS_ENABLED: "true" };
 const E1 = "e0000000-0000-4000-8000-000000000001";
 const E2 = "e0000000-0000-4000-8000-000000000002";
 const E3 = "e0000000-0000-4000-8000-000000000003";

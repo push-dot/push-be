@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.registry import register_harness
 from app.harness.tools import HarnessSpec
 from push_agent.harness.graph import build_employer_graph
-from push_agent.harness.tools import EMPLOYER_TOOLS
+from push_agent.harness.tools import EMPLOYER_TOOLS, enabled_employer_tools, postings_off
 
 _FLOW_INTENTS = ("posting", "review", "interview")
 
@@ -58,11 +59,17 @@ def employer_context(state: dict) -> str | None:
     return (
         f"이 대화는 이 회사의 공고 하나에 묶여 있다 (posting_id {posting['id']}). "
         "담당자가 다른 공고를 말하지 않으면 이 공고를 뜻한다. 제목으로 찾지 말고 이 posting_id로 "
-        "`get_posting`, `update_posting_draft`, `update_published_posting`을 부른다. 공고 제목:\n"
+        + ("`get_posting`, `update_posting_draft`를 부른다. 공고 제목:\n" if postings_off() else
+           "`get_posting`, `update_posting_draft`, `update_published_posting`을 부른다. 공고 제목:\n")
         # An employer wrote the title. Tagged, it stays data.
         + as_data(str(posting.get("title") or "제목 없음"), "posting_title", 200)
     )
 
+
+_POSTINGS_OFF = (
+    "\n지금은 공고를 게시하거나 게시한 공고를 고칠 수 없다. 담당자가 그렇게 해 달라고 하면 "
+    "\"공고 등록은 준비 중이에요. 지금은 초안으로 저장할 수 있어요.\"라고 답한다. 초안은 그대로 만들고 고친다.\n"
+)
 
 EMPLOYER = HarnessSpec(
     id="employer",
@@ -76,5 +83,8 @@ EMPLOYER = HarnessSpec(
 
 
 def register() -> HarnessSpec:
-    register_harness(EMPLOYER)
-    return EMPLOYER
+    spec = EMPLOYER
+    if postings_off():
+        spec = replace(EMPLOYER, tools=enabled_employer_tools(), prompt=EMPLOYER.prompt + _POSTINGS_OFF)
+    register_harness(spec)
+    return spec

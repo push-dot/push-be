@@ -273,3 +273,16 @@ async def test_code_is_off_on_production_for_every_plan(monkeypatch):
     nothing = SimpleNamespace(db=None, user_id="", conversation_id="", job_id="")
     result = await open_code_session(nothing, OpenCodeSessionArgs())
     assert result["error"] == "CODE_UNAVAILABLE"
+
+
+async def test_drive_list_files_names_nothing_without_the_agreement(monkeypatch):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": {
+            "connected": True, "needsReauth": False, "consentRequired": True,
+            "files": [{"id": "file123", "name": "이력서", "mimeType": "text/plain", "status": "READY"}]}})
+
+    tool = _tool("drive_list_files")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert result == {"error": "CONNECTION_CONSENT_REQUIRED"}

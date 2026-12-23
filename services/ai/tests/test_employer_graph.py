@@ -324,6 +324,15 @@ async def test_late_research_continues_and_the_save_reply_says_so(monkeypatch):
             "\n\n```posting-draft") in reply
 
 
+async def test_the_save_reply_asks_for_a_draft_while_postings_are_off(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("REAL_POSTINGS_ENABLED", "")
+    graph, config, _seen = await _posting_until_confirm("BASIC", RoleModel({}), "k6")
+    out = await graph.ainvoke(Command(resume={"option_id": "save"}), config)
+    assert "열기를 눌러 초안으로 저장해 주세요" in out["flow"]["reply"]
+    assert "게시" not in out["flow"]["reply"]
+
+
 async def test_review_cutting_a_named_requirement_asks_once_in_the_confirm_title():
     cut = PostingDraft(title="API 엔지니어", requirements=["서버 개발 3년 이상"], preferred=["Kafka"])
     graph, config, _seen = await _posting_until_confirm("BASIC", RoleModel({}), "k5", review_draft=cut)

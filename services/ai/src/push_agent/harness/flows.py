@@ -56,6 +56,7 @@ from app.harness.evidence_loop.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
 from app.infrastructure.files import stored_bytes
+from push_agent.harness.tools import postings_off
 from push_agent.infrastructure.store_employer import EmployerStore, posting_text
 
 FLOWS = ("posting", "review", "interview", "sourcing")
@@ -555,7 +556,8 @@ def build_flows(
             made=[f"공고 초안: {draft.title}"],
             decided=decided,
             left=left,
-            next="아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요",
+            next=("아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 초안으로 저장해 주세요" if postings_off() else
+                  "아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요"),
         )
         reply = render(final) + "\n\n" + fence
         emit({"token": reply})

@@ -98,6 +98,7 @@
   "PHONE_REQUIRED": {"status":[403],"ko":"전화번호를 먼저 등록해야 해요. 등록한 뒤 다시 해 주세요.","en":"Add your phone number first."},
   "PHONE_TAKEN": {"status":[409],"ko":"이미 쓰고 있는 전화번호예요. 다른 번호로 해 주세요.","en":"This phone number is already in use. Use another one."},
   "PLAN_REQUIRED": {"status":[403],"ko":"이 기능은 요금제가 필요해요. 요금제를 바꾼 뒤 다시 해 주세요.","en":"This feature needs a different plan. Change your plan and try again."},
+  "POSTINGS_NOT_AVAILABLE": {"status":[409],"ko":"공고 등록은 준비 중이에요. 지금은 초안으로 저장할 수 있어요.","en":"Publishing job postings isn't available yet. You can save a draft."},
   "PROVIDER_ERROR": {"status":[502],"ko":"연결된 서비스에서 문제가 생겼어요. 조금 뒤에 다시 해 주세요.","en":"The connected service had a problem. Please try again later."},
   "PR_NOT_FROM_SESSION": {"status":[409],"ko":"이 작업에서 만든 변경 요청이 아니에요. 해당 작업에서 다시 해 주세요.","en":"This pull request wasn't created in this session. Try from that session."},
   "PR_NOT_MERGEABLE": {"status":[409],"ko":"지금은 합칠 수 없는 상태예요. 충돌을 해결한 뒤 다시 해 주세요.","en":"This can't be merged right now. Resolve the conflicts and try again."},

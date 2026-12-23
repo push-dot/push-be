@@ -34,6 +34,11 @@ SOURCE = UUID("13131313-1313-4313-8313-131313131313")
 OCR_TEXT = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
 
 
+@pytest.fixture(autouse=True)
+def _scan_ocr_on(monkeypatch):
+    monkeypatch.setenv("SCAN_OCR_ENABLED", "true")
+
+
 def test_caps_live_in_one_place():
     assert vision_text.VISION_MAX_PAGES == 5
     assert vision_text.VISION_RENDER_DPI == 200

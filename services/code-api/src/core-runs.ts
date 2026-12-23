@@ -4,7 +4,8 @@
  * answers carry a model key and a repository token that must not cross it.
  */
 
-import { HttpError, isJsonObject } from "./http.ts";
+import { errorForLog } from "./error-log.ts";
+import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { sendCore } from "./push-app.ts";
 import type { Instance } from "./sandbox.ts";
@@ -90,6 +91,28 @@ export async function ownRunKey(tools: ToolEnv, userId: string, runId: string): 
   const key = stringOf((await postCore(tools, userId, `${BASE}/${runId}/own-key`, {})).key);
   if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not answer the key");}
   return key;
+}
+
+export interface PdfCheck {
+  readable: boolean;
+  /** At least one page is a picture of text. */
+  scannedPage: boolean;
+  /** The text with its registration number masked; null when it holds none. */
+  maskedText: string | null;
+}
+
+/** What an attached PDF holds, read on Push's own server. No answer is a 503, so nothing unchecked is attached. */
+export async function checkPdf(tools: ToolEnv, userId: string, pdf: Uint8Array): Promise<PdfCheck> {
+  let answer: JsonObject = {};
+  try {
+    answer = await postCore(tools, userId, "/api/v1/internal/pdf-check", { pdf: base64Of(pdf) });
+  } catch (error) {
+    console.error(`pdf check failed: ${errorForLog(error)}`);
+  }
+  if (typeof answer.readable !== "boolean" || typeof answer.scannedPage !== "boolean") {
+    throw new HttpError(503, "TEMPORARILY_UNAVAILABLE", "the PDF could not be checked right now", { retryAfterSec: 5 });
+  }
+  return { readable: answer.readable, scannedPage: answer.scannedPage, maskedText: typeof answer.text === "string" ? answer.text : null };
 }
 
 /** What a push is about: how a run ended, or an action waiting for approval. */

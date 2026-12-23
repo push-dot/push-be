@@ -28,7 +28,7 @@ import type { CheckpointTiming } from "./checkpoint.ts";
 import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { workspaceName } from "./attachments.ts";
-import { HttpError, isJsonObject } from "./http.ts";
+import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
 import { keyCompanyOf } from "./models.ts";
@@ -421,12 +421,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("
   const current = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
   if (!current.split("\\n").includes(line)) fs.appendFileSync(exclude, (current && !current.endsWith("\\n") ? "\\n" : "") + line + "\\n");
 });`;
-
-function base64Of(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x80_00) {binary += String.fromCodePoint(...bytes.subarray(i, i + 0x80_00));}
-  return btoa(binary);
-}
 
 /** The prompt the agent gets: the user's text, then where each attached file is. */
 export function promptWithAttachments(prompt: string, files: Array<{ name: string; mediaType: string; kind: string; path: string }>): string {
