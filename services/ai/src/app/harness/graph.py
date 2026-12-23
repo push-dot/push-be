@@ -162,6 +162,7 @@ class HarnessState(TypedDict, total=False):
     declined_tools: list[str]
     # Outside services the user has not connected (personal/connections.py).
     unconnected: list[str]
+    memory_on: bool | None
     bot: dict[str, Any] | None
     # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
     own_posting: dict[str, Any] | None
@@ -1198,6 +1199,14 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         missing = unconnected_note(state.get("unconnected"), structured)
         if missing:
             extras.append(SystemMessage(content=missing))
+        from app.harness.personal.memory_consent import switch_note
+
+        # Only where memory came up: the other prompts stay as they are.
+        about_memory = any(word in str(m.content).lower() for m in rest
+                           for word in ("메모리", "기억", "memory", "remember"))
+        memory = switch_note(state.get("memory_on")) if about_memory else None
+        if memory:
+            extras.append(SystemMessage(content=memory))
         if attached_block is not None:
             # Next to the message it came with, after the earlier turns.
             asked_at = max((i for i, m in enumerate(rest) if isinstance(m, HumanMessage)), default=0)

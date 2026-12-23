@@ -71,7 +71,7 @@ jobs:
           code=false
           if match '^(docs/ai-providers\.json|services/ai/|infra/vps/|packages/contracts/|services/code-api/src/models\.ts|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
-          if match '^(docs/ai-providers\.json|services/ai/src/(app|push_agent)/harness/|services/core-api/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
+          if match '^(docs/ai-providers\.json|services/ai/src/(app|push_agent)/harness/|services/(core-api|code-api|browser-worker)/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
           if match '^(services/ai/|infra/vps/|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi

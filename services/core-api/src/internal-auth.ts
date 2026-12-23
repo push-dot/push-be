@@ -50,6 +50,8 @@ export const ACT_AS_ROUTES: ReadonlyArray<readonly [RegExp, ReadonlySet<string>]
   // Code runs: code-api reserves and settles credits, issues the run key, mints the token to push an approved publish, and opens the run's pull request (routes/code-runs.ts).
   [/^\/api\/v1\/internal\/code-runs$/, new Set(["POST"])],
   [/^\/api\/v1\/internal\/code-runs\/[^/]+\/(settle|pull-request|push-token|key|own-key)$/, new Set(["POST"])],
+  // Code attachments: code-api asks what an attached PDF holds (pdf-check.ts).
+  [/^\/api\/v1\/internal\/pdf-check$/, new Set(["POST"])],
   // Code pushes: code-api tells the session owner a run ended or an action waits (routes/code-notifications.ts).
   [/^\/api\/v1\/internal\/notifications\/code$/, new Set(["POST"])],
   // Code publishes: code-api files a published project as a career evidence draft (routes/code-evidence.ts).
