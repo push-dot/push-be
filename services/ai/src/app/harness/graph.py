@@ -1031,8 +1031,9 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
 
 
 def _continued(messages, said: str) -> list[Any]:
-    """The request that goes on after `said`; without a word said it is the same request again."""
-    if not said:
+    """The request that goes on after `said`. Without visible text it is the same request again: a provider can
+    refuse an empty assistant message."""
+    if not said.strip():
         return [*messages]
     return [*messages, AIMessage(content=said), SystemMessage(content=CONTINUATION_NOTE)]
 
