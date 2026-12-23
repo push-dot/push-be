@@ -80,7 +80,7 @@ export const runSmoke = async ({ fetch: fetchImpl, origin, token, log = console.
   await fetchImpl(`${base}/me/consents`, {
     method: "PUT",
     headers,
-    body: JSON.stringify({ referenceData: true, aiTransferVersion: "1.0" }),
+    body: JSON.stringify({ aiTransfer: true, aiTransferVersion: "2.0" }),
   }).catch(() => undefined);
 
   const started = await fetchImpl(`${base}/bots/push/messages/stream`, {

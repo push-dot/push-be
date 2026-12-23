@@ -106,7 +106,7 @@ jobs:
             -H "Content-Type: application/json"
           )
           curl -sf "${HDR[@]}" -X PUT "${BASE}/me/consents" \
-            -d '{"referenceData":true,"aiTransferVersion":"1.0"}' \
+            -d '{"aiTransfer":true,"aiTransferVersion":"2.0"}' \
             >/dev/null || true
           KEY="$(uuidgen)"
           OUT="$(mktemp)"
