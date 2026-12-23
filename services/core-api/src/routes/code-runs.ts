@@ -29,7 +29,7 @@ import type { JsonObject } from "../json.ts";
 import { issueRunKey } from "../openrouter-keys.ts";
 import { userAccessToken } from "../github-user.ts";
 import { RUN_CAP_MICRO } from "../project-run-credits.ts";
-import { chargeRun, dropRunKey, endRun, settleLeftRuns, settleSoon } from "../run-settle.ts";
+import { chargeRun, dropRunKey, endRun, settleLeftRuns, closeSoon } from "../run-settle.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
 import type { TokenScope } from "./github.ts";
@@ -265,9 +265,9 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
     if (hash) {await dropRunKey(ctx, "code_run", runId, hash);}
     return data(200, { runId, status: "SETTLED", chargedMicro: "0" }, ctx.rid);
   }
-  // The charge follows in settleSoon, when the number of the run's key is final.
+  // The job charges the run when the number of its key is final (run-settle.ts).
   const ended = await endRun(ctx, "code_run", run, counted, { table: tokens, container });
-  if (ended) {settleSoon(ctx, "code_run", runId);}
+  if (ended) {closeSoon(ctx, "code_run", runId);}
   return data(200, { runId, status: ended ? "ENDED" : String(row.status), chargedMicro: String(row.settled_micro ?? "0") }, ctx.rid);
 };
 

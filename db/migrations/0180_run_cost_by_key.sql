@@ -1,4 +1,4 @@
--- A Code or project run is charged what OpenRouter reports for the run's own key. That number is final only some seconds
+-- A Code or project run is charged what OpenRouter reports for the run's own key. That number is final only some time
 -- after the run ended, so the end of a run and its charge are two steps: ended_at marks the first, status SETTLED the second.
 -- limit_micro keeps the amount held at the start (the most a run can cost) while amount_micro, the hold, shrinks at the end.
 -- table_micro and container_micro are micro-USD: the model cost by the price table (used when no cost is reported) and the container time.

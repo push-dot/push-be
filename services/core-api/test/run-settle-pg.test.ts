@@ -6,7 +6,7 @@ import type { Row } from "../src/db.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { availableMicro } from "../src/jobs/credits.ts";
 import type { KeyCtx } from "../src/openrouter-keys.ts";
-import { endRun, settleDueRuns, settleLeftRuns, settleSoon } from "../src/run-settle.ts";
+import { closeSoon, endRun, settleDueRuns, settleLeftRuns } from "../src/run-settle.ts";
 import type { RunKind } from "../src/run-settle.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
@@ -16,6 +16,7 @@ const SKIP = "set BILLING_PG_URL to a migrated Postgres";
 const HELD = 1_800_000;
 const TOKENS = { input: 1000, output: 500, cacheRead: 2000, cacheWrite: 100 };
 const MINUTE = 60_000;
+const later = (minutes: number): Date => new Date(Date.now() + minutes * MINUTE);
 
 let db: BotsPg | undefined;
 before(async () => { if (URL_) {db = await botsPg(URL_);} });
@@ -83,39 +84,56 @@ for (const [kind, container, charge] of [["code_run", 4000n, 35_000], ["project_
     if (!db) {return t.skip(SKIP);}
     const user = await paid();
     const id = await reserved(user, kind);
-    const { ctx, calls, waits, finish } = world(() => 0.01);
+    const { ctx, calls, finish } = world(() => 0.01);
     assert.equal(await end(ctx, kind, user, id, container), true);
     assert.equal(await end(ctx, kind, user, id, container), false);
     // The hold is down to twice the estimate at once, so the next message is not refused.
     assert.equal(await availableMicro(db.pg.query, user.id), 5_000_000n - (4000n + container) * 5n / 2n);
-    settleSoon(ctx, kind, id);
-    settleSoon(ctx, kind, id);
+    closeSoon(ctx, kind, id);
     await finish();
-    await settleDueRuns(world(() => 0.02, new Date(Date.now() + 60 * MINUTE)).ctx);
+    assert.deepEqual(calls, ["PATCH"]);
+    // Two jobs at the same time, and one later with another number.
+    const job = world(() => 0.01, later(6));
+    await Promise.all([settleDueRuns(job.ctx), settleDueRuns(job.ctx)]);
+    await settleDueRuns(world(() => 0.02, later(60)).ctx);
     const done = await row(kind, id);
     assert.deepEqual([done.status, Number(done.settled_micro), done.key_revoked], ["SETTLED", charge, true]);
     assert.deepEqual(await usageRows(user), [{ cost: charge, source: kind, input_tokens: 1000, cache_read_tokens: 2000 }]);
     assert.equal(await availableMicro(db.pg.query, user.id), 5_000_000n - BigInt(charge));
     // The key is off before its number is read, and goes after the charge.
-    assert.equal(calls[0], "PATCH");
-    assert.equal(calls.at(-1), "DELETE");
-    assert.ok(waits.includes(12_000));
+    assert.equal(job.calls[0], "PATCH");
+    assert.equal(job.calls.at(-1), "DELETE");
   });
 }
 
-test("a number that still moves is not charged; the hourly job charges the final one", async (t) => {
+test("no run is charged in the first five minutes, when a late request can still be missing from the number", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await paid();
   const id = await reserved(user, "code_run");
-  let spent = 0;
-  const early = world(() => { spent += 0.001; return spent; });
-  await end(early.ctx, "code_run", user, id);
-  settleSoon(early.ctx, "code_run", id);
-  await early.finish();
+  await end(world(() => 0.01).ctx, "code_run", user, id);
+  const early = world(() => 0.01, later(4));
+  await settleDueRuns(early.ctx);
+  await settleLeftRuns(early.ctx, user.id);
   assert.equal((await row("code_run", id)).status, "RESERVED");
-  assert.equal(early.calls.includes("DELETE"), false);
-  await settleDueRuns(world(() => 0.02, new Date(Date.now() + 5 * MINUTE)).ctx);
+  assert.deepEqual(early.calls, []);
+  await settleDueRuns(world(() => 0.02, later(6)).ctx);
   assert.equal(Number((await row("code_run", id)).settled_micro), 50_000);
+});
+
+test("a stopped run without a token count holds twice what its key spent so far", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await paid();
+  const id = await reserved(user, "code_run");
+  const { ctx, waits, finish } = world(() => 0.01);
+  await endRun(ctx, "code_run", { id, userId: user.id }, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, { table: 0n, container: 4000n });
+  assert.equal(Number((await row("code_run", id)).amount_micro), HELD);
+  closeSoon(ctx, "code_run", id);
+  await finish();
+  assert.deepEqual(waits, [8000]);
+  assert.equal(Number((await row("code_run", id)).amount_micro), 60_000);
+  // More than the hold came in late: it is still charged.
+  await settleDueRuns(world(() => 0.05, later(6)).ctx);
+  assert.equal(Number((await row("code_run", id)).settled_micro), 135_000);
 });
 
 for (const [name, usage] of [["zero", 0], ["missing", undefined], ["not a number", "n/a"]] as const) {
@@ -123,13 +141,11 @@ for (const [name, usage] of [["zero", 0], ["missing", undefined], ["not a number
     if (!db) {return t.skip(SKIP);}
     const user = await paid();
     const id = await reserved(user, "code_run");
-    const now = world(() => usage);
-    await end(now.ctx, "code_run", user, id, 4000n);
-    settleSoon(now.ctx, "code_run", id);
-    await now.finish();
+    await end(world(() => usage).ctx, "code_run", user, id, 4000n);
+    await settleDueRuns(world(() => usage, later(6)).ctx);
     assert.equal((await row("code_run", id)).status, "RESERVED");
     const errors = t.mock.method(console, "error", () => undefined);
-    await settleDueRuns(world(() => usage, new Date(Date.now() + 11 * MINUTE)).ctx);
+    await settleDueRuns(world(() => usage, later(11)).ctx);
     assert.equal(Number((await row("code_run", id)).settled_micro), 15_000);
     assert.ok(errors.mock.calls.some((call) => String(call.arguments[0]).startsWith("run cost missing, charged by the price table: code_run")));
   });
@@ -141,8 +157,7 @@ test("a charge is never more than the amount held at the start, nor more than th
   const held = await reserved(rich, "project_run");
   const high = world(() => 3);
   await end(high.ctx, "project_run", rich, held);
-  settleSoon(high.ctx, "project_run", held);
-  await high.finish();
+  await settleDueRuns(world(() => 3, later(6)).ctx);
   assert.equal(Number((await row("project_run", held)).settled_micro), HELD);
   const poor = await paid("FREE", HELD);
   const all = await reserved(poor, "code_run");
@@ -151,21 +166,19 @@ test("a charge is never more than the amount held at the start, nor more than th
   await db.pg.query(
     "INSERT INTO ai_usage (id, user_id, provider, model, managed, input_tokens, output_tokens, cost_micro_credits, status, created_at) VALUES ($1, $2, 'OPENROUTER', 'm', true, 1, 1, 1700000, 'SETTLED', now())",
     [crypto.randomUUID(), poor.id]);
-  await settleDueRuns(world(() => 3, new Date(Date.now() + 5 * MINUTE)).ctx);
+  await settleDueRuns(world(() => 3, later(6)).ctx);
   assert.equal(Number((await row("code_run", all)).settled_micro), 100_000);
   assert.equal(await availableMicro(db.pg.query, poor.id), 0n);
 });
 
-test("a Code run whose runner died is charged its key's spend before the next run, without a wait", async (t) => {
+test("a Code run whose runner died is charged its key's spend before the next run", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await paid();
   const dead = await reserved(user, "code_run", HELD, 46);
   const alive = await reserved(user, "code_run", HELD, 20);
-  const { ctx, waits } = world(() => 0.01);
-  await settleLeftRuns(ctx, user.id);
+  await settleLeftRuns(world(() => 0.01).ctx, user.id);
   assert.equal(Number((await row("code_run", dead)).settled_micro), 25_000);
   assert.equal((await row("code_run", alive)).status, "RESERVED");
-  assert.deepEqual(waits, []);
 });
 
 test("a session is free to delete once its run ended, and the open charge stays", async (t) => {
@@ -176,6 +189,6 @@ test("a session is free to delete once its run ended, and the open charge stays"
   assert.equal((await db.call(user, "DELETE", path)).status, 409);
   await end(world(() => 0.01).ctx, "code_run", user, id);
   assert.equal((await db.call(user, "DELETE", path)).status, 204);
-  await settleDueRuns(world(() => 0.01, new Date(Date.now() + 5 * MINUTE)).ctx);
+  await settleDueRuns(world(() => 0.01, later(6)).ctx);
   assert.deepEqual((await usageRows(user)).map((one) => one.cost), [25_000]);
 });

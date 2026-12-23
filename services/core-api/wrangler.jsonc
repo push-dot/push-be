@@ -7,7 +7,7 @@
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CORE service binding.
   "workers_dev": false,
-  // Hourly: notifications, Toss renewals, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
+  // Hourly: notifications, Toss renewals, ended Code and project runs, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
   "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
   // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
   "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },

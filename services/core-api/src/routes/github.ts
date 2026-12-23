@@ -11,7 +11,7 @@ import { ts } from "../page.ts";
 import { projectRunCostMicro } from "../code-run-prices.ts";
 import { disableRunKey } from "../openrouter-keys.ts";
 import { managedKeyOf, releaseRunCredits } from "../project-run-credits.ts";
-import { dropRunKey, endRun, settleSoon } from "../run-settle.ts";
+import { dropRunKey, endRun, closeSoon } from "../run-settle.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import type { Ctx } from "../types.ts";
 
@@ -400,7 +400,7 @@ const handleWorkflowRun = async (ctx: Ctx, payload: JsonObject): Promise<void> =
     const usage = artifactId !== null && token ? await usageFromArtifact(ctx, token, repo, artifactId) : null;
     if (!usage) {await free();}
     else if (await endRun(ctx, "project_run", { id: String(run.id), userId: String(run.user_id) }, usage, { table: projectRunCostMicro(usage), container: 0n })) {
-      settleSoon(ctx, "project_run", String(run.id));
+      closeSoon(ctx, "project_run", String(run.id));
     }
   }
   await query(ctx.deps.query,
