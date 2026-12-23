@@ -845,6 +845,29 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
     }
 
 
+# The answers of core the model can explain to the user.
+_NOTION_ERRORS = {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED", "PAGE_NOT_SELECTED"}
+
+
+async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    if not _flag_on("NOTION_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    try:
+        result = await ctx.core.call(
+            "GET",
+            "/api/v1/integrations/notion/pages",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+        )
+    except CoreError as err:
+        if err.code not in _NOTION_ERRORS:
+            raise
+        return {"error": err.code}
+    return {"pages": [
+        {"id": str(page.get("id") or ""), "title": as_data(str(page.get("title") or ""), "notion")}
+        for page in result.get("pages") or [] if isinstance(page, dict)]}
+
+
 async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
     if not _flag_on("NOTION_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
@@ -858,8 +881,7 @@ async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         )
     except CoreError as err:
-        if err.code not in {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED",
-                            "PAGE_NOT_SELECTED"}:
+        if err.code not in _NOTION_ERRORS:
             raise
         return {"error": err.code}
     return {
@@ -1943,6 +1965,8 @@ PERSONAL_TOOLS = [
     # Reads: core reaches only what the user picked, and keeps its copy of that file or page current.
     _spec("drive_import_file", Tier.READ, DriveImportArgs, _drive_import_file,
           "사용자가 고른 Drive 파일의 내용을 읽어요"),
+    _spec("notion_list_pages", Tier.READ, EmptyArgs, _notion_list_pages,
+          "고른 Notion 페이지 목록을 봐요"),
     _spec("notion_import_page", Tier.READ, NotionImportArgs, _notion_import_page,
           "사용자가 고른 Notion 페이지의 내용을 읽어요"),
     _spec("github_list_files", Tier.READ, GitHubFilesArgs, _github_list_files,
@@ -2045,6 +2069,7 @@ FLAG_TOOL_ENV = {
     "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
     "drive_list_files": "GOOGLE_DRIVE_ENABLED",
     "drive_import_file": "GOOGLE_DRIVE_ENABLED",
+    "notion_list_pages": "NOTION_ENABLED",
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",

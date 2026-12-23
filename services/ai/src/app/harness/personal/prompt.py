@@ -108,7 +108,7 @@ def capability_block() -> str:
             "Drive를 검색하거나 파일을 고치거나 지울 수는 없어요."
         )
     if os.environ.get("NOTION_ENABLED") == "true":
-        lines.append("- Notion은 사용자가 고른 페이지만 읽어요. 가져온 페이지의 내용은 search_career_context로 찾고, 페이지 주소를 알면 notion_import_page로 지금 내용을 읽어요.")
+        lines.append("- Notion은 사용자가 고른 페이지만 읽어요. 고른 페이지는 notion_list_pages로 확인하고 내용은 notion_import_page로 읽어요.")
     if os.environ.get("GITHUB_READ_ENABLED") == "true":
         lines.append("- GitHub 저장소는 읽기만 돼요.")
     return "\n".join(lines)

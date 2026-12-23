@@ -62,14 +62,13 @@ test("reimport replaces the source text and index, and removing one page keeps t
     NOTION_CLIENT_SECRET: "secret",
     TOKEN_ENCRYPTION_KEY: MASTER,
   };
-  const imported = await db.call(
-    user,
-    "POST",
-    "/integrations/notion/import",
-    { pageId: PAGE.replaceAll("-", "") },
-    { fetch: fetchImpl },
-    { env },
-  );
+  // As the Bot: the headers of the AI service, so both calls go through the act-as allow-list.
+  const secret = "notion-pg-internal";
+  const asBot = { env: { ...env, INTERNAL_API_SECRET: secret }, headers: { "x-push-internal-secret": secret, "x-push-act-as": user.id } };
+  const listed = await db.call(user, "GET", "/integrations/notion/pages", undefined, {}, asBot);
+  assert.equal(listed.status, 200, JSON.stringify(listed.body));
+  assert.deepEqual(listed.data.pages, [{ id: PAGE, title: "옛 제목" }, { id: OTHER, title: "" }], "a page not imported yet has no title");
+  const imported = await db.call(user, "POST", "/integrations/notion/import", { pageId: PAGE }, { fetch: fetchImpl }, asBot);
   assert.equal(imported.status, 200);
   assert.equal(imported.data.sourceId, sourceId);
   assert.equal(imported.data.text, "새 본문");
