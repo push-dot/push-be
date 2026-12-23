@@ -29,7 +29,7 @@ from app.observability import get_datadog_trace_context, trace_span
 from app.queue.backoff import backoff_seconds, retry_delay
 from app.queue.circuit import HOLD_DELAY_S, ProviderCircuit
 from app.queue.completion import BACKGROUND_TYPES, doc_done_payload
-from app.queue.config import TURN_QUEUES, job_deadlines
+from app.queue.config import QUEUE_GROUPS, TURN_QUEUES, job_deadlines
 from app.queue.fairness import refresh_slot, release_slot, try_slot
 from app.queue.locks import LockBusy, job_lock
 from app.queue.streams import Message, StreamQueue
@@ -636,7 +636,7 @@ class Worker:
                 return
             wake = getattr(self.queue, "wake", None)
             if wake is not None:
-                await wake(nxt["queue"], nxt["id"], self.group)
+                await wake(nxt["queue"], nxt["id"], QUEUE_GROUPS.get(nxt["queue"], self.group))
             else:
                 await self.queue.add(nxt["queue"], nxt["id"])
         except Exception:
