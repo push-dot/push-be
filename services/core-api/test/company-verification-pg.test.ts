@@ -117,7 +117,7 @@ test("the company code and the contact code keep their own cooldown", { skip: UR
   assert.equal((await db!.call(user, "POST", "/me/company-verification", { email: company, code: codeIn(mails[1]) })).status, 200);
 });
 
-test("회사 숨기기 compares verified domains, and an expired verification does not count", { skip: URL_ ? false : SKIP }, async () => {
+test("회사 숨기기 compares verified domains, else login mail domains, and an expired verification does not count", { skip: URL_ ? false : SKIP }, async () => {
   const d = domain();
   const owner = await seeker("owner@gmail.com");
   const colleague = await seeker();
@@ -129,10 +129,15 @@ test("회사 숨기기 compares verified domains, and an expired verification do
 
   assert.equal(await statusSeenBy(colleague, owner), null);
   assert.equal(await statusSeenBy(boss, owner), null);
-  assert.equal(await statusSeenBy(unverified, owner), "seeking");
+  assert.equal(await statusSeenBy(unverified, owner), null);
+  assert.equal(await statusSeenBy(owner, unverified), null);
   assert.equal(await statusSeenBy(outsider, owner), "seeking");
-  const filtered = await db!.call(colleague, "GET", "/profiles?status=seeking&limit=50");
-  assert.equal(rowsOf(filtered.body.data).some((item) => item.userId === owner.id), false);
+  for (const viewer of [colleague, unverified]) {
+    const filtered = await db!.call(viewer, "GET", "/profiles?status=seeking&limit=50");
+    assert.equal(rowsOf(filtered.body.data).some((item) => item.userId === owner.id), false);
+  }
+  // A public mail domain is no company.
+  assert.equal(await statusSeenBy(await seeker(`a-${crypto.randomUUID()}@naver.com`), await seeker(`b-${crypto.randomUUID()}@naver.com`)), "seeking");
 
   await db!.pg.query("UPDATE personal_company_verifications SET expires_at = now() - interval '1 day' WHERE user_id = $1", [owner.id]);
   assert.equal(await statusSeenBy(boss, owner), "seeking");

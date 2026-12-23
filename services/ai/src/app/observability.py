@@ -26,9 +26,10 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+from opentelemetry.trace import Status
 
 from app.framework import error_log
 
@@ -193,6 +194,31 @@ def _text_only(record: logging.LogRecord) -> logging.LogRecord:
     return out
 
 
+def _exception_type(event: Event) -> str:
+    return str((event.attributes or {}).get("exception.type", ""))
+
+
+class _CleanSpans(BatchSpanProcessor):
+    """Takes values out of a span before export: an outgoing call keeps its host, an exception its type."""
+
+    # shortcut: private fields (a finished span has no public setter); test_observability pins them.
+    def on_end(self, span: ReadableSpan) -> None:
+        if span.kind is trace_api.SpanKind.CLIENT:
+            span._attributes = {
+                key: error_log.host_of(str(value)) if key in ("http.url", "url.full") else value
+                for key, value in (span.attributes or {}).items()
+            }
+        if span.events:
+            span._events = [
+                Event("exception", {"exception.type": _exception_type(event)}, event.timestamp)
+                if event.name == "exception"
+                else event
+                for event in span.events
+            ]
+        span._status = Status(span.status.status_code)
+        super().on_end(span)
+
+
 def _init_otel(settings: ObservabilitySettings) -> None:
     global _tracer_provider, _logger_provider, _log_handler, _tracer, _httpx_instrumented
 
@@ -211,7 +237,7 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         sampler=TraceIdRatioBased(settings.dd_traces_sample_rate), resource=resource
     )
     tracer_provider.add_span_processor(
-        BatchSpanProcessor(
+        _CleanSpans(
             OTLPSpanExporter(endpoint=_signal_endpoint(settings, "traces"), headers=headers),
             max_queue_size=BATCH_MAX_QUEUE_SIZE,
             max_export_batch_size=BATCH_MAX_EXPORT_BATCH_SIZE,

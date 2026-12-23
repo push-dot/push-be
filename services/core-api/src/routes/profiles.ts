@@ -154,12 +154,14 @@ function profileSelect(extra: string): string {
 
 type ViewerCompany = { domain: string; freeMail: boolean };
 
-// A personal viewer's company is its live verified domain; an employer's is its login email domain.
+// As OWNER_DOMAIN: a personal viewer's live company verification, else the login email domain. An employer has no verification.
 const viewerCompanyOf = async (ctx: Ctx): Promise<ViewerCompany> => {
   if (ctx.user.accountType !== "EMPLOYER") {
     const verified = await one(ctx.deps.query, "SELECT email_domain FROM personal_company_verifications WHERE user_id = $1 AND expires_at > $2", [ctx.user.id, ctx.now.toISOString()]);
-    const domain = verified?.email_domain === null || verified?.email_domain === undefined ? "" : String(verified.email_domain);
-    return { domain, freeMail: FREE_MAIL.has(domain) };
+    if (verified?.email_domain) {
+      const domain = String(verified.email_domain);
+      return { domain, freeMail: FREE_MAIL.has(domain) };
+    }
   }
   const me = await one(ctx.deps.query, "SELECT email FROM users WHERE id = $1", [ctx.user.id]);
   const email = me?.email === null || me?.email === undefined ? "" : String(me.email);

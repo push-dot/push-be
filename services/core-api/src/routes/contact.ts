@@ -3,7 +3,7 @@ import { HttpError, data } from "../http.ts";
 import type { Ctx } from "../types.ts";
 import { revokeAll, userById } from "./auth.ts";
 import { bindIdentity, checkPhoneCode, codeOf, consumePhoneCode, hasSocial, phoneOf, taken } from "./phone-auth.ts";
-import { checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
+import { MAIL_COOLDOWN_SEC, checkMailCode, emailOf, sendMailCode } from "./mail-code.ts";
 import { readObject } from "./recruiting-shared.ts";
 
 // Where an employer reaches a personal applicant: a phone checked by SMS and an email checked by a mail code.
@@ -38,6 +38,9 @@ const MARK_DELETED = "UPDATE users SET deletion_requested_at = $2 WHERE id = $1"
 const DROP_OLD_PHONE_LOGINS = "DELETE FROM user_identities WHERE user_id = $1 AND provider = 'phone' AND provider_subject <> $2";
 
 const DROP_EMAIL = "UPDATE users SET contact_email = NULL, contact_email_verified_at = NULL WHERE id = $1";
+const DROP_EMAIL_CODES = "DELETE FROM contact_email_codes WHERE user_id = $1 AND purpose = 'CONTACT' AND sent_at <= $2";
+// A code inside the resend cooldown keeps its row, or a delete would skip the wait; the address goes and the code closes.
+const BLANK_EMAIL_CODES = "UPDATE contact_email_codes SET email = '', consumed_at = $2 WHERE user_id = $1 AND purpose = 'CONTACT'";
 // An account made by phone keeps the number in provider_subject too; its oldest other login takes that place.
 const DROP_PHONE = `WITH other AS (
     SELECT i.provider, i.provider_subject FROM user_identities i WHERE i.user_id = $1 AND i.provider <> 'phone'
@@ -152,7 +155,11 @@ const verifyEmail = async (ctx: Ctx): Promise<Response> => {
 
 const deleteEmail = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
-  await query(ctx.deps.query, DROP_EMAIL, [ctx.user.id]);
+  await (ctx.deps.transaction ?? ((work) => work(ctx.deps.query)))(async (q) => {
+    await query(q, DROP_EMAIL, [ctx.user.id]);
+    await query(q, DROP_EMAIL_CODES, [ctx.user.id, new Date(ctx.now.getTime() - MAIL_COOLDOWN_SEC * 1000).toISOString()]);
+    await query(q, BLANK_EMAIL_CODES, [ctx.user.id, ctx.now.toISOString()]);
+  });
   return getContact(ctx);
 };
 
