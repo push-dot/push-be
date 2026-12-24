@@ -351,7 +351,9 @@ def _choice(p: dict, resolution):
         if needs_button:
             label = str((submit or {}).get("label") or "") or MULTI_PICK_SUBMIT
             picker["submit"] = {"label": label}
-        selected = {"q": []}
+        said = [str(i) for i in _list(p.get("selected"))] if multiple else []
+        ids = {str(o.get("id")) for o in listed}
+        selected = {"q": [i for i in said if i in ids]}
     if cancel is not None and "submit" in picker:
         picker["secondary"] = {"id": "cancel", "label": _close(str(cancel.get("label") or ""))}
     data = {**_answer_state(resolution), "selected": selected}

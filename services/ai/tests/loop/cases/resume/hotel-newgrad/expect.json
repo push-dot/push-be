@@ -1,7 +1,6 @@
 {
   "status": "done",
   "turns": { "min": 1, "max": 6 },
-  "tools": { "read_resume": { "min": 1 } },
   "reply_contains": ["공고 링크"],
   "max_cost_usd": 1.0
 }

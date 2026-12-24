@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
+from app.harness.personal import suggestions
 from app.harness.personal.suggestions import (
     create_suggestion,
     normalize_suggestion_key,
@@ -79,3 +83,41 @@ async def test_offer_check_writes_only_a_choice_card():
     assert "INSERT INTO approvals" in sql
     assert args[2] == "CHECK_OFFER"
     assert args[6] == "면접 일정"
+
+
+class AfterMidnightInSeoul(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 31, 15, 30, tzinfo=UTC).astimezone(tz)
+
+
+@pytest.mark.parametrize("words", [
+    "오늘 마감이에요", "오늘까지 내요", "내일 면접", "모레 면접", "글피 마감", "마감 3일 남았어요",
+    "하루 남았어요", "3일 뒤 면접", "3일 후 면접", "D-3 마감", "d-1", "Due Today", "tomorrow at 10",
+    "tonight", "in 3 days", "In 1 day", "2 days left", "a day from now", "5 days from now",
+    "today's list", "(내일) 면접", "면접은 내일이에요",
+])
+async def test_suggest_refuses_a_day_word(monkeypatch, words):
+    monkeypatch.setattr(suggestions, "datetime", AfterMidnightInSeoul)
+    for title, body in ((words, ""), ("면접", words)):
+        db = FakeDB()
+        result = await create_suggestion(ctx(db), item_key="k", title=title, body=body)
+        assert result == {
+            "error": "RELATIVE_DAY",
+            "note": "[시스템] 제안은 며칠 동안 목록에 남아요. "
+            "오늘은 1월 1일, 내일은 1월 2일이에요. "
+            "날짜로 바꿔서 다시 불러요.",
+        }
+        assert db.inserts == []
+
+
+@pytest.mark.parametrize("words", [
+    "오늘의집 공고", "매일 확인해요", "3일 동안 열려요", "2026-12-24 면접",
+    "12월 24일 오전 10시 면접", "12월 24일 후속 연락", "BD-3 팀", "Todayful 채용",
+    "within 3 days of work", "국내일자리 추천", "사내일정 확인", "안내일 확인",
+    "내일배움카드 신청", "내일채움공제 안내",
+])
+async def test_suggest_keeps_words_that_stay_true(words):
+    db = FakeDB()
+    result = await create_suggestion(ctx(db), item_key="k", title=words, body=words)
+    assert result["status"] == "suggested"

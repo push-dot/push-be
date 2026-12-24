@@ -1038,6 +1038,9 @@ def _choice(
         detail = detail or ask_title(_strategy_ask(state))
     if phase == "output_targets":
         # One question per card: tone is the next card (g_tone), materials keep their default.
+        if state.get("output_targets"):
+            event["selected"] = _targets(state)
+            event["recommended"] = event["selected"][0]
         event["multiple"] = True
         event["submit"] = {"label": "다음"}
     elif phase == "projects":
@@ -1870,7 +1873,8 @@ def _auto_answer(gate_id: str, state: dict | None = None) -> dict:
         for section in intake_panel(state.get("inputs") or {}, state.get("analysis")):
             if section.get("kind") == "rows":
                 continue
-            ids.extend(section.get("selected") or [])
+            said = state.get("output_targets") if section.get("id") == "targets" else None
+            ids.extend(said or section.get("selected") or [])
         return {"option_id": "submit", "option_ids": ids}
     if gate_id == "review":
         return {"option_id": "submit", "option_ids": ["submit", "CLASSIC"]}
@@ -2063,8 +2067,12 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
                 notes = await load_notes(_context(db, view))
                 extras = budget_for(await user_plan(view)).extras
                 reply = present_message(view, notes, extras=extras, saved=saved_to) or reply
-            emit({"token": reply})
-            stored = {**stored, "reply": reply, "reply_job": running_job(), "retry": False}
+            # An unreadable posting gets one answer, from the read_failed notice that follows.
+            if phase == "analyze" and posting_unreadable(current.get("inputs") or {}, output):
+                stored = {**stored, "retry": False}
+            else:
+                emit({"token": reply})
+                stored = {**stored, "reply": reply, "reply_job": running_job(), "retry": False}
             if stamped.get("inputs"):
                 stored["inputs"] = stamped["inputs"]
             retries = int((current.get("strategy") or {}).get("retries") or 0)
@@ -2475,17 +2483,29 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         }
         failed = posting_unreadable(inputs, analysis)
         fit_from = None
-        for index, (key, _text) in enumerate(steps):
+        index = 0
+        # A step is ticked only when its work happened; the others leave the list.
+        if not (await resume_text(state)).strip():
+            steps = [step for step in steps if step[0] != "resume"]
+            emit(todo_event("analyze", steps, index, added))
+        while index < len(steps):
+            key = steps[index][0]
+            dropped: tuple[str, ...] = ()
             if key == "fit":
                 if not failed and _has_posting(state):
                     fit_from = await analyze_fit(state)
+                if fit_from is None:
+                    dropped = ("fit",)
             elif key == "posting" and failed:
-                line = posting_line(analysis, failed=True)
-                emit(line)
-                notice(line["resultLine"])
+                emit(posting_line(analysis, failed=True))
+                dropped = ("posting", "fit")
             else:
                 emit(lines[key]())
-            emit(todo_event("analyze", steps, index + 1, added))
+            if dropped:
+                steps = [step for step in steps if step[0] not in dropped]
+            else:
+                index += 1
+            emit(todo_event("analyze", steps, index, added))
         return fit_from
 
     async def boost(state: ResumeGraphState) -> dict:
