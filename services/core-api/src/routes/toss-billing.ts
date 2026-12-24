@@ -98,8 +98,16 @@ const addOrder = (ctx: Ctx, order: NewOrder): Promise<QueryResult> => query(ctx.
   "INSERT INTO toss_orders (order_id, company_id, kind, plan, packs, amount, status, created_at, period_start, billing_key_enc) VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7, $8, $9) ON CONFLICT (order_id) DO NOTHING",
   [order.orderId, order.companyId, order.kind, order.plan, order.packs, order.amount, ctx.now.toISOString(), order.periodStart?.toISOString() ?? null, order.sealedKey]);
 
-const failOrder = async (ctx: Ctx, orderId: string): Promise<boolean> => (await query(ctx.deps.query,
-  "UPDATE toss_orders SET status = 'FAILED', billing_key_enc = NULL WHERE order_id = $1 AND status = 'PENDING'", [orderId])).rowCount > 0;
+/** An order that ends without its key becoming the plan's key leaves the key for endOldKeys. */
+const keepOrderKey = (ctx: Ctx, orderId: string): Promise<QueryResult> => query(ctx.deps.query,
+  "INSERT INTO toss_old_keys (billing_key_enc, company_id, created_at) SELECT billing_key_enc, company_id, $2::timestamptz FROM toss_orders WHERE order_id = $1 AND status = 'PENDING' AND billing_key_enc IS NOT NULL AND company_id IS NOT NULL ON CONFLICT DO NOTHING",
+  [orderId, ctx.now.toISOString()]);
+
+const failOrder = async (ctx: Ctx, orderId: string): Promise<boolean> => {
+  await keepOrderKey(ctx, orderId);
+  return (await query(ctx.deps.query,
+    "UPDATE toss_orders SET status = 'FAILED', billing_key_enc = NULL WHERE order_id = $1 AND status = 'PENDING'", [orderId])).rowCount > 0;
+};
 
 const paidOrder = (ctx: Ctx, orderId: string, payment: TossPayment): Promise<QueryResult> => query(ctx.deps.query,
   "UPDATE toss_orders SET payment_key = $2, receipt_url = $3 WHERE order_id = $1 AND status = 'PENDING'",
@@ -113,6 +121,11 @@ const activate = async (tx: Ctx, input: { companyId: string; plan: TossPlan; ord
   if (!await doneOrder(tx, input.orderId, input.payment)) {return;}
   const end = addMonth(input.start);
   const amount = TOSS_PRICES[input.plan];
+  if (input.sealedKey) {
+    await query(tx.deps.query,
+      "INSERT INTO toss_old_keys (billing_key_enc, company_id, created_at) SELECT billing_key_enc, company_id, $3::timestamptz FROM toss_billing WHERE company_id = $1 AND billing_key_enc <> $2 ON CONFLICT DO NOTHING",
+      [input.companyId, input.sealedKey, tx.now.toISOString()]);
+  }
   // Only a first charge (it carries a new billing key) starts a subscription; a late renewal keeps a cancel made meanwhile.
   await query(tx.deps.query,
     "UPDATE toss_billing SET billing_key_enc = COALESCE($2, billing_key_enc), plan = $3, period_start = $4, period_end = $5, next_charge_at = $5, canceled_at = CASE WHEN $2::text IS NULL THEN canceled_at ELSE (SELECT c.deletion_requested_at FROM companies c WHERE c.id = $1) END, failures = 0, updated_at = $4 WHERE company_id = $1",
@@ -285,6 +298,57 @@ export const stopTossRenewal = (q: Query, companyId: string, now: Date): Promise
 
 const LEAVING = "EXISTS (SELECT 1 FROM companies c WHERE c.id = toss_billing.company_id AND c.deletion_requested_at IS NOT NULL)";
 
+const openKeyAlert = (ctx: Ctx, companyId: string, referenceId: string, customerKey: unknown): Promise<QueryResult> => query(ctx.deps.query,
+  // The customer key is how a person finds the card in the Toss console.
+  "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_KEY_DELETE', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET resolved_at = NULL, created_at = CASE WHEN billing_alerts.resolved_at IS NULL THEN billing_alerts.created_at ELSE EXCLUDED.created_at END",
+  [crypto.randomUUID(), companyId, referenceId, `toss did not delete a billing key of customer ${String(customerKey)}; the job tries again every hour`, ctx.now.toISOString()]);
+
+/** Who still needs this very key. The same card registered twice may carry one key, so the plain keys are compared. */
+const keyUse = async (ctx: Ctx, companyId: string, billingKey: string): Promise<"plan" | "order" | null> => {
+  const { rows } = await query(ctx.deps.query,
+    "SELECT 'plan' AS used_by, billing_key_enc FROM toss_billing WHERE company_id = $1 AND billing_key_enc IS NOT NULL UNION ALL SELECT 'order', billing_key_enc FROM toss_orders WHERE company_id = $1 AND status = 'PENDING' AND billing_key_enc IS NOT NULL",
+    [companyId]);
+  let use: "plan" | "order" | null = null;
+  for (const row of rows) {
+    if (await unseal(ctx, companyId, String(row.billing_key_enc)) !== billingKey) {continue;}
+    if (row.used_by === "order") {return "order";}
+    use = "plan";
+  }
+  return use;
+};
+
+/** Deletes replaced and never used keys at Toss and then here, with the same retry and alert as the key of an ended plan. */
+const endOldKeys = async (ctx: Ctx, companyId: string | null): Promise<void> => {
+  const { rows } = await query(ctx.deps.query,
+    `SELECT o.company_id, o.billing_key_enc, b.customer_key FROM toss_old_keys o LEFT JOIN toss_billing b ON b.company_id = o.company_id WHERE $1::uuid IS NULL OR o.company_id = $1::uuid ORDER BY o.tried_at NULLS FIRST, o.created_at LIMIT ${RENEW_BATCH}`,
+    [companyId]);
+  for (const row of rows) {
+    const id = String(row.company_id);
+    const sealedKey = String(row.billing_key_enc);
+    const now = ctx.now.toISOString();
+    const reference = "old:" + id;
+    try {
+      const billingKey = await unseal(ctx, id, sealedKey);
+      const use = await keyUse(ctx, id, billingKey);
+      // An open order may still charge this key: look again once the order is settled.
+      if (use === "order") {
+        await query(ctx.deps.query, "UPDATE toss_old_keys SET tried_at = $2 WHERE billing_key_enc = $1", [sealedKey, now]);
+        continue;
+      }
+      // A key that is the plan's key again goes when the plan ends.
+      if (use === null) {await deleteBillingKey(ctx, billingKey);}
+      await query(ctx.deps.query, "DELETE FROM toss_old_keys WHERE billing_key_enc = $1", [sealedKey]);
+      await query(ctx.deps.query,
+        "UPDATE billing_alerts SET resolved_at = $2 WHERE kind = 'TOSS_KEY_DELETE' AND reference_id = $1 AND resolved_at IS NULL AND NOT EXISTS (SELECT 1 FROM toss_old_keys WHERE company_id = $3::uuid)",
+        [reference, now, id]);
+    } catch (error) {
+      console.error(JSON.stringify({ tossKeyDeleteError: reference, code: error instanceof TossError ? error.code : "INTERNAL" }));
+      await query(ctx.deps.query, "UPDATE toss_old_keys SET tried_at = $2 WHERE billing_key_enc = $1", [sealedKey, now]);
+      if (companyId === null) {await openKeyAlert(ctx, id, reference, row.customer_key);}
+    }
+  }
+};
+
 /**
  * Deletes billing keys nobody may charge again, at Toss and then here: the plan has ended or the company is leaving.
  * The account deletion calls it for one company; the hourly job repeats it for every key that is left and keeps an
@@ -306,14 +370,10 @@ export const endBillingKeys = async (ctx: Ctx, companyId: string | null = null):
       console.error(JSON.stringify({ tossKeyDeleteError: id, code: error instanceof TossError ? error.code : "INTERNAL" }));
       // Last in line for the next run, so a key that keeps failing cannot hold up the others.
       await query(ctx.deps.query, "UPDATE toss_billing SET updated_at = $2 WHERE company_id = $1", [id, now]);
-      if (companyId === null) {
-        // The customer key is how a person finds the card in the Toss console.
-        await query(ctx.deps.query,
-          "INSERT INTO billing_alerts (id, company_id, kind, reference_id, detail, created_at) VALUES ($1, $2, 'TOSS_KEY_DELETE', $3, $4, $5) ON CONFLICT (kind, reference_id) DO UPDATE SET resolved_at = NULL, created_at = CASE WHEN billing_alerts.resolved_at IS NULL THEN billing_alerts.created_at ELSE EXCLUDED.created_at END",
-          [crypto.randomUUID(), id, id, `toss did not delete the billing key of customer ${String(row.customer_key)}; the job tries again every hour`, now]);
-      }
+      if (companyId === null) {await openKeyAlert(ctx, id, id, row.customer_key);}
     }
   }
+  await endOldKeys(ctx, companyId);
 };
 
 type Due = { companyId: string; customerKey: string; sealedKey: string | null; plan: TossPlan | null; periodEnd: Date; canceled: boolean; failures: number };
@@ -389,6 +449,7 @@ const newerPlanExists = async (tx: Ctx, companyId: string, orderId: string): Pro
 
 // The charge went through but a newer plan already runs: close the order and leave the refund to an operator.
 const supersede = async (tx: Ctx, companyId: string, orderId: string, payment: TossPayment): Promise<void> => {
+  await keepOrderKey(tx, orderId);
   if (!await doneOrder(tx, orderId, payment)) {return;}
   console.error(JSON.stringify({ billingAlert: "TOSS_SUPERSEDED", companyId, referenceId: orderId }));
   await query(tx.deps.query,
