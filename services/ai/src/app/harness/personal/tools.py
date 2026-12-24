@@ -35,6 +35,7 @@ from app.harness.approval import (
 )
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_services, current_ai_gate
+from app.harness.card_rows import kst_times
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
@@ -702,8 +703,10 @@ def free_slots(
 
 
 def _calendar_event_line(event: dict[str, Any]) -> str:
+    # The times stand inside a longer text, so they are converted here.
+    starts, ends = kst_times(event.get("startsAt")), kst_times(event.get("endsAt"))
     return (
-        f"- id={event.get('id')} {event.get('startsAt') or ''} ~ {event.get('endsAt') or ''} "
+        f"- id={event.get('id')} {starts or ''} ~ {ends or ''} "
         f"{event.get('title') or ''}"
     )
 
@@ -784,7 +787,7 @@ async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
 async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
     bot = ctx.bot_id or "push"
     try:
-        return await ctx.core.call(
+        booked = await ctx.core.call(
             "POST",
             f"/api/v1/internal/bots/{bot}/followups",
             user_id=ctx.user_id,
@@ -800,6 +803,7 @@ async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str
             "error": "FOLLOWUP_LIMIT",
             "text": "예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.",
         }
+    return {**booked, "what_happens": "그 시각이 되면 Bot이 먼저 확인하고 이 대화에 글을 남겨요."}
 
 
 async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
@@ -820,7 +824,7 @@ async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any
     files = [
         {
             "id": str(item.get("id") or ""),
-            "name": as_data(str(item.get("name") or ""), "google_drive"),
+            "name": str(item.get("name") or ""),
             "mimeType": str(item.get("mimeType") or ""),
             "status": str(item.get("status") or ""),
         }
@@ -875,7 +879,7 @@ async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, An
             raise
         return {"error": err.code}
     return {"pages": [
-        {"id": str(page.get("id") or ""), "title": as_data(str(page.get("title") or ""), "notion")}
+        {"id": str(page.get("id") or ""), "title": str(page.get("title") or "")}
         for page in result.get("pages") or [] if isinstance(page, dict)]}
 
 
@@ -1285,6 +1289,7 @@ async def _edit_document(ctx: ToolContext, args: EditDocumentArgs) -> dict:
         }) or {}
         if answer.get("option_id") != "apply":
             return {"skipped": True}
+        ctx.approved = True
     diff = _diff(args)
     target = (
         {"postingId": str(args.posting_id)} if args.posting_id
@@ -1515,7 +1520,7 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
     result = {"items": items}
     if cross:
         result["text"] = as_data(
-            json.dumps(items, ensure_ascii=False), "cross_bot_memory", None)
+            json.dumps(kst_times(items), ensure_ascii=False), "cross_bot_memory", None)
     return result
 
 
@@ -1523,7 +1528,9 @@ async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     from app.harness.personal.memories import forget
     return await forget(
         ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
-        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
+        user_request=ctx.approved or (
+            ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE),
+        card_id=approval_id_for(ctx.job_id, ctx.tool_call_id) if ctx.approved else None,
     )
 
 

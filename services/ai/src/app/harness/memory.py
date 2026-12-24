@@ -40,6 +40,9 @@ TOOL_PREVIEW_TOKENS = 1_500
 _TRUNCATED_MARK = "길이 제한으로 잘림"
 _OLD_SHORTENED_MARK = "생략됨: 원래"
 _DATA_BLOCK = re.compile(r"^(<data\b[^>]*>\n?)([\s\S]*?)(\n?</data>)$")
+# The line graph.py puts behind the block of a result whose card the user approved. as_data defuses
+# tags in a result, so only that line can follow the closing tag.
+_CARD_LINE = re.compile(r"\n</data>(\n\[시스템\] [^\n]*)\Z")
 _TRUNCATION_RE = re.compile(r"\n?…\(길이 제한으로 잘림, 원문 \d+자\)\s*$")
 _OLD_SHORTENED_RE = re.compile(
     r"\n?…\(생략됨: 원래 \d+자\. 필요하면 읽기 도구를 같은 인자로 다시 호출하세요\)\s*$"
@@ -107,6 +110,12 @@ def message_text(message) -> str:
     return text
 
 
+def split_card_line(text: str) -> tuple[str, str]:
+    """A tool message's text as (the result, the line behind it)."""
+    found = _CARD_LINE.search(text)
+    return (text, "") if found is None else (text[:found.start(1)], found.group(1))
+
+
 def _is_shortened(text: str) -> bool:
     return _TRUNCATED_MARK in text or _OLD_SHORTENED_MARK in text
 
@@ -119,9 +128,11 @@ def _shorten_tool_message(message, max_tokens: int):
     original = (getattr(message, "additional_kwargs", None) or {}).get(
         "original_tool_result"
     )
+    content, line = split_card_line(message_text(message))
     if not isinstance(original, str):
-        original = message_text(message)
-    text = _strip_truncation(message_text(message))
+        original = content
+    text = _strip_truncation(content)
+    max_tokens = max(1, max_tokens - estimate_tokens(line))
     block = _DATA_BLOCK.match(text.rstrip())
     if block:
         head, body, tail = block.groups()
@@ -134,7 +145,7 @@ def _shorten_tool_message(message, max_tokens: int):
         **(getattr(message, "additional_kwargs", None) or {}),
         "original_tool_result": original,
     }
-    return message.model_copy(update={"content": short, "additional_kwargs": kwargs})
+    return message.model_copy(update={"content": short + line, "additional_kwargs": kwargs})
 
 
 def shorten_tool_results(messages: list) -> list:

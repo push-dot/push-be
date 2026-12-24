@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import random
+from uuid import UUID
+
 import pytest
 from pydantic import BaseModel
 
@@ -50,3 +53,25 @@ def test_ordinary_text_is_allowed(value):
 
 def test_guard_reads_nested_values_and_supports_one_argument():
     assert outbound_guard({"outer": ["ok", {"memo": "900101-1234567"}]}) == ["rrn"]
+
+
+_ID = "9c7d498a-8f76-4c87-9642-74036988f668"
+
+
+def test_an_id_alone_is_not_an_account_number():
+    rng = random.Random(1)
+    ids = [str(UUID(int=rng.getrandbits(128), version=4)) for _ in range(20_000)]
+
+    refused = [value for value in ids if outbound_guard("upsert_task", {"task_id": value})]
+
+    assert refused == []
+    assert outbound_guard("upsert_task", {"task_id": _ID.upper()}) == []
+
+
+@pytest.mark.parametrize("value", [
+    f"할 일 {_ID} 계좌 110-123-456789",
+    f"할 일 {_ID}",
+    "110-123-456789",
+])
+def test_an_account_number_or_an_id_inside_text_is_still_looked_at(value):
+    assert outbound_guard("create_post", {"text": value}) == ["account"]
