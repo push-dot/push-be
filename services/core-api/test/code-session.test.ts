@@ -71,6 +71,7 @@ test("start_code opens a signed code session and does not resume the bot", async
   const env: CoreEnv = {
     APP_ENV: "production",
     CODE_ENABLED: "true",
+    OPENROUTER_PROVISIONING_KEY: "made-up",
     CODE_HMAC_SECRET: SECRET,
     CODE: {
       fetch: async (input) => {
@@ -110,6 +111,7 @@ test("FREE cannot start a code session and the card stays pending", async () => 
   const env: CoreEnv = {
     APP_ENV: "production",
     CODE_ENABLED: "true",
+    OPENROUTER_PROVISIONING_KEY: "made-up",
     CODE_HMAC_SECRET: SECRET,
     CODE: { fetch: async () => { called += 1; return new Response("{}", { status: 201 }); } },
   };
@@ -125,7 +127,7 @@ test("FREE cannot start a code session and the card stays pending", async () => 
 test("a missing code-api rolls the approval back", async () => {
   resetLimits();
   const db = fake("ULTRA");
-  const res = await handle(request(), { APP_ENV: "production", CODE_ENABLED: "true" }, { query: db.query, now: () => NOW });
+  const res = await handle(request(), { APP_ENV: "production", CODE_ENABLED: "true", OPENROUTER_PROVISIONING_KEY: "made-up" }, { query: db.query, now: () => NOW });
   assert.equal(res.status, 503);
   assert.equal(db.state.status, "PENDING");
   assert.equal(db.state.jobs, 0);
