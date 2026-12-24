@@ -92,6 +92,7 @@ from app.harness.tools import (
 )
 from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
 from app.infrastructure.store_chat_jobs import user_message_id
+from app.jsonutil import to_jsonable
 
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
@@ -1771,8 +1772,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             working(tool_status(tool.name))
             started = _utc_now()
             emit(_tool_event(tool.name, "run", summary, tool.tier.value, started_at=started))
-            result = await tool.run(
-                _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
+            ctx = _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE)
+            result = to_jsonable(await tool.run(ctx, args))
             ok = "error" not in result
             emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result,
                              started_at=started))

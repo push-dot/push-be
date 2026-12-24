@@ -19,6 +19,7 @@ from app.domain.resident_number import mask_resident_numbers_in
 from app.framework.log_event import TOOL_RETRIED, log_event
 from app.harness.core_client import CoreError
 from app.harness.policy import Exposure, Tier
+from app.jsonutil import to_jsonable
 
 if TYPE_CHECKING:
     from app.harness.core_client import CoreClient
@@ -128,7 +129,7 @@ async def run_tool(tool: ToolSpec, ctx: ToolContext, args: BaseModel) -> tuple[d
         if stored is not None:
             return stored, True
     try:
-        result = await tool.run(ctx, args)
+        result = to_jsonable(await tool.run(ctx, args))
         if tool.audit is not None:
             try:
                 await tool.audit(ctx, args, result)

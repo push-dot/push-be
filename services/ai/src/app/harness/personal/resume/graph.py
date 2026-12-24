@@ -111,6 +111,7 @@ from app.harness.tools import (
     to_structured_tool,
 )
 from app.harness.turn import _CAP, turn_model
+from app.jsonutil import to_jsonable
 
 _ORDER = (
     "mode_select",
@@ -2156,7 +2157,8 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
         async def read(attachment_id: str) -> dict:
             spec = _READ_TOOLS["parse_attachment"]
             args = spec.args_model.model_validate({"attachment_id": attachment_id})
-            return await spec.run(ctx, args)
+            result: dict = to_jsonable(await spec.run(ctx, args))
+            return result
 
         return read
 
