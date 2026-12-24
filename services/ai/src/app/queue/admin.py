@@ -226,6 +226,21 @@ class AdminJobs:
         await self.conn.execute(
             "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "
             "WHERE status = 'PENDING' AND expires_at < $1", now)
+        # A forget_memory card has no lifetime of its own.
+        await self.conn.execute(
+            "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "
+            "WHERE tool_name = 'forget_memory' AND status = 'PENDING' AND expires_at IS NULL "
+            "AND created_at < $1::timestamptz - interval '7 days'", now)
+        # An approved card whose run has not deleted yet still needs the hash, so it gets an hour.
+        # shortcut: reads the whole table, add a partial index when approvals has many rows
+        await self.conn.execute(
+            "UPDATE approvals SET tool_args = tool_args - 'memory_hash' "
+            "WHERE tool_name = 'forget_memory' AND jsonb_typeof(tool_args) = 'object' "
+            "AND tool_args ? 'memory_hash' "
+            "AND (status IN ('REJECTED', 'SUPERSEDED', 'EXPIRED', 'DENIED') "
+            "OR (status IN ('APPROVED', 'CONSUMED') "
+            "AND updated_at < $1::timestamptz - interval '1 hour'))",
+            now)
 
     async def expire_handovers(self, now) -> int:
         error = json.dumps({
