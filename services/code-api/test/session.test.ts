@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import type { Action } from "../src/actions.ts";
 import { HttpError } from "../src/http.ts";
-import type { AgentRunner, RunInput } from "../src/runner.ts";
+import type { AgentRunner, RunInput, RunnerEvent } from "../src/runner.ts";
 import { pluginSnapshot } from "../src/runner.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { SessionRuntime, capsOf } from "../src/session.ts";
@@ -792,4 +792,58 @@ test("tokens after the run cap are stored, streamed and saved in full", async ()
   assert.equal(events.filter((event) => event.kind === "token").length, 5);
   const messages = await store.listMessages(id);
   assert.equal(messages[1]?.body, parts.join(""));
+});
+
+const TOOL: RunnerEvent = { kind: "tool", payload: { name: "bash", status: "completed", input: {} } };
+const say = (text: string): RunnerEvent => ({ kind: "token", payload: { text } });
+
+/** One run per script. Each time the streamed, the stored and the saved text must be the same characters. */
+async function answersOf(...scripts: Array<Array<RunnerEvent>>): Promise<Array<Array<string>>> {
+  const store = new MemoryStore();
+  const left = [...scripts];
+  const runner: AgentRunner = {
+    async run(_input, emit) {
+      for (const event of left.shift() ?? []) {await emit(event);}
+      await emit({ kind: "done", payload: { summary: "ok" } });
+      return "completed";
+    },
+  };
+  const rt = runtime(store, runner);
+  const id = await sessionId(store);
+  const answers: Array<Array<string>> = [];
+  for (const [index] of scripts.entries()) {
+    const before = await store.maxEventSeq(id);
+    const stream = await textOf(await call(rt, "/message", "POST", USER, id, JSON.stringify({ text: `run ${index}` })));
+    const tokens = (await store.eventsAfter(id, before)).filter((event) => event.kind === "token");
+    const texts = tokens.map((event) => String(event.payload.text));
+    for (const text of texts) {assert.ok(stream.includes(`"text":${JSON.stringify(text)}`), `not streamed: ${JSON.stringify(text)}`);}
+    assert.equal((await store.listMessages(id)).at(-1)?.body, texts.join(""));
+    answers.push(texts);
+  }
+  return answers;
+}
+
+test("a text after a tool call starts a new paragraph in the stream, the stored event and the saved message", async () => {
+  assert.deepEqual(await answersOf([say("하나."), TOOL, say("둘.")]), [["하나.", "\n\n둘."]]);
+  assert.deepEqual(await answersOf([say("하나."), TOOL, TOOL, say("둘.")]), [["하나.", "\n\n둘."]]);
+  assert.deepEqual(await answersOf([say("하나."), TOOL, say("둘."), TOOL, say("셋.")]), [["하나.", "\n\n둘.", "\n\n셋."]]);
+});
+
+test("no break before the first text of a run, also in the second run of a session", async () => {
+  assert.deepEqual(await answersOf([TOOL, say("하나.")]), [["하나."]]);
+  assert.deepEqual(
+    await answersOf([say("하나."), TOOL, say("둘."), TOOL], [say("셋."), TOOL, say("넷.")], [TOOL, say("다섯.")]),
+    [["하나.", "\n\n둘."], ["셋.", "\n\n넷."], ["다섯."]],
+  );
+});
+
+test("texts without a tool call between them stay joined as they are", async () => {
+  assert.deepEqual(await answersOf([say("하"), say("나."), TOOL, say("둘"), say(".")]), [["하", "나.", "\n\n둘", "."]]);
+});
+
+test("line breaks that are already there count toward the two", async () => {
+  assert.deepEqual(await answersOf([say("하나.\n\n"), TOOL, say("둘.")]), [["하나.\n\n", "둘."]]);
+  assert.deepEqual(await answersOf([say("하나."), TOOL, say("\n\n둘.")]), [["하나.", "\n\n둘."]]);
+  assert.deepEqual(await answersOf([say("하나.\n"), TOOL, say("둘.")]), [["하나.\n", "\n둘."]]);
+  assert.deepEqual(await answersOf([say("하나.\n"), TOOL, say("\n둘.")]), [["하나.\n", "\n둘."]]);
 });

@@ -85,6 +85,12 @@ function terminalEnd(kind: EventKind, payload: JsonObject): RunEnd | null {
   return null;
 }
 
+/** A text that follows a tool call starts a new paragraph. Line breaks already at the joint count toward the two. */
+function newParagraph(before: string, text: string): string {
+  const joint = before.slice(before.trimEnd().length) + text.slice(0, text.length - text.trimStart().length);
+  return "\n".repeat(Math.max(0, 3 - joint.split("\n").length)) + text;
+}
+
 function frame(event: CodeEvent): string {
   const body = { ...event.payload, type: event.kind, seq: event.seq, at: event.createdAt };
   return `id: ${event.seq}\ndata: ${JSON.stringify(body)}\n\n`;
@@ -320,8 +326,16 @@ export class SessionRuntime {
         input.attachments = files;
       }
       const cap = new RunOutputCap();
+      let afterTool = false;
       const outcome = await this.runner.run(input, async (event) => {
-        for (const out of cap.admit(event.kind, event.payload)) {
+        let { payload } = event;
+        if (event.kind === "tool") {afterTool = true;}
+        if (event.kind === "token" && typeof payload.text === "string") {
+          const before = tokens.at(-1);
+          if (afterTool && before !== undefined) {payload = { ...payload, text: newParagraph(before, payload.text) };}
+          afterTool = false;
+        }
+        for (const out of cap.admit(event.kind, payload)) {
           const kept = await this.record(sessionId, out.kind, out.payload);
           if (kept && out.kind === "token" && typeof out.payload.text === "string") {tokens.push(out.payload.text);}
         }
