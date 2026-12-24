@@ -44,6 +44,7 @@ from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
+from app.harness.personal.terms import terms_apply
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
 from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
@@ -846,7 +847,7 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
 
 
 # The answers of core the model can explain to the user.
-_NOTION_ERRORS = {"NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED", "PAGE_NOT_SELECTED"}
+_NOTION_ERRORS = {"FEATURE_DISABLED", "NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED", "PAGE_NOT_SELECTED"}
 
 
 async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
@@ -897,7 +898,8 @@ def _items(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[str, Any]:
-    if not _flag_on("GITHUB_READ_ENABLED"):
+    # Core does not ask about the terms on repo-files (Code reads it too), so it is asked here.
+    if not _flag_on("GITHUB_READ_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     result = await ctx.core.call(
         "GET",
@@ -918,13 +920,18 @@ async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[st
 async def _github_read_file(ctx: ToolContext, args: GitHubReadArgs) -> dict[str, Any]:
     if not _flag_on("GITHUB_READ_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "GET",
-        "/api/v1/integrations/github/contents?"
-        + urlencode({"repo": args.repo, "path": args.path}),
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-    )
+    try:
+        result = await ctx.core.call(
+            "GET",
+            "/api/v1/integrations/github/contents?"
+            + urlencode({"repo": args.repo, "path": args.path}),
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+        )
+    except CoreError as err:
+        if err.code != "FEATURE_DISABLED":
+            raise
+        return {"error": err.code}
     if result.get("kind") == "dir":
         raw_entries = result.get("entries")
         entries: list[Any] = raw_entries if isinstance(raw_entries, list) else []
@@ -1537,6 +1544,8 @@ async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict
 
 
 async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import list_tasks
     return {"items": await list_tasks(
         ctx.db, ctx.user_id, _memory_scope(ctx),
@@ -1544,6 +1553,8 @@ async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
 
 
 async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import upsert_task
     return await upsert_task(
         ctx.db, ctx.user_id, _memory_scope(ctx),
@@ -1560,6 +1571,8 @@ async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]
 
 
 async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.suggestions import create_suggestion
     return await create_suggestion(
         ctx,
@@ -1572,6 +1585,8 @@ async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
 
 
 async def _offer_check(ctx: ToolContext, args: OfferCheckArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.suggestions import offer_check
     return await offer_check(ctx, title=args.title, question=args.question)
 

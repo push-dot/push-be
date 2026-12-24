@@ -9,6 +9,8 @@ import os
 # Code and the site tools are off on production, which is the default; their own tests turn them off again.
 os.environ.setdefault("CODE_ENABLED", "true")
 os.environ.setdefault("REAL_POSTINGS_ENABLED", "true")
+# Terms 1.4 in effect, so every test user has what they describe; test_terms_1_4.py moves the day itself.
+os.environ.setdefault("TERMS_1_4_PUBLISHED_ON", "2026-01-01")
 
 from push_agent.harness.spec import register  # noqa: E402
 

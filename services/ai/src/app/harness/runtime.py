@@ -47,6 +47,7 @@ from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
 from app.harness.personal.connections import unconnected
+from app.harness.personal.terms import terms_apply
 from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.upcoming import upcoming_context
 from app.harness.policy import Tier
@@ -729,6 +730,7 @@ class HarnessRuntime:
             if spec.id == "personal":
                 state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
                 state["memory_on"] = await switch_state(self.svc.db, payload.get("user_id"))
+                state["terms_new"] = await terms_apply(self.svc.db, payload.get("user_id"))
             if (spec.id == "personal" and state["messages"]
                         and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(

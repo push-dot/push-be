@@ -10,6 +10,7 @@ from app.clock import utcnow
 from app.harness.code_client import CodeClient, CodeError, code_from_env
 from app.harness.approvals import insert_chat_approval
 from app.harness.card_rows import LABELS
+from app.harness.personal.terms import terms_apply
 from app.harness.status import waiting
 from app.harness.tools import ToolContext, emit
 from app.korean_style import PLAN_STYLE
@@ -212,7 +213,10 @@ def tap_failure(error: str) -> str:
 
 async def ask_open_code(db, state: dict, plan: str) -> None:
     """Shows the Code-or-close card under the plan. It is asked in every access mode: no graph
-    gate answers it, so the user's tap is the only way a Code session opens."""
+    gate answers it, so the user's tap is the only way a Code session opens. No card while Code
+    is off for the user."""
+    if await _code_closed(db, state.get("user_id")):
+        return
     choice = {
         "type": "choice",
         "id": open_code_choice_id(str(state.get("conversation_id")), str(state.get("job_id"))),
@@ -269,9 +273,13 @@ def code_off() -> bool:
     return env.get("APP_ENV", "production") != "development" and env.get("CODE_ENABLED") != "true"
 
 
+async def _code_closed(db, user_id) -> bool:
+    return code_off() or not await terms_apply(db, user_id)
+
+
 async def code_refusal(db, user_id: str, conversation_id: str, job_id: str) -> dict | None:
     """Why no Code session can open for this turn, checked before the user is asked anything."""
-    if code_off():
+    if await _code_closed(db, user_id):
         return {
             "error": "CODE_UNAVAILABLE",
             "message": "Code is not available yet on any plan. Say that in your reply; suggest no upgrade.",
