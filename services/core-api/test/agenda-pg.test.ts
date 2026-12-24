@@ -361,3 +361,96 @@ test("a user deletes a suggestion and a task; the key of the suggestion stays hi
   const hidden = await pg.query("SELECT action FROM check_feedback WHERE user_id = $1 AND item_key = 'suggestion:x' AND expires_at > now() + interval '29 days'", [user.id]);
   assert.deepEqual(hidden.rows.map((row) => row.action), ["hide"]);
 });
+
+test("a suggestion tied to a time leaves the list when the time is over", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const pg = db.pg;
+  const user = await db.person("PRO");
+  const other = await db.person("FREE");
+  // 00:30 on 25 December in Seoul, still the 24th in UTC.
+  const now = new Date("2026-12-24T15:30:00.000Z");
+  const before = "2026-12-24T14:00:00.000Z";
+  const after = "2026-12-24T17:00:00.000Z";
+
+  const job = crypto.randomUUID();
+  const application = crypto.randomUUID();
+  await pg.query(
+    "INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) VALUES ($1, $2, 'Acme', 'Backend', 'TEXT', 's')",
+    [job, user.id]);
+  // REJECTED: no unchecked checklist items beside the suggestions.
+  await pg.query(
+    "INSERT INTO applications (id, user_id, job_id, company, title, stage) VALUES ($1, $2, $3, 'Acme', 'Backend', 'REJECTED')",
+    [application, user.id, job]);
+  const event = async (owner: string, startsAt: string, endsAt: string, id: string = crypto.randomUUID()): Promise<string> => {
+    await pg.query(
+      "INSERT INTO calendar_events (id, user_id, type, title, starts_at, ends_at) VALUES ($1, $2, 'INTERVIEW', 'e', $3, $4)",
+      [id, owner, startsAt, endsAt]);
+    return id;
+  };
+  const interview = async (scheduledAt: string): Promise<string> => {
+    const id = crypto.randomUUID();
+    await pg.query(
+      "INSERT INTO interviews (id, user_id, application_id, title, scheduled_at) VALUES ($1, $2, $3, 'i', $4)",
+      [id, user.id, application, scheduledAt]);
+    return id;
+  };
+  const closed = await db.posting("Closed Co");
+  await pg.query("UPDATE job_postings SET closed_at = $2 WHERE id = $1", [closed, before]);
+  const open = await db.posting("Open Co");
+
+  const open_: Array<string> = [];
+  const over: Array<string> = [];
+  const add = async (list: Array<string>, key: string, kind: string | null = null, sourceId: string | null = null) => {
+    const result = await pg.query(
+      "INSERT INTO bot_suggestions (user_id, item_key, title, source_kind, source_id) VALUES ($1, $2, 't', $3, $4) RETURNING id",
+      [user.id, `suggestion:${key}`, kind, sourceId]);
+    list.push(String(result.rows[0]?.id));
+  };
+  // a. the day in the key
+  await add(over, "day:2026-12-24");
+  await add(open_, "day:2026-12-25");
+  await add(open_, "made-up:2026-13-99");
+  // b. calendar event
+  await add(over, "b-ended", "calendar_event", await event(user.id, before, before));
+  await add(over, "b-deleted", "calendar_event", crypto.randomUUID());
+  await add(over, "b-no-uuid", "calendar_event", "not-a-uuid");
+  await add(over, "b-others", "calendar_event", await event(other.id, after, after));
+  await add(open_, "b-running", "calendar_event", await event(user.id, before, after));
+  // c. interview, by interview id or event id
+  await add(over, "c-interview", "interview", await interview(before));
+  await add(over, "c-event", "interview", await event(user.id, before, before));
+  await add(open_, "c-later", "interview", await interview(after));
+  await add(open_, "c-unknown", "interview", "not-a-uuid");
+  await add(open_, "c-others", "interview", await event(other.id, before, before));
+  // d. posting
+  await add(over, "d-closed", "posting", closed);
+  await add(open_, "d-open", "posting", open);
+  await add(open_, "d-no-uuid", "posting", "not-a-uuid");
+
+  const read = async (tab: string, at: Date) => {
+    const res = await db!.call(user, "GET", `/me/agenda?tab=${tab}&limit=100`, undefined, { now: () => at });
+    assert.equal(res.status, 200);
+    const payload = res.body.data;
+    assert.ok(isJsonObject(payload));
+    return {
+      count: countsOf(payload).needsMe,
+      ids: itemsOf(sectionOf(payload, "needs_me")).map((item) => String(item.id)),
+    };
+  };
+  const list = await read("needs_me", now);
+  assert.deepEqual([...list.ids].sort(), [...open_].sort());
+  assert.equal(list.count, open_.length);
+  const first = await read("all", now);
+  assert.equal(first.count, open_.length);
+  assert.deepEqual(first.ids, list.ids.slice(0, 5));
+
+  // Before the events end and on the earlier day, the same rows are on the list.
+  const earlier = await read("needs_me", new Date("2026-12-24T13:00:00.000Z"));
+  const [dayOver, ended, , , , interviewOver, eventOver] = over;
+  for (const id of [dayOver, ended, interviewOver, eventOver]) {
+    assert.ok(earlier.ids.includes(String(id)));
+  }
+  assert.equal(earlier.count, earlier.ids.length);
+  const rows = await pg.query("SELECT status FROM bot_suggestions WHERE user_id = $1", [user.id]);
+  assert.equal(rows.rows.filter((row) => row.status === "active").length, over.length + open_.length);
+});

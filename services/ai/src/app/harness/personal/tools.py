@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 from collections.abc import Awaitable, Callable
@@ -43,6 +44,7 @@ from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
 from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
+from app.harness.personal.connections import unconnected
 from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
 from app.harness.personal.terms import terms_apply
@@ -62,6 +64,32 @@ from app.jsonutil import to_jsonable
 
 class EmptyArgs(BaseModel):
     pass
+
+
+_DOCUMENT_TARGETS = ("resume", "portfolio", "cover_letter")
+
+
+class StartDocumentArgs(BaseModel):
+    targets: list[Literal["resume", "portfolio", "cover_letter"]] = Field(
+        default_factory=list,
+        description="사용자가 말한 서류. 이력서는 resume, 포트폴리오는 portfolio, "
+                    "자기소개서(cover letter)는 cover_letter. "
+                    "참고 자료로만 말한 서류는 넣지 않아요. 말하지 않았으면 비워요.")
+    experience_in_message: bool = Field(
+        default=False,
+        description="사용자가 이번 메시지에 자기 경력이나 경험을 직접 적었으면 true")
+
+    # A model mistake drops the value instead of failing the call.
+    @field_validator("targets", mode="before")
+    @classmethod
+    def _known(cls, value: Any) -> list[str]:
+        items = value if isinstance(value, list) else [value]
+        return [item for item in items if item in _DOCUMENT_TARGETS]
+
+    @field_validator("experience_in_message", mode="before")
+    @classmethod
+    def _flag(cls, value: Any) -> bool:
+        return value is True or str(value).strip().lower() == "true"
 
 
 class PostingId(BaseModel):
@@ -397,10 +425,16 @@ class RecentOutcomesArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
 
 
+_SUGGESTION_DATE_RULE = (
+    "며칠 동안 목록에 남아요. 날짜는 '12월 24일 오전 10시'처럼 쓰고, "
+    "오늘, 내일, 며칠 남았다는 말은 쓰지 않아요."
+)
+
+
 class SuggestArgs(BaseModel):
     item_key: str = Field(min_length=1, max_length=200, description="제안을 구분하는 키")
-    title: str = Field(min_length=1, max_length=300)
-    body: str = Field(default="", max_length=2000)
+    title: str = Field(min_length=1, max_length=300, description=_SUGGESTION_DATE_RULE)
+    body: str = Field(default="", max_length=2000, description=_SUGGESTION_DATE_RULE)
     source_kind: str | None = Field(default=None, max_length=40)
     source_id: str | None = Field(default=None, max_length=200)
 
@@ -1368,7 +1402,42 @@ def _draft_offer(saved: dict) -> list[str]:
     return said
 
 
-async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
+_HAS_MATERIAL = """SELECT
+  EXISTS (SELECT 1 FROM sources WHERE user_id = $1)
+  OR EXISTS (SELECT 1 FROM documents WHERE user_id = $1 AND status <> 'ARCHIVED')
+  OR EXISTS (SELECT 1 FROM career_evidence WHERE user_id = $1 AND NOT archived)
+  OR EXISTS (SELECT 1 FROM user_links WHERE user_id = $1 AND kind = 'github' AND ai_read
+             AND deleted_at IS NULL) AS found"""
+_TURN_MATERIAL = (
+    "posting", "postingId", "requirements", "pages", "links", "attachments", "documentId",
+    "document", "markdown", "text", "github",
+)
+_NOTHING_NOTE = (
+    "[시스템] 아직 서류를 쓸 자료가 없어요. 카드는 나가지 않았어요. "
+    "한 번의 짧은 답으로, 서류를 쓰려면 이력서 파일을 올리거나 "
+    "경력과 경험을 메시지에 적어 달라고 말해요. "
+    "공고 링크가 있으면 같이 보내 달라고 덧붙여요. 만들었다거나 시작했다고 말하지 않아요."
+)
+
+
+async def _nothing_to_start_from(ctx: ToolContext) -> bool:
+    """True only when it is certain; any doubt or failed read starts the flow."""
+    if ctx.db is None or any(ctx.inputs.get(key) for key in _TURN_MATERIAL):
+        return False
+    if re.search(r"https?://", ctx.user_text or "", re.IGNORECASE):
+        return False
+    try:
+        row = await ctx.db.q().fetchrow(_HAS_MATERIAL, UUID(str(ctx.user_id)))
+        if row is None or row["found"] is not False:
+            return False
+    except Exception:
+        logging.getLogger(__name__).warning("materials not read", exc_info=True)
+        return False
+    # A failed connections read reports none unconnected, which also starts the flow.
+    return {"github", "notion", "drive"} <= set(await unconnected(ctx.db, ctx.user_id))
+
+
+async def _start_document(ctx: ToolContext, args: StartDocumentArgs) -> dict:
     saved = _resume_saved(await _resume_row(ctx))
     # The agent speaks once after a flow ends; the turn's old request must not restart it
     # and wipe the result.
@@ -1401,10 +1470,18 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
         waiting(choice["id"], "answer")
         emit(choice)
         return {"choice": choice}
-    state = {"status": "active", "phase": "mode_select"}
+    if not args.experience_in_message and await _nothing_to_start_from(ctx):
+        return {"error": "NOTHING_TO_START_FROM", "note": _NOTHING_NOTE}
+    state: dict[str, Any] = {"status": "active", "phase": "mode_select"}
     named = named_document_language(ctx.user_text or "")
     if named is not None:
         state["inputs"] = {"document_language": named}
+    if args.targets:
+        state["output_targets"] = [item for item in _DOCUMENT_TARGETS if item in args.targets]
+    if args.experience_in_message:
+        from app.harness.personal.resume.graph import merge_inputs
+
+        state["inputs"] = merge_inputs(state.get("inputs") or {}, {"text": ctx.user_text})
     await drop_flow_notes(ctx.db, ctx.conversation_id)
     await ctx.db.q().execute(
         "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
@@ -2048,7 +2125,8 @@ PERSONAL_TOOLS = [
           write=True, drop=("event_id",), revision=True),
     _spec("edit_document", Tier.SAFE_WRITE, EditDocumentArgs, _edit_document,
           "서류에서 이 부분을 고쳐요", "DOCUMENT_EDIT"),
-    _spec("start_document", Tier.SAFE_WRITE, EmptyArgs, _start_document, "새 서류 작성을 시작해요"),
+    _spec("start_document", Tier.SAFE_WRITE, StartDocumentArgs, _start_document,
+          "새 서류 작성을 시작해요"),
     _spec("prepare_interview", Tier.SAFE_WRITE, PrepareArgs, _prepare_interview, "면접 준비를 시작해요"),
     _spec("remember", Tier.SAFE_WRITE, RememberArgs, _remember, "이 내용을 기억해요"),
     _spec("recall_memories", Tier.READ, RecallMemoriesArgs, _recall_memories,
