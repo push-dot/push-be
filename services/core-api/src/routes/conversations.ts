@@ -593,6 +593,9 @@ const selectedOptions = (body: JsonObject, allowed: Array<string>) => {
   return { optionId: single };
 };
 
+// A refused forget_memory card drops the hash at once; the AI sweep that would do it runs hourly.
+const DROP_REFUSED_HASH = "tool_args = CASE WHEN tool_name = 'forget_memory' AND jsonb_typeof(tool_args) = 'object' THEN tool_args - 'memory_hash' ELSE tool_args END";
+
 export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: string): Promise<Response> => {
   const conversationId = requireUuid(idRaw, "id");
   const approvalId = requireUuid(approvalRaw, "approvalId");
@@ -611,7 +614,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   // 닫기 on an expired card answers reject. It closes the card and resumes nothing.
   if (expired && optionId === "reject") {
     const closed = await one(ctx.deps.query,
-      "UPDATE approvals SET status = 'REJECTED', option_id = $2, decided_at = now(), decided_by = $3, updated_at = now(), revision = revision + 1 WHERE id = $1 AND status IN ('PENDING', 'EXPIRED') RETURNING id",
+      `UPDATE approvals SET status = 'REJECTED', option_id = $2, decided_at = now(), decided_by = $3, updated_at = now(), revision = revision + 1, ${DROP_REFUSED_HASH} WHERE id = $1 AND status IN ('PENDING', 'EXPIRED') RETURNING id`,
       [approvalId, optionId, ctx.user.id]);
     if (!closed) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
     return data(200, { id: approvalId, status: "REJECTED", optionId }, ctx.rid);
@@ -639,7 +642,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   }
   const status = kind === "TOOL_ACTION" && optionId === "reject" ? "REJECTED" : "APPROVED";
   const updated = await one(ctx.deps.query,
-    "UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1 WHERE id = $3 AND status = 'PENDING' RETURNING id",
+    `UPDATE approvals SET status = $1, option_id = $2, decided_at = now(), decided_by = $4, updated_at = now(), revision = revision + 1${status === "REJECTED" ? `, ${DROP_REFUSED_HASH}` : ""} WHERE id = $3 AND status = 'PENDING' RETURNING id`,
     [status, optionId, approvalId, ctx.user.id]);
   if (!updated) {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   const result = { id: approvalId, status, optionId, ...(picked.optionIds ? { optionIds: picked.optionIds } : undefined) };

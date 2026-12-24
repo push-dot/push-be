@@ -177,6 +177,24 @@ async def test_the_hash_is_stored_only_until_the_delete(db):
 
 
 @tasks_pg.pytestmark
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("UPDATE user_memories SET text = '길게 답해 주세요' WHERE id = $1", "CHANGED"),
+        ("DELETE FROM user_memories WHERE id = $1", None),
+    ],
+    ids=["changed", "gone"],
+)
+async def test_the_hash_goes_when_the_approved_card_deletes_nothing(db, change, reason):
+    _user, graph, model, card = await _asked(db)
+    await db.q().execute(change, FIRST)
+    await _answer(graph)
+    result = _results(model)["c2"]
+    assert (result["forgotten"], result.get("reason")) == (False, reason)
+    assert await _card_args(db, card) == {"memory_id": str(FIRST)}
+
+
+@tasks_pg.pytestmark
 async def test_the_tap_covers_one_call_and_the_next_gets_its_own_card(db):
     user, graph, _model, _card = await _asked(db, {"tool_calls": [_forget("c3", SECOND)]})
     events = await _answer(graph)
