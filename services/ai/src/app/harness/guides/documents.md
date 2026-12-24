@@ -1,7 +1,7 @@
 <!-- tools: start_document, edit_document -->
 # 서류 작성·수정 절차
 
-1. 새 이력서, 포트폴리오, 자기소개서는 start_document로 시작해요. 공고나 자료에 맞춰 만들어 달라는 요청도 같아요.
+1. 새 이력서, 포트폴리오, 자기소개서는 start_document로 시작해요. 공고나 자료에 맞춰 만들어 달라는 요청도 같아요. start_document에는 사용자가 말한 서류를 targets에 넣어요. NOTHING_TO_START_FROM이면 자료를 달라고 한 번만 말해요.
 2. 있는 서류는 list_documents로 찾고 get_document로 읽어요. 긴 서류는 offset과 limit으로 나눠 읽고 next_offset을 따라가요.
 3. 서류를 고칠 때는 edit_document를 써요. 바꾸기 전에 읽기 도구로 지금 내용을 확인해요.
 4. 특정 공고에 맞출 때는 edit_document에 posting_id를 넣어요. 저장한 공고면 job_id를 넣어요.

@@ -92,6 +92,26 @@ const UNCHECKED_CHECKS = `SELECT a.id, k.key, a.updated_at
   ) AS k(key, done)
   WHERE a.user_id = $1 AND a.stage NOT IN ('ACCEPTED','REJECTED','WITHDRAWN') AND NOT k.done`;
 
+// $3 is the route's now. The key and source_id are free text: they compare as text. Only the posting part
+// casts source_id, after a form check, so that it can use the primary key of job_postings.
+const SUGGESTION_OPEN = `NOT COALESCE(
+      (bot_suggestions.item_key ~ ':[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        AND right(bot_suggestions.item_key, 10) < to_char($3::timestamptz AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD'))
+      OR (bot_suggestions.source_kind = 'calendar_event' AND NOT EXISTS (SELECT 1 FROM calendar_events e
+        WHERE e.user_id = bot_suggestions.user_id AND e.id::text = bot_suggestions.source_id
+          AND COALESCE(e.ends_at, e.starts_at) > $3::timestamptz))
+      OR (bot_suggestions.source_kind = 'interview' AND (
+        EXISTS (SELECT 1 FROM interviews i
+          WHERE i.user_id = bot_suggestions.user_id AND i.id::text = bot_suggestions.source_id
+            AND i.scheduled_at <= $3::timestamptz)
+        OR EXISTS (SELECT 1 FROM calendar_events e
+          WHERE e.user_id = bot_suggestions.user_id AND e.id::text = bot_suggestions.source_id
+            AND COALESCE(e.ends_at, e.starts_at) <= $3::timestamptz)))
+      OR (bot_suggestions.source_kind = 'posting' AND EXISTS (SELECT 1 FROM job_postings p
+        WHERE p.id = CASE WHEN bot_suggestions.source_id ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'
+          THEN bot_suggestions.source_id::uuid END AND p.closed_at IS NOT NULL)),
+    false)`;
+
 const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
     SELECT 'task' AS source, id::text AS id, updated_at AS at FROM bot_tasks
       WHERE user_id = $1 AND status IN ('open', 'waiting')
@@ -104,7 +124,7 @@ const NEEDS_ME_PAGE = `SELECT source, id, at FROM (
         AND (expires_at IS NULL OR expires_at > $3::timestamptz)
     UNION ALL
     SELECT 'suggestion', id::text, updated_at FROM bot_suggestions
-      WHERE user_id = $1 AND status = 'active'
+      WHERE user_id = $1 AND status = 'active' AND ${SUGGESTION_OPEN}
     UNION ALL
     SELECT 'application_check', id::text || ':' || key, updated_at FROM (${UNCHECKED_CHECKS}) AS checks
   ) AS items
@@ -135,7 +155,7 @@ const COUNTS = `SELECT
      + (SELECT count(*) FROM approvals WHERE user_id = $1 AND kind = ANY($2::text[]) AND status = 'PENDING'
         AND (expires_at IS NULL OR expires_at > $3::timestamptz))
      + (SELECT count(*) FROM (${UNCHECKED_CHECKS}) AS checks)
-     + (SELECT count(*) FROM bot_suggestions WHERE user_id = $1 AND status = 'active'))::int AS needs_me,
+     + (SELECT count(*) FROM bot_suggestions WHERE user_id = $1 AND status = 'active' AND ${SUGGESTION_OPEN}))::int AS needs_me,
     (SELECT count(*) FROM operations WHERE user_id = $1 AND status IN ('QUEUED', 'RUNNING') AND type <> 'CHAT_MESSAGE')::int AS in_progress,
     ((SELECT count(*) FROM bot_tasks WHERE user_id = $1 AND status = 'done'
         AND updated_at >= $4::timestamptz AND updated_at < $5::timestamptz)

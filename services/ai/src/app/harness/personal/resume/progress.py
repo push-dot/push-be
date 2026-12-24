@@ -50,8 +50,22 @@ def analyze_steps(
         not _github_page(str(url)) for url in pages
     )
     found = analysis if isinstance(analysis, dict) else {}
-    github = github_in or bool(found.get("github"))
-    posting = posting_in or bool(found.get("jobs"))
+    # The model returns empty shells ({"read_error": ...}, {"username": None}); those add no step.
+    repo = _dict(found.get("github"))
+    scanned = repo.get("repos_scanned")
+    github = github_in or bool(
+        repo.get("username") or repo.get("url") or repo.get("matched_repos")
+        or (isinstance(scanned, int) and scanned > 0)
+    )
+    job = _posting(found)
+    posting = (
+        posting_in
+        or any(job.get(key) for key in ("company", "title", "position", "role"))
+        or any(
+            isinstance(job.get(key), list) and job[key]
+            for key in ("required", "requirements", "preferred", "keywords")
+        )
+    )
     steps = [_RESUME]
     if github:
         steps.append(_GITHUB)
