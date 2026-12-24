@@ -7,6 +7,7 @@ import { data } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import { availableMicro } from "./jobs/credits.ts";
 import { ts } from "./page.ts";
+import { codeEnabled } from "./switches.ts";
 import type { CoreEnv, Ctx } from "./types.ts";
 
 /**
@@ -125,7 +126,7 @@ export const codeUse = async (q: Query, env: CoreEnv, userId: string, plan: stri
 export const purchasedLeft = async (q: Query, env: CoreEnv, userId: string, available: bigint): Promise<bigint> =>
   (await botTopups(q, userId, env.IAP_BOT_PRODUCT_TOPUP, available)).reduce((sum, item) => sum + item.left, 0n);
 
-/** GET /api/v1/me/code-limits. `blocked` is what a run that starts now would be refused with; ownKey is the same for runs on the user's own key. */
+/** GET /api/v1/me/code-limits. `blocked` is what a run that starts now would be refused with; ownKey is the same for runs on the user's own key; codeEnabled is whether a Code session can be opened, on any plan. */
 export const getCodeLimits = async (ctx: Ctx): Promise<Response> => {
   const q = ctx.deps.query;
   const purchased = await purchasedLeft(q, ctx.env, ctx.user.id, await availableMicro(q, ctx.user.id));
@@ -142,5 +143,6 @@ export const getCodeLimits = async (ctx: Ctx): Promise<Response> => {
     ...await shown("PUSH"),
     purchasedMicroCredits: Number(purchased),
     ownKey: ownKeysAvailable(ctx) ? await shown("OWN") : null,
+    codeEnabled: codeEnabled(ctx),
   }, ctx.rid);
 };
