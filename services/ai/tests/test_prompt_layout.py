@@ -1,11 +1,23 @@
 from __future__ import annotations
 
-from langchain_core.messages import HumanMessage, SystemMessage
+import pytest
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
 from app.framework.untrusted import DATA_RULE
-from app.harness.graph import astream_harness, build_harness_graph
+from app.harness.graph import (
+    _given_text,
+    _placeholders,
+    astream_harness,
+    build_harness_graph,
+)
 from app.harness.personal.prompt import (
     capability_block,
     fixed_system_message,
@@ -166,3 +178,97 @@ async def test_write_with_a_placeholder_never_runs(monkeypatch):
         and event.get("result", {}).get("error") == "PLACEHOLDER_ARGS"
         for event in events
     )
+
+
+class _AnyArgs(BaseModel):
+    value: str | list[str]
+
+
+_TITLE = "[네이버] 서류 마감"
+
+
+@pytest.mark.parametrize(
+    ("value", "messages", "refused"),
+    [
+        ("[회사명]에 지원해요", [], True),
+        ("안녕하세요 OOO님", [], True),
+        ("TODO", [], True),
+        (["[이름]"], [], True),
+        (_TITLE, [AIMessage(content=_TITLE)], True),
+        (["cover_letter"], [], False),
+        (["11111111-1111-4111-8111-111111111111"], [], False),
+        ("[포트폴리오](https://example.com/me)", [], False),
+        ("- [ ] 정리", [], False),
+        ("- [x] 정리", [], False),
+        (_TITLE, [HumanMessage(content=_TITLE + " 일정 넣어 줘")], False),
+        (_TITLE, [ToolMessage(content=_TITLE, tool_call_id="c0")], False),
+    ],
+)
+def test_which_arguments_hold_a_placeholder(
+    value: str | list[str], messages: list[BaseMessage], refused: bool
+) -> None:
+    given = _given_text({"messages": messages})
+    assert bool(_placeholders(_AnyArgs(value=value), given)) is refused
+
+
+async def _send_write(
+    monkeypatch: pytest.MonkeyPatch, value: str | list[str], calls: int
+) -> tuple[list[object], list[object]]:
+    """Send the same write call `calls` times; return what reached the tool and the refusals."""
+    from app.harness.personal import conversation_memory
+
+    async def no_recall(_db: object, _state: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(conversation_memory, "recall_lines", no_recall)
+    runs: list[object] = []
+
+    async def write(_ctx: ToolContext, args: BaseModel) -> dict[str, bool]:
+        assert isinstance(args, _AnyArgs)
+        runs.append(args.value)
+        return {"ok": True}
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("write_doc", Tier.SAFE_WRITE, _AnyArgs, write, lambda _args: "쓰기")],
+    )
+    chat = ScriptedChat(
+        [{"tool_calls": [{
+            "name": "write_doc", "args": {"value": value}, "id": f"c{n}", "type": "tool_call",
+        }]} for n in range(calls)] + [{"content": "끝"}]
+    )
+    graph = build_harness_graph(  # type: ignore[no-untyped-call]
+        spec, MemorySaver(), model=chat, db=_DB(), core=object())
+    payload = {
+        "messages": [HumanMessage(content="써 줘")],
+        "user_id": "11111111-1111-4111-8111-111111111111",
+        "conversation_id": "22222222-2222-4222-8222-222222222222",
+        "job_id": "33333333-3333-4333-8333-333333333333",
+        "access_mode": "AUTO",
+    }
+    refusals = [
+        event
+        async for event in astream_harness(  # type: ignore[no-untyped-call]
+            graph, payload, {"configurable": {"thread_id": "thread-1"}}
+        )
+        if event.get("type") == "tool"
+        and event.get("result", {}).get("error") == "PLACEHOLDER_ARGS"
+    ]
+    return runs, refusals
+
+
+async def test_the_same_placeholder_is_refused_on_the_second_try(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs, refusals = await _send_write(monkeypatch, "[회사명]에 지원해요", 2)
+    assert runs == []
+    assert len(refusals) == 2
+
+
+async def test_a_short_list_reaches_the_tool_on_the_first_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs, refusals = await _send_write(monkeypatch, ["cover_letter"], 1)
+    assert runs == [["cover_letter"]]
+    assert refusals == []
