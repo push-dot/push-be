@@ -1524,18 +1524,11 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
 
 async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     from app.harness.personal.memories import forget
-    asked_at = None
-    if ctx.approved:
-        asked_at = await ctx.db.q().fetchval(
-            "SELECT created_at FROM approvals WHERE id = $1",
-            UUID(approval_id_for(ctx.job_id, ctx.tool_call_id)))
-        if asked_at is None:
-            return {"forgotten": False}
     return await forget(
         ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
         user_request=ctx.approved or (
             ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE),
-        unchanged_since=asked_at,
+        card_id=approval_id_for(ctx.job_id, ctx.tool_call_id) if ctx.approved else None,
     )
 
 

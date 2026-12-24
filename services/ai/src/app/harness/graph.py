@@ -53,6 +53,7 @@ from app.harness.memory import (
     message_text,
     recovery_messages,
     shorten_tool_results,
+    split_card_line,
 )
 from app.harness.message_order import provider_order
 from app.harness.personal.prompt import fixed_system_message
@@ -298,23 +299,21 @@ _CARD_NOTES = {
 }
 
 
-def _after_card(result: dict[str, Any], done: bool | None) -> dict[str, Any]:
-    """What the model reads after an approved card. A tool's own note stays in front."""
-    said, note = result.get("note"), _CARD_NOTES[done]
-    if not said:
-        return {**result, "note": note}
-    return result if note in said else {**result, "note": f"{said} {note}"}
+def _after_card(result: dict[str, Any], name: str, done: bool | None) -> str:
+    """What the model reads after an approved card: the result as data, then our own line."""
+    block = as_data(json.dumps(result, ensure_ascii=False), name)
+    return f"{block}\n[시스템] {_CARD_NOTES[done]}"
 
 
 def _blocked_write(state: HarnessState, tool_name: str, summary: str, tier: str,
                    call_id: str, used: int, result: dict[str, Any],
                    approved: bool = False) -> Command[Any]:
     emit(_tool_event(tool_name, "err", summary, tier, result))
-    if approved:
-        result = _after_card(result, False)
+    content = (_after_card(result, tool_name, False) if approved
+               else json.dumps(result, ensure_ascii=False))
     return _tool_command(
         state,
-        [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
+        [ToolMessage(content=content, tool_call_id=call_id)],
         {call_id},
         tool_calls_used=used + 1,
     )
@@ -445,7 +444,8 @@ _DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
 
 def _tool_result_json(text: str) -> Any:
     """Tool results are stored as as_data blocks; read the JSON inside."""
-    match = _DATA_RESULT.match(text.strip())
+    text = split_card_line(text.strip())[0]
+    match = _DATA_RESULT.match(text)
     return json.loads(match.group(1) if match else text)
 
 
@@ -1736,12 +1736,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if isinstance(result, Command):
             entered = {"entered": result.goto}
             emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
+            said = json.dumps(entered)
             if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
-                entered = _after_card(entered, True)
+                said = _after_card(entered, tool.name, True)
             update = dict(result.update or {})
             update["messages"] = [
                 *(update.get("messages") or []),
-                ToolMessage(content=json.dumps(entered, ensure_ascii=False), tool_call_id=call_id),
+                ToolMessage(content=said, tool_call_id=call_id),
             ]
             update["tool_calls_used"] = used + 1
             update["tool_seen"] = seen
@@ -1753,8 +1754,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
         if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
-            result = _after_card(result, write_done(tool.name, result))
-        content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
+            content = _after_card(result, tool.name, write_done(tool.name, result))
+        else:
+            content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
         if read_key is not None:
             seen[read_key] = int(seen.get(read_key, 0)) + 1
             if ok:

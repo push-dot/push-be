@@ -11,6 +11,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.harness.graph import astream_harness, build_harness_graph
+from app.harness.memory import split_card_line
 from app.harness.personal.tasks import list_tasks, upsert_task
 from app.harness.personal.tools import PERSONAL_TOOLS
 from app.harness.policy import Tier
@@ -58,7 +59,7 @@ def _input(user, conv, job_id):
 
 def _results(model):
     return {
-        message.tool_call_id: data_json(message.content)
+        message.tool_call_id: data_json(split_card_line(message.content)[0])
         for message in model.seen[-1]
         if isinstance(message, ToolMessage)
     }
@@ -99,7 +100,7 @@ async def test_listing_a_task_with_a_due_date_ends_the_turn(db):
     replies = [{"tool_calls": [_call("list_tasks", "c1")]}, {"content": "ok"}]
     graph, model = _graph(_task_tools(), replies, db)
     await _run(graph, _input(user, conv, job_id))
-    assert _results(model)["c1"]["items"][0]["due_at"] == "2027-02-01T00:00:00Z"
+    assert _results(model)["c1"]["items"][0]["due_at"] == "2027-02-01T09:00:00+09:00"
     assert (await graph.aget_state(CONFIG)).next == ()
 
 

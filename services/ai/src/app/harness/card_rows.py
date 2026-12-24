@@ -6,8 +6,10 @@ with its own display hook keeps it; every other tool gets its rows here, so no c
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -17,6 +19,13 @@ from app.harness.reply_lang import turn_lang
 
 KST = ZoneInfo("Asia/Seoul")
 VALUE_LIMIT = 2_000
+# When a dict is set here, the record names a card was built from are kept in it, whole.
+card_read: ContextVar[dict | None] = ContextVar("card_read", default=None)
+
+
+def memory_hash(approval_id: str, text: str) -> str:
+    """What a card keeps of the memory it shows, so that a changed memory is not deleted."""
+    return hashlib.sha256(f"{approval_id}\n{text}".encode()).hexdigest()
 UNKNOWN = "이름을 확인하지 못했어요"
 
 # Never shown: they guard the write and say nothing to a person.
@@ -307,6 +316,8 @@ async def _named(db, user_id, field: str, value: Any) -> list[dict]:
         return [{"label": label, "value": UNKNOWN}]
     if row is None:
         raise MissingItem(field)
+    if (read := card_read.get()) is not None:
+        read[field] = str(row["name"] or "")
     if not name:
         return [{"label": label, "value": UNKNOWN}]
     rows = [_said(label, name)]
