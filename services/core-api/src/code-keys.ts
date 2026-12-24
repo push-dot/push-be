@@ -12,8 +12,8 @@ import { HttpError, data, fieldError, noContent, rateLimited } from "./http.ts";
 import { ts } from "./page.ts";
 import { allow } from "./ratelimit.ts";
 import { stopOwnKeyRuns } from "./stop-runs.ts";
-import { switchedOff } from "./switches.ts";
-import { compareVersions } from "./terms-versions.ts";
+import { switchedOff, termsApply } from "./switches.ts";
+import { TERMS_1_4 } from "../../code-api/src/terms.ts";
 import type { Ctx } from "./types.ts";
 import { dataKeyOf, openFields, ringFromEnv, sealFields } from "./vault/crypto.ts";
 
@@ -38,8 +38,6 @@ const COMPANIES: Readonly<Record<KeyCompany, KeySource>> = {
 };
 const ALL: ReadonlyArray<KeyCompany> = ["ANTHROPIC", "OPENAI"];
 
-/** The first terms that offer own keys. */
-const TERMS_WITH_OWN_KEYS = "1.4";
 const CHECKS_PER_HOUR = 5;
 const HOUR_MINUTES = 60;
 const CHECK_TIMEOUT_MS = 10_000;
@@ -51,23 +49,21 @@ const aadOf = (userId: string, company: KeyCompany): string => `${userId}|code-a
 
 type Refusal = "NOT_AVAILABLE" | "PLAN_REQUIRED" | "TERMS_UPDATE_REQUIRED";
 
-/** Why this user cannot use own keys now, or null. The terms are the ones the user agreed to, read here and not taken from the caller. */
-const refusalOf = async (ctx: Ctx): Promise<Refusal | null> => {
+/** Why this user cannot use own keys now, or null. */
+const refusalOf = (ctx: Ctx): Refusal | null => {
   if (switchedOff(ctx.env, "OWN_CODE_KEYS_ENABLED")) {return "NOT_AVAILABLE";}
   if (!codePlan(ctx.user.plan)) {return "PLAN_REQUIRED";}
-  const row = await one(ctx.deps.query, "SELECT terms_version FROM user_consents WHERE user_id = $1 AND age14_at IS NOT NULL", [ctx.user.id]);
-  const version = String(row?.terms_version ?? "0.0");
-  return compareVersions(version, TERMS_WITH_OWN_KEYS) >= 0 ? null : "TERMS_UPDATE_REQUIRED";
+  return termsApply(ctx) ? null : "TERMS_UPDATE_REQUIRED";
 };
 
-export const ownKeysAvailable = async (ctx: Ctx): Promise<boolean> => await refusalOf(ctx) === null;
+export const ownKeysAvailable = (ctx: Ctx): boolean => refusalOf(ctx) === null;
 
 /** Before a key is saved, its agreement is stored or a run starts on it. */
 export const requireOwnKeys = async (ctx: Ctx): Promise<void> => {
-  const refusal = await refusalOf(ctx);
+  const refusal = refusalOf(ctx);
   if (refusal === "NOT_AVAILABLE") {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
   if (refusal === "PLAN_REQUIRED") {throw new HttpError(403, "PLAN_REQUIRED", "own API keys need the PRO plan", { requiredPlan: "PRO" });}
-  if (refusal) {throw new HttpError(403, refusal, "agree to the current terms first", { version: TERMS_WITH_OWN_KEYS });}
+  if (refusal) {throw new HttpError(403, refusal, "agree to the current terms first", { version: TERMS_1_4 });}
 };
 
 /** Before a run starts on the user's key: the feature, the agreement for the company and a key that was not refused. */
@@ -87,8 +83,9 @@ const CONSENTS = "SELECT service FROM connection_consents WHERE user_id = $1 AND
 
 /** GET /api/v1/me/code-keys. Saved keys show, and can be deleted, also when they cannot be used. */
 export const listCodeKeys = async (ctx: Ctx): Promise<Response> => {
-  const [reason, keys, consents] = await Promise.all([
-    refusalOf(ctx), query(ctx.deps.query, KEYS, [ctx.user.id]), query(ctx.deps.query, CONSENTS, [ctx.user.id]),
+  const reason = refusalOf(ctx);
+  const [keys, consents] = await Promise.all([
+    query(ctx.deps.query, KEYS, [ctx.user.id]), query(ctx.deps.query, CONSENTS, [ctx.user.id]),
   ]);
   const agreed = new Set(consents.rows.map((row) => String(row.service)));
   const plan = ctx.user.plan;
@@ -185,7 +182,7 @@ export const ownRunKey = async (ctx: Ctx, runId: string): Promise<Response> => {
   const company = ALL.find((item) => item === row?.own_key);
   if (!row || !company) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (row.going !== true) {throw new HttpError(409, "RUN_NOT_RESERVED", "this run is no longer going");}
-  if (switchedOff(ctx.env, "OWN_CODE_KEYS_ENABLED")) {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
+  if (switchedOff(ctx.env, "OWN_CODE_KEYS_ENABLED") || !termsApply(ctx)) {throw new HttpError(403, "FEATURE_DISABLED", "this feature is not available yet");}
   if (!row.ciphertext) {throw new HttpError(409, "CODE_KEY_DELETED", "the API key was deleted", { company });}
   if (row.key_status !== "OK") {throw new HttpError(409, "CODE_KEY_REFUSED", "the company refused this API key", { company });}
   await requireAgentConsent(ctx, { ownFiles: false });

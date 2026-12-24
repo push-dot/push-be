@@ -1,3 +1,4 @@
+import { agreedTerms } from "./terms.ts";
 import { neon, types } from "@neondatabase/serverless";
 
 import { sweepAttachments } from "./attachments.ts";
@@ -62,6 +63,7 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     const plan = rows[0]?.plan;
     return typeof plan === "string" ? plan : null;
   };
+  const termsOf = (userId: string) => agreedTerms((text, params) => sql.query(text, params), userId);
   const transferOf = (userId: string) => transferState((text, params) => sql.query(text, params), userId);
   const keyStateOf = (userId: string, company: KeyCompany) => keyState((text, params) => sql.query(text, params), userId, company);
   const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
@@ -70,7 +72,7 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
     : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS });
+  return handle(request, env, { store, host, now, nowMs, planOf, termsOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS });
 }
 
 /** Cron: unused uploads and the R2 objects of deleted attachments. */

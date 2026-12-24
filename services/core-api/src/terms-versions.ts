@@ -1,15 +1,17 @@
 // The one list of terms versions. termsValid, TERMS_REQUIRED, sign-ups, PUT me/consents/terms and GET /legal all read it.
 // Dates are Korean dates: a version starts at 00:00 KST. 1.4 is published on TERMS_1_4_PUBLISHED_ON (YYYY-MM-DD,
 // unset means not published) and takes effect 30 days later.
+import { TERMS_1_4, compareVersions, isVersion, publication14, startOf } from "../../code-api/src/terms.ts";
 import type { CoreEnv } from "./types.ts";
+
+export { compareVersions, terms14Apply } from "../../code-api/src/terms.ts";
 
 type Release = { version: string; publishedOn: string; effectiveOn: string };
 
 /** What a request that names no version agreed to: the client did not say it showed anything newer. */
 export const TERMS_VERSION = "1.3";
 /** The newest version this code knows, published or not. */
-export const NEWEST_TERMS_VERSION = "1.4";
-const NOTICE_DAYS = 30;
+export const NEWEST_TERMS_VERSION = TERMS_1_4;
 const SITE = "https://push.devcyjoon.tech";
 
 // Published long before any agreement: these dates only have to be in the past.
@@ -20,24 +22,11 @@ const FIXED: ReadonlyArray<Release> = [
   { version: "1.3", publishedOn: "2026-01-01", effectiveOn: "2027-01-20" },
 ];
 
-const startOf = (day: string): number => Date.parse(`${day}T00:00:00+09:00`);
-const addDays = (day: string, days: number): string =>
-  new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-
 const releases = (env: CoreEnv): ReadonlyArray<Release> => {
-  const day = (env.TERMS_1_4_PUBLISHED_ON ?? "").trim();
   // A value that is not a date counts as unset: 1.3 stays the current text, and GET /legal shows it.
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || Number.isNaN(startOf(day))) {return FIXED;}
-  return [...FIXED, { version: NEWEST_TERMS_VERSION, publishedOn: day, effectiveOn: addDays(day, NOTICE_DAYS) }];
+  const day = publication14(env);
+  return day ? [...FIXED, { version: NEWEST_TERMS_VERSION, ...day }] : FIXED;
 };
-
-/** Below zero when a is older than b. Compared as numbers, so 1.10 is newer than 1.9. */
-export const compareVersions = (a: string, b: string): number => {
-  const [left, right] = [a, b].map((version) => version.split(".").map(Number));
-  return left[0] - right[0] || left[1] - right[1];
-};
-
-const isVersion = (version: string): boolean => /^\d{1,4}\.\d{1,4}$/.test(version);
 
 const published = (env: CoreEnv, now: Date): ReadonlyArray<Release> =>
   releases(env).filter((release) => startOf(release.publishedOn) <= now.getTime());

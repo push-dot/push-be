@@ -141,6 +141,6 @@ export const getCodeLimits = async (ctx: Ctx): Promise<Response> => {
   return data(200, {
     ...await shown("PUSH"),
     purchasedMicroCredits: Number(purchased),
-    ownKey: await ownKeysAvailable(ctx) ? await shown("OWN") : null,
+    ownKey: ownKeysAvailable(ctx) ? await shown("OWN") : null,
   }, ctx.rid);
 };

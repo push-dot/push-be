@@ -32,14 +32,15 @@ export const botsPg = async (url: string) => {
   const queryAs = (user: Person, realLimits = false): Query => async (sql, params = []) => {
     if (sql.includes("rate_limits") && !realLimits) {return { rows: [{ hits: 1 }], rowCount: 1 };}
     if (sql.includes("access_tokens")) {
-      return {
-        rows: [{
-          id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
-          stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
-          is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
-        }],
-        rowCount: 1,
+      const agreed = await pg.query("SELECT terms_version FROM user_consents WHERE user_id = $1 AND age14_at IS NOT NULL", [user.id]);
+      const row: Row = {
+        id: user.id, display_name: "bot test", locale: "ko", plan: user.plan, subscription_status: "NONE",
+        stripe_customer_id: null, period_ends_at: null, created_at: NOW, token_expires_at: "2099-01-01T00:00:00Z", login_at: new Date().toISOString(),
+        is_employer: user.companyId !== undefined, company_id: user.companyId ?? null, company_role: user.companyId ? "ADMIN" : null,
       };
+      // As before for an account without a consent row (employer()): no column, so no gate.
+      if (agreed.rows[0]) {row.consented_terms_version = agreed.rows[0].terms_version;}
+      return { rows: [row], rowCount: 1 };
     }
     if (sql.includes("idempotency_keys") && sql.includes("INSERT")) {return { rows: [{ id: crypto.randomUUID() }], rowCount: 1 };}
     if (sql.includes("idempotency_keys")) {return { rows: [], rowCount: 0 };}
@@ -52,10 +53,10 @@ export const botsPg = async (url: string) => {
     await pg.query(
       "INSERT INTO users (id, provider, provider_subject, display_name, plan, phone, contact_email, contact_email_verified_at) VALUES ($1::uuid, 'test', $1::uuid::text, 'bot test', $2, '+' || translate($1::uuid::text, '-abcdef', ''), 'bot@test.example', now())",
       [id, plan]);
-    // Terms 1.3 and age 14 always (the API answers 403 TERMS_REQUIRED without them); the AI transfer notice only with consent.
+    // Terms 1.4 and age 14 always (the API answers 403 TERMS_REQUIRED without them); the AI transfer notice only with consent.
     await pg.query(
       "INSERT INTO user_consents (user_id, reference_data, terms_version, age14_at, service_terms_at, privacy_at, ai_transfer_at, ai_transfer_version) "
-      + "VALUES ($1::uuid, $2, '1.3', now(), now(), now(), CASE WHEN $2 THEN now() END, CASE WHEN $2 THEN '1.0' END)",
+      + "VALUES ($1::uuid, $2, '1.4', now(), now(), now(), CASE WHEN $2 THEN now() END, CASE WHEN $2 THEN '1.0' END)",
       [id, consent]);
     return { id, plan };
   };

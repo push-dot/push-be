@@ -1,0 +1,18 @@
+[
+  {"name": "old account one minute before the effective day", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-30T23:59:00+09:00", "termsVersion": "1.3", "expected": false},
+  {"name": "old account at 00:00 KST of the effective day", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-31T00:00:00+09:00", "termsVersion": "1.3", "expected": true},
+  {"name": "new account during the notice", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.4", "expected": true},
+  {"name": "1.10 is newer than 1.4", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.10", "expected": true},
+  {"name": "no agreement", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": null, "expected": false},
+  {"name": "malformed version", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.4x", "expected": false},
+  {"name": "empty version", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "", "expected": false},
+  {"name": "no agreement after the effective day", "publishedOn": "2027-03-01", "appEnv": "production", "now": "2027-04-01T00:00:00+09:00", "termsVersion": null, "expected": true},
+  {"name": "a date set in development decides too", "publishedOn": "2027-03-01", "appEnv": "development", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": false},
+  {"name": "agreement to 1.4 without a date", "publishedOn": null, "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.4", "expected": true},
+  {"name": "no date in production", "publishedOn": null, "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": false},
+  {"name": "no date and no APP_ENV", "publishedOn": null, "appEnv": null, "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": false},
+  {"name": "no date in development", "publishedOn": null, "appEnv": "development", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": true},
+  {"name": "a word is no date", "publishedOn": "soon", "appEnv": "production", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": false},
+  {"name": "a word is no date, development", "publishedOn": "soon", "appEnv": "development", "now": "2027-03-10T12:00:00+09:00", "termsVersion": "1.3", "expected": true},
+  {"name": "a day no month has is no date", "publishedOn": "2027-02-30", "appEnv": "production", "now": "2027-09-01T00:00:00+09:00", "termsVersion": "1.3", "expected": false}
+]

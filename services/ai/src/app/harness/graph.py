@@ -163,6 +163,8 @@ class HarnessState(TypedDict, total=False):
     declined_tools: list[str]
     # Outside services the user has not connected (personal/connections.py).
     unconnected: list[str]
+    # Terms 1.4 apply to the user (personal/terms.py). A missing key counts as not, unless no agreement is needed.
+    terms_new: bool
     memory_on: bool | None
     bot: dict[str, Any] | None
     # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
@@ -563,6 +565,7 @@ def tool_bundle(state: dict[str, Any], names: Any,
     """
     from app.harness.personal.code_session import PLAN_READ_TOOLS
     from app.harness.personal.connections import hidden_tools
+    from app.harness.personal.terms import withheld_tools
 
     def finish(available: set[str]) -> set[str]:
         guide_tools = state.get("guide_tools")
@@ -575,6 +578,7 @@ def tool_bundle(state: dict[str, Any], names: Any,
     if isinstance(connected, (list, tuple, set, frozenset)):
         available &= {str(name) for name in connected}
     available -= hidden_tools(state.get("unconnected"))
+    available -= withheld_tools(state)
     if state.get("plan_write"):
         return finish(available & set(PLAN_READ_TOOLS))
     quick = state.get("quick_start")
@@ -1176,9 +1180,20 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             extras.append(SystemMessage(content=about))
         from app.harness.personal.connections import unconnected_note
 
-        missing = unconnected_note(state.get("unconnected"), structured)
+        from app.harness.personal.code_session import code_off
+        from app.harness.personal.terms import withheld_note, withheld_tools
+
+        # A service the terms withhold is named once, by withheld_note, not also as unconnected.
+        withheld = withheld_tools(state)
+        missing = unconnected_note(state.get("unconnected"), set(structured) - withheld)
         if missing:
             extras.append(SystemMessage(content=missing))
+        # Only the personal Bot reads the agreement. open_code_session stays registered while Code is off.
+        if spec.id == "personal":
+            switched_on = set(structured) - ({"open_code_session"} if code_off() else set())
+            closed = withheld_note(state, switched_on)
+            if closed:
+                extras.append(SystemMessage(content=closed))
         from app.harness.personal.memory_consent import switch_note
 
         # Only where memory came up: the other prompts stay as they are.
@@ -1769,7 +1784,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             so the plan is rebuilt with one; a reply with no body gets no card."""
             from app.harness.personal.code_session import (
                 ask_open_code,
-                code_off,
                 plan_fallback_title,
                 plan_reply,
             )
@@ -1784,8 +1798,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 emit({"token": "기획서를 만들지 못했어요. 한 번 더 보내 주세요."})
                 return {}
             emit({"token": plan})
-            if not code_off():
-                await ask_open_code(db, state, plan)
+            await ask_open_code(db, state, plan)
             if reply is None:
                 return {"messages": [AIMessage(content=plan)]}
             reply.id = reply.id or uuid4().hex

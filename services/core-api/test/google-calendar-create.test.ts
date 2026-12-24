@@ -31,6 +31,7 @@ const userRow = () => ({
   provider: "email",
   company_id: null,
   company_role: null,
+  consented_terms_version: "1.4",
 });
 
 const eventRow = () => ({

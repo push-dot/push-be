@@ -1,6 +1,6 @@
 import type { QueryResult } from "../src/db.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
-import { TERMS_VERSION } from "../src/terms-versions.ts";
+import { NEWEST_TERMS_VERSION } from "../src/terms-versions.ts";
 import type { Ctx } from "../src/types.ts";
 
 /** A database row, as the query helpers hand it out. */
@@ -22,14 +22,15 @@ export const recorder = (answer: (sql: string, params: Array<unknown>) => Array<
         rows: [{
           id: USER, display_name: "Ada", locale: "ko", plan: "FREE", subscription_status: "NONE",
           created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
-          consented_terms_version: TERMS_VERSION,
+          consented_terms_version: NEWEST_TERMS_VERSION,
         }],
         rowCount: 1,
       };
     }
     if (sql.startsWith("INSERT INTO idempotency_keys")) {return { rows: [{ id: "idem" }], rowCount: 1 };}
     // Signed in with current terms, and agreed to every connection, unless the test answers these reads itself.
-    const rows = answer(sql, params) ?? (sql.includes("FROM connection_consents") ? [CONNECTION_CONSENT] : []);
+    const rows = answer(sql, params) ?? (sql.includes("FROM connection_consents") ? [CONNECTION_CONSENT]
+      : sql.startsWith("SELECT terms_version FROM user_consents") ? [{ terms_version: NEWEST_TERMS_VERSION }] : []);
     return { rows, rowCount: rows.length };
   };
   return { calls, query };
@@ -66,7 +67,7 @@ export const ctxFor = (deps: Deps, env: CoreEnv = { APP_ENV: "production" }, now
   url: new URL("https://core.example"),
   user: {
     id: USER, displayName: "Test", locale: "ko", email: "", provider: "test", plan: "FREE", subscriptionStatus: "NONE",
-    stripeCustomerId: null, periodEndsAt: null, createdAt: "2026-01-01T00:00:00Z", accountType: "PERSONAL", companyId: null, companyRole: null, termsVersion: "1.3",
+    stripeCustomerId: null, periodEndsAt: null, createdAt: "2026-01-01T00:00:00Z", accountType: "PERSONAL", companyId: null, companyRole: null, termsVersion: "1.4",
   },
   now,
 });

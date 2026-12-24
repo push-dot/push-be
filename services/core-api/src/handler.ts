@@ -332,7 +332,7 @@ function isPublic(method: string, path: string, authorization = ""): boolean {
 export async function dispatch(ctx: Ctx, path: string): Promise<Response> {
   const method = ctx.request.method;
   if (method === "GET" && path === LEGAL_PATH) {return data(200, legalDocuments(ctx.env, ctx.now), ctx.rid);}
-  refuseSwitchedOff(ctx.env, method, path);
+  refuseSwitchedOff(ctx, method, path);
   const authProvider = path.match(/^\/api\/v1\/auth\/([^/]+)\/(start|callback)$/);
   if (method === "GET" && authProvider?.[2] === "start") {return oauthStart(ctx);}
   if (method === "GET" && authProvider?.[2] === "callback") {

@@ -206,6 +206,8 @@ export interface CodeEnv {
   APP_ENV?: string;
   /** "true" turns Code on outside development (plan.ts codeOff). */
   CODE_ENABLED?: string;
+  /** Korean date (YYYY-MM-DD) terms 1.4 is published on (terms.ts). Unset: not published. */
+  TERMS_1_4_PUBLISHED_ON?: string;
   /** Most Code runs one user may have running at once. Default 2. */
   CODE_MAX_RUNS_PER_USER?: string;
   /** Most Code runs running at once across the account. Default 25. */

@@ -13,6 +13,7 @@ import { revokeNotion } from "../oauth-revocations.ts";
 import { pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp } from "../time.ts";
 import { cipher, open, seal } from "../token-seal.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { langOf } from "./agenda.ts";
 import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
@@ -42,7 +43,9 @@ const providerError = (): HttpError => new HttpError(502, "PROVIDER_ERROR", "pro
 const reconnectRequired = (): HttpError =>
   new HttpError(409, "NOTION_RECONNECT_REQUIRED", "notion connection was revoked or expired");
 
-const enabled = (ctx: Ctx): boolean => ctx.env.NOTION_ENABLED === "true" || ctx.env.NOTION_ENABLED === "1";
+const switchedOn = (ctx: Ctx): boolean => ctx.env.NOTION_ENABLED === "true" || ctx.env.NOTION_ENABLED === "1";
+// Disconnecting asks neither: a user can always remove a connection.
+const enabled = (ctx: Ctx): boolean => switchedOn(ctx) && termsApply(ctx);
 const configured = (ctx: Ctx): boolean =>
   Boolean(ctx.env.NOTION_CLIENT_ID && ctx.env.NOTION_CLIENT_SECRET && ctx.env.TOKEN_ENCRYPTION_KEY);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -256,7 +259,8 @@ export const notionConnect = async (ctx: Ctx): Promise<Response> => {
 };
 
 export const notionCallback = async (ctx: Ctx): Promise<Response> => {
-  if (!enabled(ctx)) {throw featureOff();}
+  // Public, so there is no user to ask about: notionConnect, which made the state, asked.
+  if (!switchedOn(ctx)) {throw featureOff();}
   if (!configured(ctx)) {throw notConfigured();}
   const key = await cipher(ctx);
   const state = ctx.url.searchParams.get("state") || "";
