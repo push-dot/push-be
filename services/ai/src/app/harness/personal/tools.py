@@ -425,10 +425,16 @@ class RecentOutcomesArgs(BaseModel):
     limit: int = Field(default=10, ge=1, le=50)
 
 
+_SUGGESTION_DATE_RULE = (
+    "며칠 동안 목록에 남아요. 날짜는 '12월 24일 오전 10시'처럼 쓰고, "
+    "오늘, 내일, 며칠 남았다는 말은 쓰지 않아요."
+)
+
+
 class SuggestArgs(BaseModel):
     item_key: str = Field(min_length=1, max_length=200, description="제안을 구분하는 키")
-    title: str = Field(min_length=1, max_length=300)
-    body: str = Field(default="", max_length=2000)
+    title: str = Field(min_length=1, max_length=300, description=_SUGGESTION_DATE_RULE)
+    body: str = Field(default="", max_length=2000, description=_SUGGESTION_DATE_RULE)
     source_kind: str | None = Field(default=None, max_length=40)
     source_id: str | None = Field(default=None, max_length=200)
 

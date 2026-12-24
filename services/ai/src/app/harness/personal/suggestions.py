@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 from app.harness.approvals import insert_chat_approval
+from app.harness.card_rows import KST
 from app.harness.status import current_run
 from app.harness.tools import emit
 
 _MAX_KEY = 200
+# Words true on one day only. Not the day of a date ("12월 24일 후속"), not "오늘의집",
+# "내일배움카드" or "내일채움공제" (names), and not inside another word ("국내일자리", "안내일").
+_RELATIVE_DAY = re.compile(
+    r"(?<![가-힣])(?:오늘(?!의\w)|내일(?!배움|채움)|모레)|글피|하루\s*남"
+    r"|(?<![\d월])(?<!월 )\d+\s*일\s*(?:남|뒤|후)"
+    r"|(?<![a-z0-9])(?:d-\d+|today|tomorrow|tonight|in \d+ days?|\d+ days? (?:left|from now)"
+    r"|a day from now)(?![a-z0-9])",
+    re.IGNORECASE,
+)
 
 
 def normalize_suggestion_key(raw: str) -> str:
@@ -36,6 +47,16 @@ async def create_suggestion(
     key = normalize_suggestion_key(item_key)
     if ctx.db is None:
         return {"error": "UNAVAILABLE"}
+    if _RELATIVE_DAY.search(title) or _RELATIVE_DAY.search(body):
+        today = datetime.now(KST)
+        tomorrow = today + timedelta(days=1)
+        return {
+            "error": "RELATIVE_DAY",
+            "note": "[시스템] 제안은 며칠 동안 목록에 남아요. "
+            f"오늘은 {today.month}월 {today.day}일, "
+            f"내일은 {tomorrow.month}월 {tomorrow.day}일이에요. "
+            "날짜로 바꿔서 다시 불러요.",
+        }
     hidden = await ctx.db.q().fetchrow(
         "SELECT 1 FROM check_feedback WHERE user_id = $1 AND item_key = $2 "
         "AND expires_at > now() LIMIT 1",
