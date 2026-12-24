@@ -234,6 +234,12 @@ def _instant(value: Any) -> datetime | None:
     return at.astimezone(KST) if at.utcoffset() == timedelta(0) else at
 
 
+def kst_text(value: Any) -> str | None:
+    """A time a tool hands to the model: Korea time with its offset, to the second."""
+    at = _instant(value)
+    return None if at is None else at.astimezone(KST).isoformat(timespec="seconds")
+
+
 def _day(at: datetime) -> str:
     if turn_lang.get() == "en":
         return f"{at:%a, %b} {at.day}, {at.year}"

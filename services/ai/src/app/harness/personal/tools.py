@@ -35,6 +35,7 @@ from app.harness.approval import (
 )
 from app.harness.approvals import insert_chat_approval
 from app.harness.binding import bound_services, current_ai_gate
+from app.harness.card_rows import kst_text
 from app.harness.core_client import CoreError, idempotency_key
 from app.harness.document_edits import apply_edit
 from app.harness.evidence_loop.ledger import add_evidence, empty_notes
@@ -776,7 +777,8 @@ async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     return {"counts": found.get("counts") or {}, **{
         str(section.get("section")): [
             {"title": item.get("title"), "kind": item.get("source"),
-             **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})}
+             **({"due_at": kst_text(due)}
+                if (due := (item.get("task") or {}).get("dueAt")) else {})}
             for item in section.get("items") or []]
         for section in found.get("sections") or []}}
 
@@ -1567,9 +1569,11 @@ async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
     if not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import list_tasks
-    return {"items": await list_tasks(
+    items = await list_tasks(
         ctx.db, ctx.user_id, _memory_scope(ctx),
-        status=args.status, include_done=args.include_done, limit=args.limit)}
+        status=args.status, include_done=args.include_done, limit=args.limit)
+    times = ("due_at", "waiting_since", "created_at", "updated_at")
+    return {"items": [{**item, **{key: kst_text(item[key]) for key in times}} for item in items]}
 
 
 async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:

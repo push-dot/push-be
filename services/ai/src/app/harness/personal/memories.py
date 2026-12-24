@@ -8,6 +8,7 @@ import unicodedata
 from uuid import UUID, uuid4
 
 from app.framework.log_event import MEMORY_SAVED, log_event
+from app.harness.card_rows import kst_text
 from app.harness.memory import SUMMARY_MAX, estimate_tokens
 from app.harness.personal.memory_consent import is_on, switch_on
 
@@ -360,7 +361,7 @@ def _row(row) -> dict:
         "bot_id": None if row["bot_id"] is None else str(row["bot_id"]),
         "kind": str(row["kind"]),
         "pinned": bool(row["pinned"]),
-        "updated_at": str(row["updated_at"]),
+        "updated_at": kst_text(row["updated_at"]),
     }
 
 
