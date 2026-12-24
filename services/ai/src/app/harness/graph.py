@@ -1235,7 +1235,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 company_bot_lines,
             )
 
-            work = await active_work_lines(db, state.get("user_id"))
+            work = await active_work_lines(
+                db, state.get("user_id"), job_id=state.get("job_id"))
             if work:
                 extras.append(SystemMessage(content=work))
             bot_raw: Any = state.get("bot")
