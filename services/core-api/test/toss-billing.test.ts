@@ -70,6 +70,8 @@ const env: CoreEnv = { APP_ENV: "production", PAYMENTS_ENABLED: "1", TOSS_SECRET
 const rowOf = (rows: Array<Row>) => ({ rows, rowCount: rows.length });
 
 const database = (employer: boolean, role: string | null): Deps["query"] => async (sql, params = []) => {
+  // The keys to delete at Toss are covered on a real database in toss-leave-pg.test.ts.
+  if (sql.includes("toss_old_keys")) {return empty;}
   if (sql.includes("rate_limits")) {return rowOf([{ hits: 1 }]);}
   if (sql.includes("access_tokens")) {
     return rowOf([{
