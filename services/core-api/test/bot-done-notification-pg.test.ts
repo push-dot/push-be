@@ -3,6 +3,8 @@ import { execFile } from "node:child_process";
 import { after, before, test } from "node:test";
 import { promisify } from "node:util";
 
+import type { Row } from "../src/db.ts";
+import type { JsonObject } from "../src/json.ts";
 import { enqueueResumeJob } from "../src/ai-jobs.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv } from '../src/handler.ts';
@@ -27,12 +29,12 @@ const env = (backend: string): CoreEnv => ({
   DISPATCH_ORIGIN: "",
 });
 
-const aiDone = async (userId: string, conversationId: string, jobId: string, backend: string) => {
+const aiDone = async (userId: string, conversationId: string, jobId: string, backend: string, outcome = "done") => {
   const pushed: Array<string> = [];
   const res = await handle(new Request("https://core.example/api/v1/internal/notifications/ai-done", {
     method: "POST",
     headers: { authorization: "Bearer job-secret", "content-type": "application/json" },
-    body: JSON.stringify({ userId, conversationId, jobId }),
+    body: JSON.stringify({ userId, conversationId, jobId, outcome }),
   }), env(backend), {
     query: db!.pg.query,
     transaction: db!.pg.transaction,
@@ -183,4 +185,46 @@ test("redis stores the job, the worker row, and erase removes both", async (t) =
     "SELECT (SELECT count(*)::int FROM notifications WHERE conversation_id = $1::uuid) AS notes, (SELECT count(*)::int FROM ai_jobs WHERE conversation_id = $1::uuid) AS jobs",
     [thread]);
   assert.deepEqual(left.rows[0], { notes: 0, jobs: 0 });
+});
+
+const jobFor = async (userId: string, conversationId: string, status: string, payload: JsonObject = {}): Promise<string> => {
+  const id = crypto.randomUUID();
+  await db!.pg.query(
+    `INSERT INTO ai_jobs (id, type, queue, user_id, plan, status, max_attempts, payload, conversation_id)
+     VALUES ($1::uuid, 'chat', 'q:chat', $2::uuid, 'PRO', $3, 3, $4::jsonb, $5::uuid)`,
+    [id, userId, status, JSON.stringify(payload), conversationId]);
+  return id;
+};
+
+test("a job its user stopped sends no notice; a done or failed job still does", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const bot = await db.call(user, "POST", "/bots", { postingId: await db.posting("모아페이") });
+  const botId = String(bot.data.id);
+  const thread = await threadFor(user, botId);
+  const rows = async (jobId: string): Promise<Row | undefined> => (await db!.pg.query(
+    `SELECT (SELECT count(*)::int FROM notifications WHERE conversation_id = $1::uuid) AS notes,
+            (SELECT count(*)::int FROM notification_dedupes WHERE dedupe_key LIKE '%' || $2) AS claims`,
+    [thread, jobId])).rows[0];
+  for (const outcome of ["done", "waiting", "failed"]) {
+    const jobId = await jobFor(user.id, thread, "CANCELLED");
+    const res = await aiDone(user.id, thread, jobId, "postgres", outcome);
+    assert.deepEqual([res.status, res.id, res.pushed], [201, null, []], outcome);
+    assert.deepEqual(await rows(jobId), { notes: 0, claims: 0 }, outcome);
+  }
+  let notes = 0;
+  for (const [status, outcome] of [["DONE", "done"], ["FAILED", "failed"]]) {
+    const jobId = await jobFor(user.id, thread, status);
+    assert.notEqual((await aiDone(user.id, thread, jobId, "postgres", outcome)).id, null, status);
+    notes += 1;
+    assert.deepEqual(await rows(jobId), { notes, claims: 1 }, status);
+  }
+  const routineId = String((await db.pg.query(
+    "INSERT INTO bot_routines (user_id, bot_id, kind, interval_minutes) VALUES ($1::uuid, $2::uuid, 'look_around', 720) RETURNING id",
+    [user.id, botId])).rows[0].id);
+  const stopped = await jobFor(user.id, thread, "CANCELLED", { routineId });
+  assert.equal((await aiDone(user.id, thread, stopped, "postgres", "failed")).id, null);
+  const routine = await db.pg.query("SELECT consecutive_failures FROM bot_routines WHERE id = $1::uuid", [routineId]);
+  assert.equal(Number(routine.rows[0].consecutive_failures), 0);
+  assert.equal((await db.call(user, "DELETE", `/bots/${botId}`)).status, 204);
 });
