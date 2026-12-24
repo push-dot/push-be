@@ -75,7 +75,8 @@ async def test_a_read_with_dates_and_ids_ends_the_turn(calls):
     asked = [_call("read_rows", f"c{i}", id=f"p{i}") for i in range(calls)]
     graph, model = _graph([tool], [{"tool_calls": asked}, {"content": "ok"}], MemApprovals())
     await _run(graph, _input(UUID(int=2), "conv-1", "job-1"))
-    expected = ["2027-01-02T03:04:00Z", "2027-01-02", "00000000-0000-0000-0000-000000000001"]
+    expected = [
+        "2027-01-02T12:04:00+09:00", "2027-01-02", "00000000-0000-0000-0000-000000000001"]
     assert _results(model) == {call["id"]: {"rows": [[{"values": expected}]]} for call in asked}
     assert (await graph.aget_state(CONFIG)).next == ()
 

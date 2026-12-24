@@ -12,7 +12,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from app.harness.graph import astream_harness, build_harness_graph
 from app.harness.personal.tools import PERSONAL_TOOLS
-from app.harness.tools import HarnessSpec, ToolContext
+from app.harness.tools import HarnessSpec
 from tests import test_bot_tasks_pg as tasks_pg
 from tests.fakes import ScriptedChat, data_json
 
@@ -20,7 +20,7 @@ db, person, conversation = tasks_pg.db, tasks_pg.person, tasks_pg.conversation
 needs_pg = tasks_pg.pytestmark
 
 _UTC_TEXT = "2026-12-26T16:17:46.123456Z"
-_KOREAN = "2026-12-27T01:17:46+09:00"
+_KOREAN = "2026-12-27T01:17:46.123456+09:00"
 
 
 def _tool(name: str):
@@ -117,19 +117,9 @@ async def test_list_tasks_gives_times_in_korean_time(db):
         user,
         at,
     )
-    tool = _tool("list_tasks")
-    ctx = ToolContext(
-        user_id=str(user),
-        company_id=None,
-        conversation_id=str(uuid4()),
-        job_id=str(uuid4()),
-        tool_call_id="c1",
-        db=db,
-        core=_Core({}),
-    )
+    content = await _tool_message(db, user, "list_tasks")
 
-    [item] = (await tool.run(ctx, tool.args_model()))["items"]
-
+    [item] = data_json(content)["items"]
     assert [item[key] for key in ("due_at", "created_at", "updated_at")] == [_KOREAN] * 3
     assert item["waiting_since"] is None
 

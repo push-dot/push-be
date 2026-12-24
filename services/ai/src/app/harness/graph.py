@@ -45,7 +45,7 @@ from app.harness.approval import (
     user_supplied,
 )
 from app.harness.approvals import insert_chat_approval
-from app.harness.card_rows import MissingItem
+from app.harness.card_rows import MissingItem, kst_times
 from app.harness.memory import (
     drop_unanswered_calls,
     memory_update,
@@ -291,6 +291,11 @@ def _origin(state: Mapping[str, Any]) -> Origin:
         return Origin.USER_TURN
 
 
+def _result_text(result: Any) -> str:
+    """A tool result as the text of its ToolMessage."""
+    return json.dumps(kst_times(result), ensure_ascii=False)
+
+
 _CARD_NOTES = {
     True: "사용자가 카드에서 승인했고 이미 끝난 일이에요. 카드에서 확인해 달라고 말하지 않아요.",
     False: "사용자가 승인했지만 실행되지 않았어요. 됐다고 말하지 말고 이유를 짧게 말해요.",
@@ -301,7 +306,7 @@ _CARD_NOTES = {
 
 def _after_card(result: dict[str, Any], name: str, done: bool | None) -> str:
     """What the model reads after an approved card: the result as data, then our own line."""
-    block = as_data(json.dumps(result, ensure_ascii=False), name)
+    block = as_data(_result_text(result), name)
     return f"{block}\n[시스템] {_CARD_NOTES[done]}"
 
 
@@ -1470,7 +1475,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 await note_tool(
                     tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
             return ToolMessage(
-                content=as_data(json.dumps(result, ensure_ascii=False), tool.name),
+                content=as_data(_result_text(result), tool.name),
                 tool_call_id=call_id)
 
         results = await asyncio.gather(*(one(item, line) for item, line in zip(batch, lines, strict=True)))
@@ -1756,7 +1761,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if ctx.approved and tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
             content = _after_card(result, tool.name, write_done(tool.name, result))
         else:
-            content = as_data(json.dumps(result, ensure_ascii=False), tool.name)
+            content = as_data(_result_text(result), tool.name)
         if read_key is not None:
             seen[read_key] = int(seen.get(read_key, 0)) + 1
             if ok:

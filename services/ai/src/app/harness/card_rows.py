@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import datetime, timedelta
@@ -20,7 +21,7 @@ from app.harness.reply_lang import turn_lang
 KST = ZoneInfo("Asia/Seoul")
 VALUE_LIMIT = 2_000
 # When a dict is set here, the record names a card was built from are kept in it, whole.
-card_read: ContextVar[dict | None] = ContextVar("card_read", default=None)
+card_read: ContextVar[dict[str, str] | None] = ContextVar("card_read", default=None)
 
 
 def memory_hash(approval_id: str, text: str) -> str:
@@ -243,10 +244,26 @@ def _instant(value: Any) -> datetime | None:
     return at.astimezone(KST) if at.utcoffset() == timedelta(0) else at
 
 
-def kst_text(value: Any) -> str | None:
-    """A time a tool hands to the model: Korea time with its offset, to the second."""
-    at = _instant(value)
-    return None if at is None else at.astimezone(KST).isoformat(timespec="seconds")
+# A string that is one UTC instant and nothing else.
+_UTC_INSTANT = re.compile(
+    r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?(?:Z|\+00:00)")
+
+
+def kst_times(value: Any) -> Any:
+    """What the model reads of a tool result: each UTC instant as the same moment in Korea time.
+    The fraction stays: some tools compare a time the model gives back."""
+    if isinstance(value, dict):
+        return {key: kst_times(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [kst_times(item) for item in value]
+    found = _UTC_INSTANT.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return value
+    try:
+        at = datetime.fromisoformat(found[1] + "+00:00").astimezone(KST)
+    except (ValueError, OverflowError):
+        return value
+    return f"{at:%Y-%m-%dT%H:%M:%S}{found[2] or ''}{at:%:z}"
 
 
 def _day(at: datetime) -> str:

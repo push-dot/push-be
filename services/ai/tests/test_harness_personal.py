@@ -258,7 +258,7 @@ async def test_get_agenda_keeps_only_what_the_answer_needs():
     assert await tool.run(ctx, tool.args_model()) == {
         "counts": page["counts"],
         "needs_me": [
-            {"title": "자소서 고치기", "kind": "task", "due_at": "2026-12-23T09:00:00+09:00"},
+            {"title": "자소서 고치기", "kind": "task", "due_at": "2026-12-23T00:00:00Z"},
             {"title": "마감 임박", "kind": "suggestion"}],
         "in_progress": []}
 
