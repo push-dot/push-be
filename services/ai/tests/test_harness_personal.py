@@ -267,7 +267,10 @@ def test_now_note_gives_kst_date_weekday_and_time():
     now = datetime(2026, 12, 17, 6, 15, tzinfo=UTC)
     assert now_note(now) == (
         "지금은 2026년 12월 17일 목요일 15:15, 한국 시간(Asia/Seoul)이에요. "
-        "오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. 이번 주는 2026-12-14(월)부터예요.")
+        "오늘·이번 주·내일 같은 말은 이 날짜로 계산해요. 이번 주는 2026-12-14(월)부터예요. "
+        '답에 날짜를 쓸 때는 "내일까지", "12월 26일까지"처럼 말하듯 쓰고, '
+        "사용자가 말하지 않은 시각과 KST 같은 표기는 쓰지 않아요. "
+        "도구 결과에 due_text가 있으면 그 말을 써요.")
 
 
 def test_now_note_rolls_the_date_over_at_kst_midnight():
