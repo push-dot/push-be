@@ -55,6 +55,7 @@
     "IAP_BOT_PRODUCT_ULTRA": "push.bot.ultra.monthly",
     "IAP_BOT_PRODUCT_TOPUP": "push.bot.credits.topup",
     "GOOGLE_PLAY_PACKAGE": "app.push.mobile",
+    "GOOGLE_DRIVE_ENABLED": "true",
     // Observability defaults. Secrets SENTRY_DSN and DD_API_KEY come from wrangler secret bulk.
     "DD_SITE": "datadoghq.com",
     "SENTRY_ENVIRONMENT": "production"
