@@ -342,7 +342,7 @@ async def test_analyze_without_an_ai_gate_skips_the_fit_card():
     _snap, events = await _pull(graph, state, _config())
     kinds = _kinds(events)
     assert "fit" not in kinds
-    assert kinds[-2:] == ["todo:done,done,done,done", "choice"]
+    assert kinds[-2:] == ["todo:done,done,done", "choice"]
 
 
 async def test_a_failed_fit_marks_the_line_and_still_finishes_the_list(monkeypatch):
@@ -365,7 +365,7 @@ async def test_a_failed_fit_marks_the_line_and_still_finishes_the_list(monkeypat
     assert failed["state"] == "err"
     assert {"type": "notice", "text": "적합도를 계산하지 못했어요"} in events
     assert "resultLine" not in failed
-    assert _kinds(events)[-2:] == ["todo:done,done,done,done", "choice"]
+    assert _kinds(events)[-2:] == ["todo:done,done,done", "choice"]
     assert snap.values.get("fit_from") is None
 
 

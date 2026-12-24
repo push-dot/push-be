@@ -94,7 +94,7 @@ async def test_unreadable_posting_asks_in_plain_message_without_card():
     assert ("token", _READ_FAILED_ASK) in marks
     assert not any(event.get("type") == "choice" for event in events)
     assert not any("proceed" in str(event) for event in events)
-    assert [event["text"] for event in events if event.get("type") == "notice"] == [tool[2]]
+    assert not any(event.get("type") == "notice" for event in events)
     snap = await graph.aget_state(config)
     assert snap.values["reply"] == _READ_FAILED_ASK
     assert snap.next

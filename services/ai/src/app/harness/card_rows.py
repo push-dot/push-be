@@ -29,9 +29,11 @@ def memory_hash(approval_id: str, text: str) -> str:
     return hashlib.sha256(f"{approval_id}\n{text}".encode()).hexdigest()
 UNKNOWN = "이름을 확인하지 못했어요"
 
-# Never shown: they guard the write and say nothing to a person.
+# Never shown: they guard the write, or only steer the flow it opens (targets,
+# experience_in_message), and say nothing to a person.
 INTERNAL = frozenset(
-    {"expected_revision", "snapshot_id", "form_hash", "version_id", "job_id", "slug"}
+    {"expected_revision", "snapshot_id", "form_hash", "version_id", "job_id", "slug",
+     "targets", "experience_in_message"}
 )
 
 LABELS = {
