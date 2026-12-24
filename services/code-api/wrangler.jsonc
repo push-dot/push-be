@@ -54,7 +54,8 @@
   // INTERNAL_API_SECRET — same value the AI worker uses to sign act-as calls.
   // CORE_ORIGIN — gateway origin the AI worker already calls (CORE_ORIGIN). Push App tools are signed to it.
   "vars": {
-    "APP_ENV": "production"
+    "APP_ENV": "production",
+    "CODE_ENABLED": "true"
   },
   "env": {
     "staging": {
