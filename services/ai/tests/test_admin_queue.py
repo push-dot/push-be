@@ -12,8 +12,10 @@ from app.queue.alerts import Alerts, redis_conditions
 from app.queue.dispatcher import Dispatcher, kick_app
 from app.queue.notices import notice_payload
 from app.queue.streams import StreamQueue
+from tests import test_bot_tasks_pg as tasks_pg
 
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=timezone.utc)
+db = tasks_pg.db
 AUTH = {"authorization": "Bearer admin-secret"}
 NOTICE_BODY = {
     "key": "terms-1.1",
@@ -563,3 +565,57 @@ async def test_maintenance_sweep_expires_old_approval_cards():
     assert expired == []
     await dispatcher.run_once(NOW, maintain=True)
     assert expired == [NOW]
+
+
+async def _card_row(db, user, status, *, age=timedelta(), tool="forget_memory", args=None):
+    card = uuid4()
+    await db.q().execute(
+        "INSERT INTO approvals (id, user_id, kind, target_id, payload_hash, status, tool_name, "
+        "tool_args, created_at, updated_at) "
+        "VALUES ($1, $2, 'TOOL_ACTION', $1, 'h', $3, $4, $5, $6, $6)",
+        card, user, status, tool,
+        {"memory_id": "m", "memory_hash": "x"} if args is None else args, NOW - age)
+    return card
+
+
+async def _swept(db):
+    from app.queue.admin import AdminJobs
+
+    await AdminJobs(db.q()).expire_approvals(NOW)
+    rows = await db.q().fetch(
+        "SELECT id, status, tool_args, updated_at, revision, approval_retryable(a) AS retryable "
+        "FROM approvals a")
+    return {row["id"]: tuple(row.values())[1:] for row in rows}
+
+
+@tasks_pg.pytestmark
+async def test_the_sweep_takes_the_hash_from_ended_forget_cards(db):
+    user = await tasks_pg.person(db)
+    hour = timedelta(hours=1)
+    ended = [await _card_row(db, user, status)
+             for status in ("REJECTED", "SUPERSEDED", "EXPIRED", "DENIED")]
+    ran = [await _card_row(db, user, status, age=2 * hour) for status in ("APPROVED", "CONSUMED")]
+    waiting = [
+        await _card_row(db, user, "PENDING"),
+        await _card_row(db, user, "PENDING", age=timedelta(days=6)),
+        await _card_row(db, user, "APPROVED", age=timedelta(minutes=1)),
+        await _card_row(db, user, "CONSUMED", age=timedelta(minutes=1)),
+    ]
+    old = await _card_row(db, user, "PENDING", age=timedelta(days=8))
+    other = await _card_row(db, user, "REJECTED", tool="remember")
+    text = await _card_row(db, user, "REJECTED", args="memory_hash")
+
+    after = await _swept(db)
+
+    for card in [*ended, *ran, old]:
+        assert after[card][1] == {"memory_id": "m"}
+    for card in [*waiting, other]:
+        assert after[card][1] == {"memory_id": "m", "memory_hash": "x"}
+    assert after[text][1] == "memory_hash"
+    # Dropping the hash is not an answer to the card: its time and revision stay.
+    assert [after[card][2:4] for card in ran] == [(NOW - 2 * hour, 1)] * 2
+    assert [after[card][0] for card in waiting] == ["PENDING", "PENDING", "APPROVED", "CONSUMED"]
+    assert (after[old][0], after[old][2]) == ("EXPIRED", NOW)
+    # No expires_at, so an expired forget card cannot be asked again.
+    assert after[old][4] is False
+    assert await _swept(db) == after

@@ -75,6 +75,25 @@ test("닫기 closes an expired card with reject and resumes nothing, and any oth
   assert.equal(again.error?.code, "APPROVAL_ALREADY_RESOLVED");
 });
 
+test("a refused forget_memory card loses its memory hash, an approved one and another tool's keep it", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("PRO");
+  const { bot, thread } = await botWithThread(user);
+  const args = { memory_id: "m", memory_hash: "x" };
+  const tap = async (tool: string, option: string, askedMinutesAgo: number): Promise<Row> => {
+    const id = await pageCard(user, thread, askedMinutesAgo);
+    await rows("UPDATE approvals SET tool_name = $2, tool_args = $3::jsonb WHERE id = $1::uuid", [id, tool, JSON.stringify(args)]);
+    assert.ok(await answer(user, `/bots/${bot}/approvals/${id}`, option) < 300);
+    return (await rows("SELECT tool_args FROM approvals WHERE id = $1::uuid", [id]))[0];
+  };
+
+  assert.deepEqual(await tap("forget_memory", "reject", 0), { tool_args: { memory_id: "m" } });
+  assert.deepEqual(await tap("forget_memory", "reject", 11), { tool_args: { memory_id: "m" } }, "an expired card closed with reject");
+  assert.deepEqual(await tap("forget_memory", "approve", 0), { tool_args: args });
+  assert.deepEqual(await tap("read_page", "reject", 0), { tool_args: args });
+  assert.deepEqual(await tap("read_page", "reject", 11), { tool_args: args });
+});
+
 test("다시 요청 asks an expired card again with its whole lifetime, every time", async (t) => {
   if (!db) {return t.skip(SKIP);}
   const user = await db.person("PRO");
