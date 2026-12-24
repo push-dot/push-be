@@ -4,9 +4,8 @@ import { one, query } from "../db.ts";
 import { HttpError, data, fieldError, hashJson, parseUuid, requireUuid, sha256Hex } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { deleteRunSecret, putRunSecret, RUN_SECRET } from "../github-secrets.ts";
-import { availableMicro } from "../jobs/credits.ts";
 import { issueRunKey, revokeRunKey } from "../openrouter-keys.ts";
-import { releaseRunCredits, reserveRunCredits } from "../project-run-credits.ts";
+import { availableThisMonth, releaseRunCredits, reserveRunCredits } from "../project-run-credits.ts";
 import { initialFiles, tasksMarkdown, WORKFLOW_FILE } from "../project-repo-files.ts";
 import { installationToken } from "./github.ts";
 import type { Ctx } from "../types.ts";
@@ -466,7 +465,7 @@ const assertCreditPath = async (ctx: Ctx, id: string, plan: string): Promise<voi
   } else if (plan !== "PRO" && plan !== "ULTRA") {
     throw new HttpError(403, "PLAN_REQUIRED", "credit path requires a paid plan");
   }
-  if (await availableMicro(ctx.deps.query, ctx.user.id) <= 0n) {
+  if (await availableThisMonth(ctx, plan) <= 0n) {
     throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");
   }
 };
@@ -601,7 +600,7 @@ export const createActionRun = async (ctx: Ctx, idRaw: string): Promise<Response
   if (!repoFullName) {throw new HttpError(409, "REPO_REQUIRED", "register a repository first");}
   const provider = String(values.provider ?? (access === "CREDIT" ? "PUSH" : "ANTHROPIC")).toUpperCase();
   if (!ACTION_PROVIDERS.has(provider)) {throw fieldError("provider", "unsupported provider");}
-  if (access === "CREDIT" && await availableMicro(ctx.deps.query, ctx.user.id) <= 0n) {
+  if (access === "CREDIT" && await availableThisMonth(ctx, String(ctx.user.plan ?? "FREE").toUpperCase()) <= 0n) {
     throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");
   }
   if (!["DRAFT", "SELECTED", "IN_PROGRESS"].includes(String(bp.state))) {throw transition("blueprint cannot start a run from " + bp.state);}
