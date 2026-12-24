@@ -13,6 +13,8 @@ _KST = timezone(timedelta(hours=9))
 
 # The services terms 1.4 describe that the Bot has tools for: the name the user knows, and the tools.
 _SERVICES = (
+    ("Google 캘린더", {"search_calendar_events", "find_free_slots", "create_google_event", "watch_calendar"}),
+    ("Google Drive", {"drive_list_files", "drive_import_file"}),
     ("Notion", {"notion_list_pages", "notion_import_page"}),
     ("GitHub 저장소 읽기", {"github_list_files", "github_read_file"}),
     ("Code", {"open_code_session"}),

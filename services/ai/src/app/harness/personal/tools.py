@@ -490,6 +490,8 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         except CoreError as err:
             if revision and method == "DELETE" and err.code == "NOT_FOUND":
                 return {}
+            if name == "create_google_event" and err.code == "FEATURE_DISABLED":
+                return {"error": err.code}
             raise
 
     return ToolSpec(
@@ -707,7 +709,7 @@ def _calendar_event_line(event: dict[str, Any]) -> str:
 
 
 async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
@@ -723,7 +725,7 @@ async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) ->
 
 
 async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
@@ -751,15 +753,20 @@ async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, A
 async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    return await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/google/calendar/watch",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json={},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-        approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
-    )
+    try:
+        return await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/google/calendar/watch",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code != "FEATURE_DISABLED":
+            raise
+        return {"error": err.code}
 
 
 async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
@@ -804,6 +811,9 @@ async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any
         user_id=ctx.user_id,
         company_id=ctx.company_id,
     )
+    # Core answers 200 with enabled false while Drive is off for this user.
+    if result.get("enabled") is False:
+        return {"error": "FEATURE_DISABLED"}
     if result.get("consentRequired") is True:
         return {"error": "CONNECTION_CONSENT_REQUIRED"}
     raw = result.get("files")
@@ -836,7 +846,7 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
             idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
         )
     except CoreError as err:
-        if err.code not in {"NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH", "CONNECTION_CONSENT_REQUIRED"}:
+        if err.code not in {"FEATURE_DISABLED", "NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH", "CONNECTION_CONSENT_REQUIRED"}:
             raise
         return {"error": err.code}
     return {

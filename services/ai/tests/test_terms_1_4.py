@@ -33,7 +33,9 @@ ACCOUNTS = [
     pytest.param("1.3", "2026-01-01", True, id="old account after the effective day"),
     pytest.param("1.4", "2099-01-01", True, id="new account during the notice"),
 ]
-GATED = {"notion_list_pages", "notion_import_page", "github_list_files", "github_read_file",
+GOOGLE = {"search_calendar_events", "find_free_slots", "create_google_event", "watch_calendar",
+          "drive_list_files", "drive_import_file"}
+GATED = GOOGLE | {"notion_list_pages", "notion_import_page", "github_list_files", "github_read_file",
          "open_code_session", "list_tasks", "upsert_task", "suggest", "offer_check"}
 NOTE = "이 사용자에게는 아직 열리지 않은 기능: "
 
@@ -63,7 +65,8 @@ async def _turn(monkeypatch, version):
             seen.append([str(message.content) for message in messages])
             return await super().ainvoke(messages, **kwargs)
 
-    for flag in ("NOTION_ENABLED", "GITHUB_READ_ENABLED", "BOT_TASKS_ENABLED"):
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED",
+                 "BOT_TASKS_ENABLED"):
         monkeypatch.setenv(flag, "true")
     monkeypatch.setitem(REGISTRY, "personal", replace(REGISTRY["personal"], tools=enabled_personal_tools()))
     ScriptedLC.replies = [{"content": "네"}]
@@ -82,7 +85,7 @@ async def test_tools_note_and_fixed_prompt_of_the_three_accounts(monkeypatch):
         notes = [content for content in seen if content.startswith(NOTE)]
         assert bool(notes) is not on, account.id
         if not on:
-            assert notes[0].startswith(NOTE + "Notion, GitHub 저장소 읽기, Code, 할 일 목록과 정해진 시간에 확인하기.")
+            assert notes[0].startswith(NOTE + "Google 캘린더, Google Drive, Notion, GitHub 저장소 읽기, Code, 할 일 목록과 정해진 시간에 확인하기.")
         fixed.add(seen[0])
     assert len(fixed) == 1
 
@@ -90,7 +93,7 @@ async def test_tools_note_and_fixed_prompt_of_the_three_accounts(monkeypatch):
 @pytest.mark.parametrize(("version", "published", "on"), ACCOUNTS)
 async def test_the_code_session_and_the_tools_refuse(monkeypatch, version, published, on):
     monkeypatch.setenv("TERMS_1_4_PUBLISHED_ON", published)
-    for flag in ("GITHUB_READ_ENABLED", "CODE_ENABLED"):
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GITHUB_READ_ENABLED", "CODE_ENABLED"):
         monkeypatch.setenv(flag, "true")
     db = SimpleNamespace(q=lambda: Agreed(version))
     ctx = SimpleNamespace(db=db, user_id=str(USER))
@@ -107,7 +110,7 @@ async def test_the_code_session_and_the_tools_refuse(monkeypatch, version, publi
         # No card is stored or shown, and no tool reaches the database or core.
         await code_session.ask_open_code(db, {"user_id": str(USER)}, "# 계획")
         for call in (tools._list_tasks, tools._upsert_task, tools._suggest, tools._offer_check,
-                     tools._github_list_files):
+                     tools._github_list_files, tools._search_calendar_events, tools._find_free_slots):
             assert await call(ctx, None) == {"error": "FEATURE_DISABLED"}
 
 
@@ -124,9 +127,10 @@ def test_a_checkpoint_without_the_key_has_not_been_asked(monkeypatch):
     assert terms.withheld_tools({}) == set()
 
 
-@pytest.mark.parametrize("name", ["notion_list_pages", "notion_import_page", "github_read_file"])
+@pytest.mark.parametrize("name", ["notion_list_pages", "notion_import_page", "github_read_file",
+                                  "watch_calendar", "drive_import_file"])
 async def test_the_tools_pass_on_cores_refusal(monkeypatch, name):
-    for flag in ("NOTION_ENABLED", "GITHUB_READ_ENABLED"):
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED"):
         monkeypatch.setenv(flag, "true")
 
     class Refusing:
@@ -134,8 +138,25 @@ async def test_the_tools_pass_on_cores_refusal(monkeypatch, name):
             raise CoreError(403, "FEATURE_DISABLED", "off")
 
     ctx = SimpleNamespace(core=Refusing(), user_id=USER, company_id=None, job_id="job", tool_call_id="call")
-    args = SimpleNamespace(page_id="p", repo="acme/repo", path="a.md")
+    args = SimpleNamespace(page_id="p", repo="acme/repo", path="a.md", file_id="f")
     assert await getattr(tools, f"_{name}")(ctx, args) == {"error": "FEATURE_DISABLED"}
+
+
+async def test_drive_and_google_calendar_answer_cores_refusal(monkeypatch):
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+
+    class Off:
+        async def call(self, method, *args, **kwargs):
+            if method == "GET":
+                return {"enabled": False, "connected": False, "files": []}
+            raise CoreError(403, "FEATURE_DISABLED", "off")
+
+    ctx = SimpleNamespace(core=Off(), user_id=str(USER), company_id=None, job_id="job", tool_call_id="call")
+    assert await tools._drive_list_files(ctx, None) == {"error": "FEATURE_DISABLED"}
+    create = next(tool for tool in tools.PERSONAL_TOOLS if tool.name == "create_google_event")
+    args = SimpleNamespace(model_dump=lambda **_: {})
+    assert await create.run(ctx, args) == {"error": "FEATURE_DISABLED"}
 
 
 async def test_the_agreement_is_read_from_a_migrated_database(monkeypatch):
