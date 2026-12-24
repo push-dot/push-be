@@ -279,6 +279,32 @@ def _clock(at: datetime) -> str:
     return f"{'오전' if at.hour < 12 else '오후'} {hour}:{at:%M}"
 
 
+def due_text(at: datetime | str, now: datetime) -> str | None:
+    """A due time as a person says it, in Korea time. 23:59 is a day without a time."""
+    instant = _instant(at)
+    if instant is None:
+        return None
+    due, today = instant.astimezone(KST), now.astimezone(KST).date()
+    english = turn_lang.get() == "en"
+    ahead = (due.date() - today).days
+    if ahead in (0, 1):
+        day = (("today", "tomorrow") if english else ("오늘", "내일"))[ahead]
+    elif english:
+        day = f"{due:%B} {due.day}" + ("" if due.year == today.year else f", {due.year}")
+    else:
+        year = "" if due.year == today.year else f"{due.year}년 "
+        day = f"{year}{due.month}월 {due.day}일"
+    if (due.hour, due.minute) == (23, 59):
+        return f"by {day}" if english else f"{day}까지"
+    hour = due.hour % 12 or 12
+    if not english:
+        minute = f" {due.minute}분" if due.minute else ""
+        return f"{day} {'오전' if due.hour < 12 else '오후'} {hour}시{minute}까지"
+    minute = f":{due.minute:02d}" if due.minute else ""
+    clock = f"{hour}{minute} {'AM' if due.hour < 12 else 'PM'}"
+    return f"by {clock} {day}" if ahead in (0, 1) else f"by {clock} on {day}"
+
+
 def _zone(at: datetime) -> str:
     offset = at.strftime("%z")
     utc = (
