@@ -1627,6 +1627,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             mode, meta["tier"], quick, tool.name, **page, exposure=exposure, dictated=dictated,
             origin=origin)
         ungrounded = _ungrounded_write(state, tool, args)
+        approved = False
         if ungrounded:
             asks = True
         if asks:
@@ -1691,9 +1692,11 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             }) or {}
             if answer.get("option_id") not in APPROVING:
                 return _declined(state, tool.name, summary, tier, call_id, used)
+            approved = True
             if answer.get("option_id") == APPROVE_ALWAYS:
                 await remember_site(db, state.get("conversation_id"), args.url)
         ctx = _context(state, call_id, mode, exposure, page.get("supplied"))
+        ctx.approved = approved
         working(tool_status(tool.name))
         started = _utc_now()
         emit(_tool_event(tool.name, "run", summary, tier, started_at=started))

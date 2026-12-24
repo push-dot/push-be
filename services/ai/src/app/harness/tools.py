@@ -57,6 +57,8 @@ class ToolContext:
     # This job's earlier completed calls, keyed by tool name and arguments. A rerun returns one
     # instead of performing the write again.
     stored_results: dict[str, dict] = field(default_factory=dict)
+    # The user answered this call's own card with yes. Added last, as above.
+    approved: bool = False
 
     @property
     def usage_job_id(self) -> str:

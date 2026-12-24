@@ -126,7 +126,7 @@ _FORGET_KIND = (
 )
 _FORGET = (
     "DELETE FROM user_memories WHERE id = $1 AND user_id = $2 "
-    "AND (bot_id IS NULL{bot}) RETURNING id, bot_id, text"
+    "AND (bot_id IS NULL{bot}){unchanged} RETURNING id, bot_id, text"
 )
 _FORGET_TOMBSTONE = (
     "INSERT INTO user_memory_tombstones (user_id, bot_id, norm_key) VALUES ($1, $2, $3)"
@@ -415,10 +415,13 @@ async def recall(
     return [_row(row) for row in await db.q().fetch(sql, *params) or []]
 
 
-async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = True) -> dict:
+async def forget(
+    db, user_id, memory_id, *, bot_id=None, user_request: bool = True, unchanged_since=None,
+) -> dict:
     """Delete one memory by id inside the current Bot scope and leave its keyed hash.
 
     ``user_request`` False leaves a protected memory (rule, preference, decision) in place.
+    ``unchanged_since`` leaves a memory that changed after that moment.
     """
     uid = _uid(user_id)
     mid = _uid(memory_id)
@@ -432,7 +435,14 @@ async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = Tr
         kind = await db.q().fetchval(_FORGET_KIND.format(bot=bot_clause), *params)
         if not user_request and kind in PROTECTED_KINDS:
             return "protected"
-        row = await db.q().fetchrow(_FORGET.format(bot=bot_clause), *params)
+        unchanged, delete_params = "", params
+        if unchanged_since is not None:
+            unchanged = f" AND updated_at <= ${len(params) + 1}"
+            delete_params = [*params, unchanged_since]
+        row = await db.q().fetchrow(
+            _FORGET.format(bot=bot_clause, unchanged=unchanged), *delete_params)
+        if row is None and unchanged and kind is not None:
+            return "changed"
         if row is not None:
             kept = tombstone_hash(uid, str(row["text"]))
             if kept is not None:
@@ -442,6 +452,9 @@ async def forget(db, user_id, memory_id, *, bot_id=None, user_request: bool = Tr
     row = await db.do(work)
     if row == "protected":
         return {"forgotten": False, "reason": "USER_ONLY", "hint": PROTECTED_HINT}
+    if row == "changed":
+        return {"forgotten": False, "reason": "CHANGED",
+                "hint": "카드를 연 뒤에 기억이 바뀌어서 지우지 않았어요."}
     if row is None:
         return {"forgotten": False}
     return {"forgotten": True, "memory_id": str(row["id"])}
