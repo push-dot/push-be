@@ -113,6 +113,10 @@ wait "$open"
 grep -qx 'still open' "$tmp/open" || fail "an open session was cut"
 
 echo "== undo, twice"
+# A process of the reader that ignores TERM: the undo has to wait for it and then kill it.
+runuser -u logreader -- sh -c 'trap "" TERM; exec sleep 60' >/dev/null 2>&1 &
+sleep 1
+pgrep -u logreader >/dev/null || fail "no process of the reader is running"
 bash install-push-logs.sh --undo
 bash install-push-logs.sh --undo | grep -qx 'ssh accounts now: deploy ' || fail "the reader is still allowed"
 if read_logs reads >"$tmp/out" 2>&1; then fail "the reader still gets in"; fi
