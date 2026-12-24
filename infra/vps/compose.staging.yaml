@@ -80,6 +80,8 @@ x-ai-env: &ai-env
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
   # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
   MEMORY_CONSENT_2_REQUIRED: ${MEMORY_CONSENT_2_REQUIRED:-}
+  # The day terms 1.4 is published (YYYY-MM-DD). Core and code-api get the same GitHub variable (ci.yml).
+  TERMS_1_4_PUBLISHED_ON: ${TERMS_1_4_PUBLISHED_ON:-}
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   # The Bot and Code link to the job page instead of applying.
   APPLY_ON_WEB_ONLY: "true"
