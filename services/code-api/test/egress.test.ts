@@ -207,9 +207,15 @@ const callUnrecorded = (status: number) => forwardToOpenRouter(
   KEY, async () => Response.json({}, { status }), () => Promise.reject(new Error("no object")),
 );
 
-test("an answer that cannot be put on record does not reach the container; an unrecorded 402 still does", async () => {
-  await assert.rejects(callUnrecorded(200), /no object/);
+test("a report that fails still hands the answer to the container, on every path", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  assert.equal((await callUnrecorded(200)).status, 200);
   assert.equal((await callUnrecorded(402)).status, 402);
+  const unpinned = await forwardToOpenRouter(
+    new Request("https://openrouter.ai/api/v1/messages", { method: "POST" }), KEY, async () => new Response("upstream"), () => Promise.reject(new Error("no object")),
+  );
+  assert.equal(await unpinned.text(), "upstream");
+  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [["code model answer not recorded"], ["code model answer not recorded"]]);
 });
 
 test("the session's object takes the key proxy's report before anything else", async () => {
