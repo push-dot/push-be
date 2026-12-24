@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { bytesToBase64, masterKey } from "../src/crypto.ts";
 import { HttpError } from "../src/http.ts";
 import { handle } from "../src/handler.ts";
+import { revokeNotion } from "../src/oauth-revocations.ts";
 import type { CoreEnv } from "../src/handler.ts";
 import { notionFetch } from "../src/routes/notion.ts";
 import { open, seal } from "../src/token-seal.ts";
@@ -577,3 +578,23 @@ test("the callback reports a denied authorization and a failed exchange", async 
   assert.match(failed.headers.get("location") ?? "", /status=error&reason=exchange_failed&state=state-1$/);
 });
 
+
+test("each ended Notion revoke writes one line without the token", async () => {
+  const lines: Array<string> = [];
+  const capture = (line: unknown) => { lines.push(String(line)); };
+  const info = mock.method(console, "info", capture);
+  const error = mock.method(console, "error", capture);
+  try {
+    for (const [status, body] of [[200, {}], [401, {}], [400, { error: "invalid_grant" }]] as const) {
+      const reply: typeof fetch = async () => Response.json(body, { status });
+      assert.equal(await revokeNotion(reply, "c", "s", "secret-token"), true);
+    }
+  } finally {
+    info.mock.restore();
+    error.mock.restore();
+  }
+  assert.deepEqual(lines, ["revoked", "refused_client", "already_gone"].map((answer) =>
+    JSON.stringify({ event: "revoke_ended", provider: "notion", answer })));
+  assert.equal(info.mock.callCount(), 2);
+  assert.equal(lines.join("").includes("secret-token"), false);
+});

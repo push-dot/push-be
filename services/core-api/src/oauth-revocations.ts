@@ -12,6 +12,13 @@ const RETRY_DELAY_MS = 60 * 60 * 1000;
 const MAX_ATTEMPTS = 48;
 const BATCH = 20;
 
+/** One line per ended revoke. "refused_client" means the provider did not accept our client, not that the grant ended. */
+const revokeEnded = (provider: "google" | "notion", answer: "revoked" | "already_gone" | "refused_client"): true => {
+  const line = JSON.stringify({ event: "revoke_ended", provider, answer });
+  if (answer === "refused_client") {console.error(line);} else {console.info(line);}
+  return true;
+};
+
 /** Google answers 200 for a revoked token and 400 invalid_token once it is already gone. */
 export const revokeGoogle = async (fetchImpl: typeof fetch, token: string): Promise<boolean> => {
   try {
@@ -21,10 +28,11 @@ export const revokeGoogle = async (fetchImpl: typeof fetch, token: string): Prom
       body: new URLSearchParams({ token }).toString(),
       signal: AbortSignal.timeout(10_000),
     });
-    if (res.status === 200) {return true;}
+    if (res.status === 200) {return revokeEnded("google", "revoked");}
     if (res.status !== 400) {return false;}
     const body: unknown = await res.json().catch(() => null);
-    return typeof body === "object" && body !== null && "error" in body && body.error === "invalid_token";
+    const gone = typeof body === "object" && body !== null && "error" in body && body.error === "invalid_token";
+    return gone && revokeEnded("google", "already_gone");
   } catch {
     return false;
   }
@@ -49,10 +57,12 @@ export const revokeNotion = async (
       body: JSON.stringify({ token }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (res.status === 200 || res.status === 401) {return true;}
+    if (res.status === 200) {return revokeEnded("notion", "revoked");}
+    if (res.status === 401) {return revokeEnded("notion", "refused_client");}
     if (res.status !== 400) {return false;}
     const body: unknown = await res.json().catch(() => null);
-    return typeof body === "object" && body !== null && "error" in body && body.error === "invalid_grant";
+    const gone = typeof body === "object" && body !== null && "error" in body && body.error === "invalid_grant";
+    return gone && revokeEnded("notion", "already_gone");
   } catch {
     return false;
   }
