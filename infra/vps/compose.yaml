@@ -87,6 +87,7 @@ x-ai-env: &ai-env
   GOOGLE_DRIVE_ENABLED: "true"
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
+  GITHUB_READ_ENABLED: "true"
   # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
   MEMORY_CONSENT_2_REQUIRED: ${MEMORY_CONSENT_2_REQUIRED:-}
   # The day terms 1.4 is published (YYYY-MM-DD). Core and code-api get the same GitHub variable (ci.yml).
