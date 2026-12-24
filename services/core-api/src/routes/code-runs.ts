@@ -29,12 +29,11 @@ import { RUN_CHARGE_RULE } from "../credit-multiplier.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid } from "../http.ts";
-import { availableMicro } from "../jobs/credits.ts";
 import { lockOwner } from "../billing/credits.ts";
 import type { JsonObject } from "../json.ts";
 import { issueRunKey } from "../openrouter-keys.ts";
 import { userAccessToken } from "../github-user.ts";
-import { RUN_CAP_MICRO } from "../project-run-credits.ts";
+import { RUN_CAP_MICRO, grantedAvailableMicro } from "../project-run-credits.ts";
 import { chargeRun, dropRunKey, endRun, settleLeftRuns, closeSoon } from "../run-settle.ts";
 import type { Ctx } from "../types.ts";
 import { CODE_PUSH, CONTENTS_READ, PULL_REQUEST_WRITE, installationToken } from "./github.ts";
@@ -114,8 +113,7 @@ const reserve = (ctx: Ctx, input: { runId: string; sessionId: string; model: str
   const owner: KeyOwner = input.ownKey ? "OWN" : "PUSH";
   const cap = input.ownKey ? containerHoldMicro(input.instance) : RUN_CAP_MICRO.get(ctx.user.plan.toUpperCase()) ?? 0n;
   return withTransaction(ctx, async (q) => {
-    await lockOwner(q, "PERSONAL", ctx.user.id);
-    const available = await availableMicro(q, ctx.user.id);
+    const available = await grantedAvailableMicro(q, ctx.user.id, ctx.user.plan, ctx.now);
     const { blocked, from } = await codeUse(q, ctx.env, ctx.user.id, ctx.user.plan, ctx.now, owner);
     const left = available > 0n && blocked?.reason === "USED" ? await purchasedLeft(q, ctx.env, ctx.user.id, available) : 0n;
     const purchased = left > 0n;
