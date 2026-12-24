@@ -30,6 +30,14 @@ class TaskError(Exception):
         self.payload = payload
 
 
+def other_active_jobs(asking_job: str) -> str:
+    """SQL over ai_jobs: unfinished work other than a push send and the job that asks, if any."""
+    return (
+        "status IN ('QUEUED', 'RETRY', 'RUNNING') AND type <> 'notify' "
+        f"AND id IS DISTINCT FROM {asking_job}::uuid"
+    )
+
+
 def _scope(bot_id: UUID | None, params: list[Any]) -> str:
     if bot_id is None:
         return "bot_id IS NULL"
@@ -88,7 +96,9 @@ async def list_tasks(
     return [_row(row) for row in rows or []]
 
 
-async def _blockers(db: Any, uid: UUID, task: dict[str, Any], now: datetime) -> dict[str, int]:
+async def _blockers(
+    db: Any, uid: UUID, task: dict[str, Any], now: datetime, asking_job_id: UUID | None
+) -> dict[str, int]:
     conversation_id = _uid(task.get("conversation_id"))
     application_id = _uid(task.get("application_id"))
     calendar_event_id = _uid(task.get("calendar_event_id"))
@@ -101,11 +111,12 @@ async def _blockers(db: Any, uid: UUID, task: dict[str, Any], now: datetime) -> 
     )
     jobs = await db.q().fetchval(
         "SELECT count(*)::int FROM ai_jobs WHERE user_id = $1 "
-        "AND status IN ('QUEUED', 'RETRY', 'RUNNING') "
+        f"AND {other_active_jobs('$4')} "
         "AND (($2::uuid IS NOT NULL AND conversation_id = $2) OR id = $3)",
         uid,
         conversation_id,
         _uid(task.get("source_job_id")),
+        asking_job_id,
     )
     events = await db.q().fetchval(
         "SELECT count(*)::int FROM calendar_events WHERE user_id = $1 AND starts_at > $2 "
@@ -238,7 +249,7 @@ async def upsert_task(
             }
         closing = new_status in TERMINAL and new_status != old_status
         if closing:
-            blockers = await _blockers(db, uid, current_task, moment)
+            blockers = await _blockers(db, uid, current_task, moment, _uid(source_job_id))
             if _blocked(blockers):
                 await record_audit_event(
                     db,
