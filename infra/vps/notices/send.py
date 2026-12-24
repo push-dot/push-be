@@ -1,4 +1,7 @@
-"""Runs one notice action from run.json (see .github/workflows/notice.yml). Standard library only; psql reads the addresses."""
+"""Runs one notice action from run.json (see .github/workflows/notice.yml). Standard library only; psql reads the addresses for mail-only.
+
+The log of the workflow is public: no action prints a count of accounts, devices or mails, or an answer body.
+"""
 import json
 import os
 import subprocess
@@ -45,15 +48,12 @@ def addresses() -> list[str]:
     return [line for line in out.splitlines() if line and line != "SET"]
 
 
-def mail_all(key: str, mail: dict, emails: list[str]) -> int:
-    sent = 0
+def mail_all(key: str, mail: dict, emails: list[str]) -> None:
     for start in range(0, len(emails), BATCH):
         batch = [{"from": os.environ["MAIL_FROM"], "to": [to], **mail} for to in emails[start:start + BATCH]]
-        status, body = post(RESEND_BATCH, batch, os.environ["RESEND_API_KEY"], f"{key}-mail2-{start}")
+        status, _ = post(RESEND_BATCH, batch, os.environ["RESEND_API_KEY"], f"{key}-mail2-{start}")
         if status >= 300:
-            sys.exit(f"resend batch {start}: {status} {body}")
-        sent += len(body.get("data", []))
-    return sent
+            sys.exit(f"resend batch {start}: {status}")
 
 
 def main(run_path: str) -> None:
@@ -69,26 +69,21 @@ def main(run_path: str) -> None:
         sys.exit(0 if status < 300 else 1)
     if action == "dry-run":
         status, body = post(admin, {**notice, "dryRun": True}, os.environ["ADMIN_TOKEN"])
-        print(json.dumps({"status": status, **body}, ensure_ascii=False, indent=2))
-        print(json.dumps({"mailAddresses": len(addresses())}))
+        data = body.get("data") or {}
+        print(json.dumps({"status": status, **{field: data.get(field) for field in ("key", "effectiveOn", "title")}}, ensure_ascii=False))
         sys.exit(0 if status < 300 else 1)
     if action == "mail-only":
         # The in-app part went out before (409 ALREADY_SENT now); the effective day is the one it answered.
-        emails = addresses()
-        sent = mail_all(notice["key"], filled(notice["mail"], korean_day(run["effectiveOn"])), emails)
-        print(json.dumps({"mailAddresses": len(emails), "mailed": sent}))
+        mail_all(notice["key"], filled(notice["mail"], korean_day(run["effectiveOn"])), addresses())
+        print(json.dumps({"done": True}))
         return
     if action != "send":
         sys.exit(f"unknown action {action}")
-    # The tool mails only employer accounts, so the mail goes out here to every account with an address instead.
-    in_app = {key: value for key, value in notice.items() if key != "mail"}
-    status, body = post(admin, {**in_app, "dryRun": False}, os.environ["ADMIN_TOKEN"])
-    print(json.dumps({"status": status, **body}, ensure_ascii=False))
+    # The server sends the in-app notice, the push and the mail to every account.
+    status, _ = post(admin, {**notice, "dryRun": False}, os.environ["ADMIN_TOKEN"])
+    print(json.dumps({"status": status}))
     if status >= 300:
         sys.exit(1)
-    emails = addresses()
-    sent = mail_all(notice["key"], filled(notice["mail"], korean_day(body["data"]["effectiveOn"])), emails)
-    print(json.dumps({"mailAddresses": len(emails), "mailed": sent}))
 
 
 if __name__ == "__main__":
