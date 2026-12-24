@@ -121,6 +121,9 @@ x-ai-env: &ai-env
   CORE_ORIGIN: ${CORE_ORIGIN:?CORE_ORIGIN is required}
   INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?INTERNAL_API_SECRET is required}
   INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+  CODE_ENABLED: "true"
+  CODE_ORIGIN: ${CODE_ORIGIN:-}
+  CODE_HMAC_SECRET: ${CODE_HMAC_SECRET:-}
 
 services:
   # One-shot: hands the two volume roots whose images ship them root-owned to the
