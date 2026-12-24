@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { monthKey } from "../src/billing/credits.ts";
 import type { CoreEnv, Deps } from "../src/handler.ts";
 import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
@@ -36,9 +37,8 @@ const offline: typeof fetch = async () => { throw new Error(`connect failed for 
 const person = async (plan = "PRO", terms = "1.4", balance = 100_000_000): Promise<Person> => {
   const user = await db!.person(plan);
   await db!.pg.query("UPDATE user_consents SET terms_version = $2 WHERE user_id = $1", [user.id, terms]);
-  if (balance > 0) {
-    await db!.pg.query("INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) VALUES (gen_random_uuid(), $1, 'PURCHASE', $2, $2, 'plan-credits', now())", [user.id, balance]);
-  }
+  // This month's grant row, so a start writes no other credits.
+  await db!.pg.query("INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) VALUES (gen_random_uuid(), $1, 'PURCHASE', $2, $2, $3, now())", [user.id, balance, monthKey(new Date())]);
   return user;
 };
 const call = (user: Person, method: string, path: string, body?: unknown, extra: Partial<Deps> = {}, env: Partial<CoreEnv> = {}) =>

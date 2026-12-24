@@ -1,3 +1,4 @@
+import { ensureMonthlyGrant, lockOwner } from "./billing/credits.ts";
 import { RUN_CHARGE_RULE } from "./credit-multiplier.ts";
 import { one } from "./db.ts";
 import type { Query } from "./db.ts";
@@ -15,11 +16,21 @@ export const RUN_CAP_MICRO = new Map<string, bigint>([
 const withTransaction = async <T>(ctx: Ctx, work: (q: Query) => Promise<T>): Promise<T> =>
   ctx.deps.transaction ? ctx.deps.transaction(work) : work(ctx.deps.query);
 
+/** The balance with this month's plan credits written first: a run can be a user's first act of a month. Call it in a transaction. */
+export const grantedAvailableMicro = async (q: Query, userId: string, plan: string, now: Date): Promise<bigint> => {
+  await lockOwner(q, "PERSONAL", userId);
+  await ensureMonthlyGrant(q, { audience: "PERSONAL", plan, ownerId: userId, now });
+  return availableMicro(q, userId);
+};
+
+export const availableThisMonth = (ctx: Ctx, plan: string): Promise<bigint> =>
+  withTransaction(ctx, (q) => grantedAvailableMicro(q, ctx.user.id, plan, ctx.now));
+
 /** Reserves min(plan cap, available). Returns the amount, or throws 402 when nothing is available. */
 export const reserveRunCredits = async (ctx: Ctx, runId: string, plan: string): Promise<bigint> => {
   const cap = RUN_CAP_MICRO.get(plan.toUpperCase()) ?? 0n;
   return withTransaction(ctx, async (q) => {
-    const available = await availableMicro(q, ctx.user.id);
+    const available = await grantedAvailableMicro(q, ctx.user.id, plan, ctx.now);
     const amount = available < cap ? available : cap;
     if (amount <= 0n) {throw new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits");}
     const now = ctx.now.toISOString();
