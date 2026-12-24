@@ -288,7 +288,7 @@ class Worker:
         await self.queue.ack(msg.queue, self.group, msg.id)
 
     async def _hold_for_provider_failure(
-        self, job: dict[str, Any], msg: Message, error: dict[str, Any]
+        self, job: dict[str, Any], msg: Message, error: dict[str, Any], told: bool = False
     ) -> bool:
         details = error.get("details") or {}
         if details.get("cause") not in {AUTH, CREDIT}:
@@ -298,7 +298,8 @@ class Worker:
         opened = await self.circuit.record_failure(
             provider, self.now(), cause=details.get("cause")
         )
-        if not opened and not await self.circuit.is_open(provider):
+        # A user who already got the failure text gets no second answer: that job ends and gives its hold back.
+        if told or (not opened and not await self.circuit.is_open(provider)):
             return False
         await self._hold(job, msg)
         logger.warning(
@@ -493,7 +494,7 @@ class Worker:
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "cancelled"
             except JobFailed as err:
-                if await self._hold_for_provider_failure(job, msg, err.error):
+                if await self._hold_for_provider_failure(job, msg, err.error, told=streamed):
                     return "delayed"
                 await self.db.fail_final(job["id"], err.error, self.now())
                 await self.release(self.db, job["id"])
