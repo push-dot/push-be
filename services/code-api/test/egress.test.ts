@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { OPENROUTER_MODEL } from "../src/agent.ts";
-import { egressOf } from "../src/durable.ts";
-import { forwardToOpenRouter } from "../src/egress.ts";
+import { CodeSession, egressOf } from "../src/durable.ts";
+import { ANSWER_PATH, forwardToOpenRouter } from "../src/egress.ts";
 import { isJsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import { CODE_PROVIDERS, providerFor } from "../src/providers.ts";
@@ -199,4 +199,27 @@ test("docs/ai-providers.json names the providers of every Code model on each pla
     const code = allowedModels(plan).map((model) => [model, providerFor(model)?.only] as const);
     assert.deepEqual(new Map(listed), new Map(code));
   }
+});
+
+/** A model call whose report to the session fails. */
+const callUnrecorded = (status: number) => forwardToOpenRouter(
+  new Request("https://openrouter.ai/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: OPENROUTER_MODEL.values().next().value }) }),
+  KEY, async () => Response.json({}, { status }), () => Promise.reject(new Error("no object")),
+);
+
+test("a report that fails still hands the answer to the container, on every path", async (t) => {
+  const logged = t.mock.method(console, "error", () => undefined);
+  assert.equal((await callUnrecorded(200)).status, 200);
+  assert.equal((await callUnrecorded(402)).status, 402);
+  const unpinned = await forwardToOpenRouter(
+    new Request("https://openrouter.ai/api/v1/messages", { method: "POST" }), KEY, async () => new Response("upstream"), () => Promise.reject(new Error("no object")),
+  );
+  assert.equal(await unpinned.text(), "upstream");
+  assert.deepEqual(logged.mock.calls.map((call) => call.arguments), [["code model answer not recorded"], ["code model answer not recorded"]]);
+});
+
+test("the session's object takes the key proxy's report before anything else", async () => {
+  const session = new CodeSession({ waitUntil: () => undefined }, {});
+  const res = await session.fetch(new Request(`https://code-session${ANSWER_PATH}`, { method: "POST", body: JSON.stringify({ runId: "r", answered: true }) }));
+  assert.equal(res.status, 202);
 });

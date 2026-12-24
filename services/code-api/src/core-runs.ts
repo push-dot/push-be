@@ -56,8 +56,9 @@ export interface CoreRuns {
    * `instance` is the container size the run used; core prices its time by it. `waive` asks core to
    * make a run that ended without a reply free (up to the daily limit); false sends no such field.
    * `keyRefused`: the company refused the user's own key, so core uses it no more until the user saves one.
+   * `providerRefused`: OpenRouter refused the run's model calls with 402 and none was answered, so the run is free.
    */
-  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean): Promise<void>;
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean): Promise<void>;
   openPullRequest(runId: string, draft: PullRequestDraft): Promise<string>;
   /** A fresh repository token for pushing an approved publish of this run, and whose it is. */
   pushToken(runId: string): Promise<PushGrant>;
@@ -162,10 +163,11 @@ export function coreRuns(tools: ToolEnv, userId: string): CoreRuns {
       if (!key) {throw new HttpError(502, "RUN_START_FAILED", "core did not issue a run key");}
       return key;
     },
-    async settle(runId, usage, instance, waive = false, keyRefused = false) {
+    async settle(runId, usage, instance, waive = false, keyRefused = false, providerRefused = false) {
       const body: JsonObject = { usage: { ...usage }, instance };
       if (waive) {body.waive = true;}
       if (keyRefused) {body.keyRefused = true;}
+      if (providerRefused) {body.providerRefused = true;}
       await post(`${BASE}/${runId}/settle`, body);
     },
     async openPullRequest(runId, draft) {

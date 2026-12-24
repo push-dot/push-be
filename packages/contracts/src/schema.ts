@@ -7747,6 +7747,8 @@ export interface components {
         CodeLimits: {
             /** @description null also when a limit is used up and purchased credits are left. */
             blocked: components["schemas"]["CodeLimitReached"] | null;
+            /** @description false: opening a Code session is refused with CODE_UNAVAILABLE. The same on every plan. */
+            codeEnabled: boolean;
             limits: {
                 endsAt: string | null;
                 /** @enum {string} */

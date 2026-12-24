@@ -620,6 +620,10 @@ class HarnessRuntime:
                     graph, payload, conversation, config, stream_mode, ai, turn, spec):
                 yield item[0], _localized(item[0], item[1], lang)
             ok = True
+        except DomainError as err:
+            # What this turn has paid for decides what the failure text may say (harness/jobs.py).
+            err.charged = any(turn.get(key) for key in ("spent", "input_tokens", "output_tokens", "unreported"))
+            raise
         finally:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
             bot = conversation.get("bot")

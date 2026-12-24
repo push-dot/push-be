@@ -246,6 +246,7 @@ export const schemas = {
     },
     purchasedMicroCredits: { ...int, description: "Purchased credits left. Runs go on with them once a limit is used up." },
     blocked: { ...nullable(ref("CodeLimitReached")), description: "null also when a limit is used up and purchased credits are left." },
+    codeEnabled: { ...bool, description: "false: opening a Code session is refused with CODE_UNAVAILABLE. The same on every plan." },
   }),
   CodeSession: obj(sessionFields),
   CodePublish: obj({

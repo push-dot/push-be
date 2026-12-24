@@ -56,7 +56,7 @@ const kstDayStart = (now: Date): Date => {
 
 /**
  * How many of the user's runs already ended blank and free today. A stale settle at zero key spend
- * also has settled_micro 0, but it leaves input_tokens NULL: only settleRun's own rows count.
+ * also has settled_micro 0, but it leaves input_tokens NULL, as does a run the provider refused.
  */
 const freeBlankRunsToday = async (q: Query, userId: string, since: string): Promise<number> => {
   const row = await one(q,
@@ -268,6 +268,7 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
     instance: { kind: "str" },
     waive: { kind: "bool" },
     keyRefused: { kind: "bool" },
+    providerRefused: { kind: "bool" },
   });
   const usage = usageOf(body);
   const instance = pricedInstance(body);
@@ -282,14 +283,19 @@ const settleRun = async (ctx: Ctx, runId: string): Promise<Response> => {
   if (tokens === null || container === null) {throw new HttpError(500, "INTERNAL", "internal error");}
   const run = { id: runId, userId: ctx.user.id };
   const counted = { ...usage, output: usage.output + usage.reasoning };
-  const waived = waive && await withTransaction(ctx, async (q) => {
+  // Our own OpenRouter account refused the run before any answer: free, with no daily limit.
+  const refused = body.present.has("providerRefused") && body.values.providerRefused === true && !ownKey
+    && Object.values(usage).every((count) => count === 0);
+  const free = (refused || waive) && await withTransaction(ctx, async (q) => {
     await lockOwner(q, "PERSONAL", ctx.user.id);
-    if (await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString()) >= FREE_BLANK_RUNS) {return false;}
+    if (!refused && await freeBlankRunsToday(q, ctx.user.id, kstDayStart(ctx.now).toISOString()) >= FREE_BLANK_RUNS) {return false;}
     // A free blank run keeps its token counts in both rows, so our own cost stays visible.
-    return await endRun({ env: ctx.env, deps: { ...ctx.deps, query: q } }, "code_run", run, counted, { table: 0n, container: 0n })
-      && await chargeRun(q, "code_run", runId, { model: 0n, container: 0n }, ctx.now) !== null;
+    if (!await endRun({ env: ctx.env, deps: { ...ctx.deps, query: q } }, "code_run", run, counted, { table: 0n, container: 0n })) {return false;}
+    // No token count: freeBlankRunsToday leaves such a row out.
+    if (refused) {await query(q, "UPDATE code_run_credits SET input_tokens = NULL WHERE run_id = $1", [runId]);}
+    return await chargeRun(q, "code_run", runId, { model: 0n, container: 0n }, ctx.now) !== null;
   });
-  if (waived) {
+  if (free) {
     const hash = String(row.managed_key_hash ?? "");
     if (hash) {await dropRunKey(ctx, "code_run", runId, hash);}
     return data(200, { runId, status: "SETTLED", chargedMicro: "0" }, ctx.rid);
