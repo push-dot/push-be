@@ -82,6 +82,7 @@ x-ai-env: &ai-env
   PUSH_RESUME_DIR: /data/resume
   CHAT_EXECUTOR: local
   BLOB_STORE: db
+  GOOGLE_CALENDAR_ENABLED: "true"
   CHECKPOINTER: postgres
   GOOGLE_DRIVE_ENABLED: "true"
   PLAYWRIGHT_NO_SANDBOX: "1"
