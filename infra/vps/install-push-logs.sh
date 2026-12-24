@@ -97,6 +97,9 @@ EOF
     rm -f "$KEYS" "$CRON" "$PRODUCTION_ON" /usr/local/bin/push-logs
     if id "$READER" >/dev/null 2>&1; then
       pkill -u "$READER" || true
+      # userdel refuses while a process of the account is left, and a closing login takes a moment.
+      for _ in {1..20}; do pgrep -u "$READER" >/dev/null || break; sleep 0.5; done
+      if pkill -KILL -u "$READER"; then sleep 1; fi
       userdel "$READER"
     fi
     if [ -e "$READS" ]; then
