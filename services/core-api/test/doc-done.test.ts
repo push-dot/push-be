@@ -32,7 +32,7 @@ const request = () => new Request("https://core.example/api/v1/internal/notifica
   }),
 });
 
-const recording = () => {
+const recording = (jobStatus?: string) => {
   const claimed = new Set<string>();
   const jobs: Array<Array<unknown>> = [];
   const query: Deps["query"] = async (sql, params = []) => {
@@ -46,6 +46,7 @@ const recording = () => {
       jobs.push(params);
       return { rows: [{ id: String(params[0]), queue: String(params[2]) }], rowCount: 1 };
     }
+    if (jobStatus && sql.includes("FROM ai_jobs")) {return { rows: [{ status: jobStatus }], rowCount: 1 };}
     return { rows: [], rowCount: 0 };
   };
   return { query, jobs, claimed };
@@ -69,4 +70,15 @@ test("doc-done claims its job key and reuses the notification row", async () => 
   assert.equal(payload.notificationId, NOTE);
   assert.equal(payload.kind, "AI_DONE");
   assert.deepEqual(payload.target, { kind: "document", id: "doc-1" });
+});
+
+test("doc-done for a job its user stopped claims and sends nothing", async () => {
+  resetLimits();
+  const rec = recording("CANCELLED");
+  const deps: Deps = { query: rec.query, now: () => NOW, fetch: async () => new Response("{}", { status: 200 }) };
+  const res = await handle(request(), env(), deps);
+  assert.equal(res.status, 201);
+  assert.equal((await jsonOf<{ data: { id: string | null } }>(res)).data.id, null);
+  assert.equal(rec.claimed.size, 0);
+  assert.equal(rec.jobs.length, 0);
 });

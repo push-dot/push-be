@@ -401,6 +401,10 @@ const utcDay = (moment: Date, shiftDays: number): string => {
   return day.toISOString().slice(0, 10);
 };
 
+/** The user stopped this job, but its worker was already ending and still reports it. */
+const stoppedByUser = async (ctx: Ctx, jobId: string): Promise<boolean> =>
+  (await one(ctx.deps.query, "SELECT status FROM ai_jobs WHERE id = $1", [jobId]))?.status === "CANCELLED";
+
 export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   await requireJob(ctx);
   const body = await readObject(ctx.request);
@@ -408,6 +412,7 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const conversationId = requireUuid(String(body.conversationId ?? ""), "conversationId");
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const outcome = outcomeOf(body.outcome);
+  if (await stoppedByUser(ctx, jobId)) {return data(201, { id: null }, ctx.rid);}
   // A run that ends with a card is over too: the answer to the card is a new job.
   const suppress = await routineJobOutcome(ctx, jobId, outcome === "failed" ? "failed" : "done");
   if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
@@ -458,6 +463,7 @@ export const recordDocDone = async (ctx: Ctx): Promise<Response> => {
   if (text.length > 1000) {throw fieldError("body", "must be at most 1000 characters");}
   const target = body.target;
   if (!isJsonObject(target)) {throw fieldError("target", "must be an object");}
+  if (await stoppedByUser(ctx, jobId)) {return data(201, { id: null }, ctx.rid);}
   const id = await claimedSend(ctx, async (scoped) => {
     const claim = await one(scoped.deps.query, CLAIM, [`doc-done:${jobId}`, ctx.now.toISOString()]);
     if (!claim) {return null;}

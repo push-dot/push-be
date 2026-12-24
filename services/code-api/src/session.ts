@@ -407,8 +407,8 @@ export class SessionRuntime {
     });
   }
 
-  private async markCancelled(sessionId: string, reason: "client" | "lost"): Promise<void> {
-    await this.persist(sessionId, "cancelled", { reason });
+  private async markCancelled(sessionId: string, reason: "client" | "lost", stoppedByUser = false): Promise<void> {
+    await this.persist(sessionId, "cancelled", { reason }, stoppedByUser);
     this.ended.set(sessionId, "cancelled");
     await this.store.setStatus(sessionId, "idle", this.now().toISOString(), "cancelled");
   }
@@ -630,10 +630,11 @@ export class SessionRuntime {
     });
   }
 
-  private async persist(sessionId: string, kind: EventKind, payload: JsonObject): Promise<void> {
+  private async persist(sessionId: string, kind: EventKind, payload: JsonObject, stoppedByUser = false): Promise<void> {
     const event = await this.store.addEvent({ sessionId, kind, payload, at: this.now().toISOString() });
     this.hub.publish(sessionId, event);
-    this.pushFor(sessionId, kind, payload);
+    // The user who stopped the run needs no news of it.
+    if (!stoppedByUser) {this.pushFor(sessionId, kind, payload);}
   }
 
   /** The phone push for an event, or null: only a finished change, a stop, a failure and a waiting action are news. */
@@ -667,8 +668,8 @@ export class SessionRuntime {
     this.waitUntil?.(task);
   }
 
-  private async settleLost(sessionId: string): Promise<void> {
-    await this.markCancelled(sessionId, "lost");
+  private async settleLost(sessionId: string, stoppedByUser = false): Promise<void> {
+    await this.markCancelled(sessionId, "lost", stoppedByUser);
   }
 
   private async active(sessionId: string, userId: string, after: number, rid: string, signal?: AbortSignal): Promise<Response> {
@@ -692,13 +693,13 @@ export class SessionRuntime {
       if (end === "done" || end === "failed" || end === "waiting_input") {return;}
       const ac = this.aborts.get(sessionId);
       if (!ac) {
-        await this.settleLost(sessionId);
+        await this.settleLost(sessionId, true);
         live = true;
         return;
       }
       if (this.ended.get(sessionId) === "cancelled") {return;}
       ac.abort();
-      await this.markCancelled(sessionId, "client");
+      await this.markCancelled(sessionId, "client", true);
       live = true;
     });
     if (live) {await this.finished.get(sessionId)?.catch(() => undefined);}

@@ -20,9 +20,15 @@ class Scripted implements AgentRunner {
   open: () => void = () => undefined;
   /** Called between a pending action and the end, so a test can move its clock. */
   tick: () => void | Promise<void> = () => undefined;
-  async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>): Promise<RunOutcome> {
+  async run(input: RunInput, emit: (event: RunnerEvent) => Promise<void>, signal?: AbortSignal): Promise<RunOutcome> {
     const has = (tag: string): boolean => input.prompt.includes(tag);
-    if (has("[[gate]]")) {await new Promise<void>((resolve) => { this.open = resolve; });}
+    if (has("[[gate]]")) {
+      await new Promise<void>((resolve) => {
+        this.open = resolve;
+        // A stopped run must end, or POST /cancel would wait for it forever.
+        signal?.addEventListener("abort", () => { resolve(); }, { once: true });
+      });
+    }
     if (has("[[throw]]")) {throw new Error("boom");}
     if (has("[[fail]]")) {await emit({ kind: "error", payload: { code: "AGENT_FAILED" } }); return "failed";}
     if (has("[[stop]]")) {return "cancelled";}
@@ -44,7 +50,7 @@ class BrokenStream extends MemoryStore {
   override async eventsAfter(): Promise<Array<CodeEvent>> { throw new Error("replay failed"); }
 }
 
-async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop } = {}) {
+async function run(prompt: string, options: { status?: number; stream?: boolean; drop?: Drop; cancel?: boolean } = {}) {
   const sent: Array<Sent> = [];
   const tasks: Array<Promise<unknown>> = [];
   const tools: ToolEnv = {
@@ -84,11 +90,31 @@ async function run(prompt: string, options: { status?: number; stream?: boolean;
   if (options.drop === "broken") {await new Promise<void>((resolve) => { setTimeout(resolve, 5); });}
   if (options.stream || options.drop) {runner.open();}
   if (options.stream) {await res.text();}
+  if (options.cancel) {await post(runtime, id, "cancel");}
+  await settle(tasks);
+  return { sent, id, store, runtime, tasks };
+}
+
+async function settle(tasks: Array<Promise<unknown>>): Promise<void> {
   for (let seen = 0; seen < tasks.length;) {
     seen = tasks.length;
     await Promise.allSettled(tasks);
   }
-  return { sent, id, store, runtime };
+}
+
+const post = (runtime: SessionRuntime, id: string, path: "cancel" | "active"): Promise<Response> =>
+  runtime.fetch(new Request(`https://code-session/${path}`, {
+    method: path === "cancel" ? "POST" : "GET",
+    headers: { "x-push-act-as": USER, "x-code-session": id },
+  }));
+
+/** A session left "running" with no live run, as after a restart. */
+async function lost(path: "cancel" | "active") {
+  const { sent, id, store, runtime, tasks } = await run("go");
+  await store.setStatus(id, "running", AT, null);
+  const res = await post(runtime, id, path);
+  await settle(tasks);
+  return { sent, status: res.status, session: await store.getSession(id) };
 }
 
 const bodies = (sent: Array<Sent>) => sent.map((item) => item.body);
@@ -209,6 +235,29 @@ test("failed, thrown and stopped runs push failed or stopped", async () => {
   assert.deepEqual(bodies((await run("[[fail]]")).sent).map((body) => body.outcome), ["failed"]);
   assert.deepEqual(bodies((await run("[[throw]]")).sent).map((body) => body.outcome), ["failed"]);
   assert.deepEqual(bodies((await run("[[stop]]")).sent).map((body) => body.outcome), ["stopped"]);
+});
+
+test("a run its own user stopped pushes nothing", async () => {
+  const { sent, id, store } = await run("[[gate]]", { cancel: true });
+  assert.deepEqual(sent, []);
+  const events = await store.eventsAfter(id, 0);
+  assert.deepEqual(events.filter((event) => event.kind === "cancelled").map((event) => event.payload), [{ reason: "client" }]);
+  const session = await store.getSession(id);
+  assert.equal(session?.status, "idle");
+  assert.equal(session?.outcome, "cancelled");
+});
+
+test("a user stop of a lost run pushes nothing", async () => {
+  const { sent, status, session } = await lost("cancel");
+  assert.equal(status, 202);
+  assert.equal(session?.outcome, "cancelled");
+  assert.deepEqual(sent, []);
+});
+
+test("a lost run found by GET /active still pushes stopped", async () => {
+  const { sent, status } = await lost("active");
+  assert.equal(status, 409);
+  assert.deepEqual(bodies(sent).map((body) => body.outcome), ["stopped"]);
 });
 
 test("a pending action pushes with its id and type", async () => {
