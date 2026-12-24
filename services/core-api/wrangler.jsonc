@@ -33,6 +33,7 @@
     "MANAGED_AI": "1",
     // Comma list of user ids allowed to buy with App Store Sandbox / Google test purchases in production. Must include the Apple App Review demo account.
     "STORE_SANDBOX_USER_IDS": "",
+    "GITHUB_READ_ENABLED": "true",
     // fo-web origin that verify, reset and invite mail links open.
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
     // The web page of a Push Bot invite, <origin>/invite/<code>.
