@@ -449,6 +449,8 @@ async def forget(
             if card is None:
                 return None
             memory = await db.q().fetchrow(_LOCK.format(bot=bot_clause), *params)
+            # The card is used up whatever follows; `card` already holds the hash.
+            await db.q().execute(_DROP_HASH, UUID(card_id))
             if memory is None:
                 return None
             if (memory["updated_at"] > card["created_at"]
@@ -456,8 +458,6 @@ async def forget(
                 return "changed"
         row = await db.q().fetchrow(_FORGET.format(bot=bot_clause), *params)
         if row is not None:
-            if card_id is not None:
-                await db.q().execute(_DROP_HASH, UUID(card_id))
             kept = tombstone_hash(uid, str(row["text"]))
             if kept is not None:
                 await db.q().execute(_FORGET_TOMBSTONE, uid, row["bot_id"], kept)
