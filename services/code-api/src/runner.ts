@@ -93,6 +93,8 @@ export interface AgentRunner {
   /** The container tried to reach a host the allowlist refuses. Dropped when no run is active. */
   networkBlocked?(host: string): Promise<void>;
   /** Ends the running run on the user's own key with this code. Dropped when none is running, or another than `runId`. */
+  /** The key proxy saw a model call of the run `runId` answered, or refused with 402. */
+  modelAnswer?(runId: string, answered: boolean): void;
   endOwnRun?(code: string, why?: { runId?: string; retryAfterSec?: number | null }): void;
 }
 

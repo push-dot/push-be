@@ -451,9 +451,9 @@ function titleOf(prompt: string): string {
   return clip(line, 72);
 }
 
-/** The line stored when the agent ended without text: what it left for the user to review. */
 const isEnglish = (prompt: string): boolean => /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
 
+/** The line stored when the agent ended without text: what it left for the user to review. */
 function blankReply(prompt: string, files: number, actions: number): string {
   const english = isEnglish(prompt);
   if (files === 0 && actions > 0) {
@@ -645,6 +645,9 @@ export class ContainerRunner implements AgentRunner {
   /** The running run on the user's own key. Null between runs and for a run on credits. */
   private own: { runId: string; company: KeyCompany; stop: AbortController } | null = null;
 
+  /** What the key proxy saw of the running run's model calls. Never read from the container. */
+  private calls: { runId: string; answered: boolean; refused: boolean } | null = null;
+
   constructor(deps: ContainerRunnerDeps) {
     this.sandbox = deps.sandbox;
     this.core = deps.core;
@@ -659,6 +662,12 @@ export class ContainerRunner implements AgentRunner {
     if (!blocks || !HOST_NAME.test(host) || blocks.hosts.has(host) || blocks.hosts.size >= MAX_BLOCKED_HOSTS) {return;}
     blocks.hosts.add(host);
     await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host, message: `${host}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
+  }
+
+  modelAnswer(runId: string, answered: boolean): void {
+    const calls = this.calls;
+    if (calls?.runId !== runId) {return;}
+    if (answered) {calls.answered = true;} else {calls.refused = true;}
   }
 
   /** The key was deleted, refused, out of money or limits: the run ends with that code, never as cancelled, and never goes on with credits. */
@@ -691,6 +700,8 @@ export class ContainerRunner implements AgentRunner {
     const runId = crypto.randomUUID();
     const keyStop = new AbortController();
     this.own = company ? { runId, company, stop: keyStop } : null;
+    const calls = { runId, answered: false, refused: false };
+    this.calls = calls;
     const usage = emptyUsage();
     const wall = AbortSignal.timeout(this.limits.wallMs);
     const stop = AbortSignal.any([signal, wall, keyStop.signal]);
@@ -755,7 +766,7 @@ export class ContainerRunner implements AgentRunner {
         await proxy.setOwnRun({ runId, userId: input.userId, token: secret, company, model: launch.model });
       } else {
         launch = { model: routed, env: { OPENROUTER_API_KEY: PROXIED_KEY, OPENCODE_CONFIG_CONTENT: opencodeConfig(routed) } };
-        await proxy.setKey(secret);
+        await proxy.setKey(secret, runId);
       }
       const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
       let agentError: string | null = null;
@@ -771,7 +782,7 @@ export class ContainerRunner implements AgentRunner {
       ms.agent = agentDone - agentAt;
       if (agentError?.includes(NO_FUNDS_MARK)) {
         console.error("code run refused: the AI provider answered 402");
-        // No word about credits: the run's container time is still charged.
+        // No word about credits: after an answer the run is charged.
         throw new RunError("AGENT_FAILED", isEnglish(input.prompt) ? "I can't answer right now. Please try again later." : "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요.");
       }
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
@@ -822,7 +833,8 @@ export class ContainerRunner implements AgentRunner {
         });
       }
       if (started) {
-        await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED").catch((error: unknown) => {
+        await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED",
+          !company && calls.refused && !calls.answered).catch((error: unknown) => {
           // If this settle fails, the stale settle charges the key's spend as today; accepted.
           console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
         });

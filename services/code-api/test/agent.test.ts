@@ -15,7 +15,7 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
-import { forwardToOpenRouter } from "../src/egress.ts";
+import { ANSWER_PATH, NO_FUNDS_MARK, forwardToOpenRouter, reportAnswer } from "../src/egress.ts";
 import { forwardOwnKey } from "../src/own-key.ts";
 import type { CheckpointStore, Proposal, RunInput, RunnerEvent, StoredCheckpoint } from "../src/runner.ts";
 import { bucketCheckpoint } from "../src/checkpoint.ts";
@@ -195,7 +195,7 @@ type StartInput = Parameters<CoreRuns["start"]>[0];
 
 class FakeCore implements CoreRuns {
   started: Array<StartInput> = [];
-  settled: Array<{ runId: string; usage: RunUsage; instance: Instance; waive?: boolean; keyRefused?: boolean }> = [];
+  settled: Array<{ runId: string; usage: RunUsage; instance: Instance; waive?: boolean; keyRefused?: boolean; providerRefused?: boolean }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
   timing: JsonObject | null = null;
@@ -226,9 +226,9 @@ class FakeCore implements CoreRuns {
     return OR_KEY;
   }
 
-  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean) {
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean, providerRefused?: boolean) {
     this.calls.push("settle");
-    this.settled.push({ runId, usage: { ...usage }, instance, waive, keyRefused });
+    this.settled.push({ runId, usage: { ...usage }, instance, waive, keyRefused, providerRefused });
     return Promise.resolve();
   }
 
@@ -398,6 +398,70 @@ for (const [prompt, said] of [
     assert.doesNotMatch(lines.join("\n"), /openrouter|max_tokens/);
   });
 }
+
+/** A run whose model calls, with these provider statuses, go through the key proxy and the session's object. */
+const settledAfter = async (statuses: Array<number>, over: Partial<RunInput> = {}) => {
+  const env = { CODE_KEY_PROXY: "1" };
+  let runner: ContainerRunner | null = null;
+  let runId = "";
+  const namespace = {
+    idFromName: (name: string) => name,
+    get: () => ({
+      fetch: async (request: Request) => {
+        assert.equal(new URL(request.url).pathname, ANSWER_PATH);
+        const body: unknown = await request.json();
+        assert.ok(isJsonObject(body) && typeof body.runId === "string" && typeof body.answered === "boolean");
+        runner?.modelAnswer(body.runId, body.answered);
+        return new Response(null, { status: 202 });
+      },
+    }),
+  };
+  const sandbox = new FakeSandbox(async function* () {
+    for (const status of statuses) {
+      await forwardToOpenRouter(
+        new Request("https://openrouter.ai/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: OPENROUTER_MODEL.values().next().value }) }),
+        env.CODE_KEY_PROXY, async () => Response.json({}, { status }), reportAnswer(namespace, SESSION, runId),
+      );
+    }
+    yield line({ type: "error", error: { name: "APIError", data: { message: NO_FUNDS_MARK } } });
+  });
+  sandbox.agentExit = 1;
+  sandbox.keyProxy = { setKey: async (_key, id) => { runId = id ?? runId; }, setOwnRun: async (own) => { runId = own?.runId ?? runId; } };
+  const core = new FakeCore();
+  runner = new ContainerRunner({ sandbox, core: () => core });
+  await runner.run(input({ savePublish: keep([]), ...over }), async () => undefined, new AbortController().signal);
+  return core.settled[0]?.providerRefused;
+};
+
+test("the settle says providerRefused when the proxy saw a 402 and no answer", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([402]), true);
+});
+
+test("the settle does not say providerRefused when a model answer came before the 402", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([200, 402]), false);
+});
+
+test("the settle of a run on the user's own key never says providerRefused", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([402], { ownKey: true }), false);
+});
+
+test("an agent that only claims the refusal gets no providerRefused", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([]), false);
+});
+
+test("a late report of another run changes nothing", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const sandbox = new FakeSandbox([line({ type: "error", error: { name: "APIError", data: { message: NO_FUNDS_MARK } } })]);
+  const core = new FakeCore();
+  const runner = new ContainerRunner({ sandbox, core: () => core });
+  sandbox.keyProxy = { setKey: async (key) => { if (key) {runner.modelAnswer("an-earlier-run", false);} }, setOwnRun: async () => undefined };
+  await runner.run(input({ savePublish: keep([]) }), async () => undefined, new AbortController().signal);
+  assert.equal(core.settled[0]?.providerRefused, false);
+});
 
 test("an agent error ends failed with AGENT_FAILED and settles", async () => {
   const sandbox = new FakeSandbox([step(10, 1), line({ type: "error", error: { name: "APIError", data: { message: `rate limited for ${OR_KEY}` } } })]);
