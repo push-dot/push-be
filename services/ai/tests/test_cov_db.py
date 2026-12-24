@@ -18,6 +18,7 @@ from app.db import (
     pg_transport, run_migrations, unique_violation,
 )
 from app.domain.errors import DomainError, internal
+from app.pgproto import PgError
 from tests.cov_fakes import USER, FakeConn
 
 
@@ -173,7 +174,7 @@ class _MigConn(FakeConn):
     async def execute(self, sql, *args):
         if sql.startswith("INSERT INTO schema_migrations"):
             self.applied.add(args[0])
-        elif not sql.startswith(("SELECT pg_advisory", "CREATE TABLE IF NOT")):
+        elif not sql.startswith(("SELECT pg_advisory", "CREATE TABLE IF NOT", "SET LOCAL")):
             self.scripts.append(("execute", sql))
         return await super().execute(sql, *args)
 
@@ -242,6 +243,7 @@ async def test_run_migrations_failure_takes_no_session_lock(tmp_path):
 async def test_run_migrations_rejects_out_of_order_pending_file(tmp_path):
     (tmp_path / "0100.sql").write_text("SELECT 100;")
     (tmp_path / "0098b.sql").write_text("SELECT 98;")
+    (tmp_path / "0101.sql").write_text("SELECT 101;")
     conn = _MigConn({"0100.sql"})
     with pytest.raises(RuntimeError, match="0098b"):
         await run_migrations(conn, str(tmp_path))
@@ -272,6 +274,28 @@ async def test_run_migrations_xact_lock_applies_new_file_once(tmp_path):
     assert conn.scripts == [("simple", "SELECT 101;")]
     inserted = [c[2] for c in conn.calls if c[1].startswith("INSERT INTO schema_migrations")]
     assert inserted == [("0101.sql",)]
+
+
+@pytest.mark.parametrize("sqlstate,tries", [("40P01", 2), ("55P03", 2), ("42601", 1)])
+async def test_run_migrations_tries_again_only_after_a_lock_error(tmp_path, monkeypatch, sqlstate, tries):
+    monkeypatch.setattr(dbmod, "_MIGRATION_RETRY_S", 0, raising=False)
+    (tmp_path / "0001_a.sql").write_text("A;")
+    conn = _MigConn(set())
+    seen = []
+
+    async def fail_once(sql):
+        seen.append(sql)
+        if len(seen) == 1:
+            raise PgError(sqlstate, "no")
+
+    conn.simple = fail_once
+    if tries == 1:
+        with pytest.raises(PgError):
+            await run_migrations(conn, str(tmp_path))
+    else:
+        await run_migrations(conn, str(tmp_path))
+    assert len(seen) == tries
+    assert conn.applied == ({"0001_a.sql"} if tries == 2 else set())
 
 
 def test_migrations_dir_finds_repo_migrations():

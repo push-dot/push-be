@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import logging
@@ -197,6 +198,9 @@ def unique_violation(err: Exception) -> bool:
 
 
 _MIGRATION_LOCK_KEY = 0x707573685F6D6967
+_MIGRATION_TRIES = 10
+_MIGRATION_LOCK_TIMEOUT = "3s"
+_MIGRATION_RETRY_S = 1.0
 
 
 def migration_file_names(dir_: str) -> list[str]:
@@ -220,26 +224,29 @@ async def pending_migration_names(pool, dir_: str) -> list[str]:
 
 
 async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None:
-    """`out_of_order` also applies files numbered below the newest applied one: production got a few
+    """Each file runs in one transaction of its own. A failed run can be started again and goes on
+    with the file that failed.
+
+    `out_of_order` also applies files numbered below the newest applied one: production got a few
     later migrations with a hotfix before the files in between."""
-    async with pool.acquire() as lock_conn, lock_conn.transaction():
-        await lock_conn.execute(
-            "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK_KEY)
-        await lock_conn.execute(
-            "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
-        names = migration_file_names(dir_)
-        rows = await lock_conn.fetch("SELECT name FROM schema_migrations")
-        applied = {row["name"] for row in rows}
-        pending = [name for name in names if name not in applied]
-        if applied:
-            last_applied = max(applied)
-            late = [name for name in pending if name < last_applied]
-            if late and not out_of_order:
-                raise RuntimeError(
-                    "out-of-order migration files: "
-                    f"{', '.join(late)} "
-                    f"(applied migrations already reach {last_applied})")
-        script = getattr(lock_conn, "simple", None)
+    async with pool.acquire() as lock_conn:
+        async with lock_conn.transaction():
+            await lock_conn.execute(
+                "SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK_KEY)
+            await lock_conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())")
+            names = migration_file_names(dir_)
+            rows = await lock_conn.fetch("SELECT name FROM schema_migrations")
+            applied = {row["name"] for row in rows}
+            pending = [name for name in names if name not in applied]
+            if applied:
+                last_applied = max(applied)
+                late = [name for name in pending if name < last_applied]
+                if late and not out_of_order:
+                    raise RuntimeError(
+                        "out-of-order migration files: "
+                        f"{', '.join(late)} "
+                        f"(applied migrations already reach {last_applied})")
         # asyncpg reports notices to a listener; pgproto prints them in simple().
         listen = getattr(lock_conn, "add_log_listener", None)
 
@@ -248,16 +255,34 @@ async def run_migrations(pool, dir_: str, *, out_of_order: bool = False) -> None
 
         if listen:
             listen(notice)
-        for name in pending:
-            sql = (Path(dir_) / name).read_text()
-            if script is not None:
-                await lock_conn.simple(sql)
-            else:
-                await lock_conn.execute(sql)
-            await lock_conn.execute(
-                "INSERT INTO schema_migrations (name) VALUES ($1)", name)
-        if listen:
-            lock_conn.remove_log_listener(notice)
+        try:
+            for name in pending:
+                await _apply_migration(lock_conn, name, (Path(dir_) / name).read_text())
+        finally:
+            if listen:
+                lock_conn.remove_log_listener(notice)
+
+
+async def _apply_migration(conn: Any, name: str, sql: str) -> None:
+    script = getattr(conn, "simple", None) or conn.execute
+    for attempt in range(1, _MIGRATION_TRIES + 1):
+        try:
+            async with conn.transaction():
+                await conn.execute("SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK_KEY)
+                # After the advisory lock, so that waiting for another runner is not cut off.
+                await conn.execute(f"SET LOCAL lock_timeout = '{_MIGRATION_LOCK_TIMEOUT}'")
+                # Another run may have applied it since the list of pending files was read.
+                if await conn.fetchval("SELECT 1 FROM schema_migrations WHERE name = $1", name):
+                    return
+                await script(sql)
+                await conn.execute("INSERT INTO schema_migrations (name) VALUES ($1)", name)
+            return
+        except Exception as err:
+            # Deadlock detected, or lock not available.
+            if getattr(err, "sqlstate", None) not in ("40P01", "55P03") or attempt == _MIGRATION_TRIES:
+                raise
+            print(f"migration {name}: no lock on try {attempt}, trying again", flush=True)
+            await asyncio.sleep(_MIGRATION_RETRY_S)
 
 
 def migrations_dir() -> Path:
