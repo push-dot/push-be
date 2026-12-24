@@ -27,15 +27,17 @@ const sql = async (text: string, params: Array<unknown>) => (await db!.pg.query(
 
 const mine = new Set<string>();
 
-/** A Push Bot with a thread, an interview tomorrow and, unless off, a 4-hourly check routine made at `routineAt`. */
-const setup = async (routineAt: Date | null) => {
+/** A Push Bot, an interview tomorrow and, unless off, a thread and a 4-hourly check routine made at `routineAt`. */
+const setup = async (routineAt: Date | null, withThread = true) => {
   const user = await db!.person("PRO");
   mine.add(user.id);
   const bot = await uuid5Url(`push:bot:${user.id}`);
   mine.add(bot);
   const thread = crypto.randomUUID();
   await sql("INSERT INTO bots (id, user_id, kind, display_name) VALUES ($1, $2, 'push', 'Push Bot')", [bot, user.id]);
-  await sql("INSERT INTO conversations (id, user_id, title, bot_id) VALUES ($1, $2, 'Push Bot', $3)", [thread, user.id, bot]);
+  if (withThread) {
+    await sql("INSERT INTO conversations (id, user_id, title, bot_id) VALUES ($1, $2, 'Push Bot', $3)", [thread, user.id, bot]);
+  }
   await sql(
     "INSERT INTO calendar_events (id, user_id, type, title, starts_at, ends_at) VALUES (gen_random_uuid(), $1, 'INTERVIEW', 'Interview', $2, $2)",
     [user.id, new Date(SLOT.getTime() + 24 * 60 * 60 * 1000).toISOString()]);
@@ -118,4 +120,28 @@ test("a background run that ends with a card is done", async (t) => {
   }), { APP_ENV: "production", INTERNAL_JOB_TOKEN: TOKEN }, { query: db.pg.query, transaction: db.pg.transaction, now: () => new Date(), fetch: async () => new Response("{}") });
   assert.equal(res.status, 201);
   assert.deepEqual(await wakeups(user.id), [["proposed", "DONE", null]]);
+});
+
+const threads = async (userId: string) => (await sql("SELECT id FROM conversations WHERE user_id = $1", [userId])).length;
+
+const makeCheck = async (made: Awaited<ReturnType<typeof setup>>) => {
+  const res = await db!.call(made.user, "POST", `/bots/${made.bot}/routines`, { kind: "check", intervalMinutes: 240 });
+  assert.equal(res.status, 201);
+};
+
+test("a check made before the first message runs", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const made = await setup(null, false);
+  await makeCheck(made);
+  await tick(SLOT);
+  const rows = await sql("SELECT status, reason, job_id IS NOT NULL AS has_job FROM bot_wakeups WHERE user_id = $1", [made.user.id]);
+  assert.deepEqual(rows, [{ status: "QUEUED", reason: null, has_job: true }]);
+  assert.equal(await threads(made.user.id), 1);
+});
+
+test("a check made after the first message keeps the one chat", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const made = await setup(null);
+  await makeCheck(made);
+  assert.equal(await threads(made.user.id), 1);
 });

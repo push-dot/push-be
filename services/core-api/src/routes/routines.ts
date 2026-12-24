@@ -9,6 +9,7 @@ import { enqueueResumeJob } from "../ai-jobs.ts";
 import { asJsonObject } from "../json.ts";
 import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
+import { ensureThread } from "./bot-chat.ts";
 import { recordCheckFeedback } from "./check-feedback.ts";
 import { ensureEventTriggers } from "./event-triggers.ts";
 
@@ -241,6 +242,7 @@ export const createRoutine = async (ctx: Ctx, rawBotId: string): Promise<Respons
   const kind: RoutineKind = rawKind;
   const interval = intervalOf(values.intervalMinutes);
   const now = ctx.now.toISOString();
+  await ensureThread(ctx, botId);
   const row = await one(ctx.deps.query,
     `INSERT INTO bot_routines (user_id, bot_id, kind, interval_minutes, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $5)
