@@ -6,10 +6,11 @@ import json
 import os
 from uuid import uuid4
 
-import asyncpg
 import httpx
 import pytest
 from fakeredis.aioredis import FakeRedis
+
+asyncpg = pytest.importorskip("asyncpg")
 
 from app.clock import utcnow
 from app.db import DB, _init_conn
