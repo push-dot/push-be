@@ -109,3 +109,26 @@ async def test_an_upserted_task_has_its_due_text(monkeypatch, args, key, error):
     assert got[key]["due_text"] == SAID
     got = await _read(monkeypatch, "upsert_task", {**error, key: _task(None)}, **args)
     assert "due_text" not in got[key]
+
+
+async def test_an_agenda_task_has_its_due_text():
+    class Core:
+        async def call(self, *_args, **_kwargs):
+            items = [
+                {"title": "resume", "source": "task", "task": {"dueAt": "2099-03-02T14:59:00Z"}},
+                {"title": "portfolio", "source": "task", "task": {"dueAt": None}},
+            ]
+            return {"sections": [{"section": "needs_me", "items": items}]}
+
+    [spec] = [t for t in personal_tools.PERSONAL_TOOLS if t.name == "get_agenda"]
+    graph, model = _graph(
+        [spec],
+        [{"tool_calls": [_call("get_agenda", "c1")]}, {"content": "ok"}],
+        MemApprovals(),
+        core=Core(),
+    )
+    await _run(graph, _input(UUID(int=2), "conv-1", "job-1"))
+    dated, undated = _results(model)["c1"]["needs_me"]
+    assert dated["due_at"] == DUE.isoformat()
+    assert dated["due_text"] == SAID
+    assert "due_at" not in undated and "due_text" not in undated

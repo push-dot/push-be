@@ -247,7 +247,7 @@ async def test_get_agenda_keeps_only_what_the_answer_needs():
     page = {"counts": {"needsMe": 1, "inProgress": 0, "doneToday": 2}, "sections": [
         {"section": "needs_me", "nextCursor": None, "items": [
             {"source": "task", "id": "t-1", "title": "자소서 고치기", "section": "needs_me",
-             "task": {"id": "t-1", "dueAt": "2026-12-23T00:00:00Z"}},
+             "task": {"id": "t-1", "dueAt": "2099-12-23T00:00:00Z"}},
             {"source": "suggestion", "id": "s-1", "title": "마감 임박", "suggestion": {}}]},
         {"section": "in_progress", "items": []}]}
     core = CoreClient("http://core.test", "secret", httpx.MockTransport(
@@ -258,7 +258,8 @@ async def test_get_agenda_keeps_only_what_the_answer_needs():
     assert await tool.run(ctx, tool.args_model()) == {
         "counts": page["counts"],
         "needs_me": [
-            {"title": "자소서 고치기", "kind": "task", "due_at": "2026-12-23T00:00:00Z"},
+            {"title": "자소서 고치기", "kind": "task", "due_at": "2099-12-23T00:00:00Z",
+             "due_text": "2099년 12월 23일 오전 9시까지"},
             {"title": "마감 임박", "kind": "suggestion"}],
         "in_progress": []}
 

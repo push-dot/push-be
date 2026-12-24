@@ -784,8 +784,9 @@ async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
         "GET", "/api/v1/me/agenda", user_id=ctx.user_id, company_id=ctx.company_id, json=None)
     return {"counts": found.get("counts") or {}, **{
         str(section.get("section")): [
-            {"title": item.get("title"), "kind": item.get("source"),
-             **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})}
+            _with_due_text({
+                "title": item.get("title"), "kind": item.get("source"),
+                **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})})
             for item in section.get("items") or []]
         for section in found.get("sections") or []}}
 

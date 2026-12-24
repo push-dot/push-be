@@ -93,7 +93,8 @@ _NEGATED_AFTER = re.compile(r"[가-힣]{0,3}?지(?:는)? *(?:마|말|않)")
 _DOCUMENT_SENTENCE = re.compile(
     r"(?:\b(?:resume|cv|cover letter|portfolio|document|into|translate)\b|résumé)[^.!?\n]*$", re.I
 )
-# A wish stands at the start or the end of a long text, not inside a pasted posting.
+# A pasted posting ("write documents in English") is longer than a request: a wish stands at the
+# start or the end of a long text, not inside the posting.
 _REQUEST_CHARS = 300
 
 
@@ -187,7 +188,6 @@ _NAMED = (
     ),
     re.compile(r"(영어|영문|한국어|한글|국문)(?:으로|로)\s*(?:써|쓰|작성|만들|바꿔|번역|고쳐)"),
 )
-# A pasted posting ("write documents in English") is longer than a request.
 
 
 def named_document_language(text: str) -> str | None:
