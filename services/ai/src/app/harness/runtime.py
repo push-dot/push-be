@@ -9,7 +9,7 @@ from typing import Any
 from datetime import UTC, datetime, timezone
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 
@@ -17,9 +17,11 @@ from app.domain import entities as ent
 from app.domain.a2ui import CARD_KINDS
 from app.domain.quick_starts import quick_start_seed
 from app.domain.access_mode import AccessMode, resolve_access_mode
-from app.domain.errors import EMPTY_REPLY, INTERNAL, PROVIDER_ERROR, DomainError, failed_reply
+from app.domain.errors import EMPTY_REPLY, FAILED_REPLY, INTERNAL, PROVIDER_ERROR, DomainError
+from app.domain.ui_text import english, english_text
 from app.framework.log_event import TURN_DONE, log_event
 from app.framework.models import _content
+from app.framework.tasks import spawn
 from app.framework.untrusted import as_data, strip_exfil
 from app.harness.document_edits import env_core
 from app.harness.consent import require_consent
@@ -44,12 +46,18 @@ from app.harness.personal.resume.turn_intent import (
 from app.harness.personal.resume.subject import (
     own_material, resume_request, saved_for_turn, turn_links, turn_posting,
 )
+from app.harness.personal.connections import unconnected
+from app.harness.personal.terms import terms_apply
+from app.harness.personal.memory_consent import switch_state
 from app.harness.personal.upcoming import upcoming_context
+from app.harness.policy import Tier
+from app.harness.reply_lang import lang_of_turn, named_document_language, turn_lang
 from app.harness.router import select_harness
 from app.harness.source_text import (
     SOURCE_TEXT_PER_DOCUMENT_CAP,
     SOURCE_TEXT_TOTAL_CAP,
     SOURCE_TEXT_TRUNCATED,
+    UNREAD_NOTES,
     UNREADABLE_NOTE,
     read_source_text,
 )
@@ -79,7 +87,7 @@ def _column(row: Any, key: str) -> Any:
 
 async def _shield_settle_turn(coro) -> None:
     """Finish usage settle/release when the stream generator is torn down on shutdown."""
-    task = asyncio.create_task(coro)
+    task = spawn(coro, name="runtime.settle_turn")
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
@@ -156,6 +164,17 @@ def _evidence_added_note(args: dict) -> str:
     )
 
 
+LOOP_RETRY_NOTE = (
+    "같은 도구를 같은 값으로 여러 번 불러서 멈췄어요. "
+    "이번에는 다른 도구나 다른 값으로 방법을 바꿔서 다시 해 주세요."
+)
+
+RESULT_UNKNOWN = {
+    "error": "RESULT_UNKNOWN",
+    "note": "이 작업이 끝났는지 알 수 없어요. 다시 실행하지 말고, 확인이 필요하다고 사용자에게 말해요.",
+}
+
+
 def _saved_resume(raw) -> dict:
     if isinstance(raw, str):
         try:
@@ -227,6 +246,7 @@ def _state(payload: dict, conversation: dict) -> dict:
         "tool_seen": {},
         "tool_cache": {},
         "force_text": False,
+        "final_attempt": bool(payload.get("final_attempt", False)),
         "bot": conversation.get("bot"),
         "own_posting": conversation.get("own_posting"),
     }
@@ -281,13 +301,15 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
     for raw in ids:
         try:
             found = await read_source_text(db, user_id, raw)
-        except Exception:
-            continue
+        except Exception as exc:
+            logging.getLogger(__name__).warning("attached file not read: %s", type(exc).__name__)
+            found = {"error": "TRY_AGAIN", "note": UNREAD_NOTES["TRY_AGAIN"]}
         if found is None:
             continue
         if found.get("error"):
             code = found["error"]
-            parts.append(f"{raw}: {UNREADABLE_NOTE if code == 'UNREADABLE_SOURCE' else code}")
+            said = UNREADABLE_NOTE if code == "UNREADABLE_SOURCE" else f"{code} {found.get('note', '')}".rstrip()
+            parts.append(f"{raw}: {said}")
             continue
         text = str(found.get("text") or "")
         if len(text) > SOURCE_TEXT_PER_DOCUMENT_CAP:
@@ -297,7 +319,7 @@ async def _evidence_text(db, user_id, ids: list[str]) -> str:
             break
         if len(text) > remaining:
             text = text[:remaining] + SOURCE_TEXT_TRUNCATED
-        parts.append(f"### {found.get('title') or raw}\n{text}")
+        parts.append(f"### {found.get('title') or raw} (document_id: {raw})\n{text}")
         total += len(text)
     return "\n\n".join(parts)
 
@@ -364,9 +386,30 @@ def _already_ran(snapshot, job_id) -> bool:
     return mine is not None and any(getattr(m, "id", None) == mine for m in messages)
 
 
-def _rejections(values: dict, result: dict | None = None) -> list:
+def _stale_answers(snapshot, job_id) -> list:
+    """Removals for the text answers of this job's earlier run: a model that sees its own answer
+    comments on it instead of answering again."""
+    messages = (getattr(snapshot, "values", None) or {}).get("messages") or []
+    mine = _user_message_id(job_id)
+    start = next((i for i, m in enumerate(messages) if getattr(m, "id", None) == mine), None)
+    if mine is None or start is None:
+        return []
+    return [RemoveMessage(id=m.id) for m in messages[start + 1:]
+            if isinstance(m, AIMessage) and not m.tool_calls and m.id]
+
+
+def _rejections(values: dict, result: dict | None = None, *,
+                tiers: dict[str, Tier] | None = None,
+                write_result: dict | None = None) -> list:
     content = json.dumps(result or {"rejected": True})
-    return [ToolMessage(content=content, tool_call_id=call["id"]) for call in _open_calls(values)]
+    messages = []
+    for call in _open_calls(values):
+        answer = content
+        if write_result is not None and tiers is not None \
+                and tiers.get(call["name"]) in (Tier.SAFE_WRITE, Tier.RISKY_WRITE):
+            answer = json.dumps(write_result)
+        messages.append(ToolMessage(content=answer, tool_call_id=call["id"]))
+    return messages
 
 
 def _final_text(values: dict) -> str:
@@ -385,6 +428,18 @@ def _flow_reply(snapshot) -> tuple[str, str]:
         if isinstance(reply, str) and reply:
             return reply, str(values.get("reply_job") or "")
     return "", ""
+
+
+def _localized(mode: str, chunk: Any, lang: str) -> Any:
+    """What leaves for the user in an English turn. A card keeps its stored Korean and says its
+    language, so a2ui.py draws the same surface live and on replay."""
+    if lang != "en" or mode != "custom" or not isinstance(chunk, dict):
+        return chunk
+    if "token" in chunk:
+        return {**chunk, "token": english_text(str(chunk["token"]))}
+    if chunk.get("type") in CARD_KINDS:
+        return {**chunk, "lang": "en"}
+    return english(chunk)
 
 
 class HarnessRuntime:
@@ -490,6 +545,9 @@ class HarnessRuntime:
         posting_id = posting_id or context.get("postingId")
         if posting_id:
             incoming.update(await self._posting_input(posting_id))
+        named = named_document_language(str(payload.get("text") or ""))
+        if named:
+            incoming["document_language"] = named
         return incoming
 
     async def _open(self, payload):
@@ -541,6 +599,7 @@ class HarnessRuntime:
         run = Run(str(payload.get("job_id") or ""), wire_time(started),
                   announce=conversation.get("bot") is not None,
                   user_id=str(payload.get("user_id") or ""))
+        lang = await lang_of_turn(self.svc.db, payload) if spec.id == "personal" else "ko"
         tokens = [
             (bound_services, bound_services.set(self.svc)),
             (turn_model, turn_model.set(self._model(payload, ai, turn))),
@@ -548,6 +607,7 @@ class HarnessRuntime:
             (current_run, current_run.set(run)),
             (current_sources, current_sources.set(TurnSources())),
             (stats.current, stats.current.set(turn)),
+            (turn_lang, turn_lang.set(lang)),
         ]
         plan_token = bind_employer_plan(plan or "") if spec.id == "employer" else None
         ok = False
@@ -555,10 +615,10 @@ class HarnessRuntime:
         try:
             first = run.status("thinking", THINKING)
             if first is not None:
-                yield "custom", first
+                yield "custom", _localized("custom", first, lang)
             async for item in self._chat_turn(
                     graph, payload, conversation, config, stream_mode, ai, turn, spec):
-                yield item
+                yield item[0], _localized(item[0], item[1], lang)
             ok = True
         finally:
             logging.getLogger(__name__).info("turn stats %s", json.dumps(stats.summary(turn), ensure_ascii=False))
@@ -599,6 +659,12 @@ class HarnessRuntime:
             text = _evidence_added_note(card_args)
             payload = {**payload, "text": text, "resume": {}, "system_note": True}
             resume = {}
+        if kind == "LOOP_GUARD":
+            if resume.get("optionId") != "retry_other":
+                return
+            text = LOOP_RETRY_NOTE
+            payload = {**payload, "text": text, "resume": {}, "system_note": True}
+            resume = {}
         if await self._stored_gate(resume.get("approvalId")) == "start_document":
             if resume.get("optionId") != "cancel":
                 return
@@ -632,7 +698,7 @@ class HarnessRuntime:
                 and not _already_ran(snapshot, payload.get("job_id"))
                 and (resume_card or (waiting is None and flowing_now))):
             title, labels = await self._card_prompt(waiting)
-            if not obvious_flow_reply(text, labels):
+            if not obvious_flow_reply(text, [*labels, *map(english_text, labels)]):
                 about = await about_flow(turn_model.get(), title, labels, text)
                 other = about is not True
                 if about is None:
@@ -661,6 +727,10 @@ class HarnessRuntime:
             return
         else:
             state = _state(payload, conversation)
+            if spec.id == "personal":
+                state["unconnected"] = await unconnected(self.svc.db, payload.get("user_id"))
+                state["memory_on"] = await switch_state(self.svc.db, payload.get("user_id"))
+                state["terms_new"] = await terms_apply(self.svc.db, payload.get("user_id"))
             if (spec.id == "personal" and state["messages"]
                         and str(state.get("origin") or "user_turn") == "user_turn"):
                 upcoming = await upcoming_context(
@@ -689,7 +759,13 @@ class HarnessRuntime:
                 state["messages"] = [*state["messages"], SystemMessage(content=open_card)]
             # Heal calls a crashed turn left open too, or the provider rejects every later turn.
             crashed = None if waiting is not None else {"error": "TOOL_FAILED"}
-            state["messages"] = [*_rejections(snapshot.values, crashed), *state["messages"]]
+            rerun = _already_ran(snapshot, payload.get("job_id"))
+            state["messages"] = [*_rejections(
+                snapshot.values, crashed,
+                tiers={tool.name: tool.tier for tool in spec.tools},
+                write_result=RESULT_UNKNOWN if rerun and crashed is not None else None,
+            ), *(_stale_answers(snapshot, payload.get("job_id")) if rerun else []),
+                *state["messages"]]
             if spec.start_flow is not None:
                 start = spec.start_flow(payload, conversation)
                 if start is not None:
@@ -747,7 +823,12 @@ class HarnessRuntime:
                     if dropped:
                         await drop_flow_notes(self.svc.db, payload["conversation_id"])
                     base = dict(kept)
-                    if any(incoming.get(key) for key in _INPUT_KEYS):
+                    if (isinstance(base.get("inputs"), dict)
+                            and "document_language" in base["inputs"]):
+                        base["inputs"] = {key: value for key, value in base["inputs"].items()
+                                          if key != "document_language"}
+                    if (any(incoming.get(key) for key in _INPUT_KEYS)
+                            or incoming.get("document_language")):
                         base["inputs"] = merge_inputs(base.get("inputs") or {}, incoming)
                     if asked:
                         # Naming an uploaded resume, as the agent's attachment route does,
@@ -788,19 +869,24 @@ class HarnessRuntime:
             await self._save_resume_state(payload["conversation_id"], stored)
         operation = None
         seen = _seen_text(after.values or {})
+        fallback = english_text(FAILED_REPLY) if turn_lang.get() == "en" else FAILED_REPLY
         failed_said = None
         if interrupted:
             reply, reply_job = _flow_reply(after)
+            if turn_lang.get() == "en":
+                reply = english_text(reply)
             # Stopping at a card is a complete turn; only a silent, card-less stop is a failure.
             if (not strip_exfil(reply, seen).strip()
                     and not (done or {}).get("awaiting") and not card_sent):
-                failed_said = failed_reply(text)
+                failed_said = fallback
             elif reply and reply_job == str(payload.get("job_id") or ""):
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
         else:
             reply = _final_text(after.values)
+            if turn_lang.get() == "en":
+                reply = english_text(reply)
             if not strip_exfil(reply, seen).strip() and not card_sent:
-                failed_said = failed_reply(text)
+                failed_said = fallback
             else:
                 operation = await self._persist(payload, strip_exfil(reply, seen), ai, turn)
         if failed_said is not None and unasked:
@@ -878,6 +964,8 @@ class HarnessRuntime:
                 raw = json.loads(raw)
             except json.JSONDecodeError:
                 return "", {}
+        if raw is None:
+            return str(kind or ""), {}
         if not isinstance(raw, dict):
             return "", {}
         return str(kind or ""), raw

@@ -1,3 +1,4 @@
+<!-- tools: site_open, site_click, site_type, site_select, site_upload, site_fill_secret, site_submit, site_close -->
 # 사이트 지원 절차
 
 1. site_open으로 공고 페이지를 열어요. 로그인 없이 먼저 읽어요.

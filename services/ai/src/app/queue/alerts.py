@@ -1,3 +1,4 @@
+import json
 import logging
 import os
 from datetime import datetime, timedelta
@@ -5,7 +6,7 @@ from uuid import uuid4
 
 import httpx
 
-from app.queue.config import ALERT_PREFIX, QUEUE_GROUPS, SERVER_ERRORS_KEY
+from app.queue.config import ALERT_PREFIX, BALANCE_KEY, QUEUE_GROUPS, SERVER_ERRORS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +17,14 @@ WAIT_LIMIT_S = 120
 DEAD_WINDOW = timedelta(minutes=10)
 SERVER_ERROR_WINDOW = timedelta(minutes=10)
 SERVER_ERROR_LIMIT = 5
+# Money left at OpenRouter: told once a day while it stays low.
+BALANCE_LIMITS_USD = (10, 5)
 KEY_LIMIT_RATIO = 0.8
-# Told once a day while it stays so.
+# Core reports every hour; three missed reports count as a failed check.
+BALANCE_SILENCE = timedelta(hours=3)
 REPEAT = {name: timedelta(hours=24) for name in (
-    "ai_key_limit", "ai_key_unread", "alert_discord_failed", "alert_mail_failed")}
+    *(f"ai_balance_{usd}" for usd in BALANCE_LIMITS_USD), "ai_balance_unread", "ai_key_limit", "ai_key_unread",
+    "alert_discord_failed", "alert_mail_failed")}
 DB_LIMIT_BYTES = 1 << 30
 DB_ALERT_RATIO = 0.8
 RED = 0xE74C3C
@@ -40,7 +45,30 @@ async def redis_conditions(queue, now) -> dict:
         # The worker records only 401 and 402 answers there, and the key lives two minutes (queue/circuit.py).
         "provider_refused": (bool(refused), f"AI provider answered 401 or 402: {', '.join(sorted(refused)) or 'none'}"),
         "server_errors": (errors >= SERVER_ERROR_LIMIT, f"{errors} answers with 5xx in 10 min"),
+        **await balance_conditions(queue.redis, now),
     }
+
+
+async def record_balance(redis, now, usd: float | None, error: str = "") -> None:
+    logger.info(json.dumps({"event": "ai_balance", "usd": usd, "error": error}))
+    await redis.set(BALANCE_KEY, json.dumps({"at": now.isoformat(), "usd": usd, "error": error}))
+
+
+async def balance_conditions(redis, now) -> dict:
+    """The credit left at OpenRouter as core last reported it. A failed reading changes no low-balance alert."""
+    raw = await redis.get(BALANCE_KEY)
+    if raw is None:
+        # First start: the three hours count from now.
+        await redis.set(BALANCE_KEY, json.dumps({"at": now.isoformat(), "usd": None, "error": ""}), nx=True)
+        return {}
+    last = json.loads(raw)
+    silent = now - datetime.fromisoformat(last["at"]) > BALANCE_SILENCE
+    error = "no report from core for 3 hours" if silent else last["error"]
+    out = {"ai_balance_unread": (bool(error), f"the balance at OpenRouter could not be read: {error or 'read again'}")}
+    if not error and last["usd"] is not None:
+        out |= {f"ai_balance_{usd}": (last["usd"] < usd, f"{last['usd']:.2f} USD left at OpenRouter")
+                for usd in BALANCE_LIMITS_USD}
+    return out
 
 
 async def record_server_error(redis, now) -> None:

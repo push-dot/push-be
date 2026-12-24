@@ -1,0 +1,237 @@
+#!/usr/bin/python3 -I
+"""Reads the container logs of this server without showing what people wrote.
+
+The forced command of the `logreader` account (install-push-logs.sh): its SSH key gets no shell, only
+  read <staging|production> <from> <to> <why ...>   from and to are seconds ago, 0 is now
+  reads                                             who read what, when and why
+Every read is noted in READS before the first line comes out; without the note there is no read.
+
+What comes out is built from the lists below, never copied from a line. A value that is not on its list
+prints only the name of its field. A line that is not one of our events is counted, not shown.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+
+JOURNALCTL = "/usr/bin/journalctl"
+READS = "/var/log/push-log-reads.log"
+# install-push-logs.sh --production makes this file. Without it only staging can be read.
+PRODUCTION_ON = "/etc/push-logs-production"
+MAX_AGE_S = 14 * 86_400
+MAX_LINES = 5_000
+# A phone or registration number is far above this.
+MAX_NUMBER = 9_999_999
+
+SERVICES = {"dispatcher", "sms-api", "push-bot", "push-agent", "ingest-worker", "notify-worker", "redis", "embed",
+            "rerank", "proxy", "front", "volume-init"}
+CONTAINER = {
+    "production": re.compile(r"push-ai-(?!staging-)([a-z-]+)-\d{1,3}"),
+    "staging": re.compile(r"push-ai-staging-(?:staging-)?([a-z-]+)-\d{1,3}"),
+}
+EVENTS = {"http_request", "stream_expiry", "ai_balance", "expo.push", "turn.done", "tool.held", "tool.retried",
+          "approval.consumed", "memory.saved", "stream.stalled", "model.refused", "turn.empty_reply", "audit.recorded",
+          "task.failed", "ai.cost_missing", "error"}
+ERRORS = {
+    "ArithmeticError", "AssertionError", "AttributeError", "BaseException", "BrokenPipeError", "CancelledError",
+    "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "Exception", "ExceptionGroup",
+    "FileNotFoundError", "ImportError", "IndexError", "KeyError", "LookupError", "MemoryError", "ModuleNotFoundError",
+    "NotImplementedError", "OSError", "PermissionError", "RecursionError", "RuntimeError", "StopAsyncIteration",
+    "StopIteration", "TimeoutError", "TypeError", "UnicodeDecodeError", "UnicodeEncodeError", "ValueError",
+    "ZeroDivisionError", "JSONDecodeError",
+    # asyncpg
+    "CannotConnectNowError", "CheckViolationError", "ConnectionDoesNotExistError", "DataError", "DeadlockDetectedError",
+    "ForeignKeyViolationError", "InsufficientPrivilegeError", "InterfaceError", "InvalidTextRepresentationError",
+    "LockNotAvailableError", "NotNullViolationError", "PostgresError", "PostgresSyntaxError", "QueryCanceledError",
+    "SerializationError", "StringDataRightTruncationError", "TooManyConnectionsError", "UndefinedColumnError",
+    "UndefinedFunctionError", "UndefinedTableError", "UniqueViolationError",
+    # httpx, openai, redis, pydantic, ours
+    "APIConnectionError", "APIError", "APIStatusError", "APITimeoutError", "AuthenticationError", "BadRequestError",
+    "BusyLoadingError", "ConnectError", "ConnectTimeout", "CoreError", "DomainError", "HTTPStatusError", "InternalServerError",
+    "JobCancelled", "JobFailed", "LostClaim", "NotFoundError", "PermissionDeniedError", "PoolTimeout", "RateLimitError",
+    "ReadError", "ReadTimeout", "RemoteProtocolError", "ResponseError", "StreamStalled", "ValidationError", "WriteError",
+    "WriteTimeout",
+}
+# SQLSTATE and HTTP status of an error line (services/ai framework/error_log.py).
+CODES = {"22P02", "23502", "23503", "23505", "23514", "25P02", "40001", "40P01", "42501", "42703", "42P01", "53300",
+         "55P03", "57014", "57P01", "400", "401", "402", "403", "404", "408", "409", "413", "422", "429", "500", "502",
+         "503", "504"}
+JOB_TYPES = {"chat", "employer_ai", "document", "fit", "ingest", "notify"}
+QUEUES = {f"q:{name}{tail}" for name in ("chat", "agent", "document", "ingest", "notify") for tail in ("", ":priority")}
+# Text fields: the only words that come out.
+WORDS = {
+    "level": {"info", "warning", "error", "critical"},
+    "method": {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
+    "type": JOB_TYPES,
+    "step": {"done", "failed", "delayed", "cancelled", "lost", "skip", "forwarded"},
+    "queue": QUEUES,
+    "bot": {"push", "company"},
+    "phase": {"first_chunk", "mid_stream"},
+    "tier": {"READ", "WRITE", "EXTERNAL", "read", "write", "external"},
+    "reason": {"content_filter", "TOOL_FAILED"},
+    "finish_reason": {"stop", "length", "tool_calls", "content_filter", "error"},
+    "error_type": ERRORS,
+    "code": CODES,
+    "task": {"dispatcher.sweep", "dispatcher.alerts", "dispatcher.provider", "dispatcher.promote", "worker.loop",
+             "worker.heartbeat", "jobs.token_flush", "ai.charge_unreported"},
+    "model": {"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-1214",
+              "anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5",
+              "anthropic/claude-fable-5-1", "openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/text-embedding-3-small"},
+}
+NUMBERS = {"statusCode", "durationMs", "latencyMs", "ms", "model_calls", "stages", "attempt", "count", "emitted_chars",
+           "ungrounded", "deleted", "messages", "usd", "tokensIn", "tokensOut"}
+FLAGS = {"ok", "capped", "dropped_tool_call"}
+JOBS = {"jobId", "job_id"}
+TRACES = {"trace_id", "requestId"}
+# Fixed sentences of lines that carry no event name. Only the name on the right comes out.
+SENTENCES = (
+    (re.compile(r"no reported cost for \S+, the price table is used"), "ai.cost_missing"),
+    (re.compile(r"\d+ cut requests have no cost on record and stay free"), "ai.cut_request_free"),
+    (re.compile(r"dispatcher periodic task failed"), "dispatcher.task_failed"),
+    (re.compile(r"worker loop iteration failed"), "worker.loop_failed"),
+    (re.compile(r"provider call failed"), "provider.failed"),
+    (re.compile(r"provider circuit opened"), "provider.circuit_opened"),
+    (re.compile(r"provider circuit closed"), "provider.circuit_closed"),
+    (re.compile(r"unhandled error rid=.*", re.S), "http.unhandled_error"),
+)
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TRACE = re.compile(rf"(?:req_)?{UUID.pattern}|(?=[0-9a-f]*[a-f])[0-9a-f]{{32}}")
+ERROR_LINE = re.compile(r"(?:[A-Za-z_]\w*\.)*([A-Za-z_]\w*)(?::.*)?", re.S)
+
+
+def value_of(field, value):
+    """The value when its field may show it, else None."""
+    if field in NUMBERS:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= MAX_NUMBER:
+            return value
+        return None
+    if field in FLAGS:
+        return value if isinstance(value, bool) else None
+    if not isinstance(value, str):
+        return None
+    if field in WORDS:
+        return value if value in WORDS[field] else None
+    if field in JOBS:
+        return value if UUID.fullmatch(value) else None
+    if field in TRACES:
+        return value if TRACE.fullmatch(value) else None
+    return None
+
+
+def clean(message):
+    """One log line as a dict that is safe to show, or None for a line that is only counted."""
+    if not isinstance(message, str):
+        return None
+    line = message.strip()
+    if line.startswith("{"):
+        try:
+            fields = json.loads(line)
+        except ValueError:
+            return None
+        if not isinstance(fields, dict):
+            return None
+        name = fields.pop("event", None)
+        if isinstance(name, str) and name in EVENTS:
+            out = {"event": name}
+        elif name is None and "step" in fields and JOBS & fields.keys():
+            out = {"event": "job"}
+        else:
+            return None
+        hidden = []
+        for field in sorted(NUMBERS | FLAGS | JOBS | TRACES | WORDS.keys()):
+            value = fields.get(field)
+            if value is None:
+                continue
+            shown = value_of(field, value)
+            if shown is None:
+                hidden.append(field)
+            else:
+                out[field] = shown
+        if hidden:
+            out["hidden"] = hidden
+        return out
+    for pattern, name in SENTENCES:
+        if pattern.fullmatch(line):
+            return {"event": name}
+    found = ERROR_LINE.fullmatch(line)
+    if found and found[1] in ERRORS:
+        return {"event": "exception", "error_type": found[1]}
+    return None
+
+
+def note(entry):
+    """Appends one line to the record. The file is append-only for this account."""
+    text = json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}, ensure_ascii=False)
+    fd = os.open(READS, os.O_WRONLY | os.O_APPEND)
+    try:
+        os.write(fd, (text + "\n").encode())
+    finally:
+        os.close(fd)
+
+
+def die(text):
+    print(f"push-logs: {text}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def seconds(text):
+    if not re.fullmatch(r"\d{1,7}", text) or int(text) > MAX_AGE_S:
+        die(f"times are seconds ago, 0 to {MAX_AGE_S}")
+    return int(text)
+
+
+def read(stage, start, end, why):
+    if stage not in CONTAINER:
+        die("staging or production")
+    if stage == "production" and not os.path.exists(PRODUCTION_ON):
+        die("production is not switched on")
+    first, last = seconds(start), seconds(end)
+    if first <= last:
+        die("from must be longer ago than to")
+    why = " ".join(why.split())
+    if not 5 <= len(why) <= 200 or not why.isprintable():
+        die("say why, in 5 to 200 characters")
+    now = int(time.time())
+    note({"read": stage, "from": now - first, "to": now - last, "why": why})
+    process = subprocess.Popen(
+        [JOURNALCTL, "-o", "json", "--output-fields=MESSAGE,CONTAINER_NAME", "--no-pager", "-q",
+         f"--since=@{now - first}", f"--until=@{now - last}", "_SYSTEMD_UNIT=docker.service"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+    shown, counted = 0, Counter()
+    for raw in process.stdout:
+        try:
+            entry = json.loads(raw)
+            at = int(entry["__REALTIME_TIMESTAMP"]) / 1e6
+            container = CONTAINER[stage].fullmatch(entry.get("CONTAINER_NAME") or "")
+        except (ValueError, KeyError, TypeError):
+            continue
+        if not container or container[1] not in SERVICES:
+            continue
+        line = clean(entry.get("MESSAGE"))
+        if line is None or shown >= MAX_LINES:
+            counted[container[1]] += 1
+            continue
+        shown += 1
+        print(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at)) + "Z", "service": container[1], **line}))
+    failed = process.wait() != 0
+    print(json.dumps({"shown": shown, "not_shown": dict(counted), "journal_failed": failed}))
+    note({"done": stage, "shown": shown, "not_shown": sum(counted.values())})
+    return 1 if failed else 0
+
+
+def main(command):
+    argv = command.split(maxsplit=4)
+    if argv == ["reads"]:
+        with open(READS, encoding="utf-8") as record:
+            sys.stdout.write(record.read())
+        return 0
+    if len(argv) == 5 and argv[0] == "read":
+        return read(*argv[1:])
+    return die("usage: read <staging|production> <from> <to> <why ...> | reads")
+
+
+if __name__ == "__main__":
+    sys.exit(main(os.environ.get("SSH_ORIGINAL_COMMAND", "")))

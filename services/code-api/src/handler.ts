@@ -5,22 +5,27 @@
  * in production and an in-process runtime in tests.
  */
 
-import { errorForLog } from "./error-log.ts";
 import { ACTION_STATUSES, coreActions, presentAction } from "./actions.ts";
 import type { Action } from "./actions.ts";
 import { attachmentIds, presentAttachment, storeUpload, usableAttachments } from "./attachments.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { checkPdf } from "./core-runs.ts";
 import { CODE_ATTACHMENTS_PATH, readJson, verifyCodeRequest } from "./hmac.ts";
 import type { VerifiedCodeCall } from "./hmac.ts";
+import { errorForLog } from "./error-log.ts";
 import { HttpError, data, errorOf, errorResponse, fieldError, isJsonObject, parseUuid, requestIdOf } from "./http.ts";
 import type { JsonObject } from "./http.ts";
 import type { NonceStore } from "./nonce.ts";
-import { modelFor } from "./models.ts";
+import type { KeyState } from "./key-state.ts";
+import { keyCompanyOf, keySourceOf, modelFor } from "./models.ts";
+import type { KeyCompany, KeySource } from "./models.ts";
 import { presentPublish } from "./publish.ts";
 import { CODE_OFF_MESSAGE, CODE_PLAN_MESSAGE, codeOff, codePlan } from "./plan.ts";
+import { terms14Apply } from "./terms.ts";
 import { callPushAppTool } from "./push-app.ts";
 import { disablePlugin, enablePlugin, installPlugin, listPlugins, parseConfig, uninstallPlugin } from "./plugins.ts";
 import type { SessionHost, ToolEnv } from "./session.ts";
+import type { TransferState } from "./transfer.ts";
 import type { CodeEnv, Session, SessionStore } from "./types.ts";
 
 export interface CodeDeps {
@@ -30,8 +35,12 @@ export interface CodeDeps {
   nowMs: () => number;
   /** Live `users.plan`. When set, a downgrade beats the signed plan header. */
   planOf?: (userId: string) => Promise<string | null>;
-  /** The user's AI transfer agreement now. Every Code model runs at an outside provider. */
-  agreedOf: (userId: string) => Promise<boolean>;
+  /** The user's agreement to the AI transfer notice now. Every Code model runs at an outside provider. */
+  transferOf: (userId: string) => Promise<TransferState>;
+  /** The terms version the user agreed to with the age confirmation, null when there is none (terms.ts). */
+  termsOf: (userId: string) => Promise<string | null>;
+  /** Whether the user saved an API key of this company, and if it still works. */
+  keyStateOf: (userId: string, company: KeyCompany) => Promise<KeyState>;
   /** Shared replay store. Required for mutating requests that are not idempotent creates. */
   nonces?: NonceStore;
   /** Signed calls to core-api as the session user. Needed for the files route. */
@@ -40,17 +49,39 @@ export interface CodeDeps {
   bucket?: BlobBucket;
 }
 
+/** GPT models go to a company that only the current AI transfer notice names. */
+async function allowModel(deps: CodeDeps, userId: string, model: string | null): Promise<void> {
+  if (!model?.startsWith("openai/")) {return;}
+  const { needs } = await deps.transferOf(userId);
+  if (needs !== null) {
+    throw new HttpError(403, "AI_TRANSFER_UPDATE_REQUIRED", "confirm the current AI transfer notice to use this model", { version: needs });
+  }
+}
+
+/** A run on the user's own key needs a model of a company they saved a working key of. It never falls back to credits. */
+async function allowOwnKey(deps: CodeDeps, userId: string, model: string | null, keySource: KeySource): Promise<void> {
+  if (keySource === "CREDITS") {return;}
+  const company = keyCompanyOf(model ?? "");
+  if (!company) {throw new HttpError(403, "MODEL_NOT_ALLOWED", "this model runs on credits only", { field: "model", reason: "OWN_KEY" });}
+  const state = await deps.keyStateOf(userId, company);
+  if (state === null) {throw new HttpError(409, "CODE_KEY_REQUIRED", "save an API key for this company first", { company });}
+  if (state === "REFUSED") {throw new HttpError(409, "CODE_KEY_REFUSED", "the company refused this API key", { company });}
+}
+
 const REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
 
 interface SessionBody {
   id: string;
   title: string;
   status: Session["status"];
+  outcome: Session["outcome"];
+  endedAt: string | null;
   repoFullName: string | null;
   prUrl: string | null;
   conversationId: string | null;
   approvalId: string | null;
   model: string | null;
+  keySource: KeySource;
   path: string;
   createdAt: string;
   updatedAt: string;
@@ -61,11 +92,14 @@ function present(session: Session): SessionBody {
     id: session.id,
     title: session.title,
     status: session.status,
+    outcome: session.outcome,
+    endedAt: session.endedAt,
     repoFullName: session.repoFullName,
     prUrl: session.prUrl,
     conversationId: session.conversationId,
     approvalId: session.approvalId,
     model: session.model,
+    keySource: session.keySource,
     path: `/code/${session.id}`,
     createdAt: session.createdAt,
     updatedAt: session.updatedAt,
@@ -74,6 +108,12 @@ function present(session: Session): SessionBody {
 
 /** A new session and every message: what the user writes goes to a model. */
 const TO_MODEL = /^(\/api\/v1|\/internal)\/code\/sessions(\/[^/]+\/messages\/stream)?$/;
+
+/** Core ends the running turn of a session with an error of its own: the user deleted the API key it runs on. */
+const END_RUN = /^\/internal\/code\/sessions\/([^/]+)\/end$/;
+
+/** Stopping a run stays open to a user terms 1.4 do not apply to. */
+const STOPS = /^\/api\/v1\/code\/sessions\/[^/]+\/stream\/cancel$/;
 
 /** Session creates with an Idempotency-Key retry the same session. Everything else is single use. */
 function tracksNonce(method: string, path: string, idempotencyKey: string): boolean {
@@ -143,7 +183,10 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
     const secret = (env.CODE_HMAC_SECRET || "").trim();
     let verified = await verifyCodeRequest(request, secret, deps.nowMs());
     if (verified instanceof Response) {return verified;}
-    if (request.method !== "GET" && codeOff(env)) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
+    const changes = request.method !== "GET";
+    const notTheirs = changes && !STOPS.test(path) && !END_RUN.test(path)
+      && !terms14Apply(await deps.termsOf(verified.userId), env, deps.now());
+    if ((changes && codeOff(env)) || notTheirs) {return errorResponse(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE, rid);}
     if (tracksNonce(request.method, path, verified.idempotencyKey)) {
       if (!parseUuid(verified.nonce)) {
         return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);
@@ -162,10 +205,10 @@ export async function handle(request: Request, env: CodeEnv, deps: CodeDeps): Pr
       }
       verified = { ...verified, plan: live };
     }
-    const internal = path === "/internal/code/sessions";
+    const internal = path === "/internal/code/sessions" || END_RUN.test(path);
     if (internal && verified.audience !== "internal") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
     if (!internal && verified.audience !== "user") {return errorResponse(401, "UNAUTHENTICATED", "unauthenticated", rid);}
-    if (request.method === "POST" && TO_MODEL.test(path) && !(await deps.agreedOf(verified.userId))) {
+    if (request.method === "POST" && TO_MODEL.test(path) && !(await deps.transferOf(verified.userId)).agreed) {
       return errorResponse(403, "CONSENT_REQUIRED", "AI overseas transfer acknowledgment is required", rid);
     }
     return await route(request, url, path, verified, deps, rid);
@@ -180,7 +223,14 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
   const { store, host, now } = deps;
   const at = now().toISOString();
   if (request.method === "POST" && path === "/internal/code/sessions") {
-    return createSession(store, host, verified, true, at, rid);
+    return createSession(deps, verified, true, at, rid);
+  }
+  const end = END_RUN.exec(path);
+  if (end && request.method === "POST") {
+    const id = parseUuid(end[1] ?? "");
+    if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
+    if (readJson(verified.rawBody).code !== "CODE_KEY_DELETED") {throw fieldError("code", "must be CODE_KEY_DELETED");}
+    return forward(host, id, verified.userId, "/end", "POST", JSON.stringify({ code: "CODE_KEY_DELETED" }));
   }
   if (path === "/api/v1/code/plugins" && request.method === "GET") {
     return data(200, await listPlugins(store, verified.userId, at), rid);
@@ -204,7 +254,10 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return data(200, await disablePlugin(store, verified.userId, id, at), rid);
   }
   if (path === CODE_ATTACHMENTS_PATH && request.method === "POST") {
-    const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now());
+    const stored = await storeUpload(store, deps.bucket, verified.userId, verified.bodyBytes, request.headers.get("content-type") || "", now(), (pdf) => {
+      if (!deps.tools) {throw new HttpError(503, "NOT_CONFIGURED", "PDF checks need the CORE binding");}
+      return checkPdf(deps.tools, verified.userId, pdf);
+    });
     return data(201, presentAttachment(stored), rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "GET") {
@@ -213,7 +266,7 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     return data(200, sessions.map(present), rid);
   }
   if (path === "/api/v1/code/sessions" && request.method === "POST") {
-    return createSession(store, host, verified, false, at, rid);
+    return createSession(deps, verified, false, at, rid);
   }
   const files = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/files$/);
   if (files && request.method === "GET") {return listFiles(deps, verified.userId, files[1] ?? "", url, rid);}
@@ -225,8 +278,14 @@ async function route(request: Request, url: URL, path: string, verified: Verifie
     if (!id) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
     const body = readJson(verified.rawBody);
     const model = modelFor(verified.plan, body.model, false);
+    const keySource = keySourceOf(body.keySource);
+    const session = await store.getSession(id);
+    const next = model ?? session?.model ?? null;
+    await allowModel(deps, verified.userId, next);
+    // Another user's session is not looked into: the host answers 404.
+    if (session?.ownerUserId === verified.userId) {await allowOwnKey(deps, verified.userId, next, keySource ?? session.keySource);}
     const attachments = attachmentIds(body.attachments);
-    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, attachments }), undefined, request.signal);
+    return forward(host, id, verified.userId, "/message", "POST", JSON.stringify({ text: textOf(body), model, keySource, attachments }), undefined, request.signal);
   }
   const active = path.match(/^\/api\/v1\/code\/sessions\/([^/]+)\/stream\/active$/);
   if (active && request.method === "GET") {
@@ -373,14 +432,18 @@ async function startStillPending(store: SessionStore, session: Session): Promise
 }
 
 async function createSession(
-  store: SessionStore, host: SessionHost, verified: VerifiedCodeCall, internal: boolean, at: string, rid: string,
+  deps: CodeDeps, verified: VerifiedCodeCall, internal: boolean, at: string, rid: string,
 ): Promise<Response> {
+  const { store, host } = deps;
   const body = readJson(verified.rawBody);
   if (internal) {
     const claimed = optionalUuid(body.userId, "userId");
     if (claimed && claimed !== verified.userId) {throw new HttpError(403, "FORBIDDEN", "user does not match the signature");}
   }
   const model = modelFor(verified.plan, body.model, true);
+  await allowModel(deps, verified.userId, model);
+  const keySource = (internal ? null : keySourceOf(body.keySource)) ?? "CREDITS";
+  await allowOwnKey(deps, verified.userId, model, keySource);
   const attachments = attachmentIds(body.attachments);
   if (attachments.length && !textOf(body).trim()) {throw fieldError("text", "is required with attachments");}
   if (verified.idempotencyKey.length > 200) {throw fieldError("Idempotency-Key", "must be at most 200 characters");}
@@ -400,6 +463,7 @@ async function createSession(
     approvalId: internal ? optionalUuid(body.approvalId, "approvalId") : null,
     botId: internal ? optionalUuid(body.botId, "botId") : null,
     model,
+    keySource,
     idempotencyKey: key,
     at,
   });
@@ -407,7 +471,7 @@ async function createSession(
   if (!session) {throw new HttpError(500, "INTERNAL", "internal error");}
   const text = textOf(body);
   if (text.trim() && await startStillPending(store, session)) {
-    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model, attachments }));
+    const started = await forward(host, session.id, verified.userId, "/start", "POST", JSON.stringify({ text, model: session.model, keySource: session.keySource, attachments }));
     if (!started.ok) {
       const current = await store.getSession(session.id);
       if (inserted && current?.status === "idle") {await store.deleteSession(session.id);}

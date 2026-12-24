@@ -12,6 +12,7 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from app.clock import utcnow
+from app.harness.card_rows import MissingItem, card_rows
 from app.ingest.web_page import find_urls
 
 # Set only while a tool display hook runs, so the hook can scope rows to this conversation.
@@ -46,6 +47,53 @@ class CardSpec:
 
 DEFAULT_CARD = CardSpec()
 
+# The approve button says what happens. A tool without a line here says 실행; the registry test
+# keeps that from reaching a card.
+APPROVE_LABELS = {
+    "create_google_event": "일정 추가",
+    "create_calendar_event": "일정 추가",
+    "update_calendar_event": "일정 수정",
+    "delete_calendar_event": "일정 삭제",
+    "watch_calendar": "알림 켜기",
+    "propose_followup": "예약하기",
+    "open_code_session": "Code에 보내기",
+    "bookmark_posting": "공고 저장",
+    "unbookmark_posting": "저장 취소",
+    "update_application_stage": "단계 변경",
+    "change_applicant_stage": "단계 변경",
+    "prepare_interview": "준비 시작",
+    "start_document": "작성 시작",
+    "start_posting": "작성 시작",
+    "remember": "기억하기",
+    "forget_memory": "기억 삭제",
+    "write_memory_topic": "메모 저장",
+    "upsert_task": "할 일 저장",
+    "accept_offer": "제안 수락",
+    "decline_offer": "제안 거절",
+    "send_offer_message": "답장 보내기",
+    "send_offer": "제안 보내기",
+    "create_post": "글 올리기",
+    "create_company_post": "글 올리기",
+    "create_comment": "댓글 남기기",
+    "follow_user": "팔로우하기",
+    "update_my_profile": "프로필 수정",
+    "draft_posting": "초안 저장",
+    "update_posting_draft": "초안 수정",
+    "publish_posting": "공고 게시",
+    "update_published_posting": "공고 수정",
+    "close_posting": "공고 마감",
+    "site_open": "사이트 열기",
+    "site_click": "누르기",
+    "site_type": "입력하기",
+    "site_select": "선택하기",
+    "site_upload": "파일 올리기",
+    "site_fill_secret": "입력하기",
+    "site_close": "사이트 닫기",
+    "site_submit": "제출하기",
+    "fill_form": "입력하기",
+    "submit_form": "제출하기",
+}
+
 # The only list of card variants.
 CARDS: dict[str, CardSpec] = {
     "apply_to_posting": CardSpec(
@@ -65,6 +113,15 @@ CARDS: dict[str, CardSpec] = {
         site=True,
     ),
 }
+
+
+def card_of(tool_name: str) -> CardSpec:
+    card = CARDS.get(tool_name)
+    if card is not None:
+        return card
+    approve, reject = DEFAULT_CARD.options
+    label = APPROVE_LABELS.get(tool_name, approve["label"])
+    return CardSpec(options=({**approve, "label": label}, reject))
 
 
 def approval_id_for(job_id: str, tool_call_id: str) -> str:
@@ -233,7 +290,7 @@ def tool_action_event(
     options: tuple[dict, ...] | None = None,
     screenshot: bytes | None = None,
 ) -> dict:
-    card = CARDS.get(tool_name, DEFAULT_CARD)
+    card = card_of(tool_name)
     event = {
         "type": "approval",
         "id": approval_id,
@@ -246,7 +303,7 @@ def tool_action_event(
     }
     if card.foot:
         event["foot"] = card.foot
-    # display is the row list from the tool's display(args, db) hook. No colour.
+    # display is the row list of harness/card_rows.py. No colour.
     if display:
         event["rows"] = display
     # H-23: the masked page the user is about to submit. Bytes only, never the field values.
@@ -280,6 +337,9 @@ def _shown(url: str) -> str:
     return _HIDDEN.sub(lambda hidden: quote(hidden.group()), url)
 
 
+_STORED = "SELECT id FROM approvals WHERE id = $1"
+
+
 async def create_tool_approval(
     db,
     *,
@@ -304,12 +364,16 @@ async def create_tool_approval(
     token = approval_conversation_id.set(str(conversation_id) if conversation_id else None)
     try:
         hook = getattr(tool, "display", None)
-        # The rows only illustrate the card; a failed read still asks, without them.
+        rows = None
         try:
-            rows = await hook(args, db) if hook is not None else None
-        except Exception:
-            logging.getLogger(__name__).warning("card rows failed: %s", tool.name, exc_info=True)
-            rows = None
+            # A page read says its whole address in the summary (site_page below).
+            if tool.name not in CARDS or not CARDS[tool.name].site:
+                rows = await card_rows(
+                    tool.name, payload, db, user_id, own=(lambda: hook(args, db)) if hook else None)
+        except MissingItem:
+            # A card already asked keeps its answer: the item may be gone because the tool ran.
+            if await db.q().fetchrow(_STORED, UUID(approval_id)) is None:
+                raise
         shot_hook = getattr(tool, "card_screenshot", None)
         try:
             screenshot = await shot_hook(args, db) if shot_hook is not None else None
@@ -320,7 +384,7 @@ async def create_tool_approval(
             screenshot = None
     finally:
         approval_conversation_id.reset(token)
-    card = CARDS.get(tool.name, DEFAULT_CARD)
+    card = card_of(tool.name)
     title, options = summary, card.options
     if card.posting:
         title = await _apply_title(db, payload, summary)
@@ -350,7 +414,7 @@ async def create_tool_approval(
         options=options,
         screenshot=screenshot,
     )
-    existing = await db.q().fetchrow("SELECT id FROM approvals WHERE id = $1", UUID(approval_id))
+    existing = await db.q().fetchrow(_STORED, UUID(approval_id))
     if existing is not None:
         return event, False
     stored = json.dumps(event["options"], ensure_ascii=False)

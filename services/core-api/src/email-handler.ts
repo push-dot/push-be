@@ -2,6 +2,7 @@ import { maskResidentNumbers } from "../../../packages/contracts/src/resident-nu
 import type { Query } from "./db.ts";
 import { handle } from "./handler.ts";
 import type { CoreEnv } from "./handler.ts";
+import { sha256Hex } from "./http.ts";
 
 /** Cloudflare's ForwardableEmailMessage, narrowed to what the inbound path uses. */
 export interface InboundEmailMessage {
@@ -10,7 +11,7 @@ export interface InboundEmailMessage {
   readonly headers: globalThis.Headers;
   readonly raw: ReadableStream;
   readonly rawSize: number;
-  setReject?(reason: string): void;
+  setReject(reason: string): void;
 }
 
 type HeaderMap = Record<string, string>;
@@ -18,6 +19,22 @@ type Part = { headers: HeaderMap; body: string };
 
 const MAX_RAW_BYTES = 2_000_000;
 const MAX_BODY_CHARS = 200_000;
+const AUTHSERV_ID = "mx.cloudflare.net";
+const AUTHSERV_START = /(?:^|,\s*)([a-z0-9.-]+\.[a-z]{2,});/gi;
+
+// shortcut: authserv-id mx.cloudflare.net taken from Cloudflare docs; confirm on a staging mail before turning the production flag on
+export const senderVerified = (header: string | null): boolean => {
+  if (!header) {return false;}
+  const starts = [...header.matchAll(AUTHSERV_START)];
+  const blocks = starts.map((match, i) => ({
+    authservId: match[1].toLowerCase(),
+    body: header.slice(match.index, i + 1 < starts.length ? starts[i + 1].index : header.length),
+  }));
+  const trusted = blocks.filter((block) => block.authservId === AUTHSERV_ID);
+  return trusted.length === 1
+    && /\bdkim=pass\b/i.test(trusted[0].body)
+    && /\bdmarc=pass\b/i.test(trusted[0].body);
+};
 
 const parseHeaders = (block: string) => {
   const headers: HeaderMap = {};
@@ -137,13 +154,21 @@ export const handleInboundEmail = async (
       text = "";
     }
   }
+  const subject = message.headers.get("subject") || "";
+  const rawMessageId = message.headers.get("message-id");
+  const messageId = rawMessageId && rawMessageId.trim()
+    ? rawMessageId
+    : `sha256:${await sha256Hex(
+      [message.from, message.to, message.headers.get("date") ?? "", subject, text].join("\n"),
+    )}`;
   const body = {
     alias: message.to,
     sender: message.from,
-    subject: message.headers.get("subject") || "",
+    subject,
     snippet: text.slice(0, 500),
     bodyText: text,
-    messageId: message.headers.get("message-id"),
+    messageId,
+    senderVerified: senderVerified(message.headers.get("authentication-results")),
     receivedAt: new Date().toISOString(),
   };
   const request = new Request("https://core.internal/api/v1/internal/email/inbound", {
@@ -151,5 +176,6 @@ export const handleInboundEmail = async (
     headers: { "content-type": "application/json", "x-push-email-secret": secret },
     body: JSON.stringify(body),
   });
-  await handle(request, env, deps);
+  const response = await handle(request, env, deps);
+  if (response.status === 404) {message.setReject("unknown recipient");}
 };

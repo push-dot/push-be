@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
@@ -16,6 +18,7 @@ from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
+from app.config import site_writes_off
 from app.domain.access_mode import AccessMode
 from app.domain.errors import DomainError, unreadable_source
 from app.domain.pagination import PageRequest
@@ -38,12 +41,14 @@ from app.harness.evidence_loop.ledger import add_evidence, empty_notes
 from app.harness.evidence_loop.stage import Task, run_stage
 from app.harness.evidence_loop.subagent import Corpus, light_model, single_call
 from app.harness.evidence_loop.verify import unsupported_numbers
-from app.harness.personal.code_session import OpenCodeSessionArgs, open_code_session
-from app.config import site_writes_off
+from app.harness.personal.code_session import OpenCodeSessionArgs, code_card, open_code_session
+from app.harness.personal.memories import LIMITS
 from app.harness.personal.prompt import apply_on_web_only, tasks_off
+from app.harness.personal.terms import terms_apply
 from app.harness.personal.site_tools import SITE_TOOLS
 from app.harness.personal.vault import VAULT_TOOLS
-from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Origin, Tier, decide
+from app.harness.policy import ALWAYS_ASK_TOOLS, Decision, Exposure, Origin, Tier, decide
+from app.harness.reply_lang import named_document_language
 from app.harness.source_text import read_source_text
 from app.harness.status import waiting
 from app.harness.tools import OptionalId, ToolContext, ToolSpec, emit
@@ -99,12 +104,24 @@ class CalendarCreate(_Camel):
     ends_at: str
 
 
+class GoogleEventCreate(_Camel):
+    title: str
+    starts_at: str
+    ends_at: str
+
+
 class CalendarUpdate(_Camel):
     event_id: UUID
     type: CalendarType | None = None
     title: str | None = None
     starts_at: str | None = None
     ends_at: str | None = None
+
+
+class ProposeFollowup(BaseModel):
+    at: str = Field(description="확인할 시각, RFC3339, 지금부터 5분 뒤 ~ 30일 안")
+    note: str = Field(
+        min_length=1, max_length=200, description="그때 무엇을 확인할지 한 문장")
 
 
 class CalendarRange(BaseModel):
@@ -198,6 +215,25 @@ def calendar_window(start: str | None, end: str | None, now: datetime) -> tuple[
     if end_at - start_at > timedelta(days=366):
         end_at = start_at + timedelta(days=366)
     return start_at.isoformat(), end_at.isoformat()
+
+
+# The server keeps only these days of a Google calendar (core-api integrations.ts CALENDAR_DAYS_BACK/AHEAD).
+GOOGLE_DAYS_BACK = 30
+GOOGLE_DAYS_AHEAD = 180
+OUTSIDE_GOOGLE_DAYS = (
+    "Google 캘린더는 30일 전부터 180일 뒤까지만 볼 수 있어요. "
+    "그 밖의 날짜는 일정이 없는 것이 아니라 볼 수 없는 것이라고 답에 그대로 말해요."
+)
+
+
+def google_window(
+    start: str | None, end: str | None, now: datetime
+) -> tuple[datetime, datetime, dict[str, str]]:
+    """The asked range cut to the days the server keeps, and a note when something was cut off."""
+    asked = [datetime.fromisoformat(value) for value in calendar_window(start, end, now)]
+    first, last = now - timedelta(days=GOOGLE_DAYS_BACK), now + timedelta(days=GOOGLE_DAYS_AHEAD)
+    kept = [min(max(value, first), last) for value in asked]
+    return kept[0], kept[1], {} if kept == asked else {"note": OUTSIDE_GOOGLE_DAYS}
 
 
 # APPLIED is left out on purpose: core only reaches it through submissions.
@@ -312,10 +348,13 @@ class PrepareArgs(BaseModel):
 
 
 class RememberArgs(BaseModel):
-    text: str = Field(min_length=1, max_length=300, pattern=r"\S", description=(
+    text: str = Field(min_length=1, max_length=LIMITS["fact"] * 4, pattern=r"\S", description=(
         "다음 대화에서도 알아야 할, 사용자가 직접 말한 선호나 결정 한 문장. "
         "페이지, 서류, 남의 글에 적힌 내용은 넣지 않아요."))
-    kind: Literal["fact", "preference", "rule"] = "fact"
+    kind: Literal["fact", "preference", "rule", "decision"] = Field(
+        default="fact",
+        description="사실·선호·규칙·결정 중 하나. 결정은 사용자가 정한 선택",
+    )
     pinned: bool = False
 
 
@@ -346,8 +385,8 @@ class ReadMemoryTopicArgs(BaseModel):
 
 class WriteMemoryTopicArgs(BaseModel):
     slug: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9-]*$")
-    title: str = Field(min_length=1, max_length=120)
-    body: str = Field(min_length=1, max_length=20000)
+    title: str = Field(min_length=1, max_length=LIMITS["topic_title"] * 4)
+    body: str = Field(min_length=1, max_length=LIMITS["topic_body"] * 4)
 
 
 class RecentOutcomesArgs(BaseModel):
@@ -451,6 +490,8 @@ def _core(name, tier, model, summary, method, path_of, *, write=False, drop=(), 
         except CoreError as err:
             if revision and method == "DELETE" and err.code == "NOT_FOUND":
                 return {}
+            if name == "create_google_event" and err.code == "FEATURE_DISABLED":
+                return {"error": err.code}
             raise
 
     return ToolSpec(
@@ -555,7 +596,7 @@ async def _ensure_calendar_sync(ctx: ToolContext) -> bool:
         "GET", "/api/v1/integrations/google",
         user_id=ctx.user_id, company_id=ctx.company_id,
     )
-    if not status.get("connected"):
+    if not status.get("connected") or status.get("consentRequired"):
         return False
     calendar_status = status.get("calendarStatus")
     if calendar_status is not None and calendar_status != "CONNECTED":
@@ -668,32 +709,28 @@ def _calendar_event_line(event: dict[str, Any]) -> str:
 
 
 async def _search_calendar_events(ctx: ToolContext, args: CalendarSearchArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
-    start, end = calendar_window(args.start, args.end, datetime.now(UTC))
-    events = await _calendar_events(ctx, start, end)
+    start, end, note = google_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start.isoformat(), end.isoformat()) if start < end else []
     query = args.query.strip().casefold()
     if query:
         events = [event for event in events if query in str(event.get("title") or "").casefold()]
     text = "\n".join(_calendar_event_line(event) for event in events) or "일정이 없어요."
     await _audit_read(ctx, "calendar.search", "search_calendar_events", None,
                       {"start": args.start, "end": args.end, "query": args.query})
-    return {"text": as_data(text, "google_calendar"), "count": len(events)}
+    return {"text": as_data(text, "google_calendar"), "count": len(events), **note}
 
 
 async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, Any]:
-    if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
+    if not _flag_on("GOOGLE_CALENDAR_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     if not await _ensure_calendar_sync(ctx):
         return {"error": "INTEGRATION_REQUIRED"}
-    start_text, end_text = calendar_window(args.start, args.end, datetime.now(UTC))
-    start = _parse_iso(start_text)
-    end = _parse_iso(end_text)
-    if start is None or end is None:
-        return {"error": "INVALID_ARGS"}
-    events = await _calendar_events(ctx, start_text, end_text)
+    start, end, note = google_window(args.start, args.end, datetime.now(UTC))
+    events = await _calendar_events(ctx, start.isoformat(), end.isoformat()) if start < end else []
     slots = free_slots(
         events,
         start,
@@ -710,34 +747,108 @@ async def _find_free_slots(ctx: ToolContext, args: FreeSlotsArgs) -> dict[str, A
         "start": args.start, "end": args.end,
         "duration_minutes": args.duration_minutes,
     })
-    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots)}
+    return {"text": as_data(text, "google_calendar"), "slots": slots, "count": len(slots), **note}
 
 
 async def _watch_calendar(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
     if not _flag_on("GOOGLE_CALENDAR_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    return await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/google/calendar/watch",
+    try:
+        return await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/google/calendar/watch",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code != "FEATURE_DISABLED":
+            raise
+        return {"error": err.code}
+
+
+async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    """The app's to-do screen in one read: what waits for the user, what runs, what ended today."""
+    found = await ctx.core.call(
+        "GET", "/api/v1/me/agenda", user_id=ctx.user_id, company_id=ctx.company_id, json=None)
+    return {"counts": found.get("counts") or {}, **{
+        str(section.get("section")): [
+            {"title": item.get("title"), "kind": item.get("source"),
+             **({"due_at": due} if (due := (item.get("task") or {}).get("dueAt")) else {})}
+            for item in section.get("items") or []]
+        for section in found.get("sections") or []}}
+
+
+async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
+    bot = ctx.bot_id or "push"
+    try:
+        return await ctx.core.call(
+            "POST",
+            f"/api/v1/internal/bots/{bot}/followups",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"at": args.at, "note": args.note},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+            approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code != "FOLLOWUP_LIMIT":
+            raise
+        return {
+            "error": "FOLLOWUP_LIMIT",
+            "text": "예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.",
+        }
+
+
+async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    if not _flag_on("GOOGLE_DRIVE_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    result = await ctx.core.call(
+        "GET",
+        "/api/v1/integrations/drive",
         user_id=ctx.user_id,
         company_id=ctx.company_id,
-        json={},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-        approval_id=approval_id_for(ctx.job_id, ctx.tool_call_id),
     )
+    # Core answers 200 with enabled false while Drive is off for this user.
+    if result.get("enabled") is False:
+        return {"error": "FEATURE_DISABLED"}
+    if result.get("consentRequired") is True:
+        return {"error": "CONNECTION_CONSENT_REQUIRED"}
+    raw = result.get("files")
+    files = [
+        {
+            "id": str(item.get("id") or ""),
+            "name": as_data(str(item.get("name") or ""), "google_drive"),
+            "mimeType": str(item.get("mimeType") or ""),
+            "status": str(item.get("status") or ""),
+        }
+        for item in raw if isinstance(item, dict)
+    ] if isinstance(raw, list) else []
+    return {
+        "connected": result.get("connected") is True,
+        "needsReauth": result.get("needsReauth") is True,
+        "files": files,
+    }
 
 
 async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[str, Any]:
     if not _flag_on("GOOGLE_DRIVE_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/drive/import",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json={"fileId": args.file_id},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-    )
+    try:
+        result = await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/drive/import",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"fileId": args.file_id},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code not in {"FEATURE_DISABLED", "NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH", "CONNECTION_CONSENT_REQUIRED"}:
+            raise
+        return {"error": err.code}
     return {
         "text": as_data(str(result.get("text") or ""), "google_drive"),
         "sourceId": result.get("sourceId"),
@@ -745,17 +856,45 @@ async def _drive_import_file(ctx: ToolContext, args: DriveImportArgs) -> dict[st
     }
 
 
+# The answers of core the model can explain to the user.
+_NOTION_ERRORS = {"FEATURE_DISABLED", "NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED", "PAGE_NOT_SELECTED"}
+
+
+async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
+    if not _flag_on("NOTION_ENABLED"):
+        return {"error": "FEATURE_DISABLED"}
+    try:
+        result = await ctx.core.call(
+            "GET",
+            "/api/v1/integrations/notion/pages",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+        )
+    except CoreError as err:
+        if err.code not in _NOTION_ERRORS:
+            raise
+        return {"error": err.code}
+    return {"pages": [
+        {"id": str(page.get("id") or ""), "title": as_data(str(page.get("title") or ""), "notion")}
+        for page in result.get("pages") or [] if isinstance(page, dict)]}
+
+
 async def _notion_import_page(ctx: ToolContext, args: NotionImportArgs) -> dict[str, Any]:
     if not _flag_on("NOTION_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "POST",
-        "/api/v1/integrations/notion/import",
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-        json={"pageId": args.page_id},
-        idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
-    )
+    try:
+        result = await ctx.core.call(
+            "POST",
+            "/api/v1/integrations/notion/import",
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+            json={"pageId": args.page_id},
+            idempotency_key=idempotency_key(ctx.job_id, ctx.tool_call_id),
+        )
+    except CoreError as err:
+        if err.code not in _NOTION_ERRORS:
+            raise
+        return {"error": err.code}
     return {
         "text": as_data(str(result.get("text") or ""), "notion"),
         "sourceId": result.get("sourceId"),
@@ -769,7 +908,8 @@ def _items(result: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[str, Any]:
-    if not _flag_on("GITHUB_READ_ENABLED"):
+    # Core does not ask about the terms on repo-files (Code reads it too), so it is asked here.
+    if not _flag_on("GITHUB_READ_ENABLED") or not await terms_apply(ctx.db, ctx.user_id):
         return {"error": "FEATURE_DISABLED"}
     result = await ctx.core.call(
         "GET",
@@ -790,13 +930,18 @@ async def _github_list_files(ctx: ToolContext, args: GitHubFilesArgs) -> dict[st
 async def _github_read_file(ctx: ToolContext, args: GitHubReadArgs) -> dict[str, Any]:
     if not _flag_on("GITHUB_READ_ENABLED"):
         return {"error": "FEATURE_DISABLED"}
-    result = await ctx.core.call(
-        "GET",
-        "/api/v1/integrations/github/contents?"
-        + urlencode({"repo": args.repo, "path": args.path}),
-        user_id=ctx.user_id,
-        company_id=ctx.company_id,
-    )
+    try:
+        result = await ctx.core.call(
+            "GET",
+            "/api/v1/integrations/github/contents?"
+            + urlencode({"repo": args.repo, "path": args.path}),
+            user_id=ctx.user_id,
+            company_id=ctx.company_id,
+        )
+    except CoreError as err:
+        if err.code != "FEATURE_DISABLED":
+            raise
+        return {"error": err.code}
     if result.get("kind") == "dir":
         raw_entries = result.get("entries")
         entries: list[Any] = raw_entries if isinstance(raw_entries, list) else []
@@ -858,21 +1003,21 @@ async def _apply_rows(args, db) -> list[dict]:
         found = await db.q().fetch(_APPLY_DOCUMENTS, document_ids, user_id)
         titles = {_cell(row, "id"): _cell(row, "title") for row in found}
         rows.extend(
-            {"label": "첨부 서류", "value": str(titles[document_id])}
+            {"label": "첨부 서류", "value": str(titles[document_id]), "verbatim": True}
             for document_id in document_ids if document_id in titles
         )
     if source_ids:
         found = await db.q().fetch(_APPLY_SOURCES, source_ids, user_id)
         names = {_cell(row, "id"): _cell(row, "file_name") for row in found}
         rows.extend(
-            {"label": "첨부 파일", "value": str(names[source_id])}
+            {"label": "첨부 파일", "value": str(names[source_id]), "verbatim": True}
             for source_id in source_ids if source_id in names
         )
     return rows
 
 
 _STAGE_APPLICATION = (
-    "SELECT a.stage, coalesce(j.title, p.title, '') AS title "
+    "SELECT a.stage, coalesce(j.title, p.title, '') AS title, p.id AS posting_id "
     "FROM applications a "
     "JOIN jobs j ON j.id = a.job_id "
     "LEFT JOIN job_postings p ON p.id = j.source_posting_id "
@@ -901,11 +1046,14 @@ async def _stage_rows(args, db) -> list[dict]:
         return []
     old = str(_cell(row, "stage") or "")
     rows = [
-        {"label": "지원", "value": str(_cell(row, "title") or "")},
+        {"label": "지원", "value": str(_cell(row, "title") or ""), "verbatim": True},
         {"label": "단계", "value": f"{_STAGE_KO.get(old, old)} → {_STAGE_KO.get(stage, stage)}"},
     ]
+    # Core answers 409 APPLICATION_WITHDRAWN from then on; only a Push posting takes applications.
+    if stage == "WITHDRAWN" and _cell(row, "posting_id"):
+        rows.append({"label": "바뀌는 것", "value": "이 공고에는 다시 지원할 수 없어요"})
     if note:
-        rows.append({"label": "메모", "value": str(note)})
+        rows.append({"label": "메모", "value": str(note), "verbatim": True})
     return rows
 
 
@@ -1010,7 +1158,7 @@ async def _get_document(ctx: ToolContext, args: DocumentId) -> dict:
     if found.get("error") == "UNREADABLE_SOURCE":
         raise unreadable_source()
     if found.get("error"):
-        return {"error": found["error"]}
+        return found
     return _paged_document(
         {
             "id": str(args.document_id),
@@ -1242,6 +1390,9 @@ async def _start_document(ctx: ToolContext, _args: EmptyArgs) -> dict:
         emit(choice)
         return {"choice": choice}
     state = {"status": "active", "phase": "mode_select"}
+    named = named_document_language(ctx.user_text or "")
+    if named is not None:
+        state["inputs"] = {"document_language": named}
     await drop_flow_notes(ctx.db, ctx.conversation_id)
     await ctx.db.q().execute(
         "UPDATE conversations SET resume_state = $2::jsonb WHERE id = $1",
@@ -1310,6 +1461,7 @@ async def _remember(ctx: ToolContext, args: RememberArgs) -> dict:
         source_conversation_id=ctx.conversation_id,
         source_message_id=user_message_id(ctx.job_id),
         source_exposure=ctx.exposure.value, model=turn_model.get(),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
     )
     if result.get("saved") and result.get("memory_id"):
         memory_id = result["memory_id"]
@@ -1369,19 +1521,25 @@ async def _recall_memories(ctx: ToolContext, args: RecallMemoriesArgs) -> dict:
 
 async def _forget_memory(ctx: ToolContext, args: ForgetMemoryArgs) -> dict:
     from app.harness.personal.memories import forget
-    return await forget(ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx))
+    return await forget(
+        ctx.db, ctx.user_id, args.memory_id, bot_id=_memory_scope(ctx),
+        user_request=ctx.origin == Origin.USER_TURN and ctx.exposure is Exposure.NONE,
+    )
 
 
 async def _read_memory_topic(ctx: ToolContext, args: ReadMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import read_topic
     topic = await read_topic(ctx.db, ctx.user_id, args.slug, _memory_scope(ctx))
-    return topic if topic is not None else {"error": "NOT_FOUND"}
+    if topic is None:
+        return {"error": "NOT_FOUND"}
+    return {**topic, "body": as_data(topic["body"], "memory_topic")}
 
 
 async def _write_memory_topic(ctx: ToolContext, args: WriteMemoryTopicArgs) -> dict:
     from app.harness.personal.memory_topics import upsert_topic
     return await upsert_topic(
-        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx))
+        ctx.db, ctx.user_id, args.slug, args.title, args.body, bot_id=_memory_scope(ctx),
+        conversation_id=ctx.conversation_id, tool="write_memory_topic")
 
 
 async def _list_recent_outcomes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict:
@@ -1396,6 +1554,8 @@ async def _list_worker_notes(ctx: ToolContext, args: RecentOutcomesArgs) -> dict
 
 
 async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import list_tasks
     return {"items": await list_tasks(
         ctx.db, ctx.user_id, _memory_scope(ctx),
@@ -1403,6 +1563,8 @@ async def _list_tasks(ctx: ToolContext, args: ListTasksArgs) -> dict[str, Any]:
 
 
 async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.tasks import upsert_task
     return await upsert_task(
         ctx.db, ctx.user_id, _memory_scope(ctx),
@@ -1419,6 +1581,8 @@ async def _upsert_task(ctx: ToolContext, args: UpsertTaskArgs) -> dict[str, Any]
 
 
 async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.suggestions import create_suggestion
     return await create_suggestion(
         ctx,
@@ -1431,6 +1595,8 @@ async def _suggest(ctx: ToolContext, args: SuggestArgs) -> dict[str, Any]:
 
 
 async def _offer_check(ctx: ToolContext, args: OfferCheckArgs) -> dict[str, Any]:
+    if not await terms_apply(ctx.db, ctx.user_id):
+        return {"error": "FEATURE_DISABLED"}
     from app.harness.personal.suggestions import offer_check
     return await offer_check(ctx, title=args.title, question=args.question)
 
@@ -1527,24 +1693,41 @@ async def _search_career(ctx: ToolContext, args: CareerQuery) -> dict:
 
 _GUIDES = Path(__file__).resolve().parents[1] / "guides"
 
+GUIDE_TOOLS_LINE = re.compile(r"\A<!-- tools: ([^>]*) -->\n")
+
+
+def guide_tools(text: str) -> frozenset[str]:
+    """Write tools a guide declares on its first line."""
+    match = GUIDE_TOOLS_LINE.match(text)
+    if match is None:
+        return frozenset()
+    return frozenset(name.strip() for name in match.group(1).split(",") if name.strip())
+
 
 async def _read_guide(ctx: ToolContext, args: ReadGuideArgs) -> dict[str, Any]:
     """A-29: long procedures live in guides/.
 
-    A second read in one thread is a one-line reference.
+    A second read of the same text in one thread is a one-line reference.
     """
-    if args.name in ctx.read_guides:
+    if args.name == "site_apply" and site_writes_off():
+        return {"error": "NOT_FOUND"}
+    try:
+        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
+    except OSError:
+        return {"error": "NOT_FOUND"}
+    tools = sorted(guide_tools(text))
+    text = GUIDE_TOOLS_LINE.sub("", text, count=1)
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+    if (args.name, digest) in ctx.read_guides:
         return {
             "name": args.name,
             "reference": (
                 f"이 대화에서 이미 {args.name} 안내서를 읽었어요. 앞서 읽은 순서를 따라요."
             ),
+            "tools": tools,
+            "hash": digest,
         }
-    try:
-        text = (_GUIDES / f"{args.name}.md").read_text(encoding="utf-8")
-    except OSError:
-        return {"error": "NOT_FOUND"}
-    return {"name": args.name, "text": text}
+    return {"name": args.name, "text": text, "tools": tools, "hash": digest}
 
 
 async def _recall_result(ctx: ToolContext, args: RecallResultArgs) -> dict[str, Any]:
@@ -1581,7 +1764,10 @@ async def _read_page(ctx: ToolContext, args: PageArgs) -> dict:
         await _mark_link_check(ctx, args.url, False)
         raise
     await _mark_link_check(ctx, args.url, True)
-    return {"url": page.url, "text": page.text}
+    result = {"url": page.url, "text": page.text}
+    if reason := getattr(page, "reason", ""):
+        result["reason"] = reason
+    return result
 
 
 async def _mark_link_check(ctx: ToolContext, url: str, ok: bool) -> None:
@@ -1722,6 +1908,7 @@ def _spec(
 # What a write's card is called on the status line while it waits, "{label} · 확인을 기다리는 중".
 # 지원하기 and 이력서 수정 are drawn on boards ChatPh6Apply and ChatApprove.
 CARD_LABEL = {
+    "open_code_session": "Code에 보내기",
     "site_open": "사이트 열기",
     "site_click": "사이트에서 누르기",
     "site_type": "사이트에 입력",
@@ -1735,6 +1922,7 @@ CARD_LABEL = {
     "bookmark_posting": "공고 저장",
     "unbookmark_posting": "공고 저장 취소",
     "create_calendar_event": "일정 추가",
+    "create_google_event": "Google 캘린더에 일정 추가",
     "update_calendar_event": "일정 수정",
     "edit_document": "이력서 수정",
     "start_document": "서류 작성",
@@ -1755,8 +1943,7 @@ CARD_LABEL = {
     "update_my_profile": "프로필 수정",
     "delete_calendar_event": "일정 삭제",
     "watch_calendar": "캘린더 변경 알림",
-    "drive_import_file": "Drive 파일 가져오기",
-    "notion_import_page": "Notion 페이지 가져오기",
+    "propose_followup": "확인 예약",
 }
 
 PERSONAL_TOOLS = [
@@ -1787,7 +1974,8 @@ PERSONAL_TOOLS = [
           lambda _args: "/api/v1/posts"),
     _spec("get_fit_score", Tier.READ, FitArgs, _get_fit_score, "공고와 얼마나 맞는지 봐요"),
     _spec("search_career_context", Tier.READ, CareerQuery, _search_career, "내 경력 자료를 찾아요"),
-    ToolSpec("open_code_session", Tier.READ, OpenCodeSessionArgs, open_code_session, lambda _args: "Code 세션을 열어요"),
+    ToolSpec("open_code_session", Tier.SAFE_WRITE, OpenCodeSessionArgs, open_code_session,
+             lambda _args: "이 내용을 Code에 보내요", display=code_card),
     ToolSpec("read_page", Tier.EXTERNAL_READ, PageArgs, _read_page, _page_summary),
     _spec("read_sources", Tier.READ, SourcesArgs, _read_sources, "여러 자료를 함께 읽어요"),
     _spec("read_guide", Tier.READ, ReadGuideArgs, _read_guide, "절차 안내서를 읽어요"),
@@ -1797,10 +1985,15 @@ PERSONAL_TOOLS = [
           _search_calendar_events, "Google 캘린더 일정을 찾아요"),
     _spec("find_free_slots", Tier.READ, FreeSlotsArgs, _find_free_slots,
           "캘린더에서 빈 시간을 찾아요"),
-    _spec("drive_import_file", Tier.RISKY_WRITE, DriveImportArgs, _drive_import_file,
-          "Drive 파일을 자료로 가져와요"),
-    _spec("notion_import_page", Tier.RISKY_WRITE, NotionImportArgs, _notion_import_page,
-          "Notion 페이지를 자료로 가져와요"),
+    _spec("drive_list_files", Tier.READ, EmptyArgs, _drive_list_files,
+          "고른 Drive 파일 목록을 봐요"),
+    # Reads: core reaches only what the user picked, and keeps its copy of that file or page current.
+    _spec("drive_import_file", Tier.READ, DriveImportArgs, _drive_import_file,
+          "사용자가 고른 Drive 파일의 내용을 읽어요"),
+    _spec("notion_list_pages", Tier.READ, EmptyArgs, _notion_list_pages,
+          "고른 Notion 페이지 목록을 봐요"),
+    _spec("notion_import_page", Tier.READ, NotionImportArgs, _notion_import_page,
+          "사용자가 고른 Notion 페이지의 내용을 읽어요"),
     _spec("github_list_files", Tier.READ, GitHubFilesArgs, _github_list_files,
           "GitHub 저장소 파일을 찾아요"),
     _spec("github_read_file", Tier.READ, GitHubReadArgs, _github_read_file,
@@ -1820,6 +2013,11 @@ PERSONAL_TOOLS = [
           write=True, drop=("posting_id",)),
     _core("create_calendar_event", Tier.SAFE_WRITE, CalendarCreate, "일정을 추가해요", "POST",
           lambda _args: "/api/v1/calendar/events", write=True),
+    _core("create_google_event", Tier.RISKY_WRITE, GoogleEventCreate,
+          "Google 캘린더에 일정을 추가해요", "POST",
+          lambda _args: "/api/v1/integrations/google/events", write=True,
+          # Core compares the approved card with the request body, key by key.
+          card_args=lambda args: args.model_dump(mode="json", by_alias=True)),
     _core("update_calendar_event", Tier.SAFE_WRITE, CalendarUpdate, "일정을 수정해요", "PATCH",
           lambda args: f"/api/v1/calendar/events/{args.event_id}",
           write=True, drop=("event_id",), revision=True),
@@ -1840,6 +2038,7 @@ PERSONAL_TOOLS = [
           "최근 지원 결과를 봐요"),
     _spec("list_worker_notes", Tier.READ, RecentOutcomesArgs, _list_worker_notes,
           "워커 노트를 봐요"),
+    _spec("get_agenda", Tier.READ, EmptyArgs, _get_agenda, "오늘 할 일을 모아 봐요"),
     _spec("list_tasks", Tier.READ, ListTasksArgs, _list_tasks, "할 일을 봐요"),
     _spec("upsert_task", Tier.SAFE_WRITE, UpsertTaskArgs, _upsert_task, "할 일을 저장해요"),
     _spec("suggest", Tier.READ, SuggestArgs, _suggest, "챙겨볼 제안을 남겨요"),
@@ -1877,6 +2076,8 @@ PERSONAL_TOOLS = [
           write=True, drop=("event_id",), revision=True),
     _spec("watch_calendar", Tier.RISKY_WRITE, EmptyArgs, _watch_calendar,
           "캘린더 변경 알림을 켜요"),
+    _spec("propose_followup", Tier.RISKY_WRITE, ProposeFollowup, _propose_followup,
+          "나중에 다시 확인하도록 예약해요"),
     *VAULT_TOOLS,
     *SITE_TOOLS,
 ]
@@ -1889,8 +2090,11 @@ FLAG_TOOL_ENV = {
     "gmail_read": "GOOGLE_GMAIL_BETA_ENABLED",
     "search_calendar_events": "GOOGLE_CALENDAR_ENABLED",
     "find_free_slots": "GOOGLE_CALENDAR_ENABLED",
+    "create_google_event": "GOOGLE_CALENDAR_ENABLED",
     "watch_calendar": "GOOGLE_CALENDAR_ENABLED",
+    "drive_list_files": "GOOGLE_DRIVE_ENABLED",
     "drive_import_file": "GOOGLE_DRIVE_ENABLED",
+    "notion_list_pages": "NOTION_ENABLED",
     "notion_import_page": "NOTION_ENABLED",
     "github_list_files": "GITHUB_READ_ENABLED",
     "github_read_file": "GITHUB_READ_ENABLED",
@@ -1919,7 +2123,7 @@ def enabled_personal_tools() -> list[ToolSpec]:
     return [
         APPLY_LINK if tool.name == "apply_to_posting" and apply_on_web_only() else tool
         for tool in PERSONAL_TOOLS
-        if not (tool.name in _SITE_WRITE_TOOLS and site_writes_off())
-        and not (tool.name in _TASK_TOOLS and tasks_off())
+        if not (tool.name in _TASK_TOOLS and tasks_off())
+        and not (tool.name in _SITE_WRITE_TOOLS and site_writes_off())
         and ((flag := FLAG_TOOL_ENV.get(tool.name)) is None or _flag_on(flag))
     ]

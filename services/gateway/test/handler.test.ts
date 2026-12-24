@@ -529,8 +529,9 @@ test("a rejected python proxy still returns a response", async () => {
     headers: { authorization: "Bearer secret-token", "content-type": "application/json" },
     body: "{}",
   }), env({ async fetch() { throw new Error("socket stolen"); } }), deps(auth));
-  assert.equal(failed.status, 500);
-  assert.equal((await readJson<{ error: { code: string } }>(failed)).error.code, "INTERNAL");
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get("retry-after"), "5");
+  assert.equal((await readJson<{ error: { code: string } }>(failed)).error.code, "TEMPORARILY_UNAVAILABLE");
 
   const empty = await handle(new Request(`https://push-be.example/api/v1/conversations/${USER}/messages/stream/active`, {
     headers: { authorization: "Bearer secret-token", origin: "http://localhost:5173" },
@@ -1205,6 +1206,12 @@ test("email auth posts are owned by core", () => {
   assert.equal(ownerOf("DELETE", "/api/v1/auth/email/password-reset/tok_en-1"), "deny");
 });
 
+test("a bot turn retry is owned by core, not the AI service", () => {
+  const path = "/api/v1/bots/push/turns/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/retry";
+  assert.equal(ownerOf("POST", path), "core");
+  assert.equal(ownerOf("GET", path), "core");
+});
+
 test("company routes are owned by core", () => {
   for (const path of [
     "/api/v1/companies",
@@ -1235,6 +1242,16 @@ test("billing top-up, iap, and store webhooks are owned by core", () => {
   assert.equal(ownerOf("GET", "/api/v1/search/trending"), "core");
   assert.equal(ownerOf("GET", "/api/v1/skills"), "core");
   assert.equal(ownerOf("GET", "/api/v1/billing/topup"), "deny");
+});
+
+// Every internal path the AI service calls (grep "/api/v1/internal/" services/ai/src) must get through.
+test("the AI service's internal calls reach core", () => {
+  for (const path of ["bots/push/followups", `bots/${USER}/followups`, "browser/viewer-token",
+    "ingest", "notifications/ai-done", "notifications/doc-done", "vault/requests"]) {
+    assert.equal(ownerOf("POST", `/api/v1/internal/${path}`), "core", path);
+    assert.equal(ownerOf("GET", `/api/v1/internal/${path}`), "deny", path);
+  }
+  assert.equal(ownerOf("POST", "/api/v1/internal/bots/push/followups/extra"), "deny");
 });
 
 test("internal vault routes are owned by core", () => {

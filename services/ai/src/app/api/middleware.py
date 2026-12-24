@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Final
 from uuid import UUID, uuid4
@@ -69,8 +70,11 @@ class ApiMiddleware:
         if _is_public(path, scope.get("method", "GET")):
             if not await self._limited(
                     scope, "ip", _client_ip(scope), self._public_rl, 60, now):
+                s = max(1, 60 - int(time.time()) % 60)
                 await self._error(send, 429, "RATE_LIMITED",
-                                  "too many requests", rid)
+                                  "too many requests", rid,
+                                  details={"retryAfterSec": s},
+                                  extra_headers=[(b"retry-after", str(s).encode())])
                 return
             await self.app(scope, receive, send)
             return
@@ -97,8 +101,11 @@ class ApiMiddleware:
         scope.setdefault("state", {})["user"] = user
         if not await self._limited(
                 scope, "user", str(user.id), self._user_rl, 600, now):
+            s = max(1, 60 - int(time.time()) % 60)
             await self._error(send, 429, "RATE_LIMITED",
-                              "too many requests", rid)
+                              "too many requests", rid,
+                              details={"retryAfterSec": s},
+                              extra_headers=[(b"retry-after", str(s).encode())])
             return
 
         if scope["method"] != "POST" or path.endswith("/stream"):
@@ -232,10 +239,12 @@ class ApiMiddleware:
         await send({"type": "http.response.body", "body": bytes(captured)})
 
     async def _error(self, send: Send, status: int, code: str, message: str,
-                     rid: str, details=None):
+                     rid: str, details=None,
+                     extra_headers: list[tuple[bytes, bytes]] | None = None):
         body = json.dumps(error_body(code, message, rid, details)).encode()
+        headers = [(b"content-type", b"application/json; charset=utf-8"),
+                   (b"content-length", str(len(body)).encode())]
+        headers.extend(extra_headers or [])
         await send({"type": "http.response.start", "status": status,
-                    "headers": [(b"content-type",
-                                 b"application/json; charset=utf-8"),
-                                (b"content-length", str(len(body)).encode())]})
+                    "headers": headers})
         await send({"type": "http.response.body", "body": body})

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import hashlib
 import json
 import logging
 import re
@@ -11,7 +10,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from functools import partial
 from typing import Annotated, Any, Final
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
@@ -23,7 +22,8 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from app.domain.access_mode import AccessMode
-from app.domain.errors import DomainError
+from app.domain.errors import INSUFFICIENT_CREDITS, DomainError
+from app.domain.ui_text import english_text
 from app.framework.log_event import (
     MODEL_REFUSED,
     STREAM_STALLED,
@@ -35,6 +35,7 @@ from app.framework.models import _content
 from app.framework.provider_failure import is_context_overflow
 from app.framework.untrusted import as_data, ungrounded_mentions
 from app.harness import rejection
+from app.harness.answer_text import AnswerPart
 from app.harness.approval import (
     APPROVE_ALWAYS,
     APPROVING,
@@ -43,7 +44,10 @@ from app.harness.approval import (
     site_granted,
     user_supplied,
 )
+from app.harness.approvals import insert_chat_approval
+from app.harness.card_rows import MissingItem
 from app.harness.memory import (
+    drop_unanswered_calls,
     memory_update,
     merge_memory,
     message_text,
@@ -64,6 +68,7 @@ from app.harness.policy import (
     outbound_guard,
     standing_options,
 )
+from app.harness.reply_lang import english_note, named_document_language, turn_lang
 from app.harness.sources import note_tool
 from app.harness.state import ThreadMemory
 from app.harness.status import (
@@ -73,32 +78,54 @@ from app.harness.status import (
     thinking,
     tool_status,
     waiting,
+    waiting_text,
     working,
 )
+from app.harness.tense import finished_summary
 from app.harness.tools import (
     RETRY_WARNING,
     ToolContext,
+    call_key,
     call_retrying,
     emit,
     to_structured_tool,
 )
 from app.harness.turn import _CAP, _dictated, drop_flow_notes, enter_flow, turn_model
+from app.infrastructure.store_chat_jobs import user_message_id
 
 _CAP_NOTE = "도구 호출 한도"
 # The last answer of a capped turn hands the rest back to the user instead of stopping mid-task.
 _OVER_NOTE = (
-    "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 한 일과 남은 일을 "
-    "짧게 말한 뒤 \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요."
+    "이번 요청에서 쓸 수 있는 도구 호출을 다 썼어요. 도구를 더 부르지 말고, 지금까지 확인한 내용으로 답해요. "
+    "남은 일이 있을 때만 무엇이 남았는지 말하고, \"이어서 해 줘\"라고 보내면 이어서 한다고 알려요. "
+    "도구, 호출, 한도 같은 말은 쓰지 않아요."
 )
 _EMPTY_NOTE = (
     "방금 답이 비어 있었어요. 도구를 부르지 말고, "
     "지금까지 확인한 내용으로 사용자에게 보낼 답을 글로 써요."
 )
+# The credits cannot cover another full call: one short answer without tools ends the turn.
+_CLOSING_NOTES = {
+    "RUNNING_TURNS": "지금 만들고 있는 다른 답변이 크레딧을 잡고 있어서 이번 답은 여기서 끝내야 해요. ",
+    "BALANCE": "이번 달 사용량을 모두 써서 이번 답은 여기서 끝내야 해요. ",
+}
+_CLOSING_RULE = ("도구를 부르지 말고, 지금까지 확인한 내용으로 세 문장 안에 답해요. "
+                 "크레딧과 사용량 안내는 답 뒤에 따로 붙으니 답에 쓰지 않아요.")
+# Always the last words of such a turn. The first sentence of BALANCE is the one the app shows for an empty balance.
+_CLOSING_TEXTS = {
+    "RUNNING_TURNS": "크레딧이 부족해서 여기까지 확인했어요. 다른 답변이 끝나면 다시 보내 주세요.",
+    "BALANCE": "이번 달 사용량을 모두 썼어요. 사용량은 다음 달 1일에 다시 채워져요.",
+}
 # A blank answer is retried once, and the retry is still a blank answer when it has no text.
 def _blank(reply) -> bool:
     return reply is None or (
         not getattr(reply, "tool_calls", None) and not _content(reply).strip()
     )
+
+
+def _short_of(err: DomainError) -> str:
+    """Why the hold could not grow, "" for any other error."""
+    return str((err.details or {}).get("reason") or "") if err.code == INSUFFICIENT_CREDITS else ""
 
 
 _REPEAT_NOTE = (
@@ -134,6 +161,11 @@ class HarnessState(TypedDict, total=False):
     # Approval cards the user declined this turn; see harness/rejection.py.
     declines: int
     declined_tools: list[str]
+    # Outside services the user has not connected (personal/connections.py).
+    unconnected: list[str]
+    # Terms 1.4 apply to the user (personal/terms.py). A missing key counts as not, unless no agreement is needed.
+    terms_new: bool
+    memory_on: bool | None
     bot: dict[str, Any] | None
     # The conversation's posting, only when the conversation's company owns it: {"id", "title"}.
     own_posting: dict[str, Any] | None
@@ -144,6 +176,8 @@ class HarnessState(TypedDict, total=False):
     tool_cache: dict[str, str]
     # B-23: a third identical read forces a text-only answer.
     force_text: bool
+    # The job's last retry: answer with what it has, no tools.
+    final_attempt: bool
 
 
 class PersonalState(HarnessState, ThreadMemory, total=False):
@@ -279,6 +313,7 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
             event_code="tool.refused",
             trigger="check" if background else "bot_turn",
             step=("policy.outbound_guard" if reason == "SENSITIVE_VALUE_BLOCKED"
+                  else "policy.loop_guard" if reason == "REPEATED_CALL"
                   else "policy.read_only"),
             actor=AuditActor(
                 kind="check" if background else "bot_turn",
@@ -290,6 +325,55 @@ async def _audit_refusal(db: Any, state: HarnessState, tool_name: str, args: Any
         )
     except Exception:
         return
+
+
+def loop_guard_card_id(conversation_id: str, job_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, "push:loop-guard:" + conversation_id + ":" + job_id))
+
+
+async def _loop_guard_card(db: Any, state: HarnessState) -> None:
+    if db is None or not state.get("conversation_id") or not state.get("job_id"):
+        return
+    card = {
+        "type": "choice",
+        "id": loop_guard_card_id(state["conversation_id"], state["job_id"]),
+        "kind": "LOOP_GUARD",
+        "title": "같은 작업을 반복하고 있어서 멈췄어요",
+        "options": [
+            {"id": "retry_other", "label": "다른 방법으로 다시 해 줘"},
+            {"id": "stop", "label": "여기서 멈춰"},
+        ],
+    }
+    try:
+        await insert_chat_approval(
+            db, state["user_id"], state["conversation_id"], card, None)
+    except Exception:
+        return
+    waiting(card["id"], "answer")
+    emit(card)
+
+
+async def _audit_intent(db: Any, state: HarnessState, tool_name: str, args: Any) -> None:
+    """Write the audit row a write tool needs before it runs. The caller refuses the write
+    when this raises, so no exception is swallowed here. Arg values never leave this function."""
+    from app.audit import AuditActor, record_audit_event
+    origin = _origin(state)
+    background = origin is not Origin.USER_TURN
+    payload: dict[str, Any] = (
+        args if isinstance(args, dict) else args.model_dump(mode="json"))
+    await record_audit_event(
+        db,
+        event_code="tool.executing",
+        trigger="check" if background else "bot_turn",
+        step="tool.execute",
+        actor=AuditActor(
+            kind="check" if background else "bot_turn",
+            user_id=state.get("user_id"),
+        ),
+        target_id=tool_name,
+        args={"argKeys": sorted(payload.keys())},
+        refusal_reason=None,
+    )
 
 
 def _exposure(state: dict, tools_by_name: dict) -> Exposure:
@@ -335,19 +419,77 @@ def _placeholders(args: Any) -> list[str]:
     return list(dict.fromkeys(_PLACEHOLDER.findall(text)))
 
 
-def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[str]:
-    """A-29: guide calls earlier in this thread, excluding the call being answered now."""
-    names: set[str] = set()
+_DATA_RESULT = re.compile(r"\A<data\b[^>]*>\n(.*)\n</data>\Z", re.DOTALL)
+
+
+def _tool_result_json(text: str) -> Any:
+    """Tool results are stored as as_data blocks; read the JSON inside."""
+    match = _DATA_RESULT.match(text.strip())
+    return json.loads(match.group(1) if match else text)
+
+
+def _guides_read(messages: list[Any], current_call_id: str) -> frozenset[tuple[str, str]]:
+    """A-29: (name, hash) of guide results earlier in this thread, excluding the call now."""
+    call_ids = {
+        str(call.get("id"))
+        for message in messages
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide" and call.get("id") != current_call_id
+    }
+    originals = _original_results(messages)
+    found: set[tuple[str, str]] = set()
     for message in messages:
-        if not isinstance(message, AIMessage):
+        if not isinstance(message, ToolMessage):
             continue
-        for call in message.tool_calls or []:
-            if call.get("name") != "read_guide" or call.get("id") == current_call_id:
-                continue
-            name = (call.get("args") or {}).get("name")
-            if isinstance(name, str):
-                names.add(name)
-    return frozenset(names)
+        call_id = str(message.tool_call_id)
+        if call_id not in call_ids:
+            continue
+        raw = originals.get(call_id)
+        if raw is None:
+            raw = _content(message)
+        try:
+            result = _tool_result_json(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        name = result.get("name")
+        digest = result.get("hash")
+        if isinstance(name, str) and isinstance(digest, str):
+            found.add((name, digest))
+    return frozenset(found)
+
+
+def _turn_guide_tools(messages: list[Any]) -> frozenset[str]:
+    """Write tools declared by guides read since the last user message."""
+    last_human = max(
+        (index for index, message in enumerate(messages) if isinstance(message, HumanMessage)),
+        default=-1)
+    recent = messages[last_human + 1:]
+    call_ids = {
+        str(call.get("id"))
+        for message in recent
+        if isinstance(message, AIMessage)
+        for call in message.tool_calls or []
+        if call.get("name") == "read_guide"
+    }
+    found: set[str] = set()
+    for message in recent:
+        if not isinstance(message, ToolMessage):
+            continue
+        if str(message.tool_call_id) not in call_ids:
+            continue
+        try:
+            result = _tool_result_json(_content(message))
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        tools = result.get("tools")
+        if isinstance(tools, (list, tuple, set, frozenset)):
+            found.update(tool for tool in tools if isinstance(tool, str))
+    return frozenset(found)
 
 
 def _original_results(messages: list[Any]) -> dict[str, str]:
@@ -363,32 +505,89 @@ def _original_results(messages: list[Any]) -> dict[str, str]:
 
 
 def _call_key(name: str, args: Any) -> str:
-    payload = args.model_dump(mode="json") if hasattr(args, "model_dump") else args
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
-    return f"{name}:{hashlib.sha256(raw.encode()).hexdigest()}"
+    return call_key(name, args)
 
 
-def tool_bundle(state: dict[str, Any], names: Any) -> set[str]:
+def _job_tool_results(messages: list[Any], job_id: object) -> dict[str, dict]:
+    """Successful results of this job's earlier calls, keyed by name and arguments.
+
+    A rerun sees the first run's messages after its own USER row. Calls with no ToolMessage
+    crashed before a result, so they are absent here and the runtime answers them separately.
+    """
+    try:
+        wanted = str(user_message_id(UUID(str(job_id)))) if job_id else ""
+    except ValueError:
+        return {}
+    if not wanted:
+        return {}
+    start = None
+    for index, message in enumerate(messages):
+        if isinstance(message, HumanMessage) and str(getattr(message, "id", "")) == wanted:
+            start = index
+            break
+    if start is None:
+        return {}
+    calls: dict[str, dict] = {}
+    results: dict[str, Any] = {}
+    for message in messages[start + 1:]:
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, AIMessage):
+            for call in message.tool_calls or []:
+                calls[str(call.get("id"))] = call
+        elif isinstance(message, ToolMessage):
+            results[str(message.tool_call_id)] = message
+    found: dict[str, dict] = {}
+    for call_id, call in calls.items():
+        message = results.get(call_id)
+        if message is None:
+            continue
+        raw = (getattr(message, "additional_kwargs", None) or {}).get("original_tool_result")
+        if not isinstance(raw, str):
+            raw = _content(message)
+        try:
+            result = _tool_result_json(raw)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(result, dict) or "error" in result:
+            continue
+        found[_call_key(str(call.get("name")), call.get("args") or {})] = result
+    return found
+
+
+def tool_bundle(state: dict[str, Any], names: Any,
+                writes: frozenset[str] = frozenset()) -> set[str]:
     """K-19: a fixed tool set per intent/connection, so the provider's tool schema cache holds.
 
     No tool search: the server picks the bundle. Plan turns and quick starts have their own fixed
-    sets; a caller may narrow further with `connected_tools`.
+    sets; a caller may narrow further with `connected_tools`. Once a guide is read this turn, write
+    tools it does not declare are left out; read tools always stay.
     """
     from app.harness.personal.code_session import PLAN_READ_TOOLS
+    from app.harness.personal.connections import hidden_tools
+    from app.harness.personal.terms import withheld_tools
+
+    def finish(available: set[str]) -> set[str]:
+        guide_tools = state.get("guide_tools")
+        if isinstance(guide_tools, (set, frozenset)) and guide_tools:
+            return {name for name in available if name not in writes or name in guide_tools}
+        return available
 
     available = {str(name) for name in names}
     connected = state.get("connected_tools")
     if isinstance(connected, (list, tuple, set, frozenset)):
         available &= {str(name) for name in connected}
+    available -= hidden_tools(state.get("unconnected"))
+    available -= withheld_tools(state)
     if state.get("plan_write"):
-        return available & set(PLAN_READ_TOOLS)
+        return finish(available & set(PLAN_READ_TOOLS))
     quick = state.get("quick_start")
     if isinstance(quick, dict):
         picked = {str(name) for name in (quick.get("read_tools") or ())}
         picked |= {str(name) for name in (quick.get("write_tools") or ())}
         if picked:
-            return available & picked
-    return available
+            return finish(available & picked)
+    return finish(available)
 
 
 def _grounding_text(state: dict[str, Any]) -> str:
@@ -553,6 +752,9 @@ def _child_resume(state: dict) -> dict:
         said = [str(item) for item in inputs.get("steer") or []]
         if steer not in said:
             inputs["steer"] = [*said, steer]
+        named = named_document_language(steer)
+        if named is not None:
+            inputs["document_language"] = named
         child["inputs"] = inputs
     return child
 
@@ -611,7 +813,8 @@ def _open_calls(state: HarnessState) -> list:
 
 
 def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = datetime.now(UTC)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
 def _safe_result(result) -> dict | None:
@@ -630,16 +833,20 @@ def _safe_result(result) -> dict | None:
 
 
 def _tool_event(name: str, state: str, summary: str, tier: str, result: dict | None = None,
-                retried: bool = False, started_at: str | None = None) -> dict:
+                retried: bool = False, started_at: str | None = None,
+                label: str | None = None, declined: bool = False) -> dict:
     now = _utc_now()
+    text = finished_summary(summary) if state == "ok" else summary
     event = {
         "type": "tool",
         "name": name,
         "state": state,
-        "summary": summary if len(summary) <= 80 else summary[:79] + "…",
+        "summary": text if len(text) <= 80 else text[:79] + "…",
         "tier": tier,
-        "label": tool_status(name),
-        "status": {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state],
+        "label": label or tool_status(name),
+        # A client drops a frame whose state it does not know, so a declined card stays "err" there.
+        "status": ("cancelled" if declined
+                   else {"run": "running", "wait": "waiting", "ok": "done", "err": "failed"}[state]),
         "startedAt": started_at or now,
     }
     if state in ("ok", "err"):
@@ -659,20 +866,28 @@ def _tool_chunk(chunk) -> bool:
 REFUSAL_NOTICE = "이 요청은 AI 제공사가 답하지 않았어요"
 LENGTH_NOTICE = "답변이 길어 일부가 잘렸어요."
 STALL_NOTICE = "응답이 멈춰 잠시 중단됐어요. 다시 시도해 주세요."
+ATTACHED_NOTE = (
+    "사용자가 바로 다음 메시지에 붙인 파일이에요. '이 파일'은 이 파일이에요. 내용이 아래에 있으니 서류 목록에서 "
+    "다시 찾거나 어느 파일인지 묻지 말고 이 내용으로 답해요. 이름이 같은 파일이 더 있어도 document_id로 구분해요. "
+    "뒷부분이 잘렸으면 그 id로 get_document를 불러요.\n"
+)
 CONTINUATION_NOTE = (
-    "앞선 답변이 길이 제한으로 끊겼어요. 중복 없이 끊긴 지점부터 이어서 마무리해 주세요."
+    "앞선 답변이 중간에 끊겼고, 사용자는 앞부분을 이미 봤어요. 끊긴 곳의 바로 다음 글자부터 이어서 써요. "
+    "단어 중간에서 끊겼으면 그 단어의 남은 글자부터 써요. 이어 쓴다는 안내나 인사말 없이, 이미 쓴 내용을 반복하지 않고, "
+    "말투와 형식은 앞부분과 똑같이 해요."
 )
 FIRST_CHUNK_TIMEOUT_S = 60.0
 CHUNK_IDLE_TIMEOUT_S = 45.0
 
 
 class StreamStalled(RuntimeError):
-    def __init__(self, phase: str, *, attempt: int, emitted: str, generated: str):
+    """emitted: the text of this call that the user has already seen."""
+
+    def __init__(self, phase: str, *, attempt: int, emitted: str):
         super().__init__(f"stream stalled during {phase} (attempt {attempt})")
         self.phase = phase
         self.attempt = attempt
         self.emitted = emitted
-        self.generated = generated
 
 
 def _finish_reason(message) -> str:
@@ -696,22 +911,31 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     user_id: str = "", conversation_id: str = "",
                     first_chunk_timeout: float | None = None,
                     idle_chunk_timeout: float | None = None):
-    stream = getattr(chat, "astream", None)
     job_id = str(getattr(chat, "job_id", "") or "")
     first_limit = FIRST_CHUNK_TIMEOUT_S if first_chunk_timeout is None else first_chunk_timeout
     idle_limit = CHUNK_IDLE_TIMEOUT_S if idle_chunk_timeout is None else idle_chunk_timeout
+    streams = getattr(chat, "astream", None) is not None
+    live = streams and not text_only and not quiet
 
-    async def run_once(run_messages, *, attempt: int, already_emitted: str):
-        finish = ""
-        if stream is None:
-            reply = await chat.ainvoke(run_messages)
-            return reply, _finish_reason(reply), _content(reply), ""
+    async def run_once(source, run_messages, *, attempt: int, before: str, last: bool):
+        """One call; returns its reply, its finish reason and the text it adds after `before`."""
+        part = AnswerPart(before, sentences=last)
+        if not streams:
+            reply = await source.ainvoke(run_messages)
+            finish = _finish_reason(reply)
+            part.feed(_content(reply))
+            part.finish(cut=last and finish == "length")
+            return reply, finish, part.text
+
+        def show(piece: str) -> None:
+            if live and piece:
+                emit({"token": piece})
+
         reply = None
+        finish = ""
         saw_tool = False
-        generated = ""
-        emitted = ""
         received = False
-        iterator = stream(run_messages).__aiter__()
+        iterator = source.astream(run_messages).__aiter__()
         while True:
             limit = idle_limit if received else first_limit
             try:
@@ -724,6 +948,7 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     with contextlib.suppress(Exception):
                         await aclose()
                 phase = "mid_stream" if received else "first_chunk"
+                shown = part.text if live else ""
                 log_event(
                     STREAM_STALLED,
                     user_id=user_id,
@@ -731,85 +956,47 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
                     job_id=job_id,
                     phase=phase,
                     attempt=attempt,
-                    emitted_chars=len(already_emitted) + len(emitted),
+                    emitted_chars=len(before) + len(shown),
                 )
-                raise StreamStalled(
-                    phase,
-                    attempt=attempt,
-                    emitted=already_emitted + emitted,
-                    generated=generated,
-                ) from None
+                raise StreamStalled(phase, attempt=attempt, emitted=shown) from None
             received = True
-            reason = _finish_reason(chunk)
-            if reason:
-                finish = reason
-            piece = _content(chunk)
-            generated += piece
-            if not text_only:
-                if _tool_chunk(chunk):
-                    saw_tool = True
-                elif not quiet and not saw_tool and piece:
-                    candidate = generated
-                    if already_emitted:
-                        if already_emitted.startswith(candidate):
-                            candidate = ""
-                        elif candidate.startswith(already_emitted):
-                            candidate = candidate[len(already_emitted):]
-                    delta = candidate[len(emitted):] if candidate.startswith(emitted) else candidate
-                    if delta:
-                        emit({"token": delta})
-                        emitted += delta
+            finish = _finish_reason(chunk) or finish
+            if not saw_tool and _tool_chunk(chunk):
+                show(part.finish())
+                saw_tool = True
+            piece = part.feed(_content(chunk))
+            if not saw_tool:
+                show(piece)
             reply = chunk if reply is None else reply + chunk
-        if already_emitted:
-            if already_emitted.startswith(generated):
-                generated_new = ""
-            elif generated.startswith(already_emitted):
-                generated_new = generated[len(already_emitted):]
-            else:
-                generated_new = generated
-        else:
-            generated_new = generated
-        return reply, finish, generated_new, emitted
+        rest = part.finish(cut=last and finish == "length")
+        if not saw_tool:
+            show(rest)
+        return reply, finish, part.text
 
-    async def run(run_messages):
+    async def run(source, run_messages, *, before: str = "", last: bool = False):
         try:
-            return await run_once(run_messages, attempt=1, already_emitted="")
+            return await run_once(source, run_messages, attempt=1, before=before, last=last)
         except StreamStalled as first:
-            if first.emitted:
-                retry_messages = [
-                    *run_messages,
-                    AIMessage(content=first.emitted),
-                    SystemMessage(content=CONTINUATION_NOTE),
-                ]
-                already = first.emitted
-            else:
-                retry_messages = run_messages
-                already = ""
-            try:
-                reply, finish, generated_new, emitted_now = await run_once(
-                    retry_messages, attempt=2, already_emitted=already)
-            except StreamStalled:
-                emit({"type": "notice", "text": STALL_NOTICE})
-                raise
-            if not already:
-                return reply, finish, generated_new, emitted_now
-            combined = already + generated_new
-            if reply is not None and getattr(reply, "tool_calls", None):
-                return (
-                    AIMessage(content=combined, tool_calls=reply.tool_calls),
-                    finish,
-                    combined,
-                    already + emitted_now,
-                )
-            return AIMessage(content=combined), finish, combined, already + emitted_now
+            shown = first.emitted
+        again = _continued(run_messages, shown)
+        try:
+            reply, finish, text = await run_once(
+                _continuing(source) if shown else source, again, attempt=2, before=before + shown, last=last)
+        except StreamStalled:
+            emit({"type": "notice", "text": STALL_NOTICE})
+            raise
+        if not shown:
+            return reply, finish, text
+        calls = getattr(reply, "tool_calls", None) or []
+        return AIMessage(content=shown + text, tool_calls=calls), finish, shown + text
 
-    reply, finish, _generated, _emitted = await run(messages)
+    reply, finish, _text = await run(chat, messages)
     dropped = False
     if text_only and reply is not None:
         # The cap asks for text only; a tool call here is thrown away, so a blank answer can follow.
         dropped = bool(getattr(reply, "tool_calls", None))
         reply = AIMessage(content=_content(reply))
-    one_shot = stream is None or text_only
+    one_shot = not streams or text_only
     if (
         not quiet
         and one_shot
@@ -825,19 +1012,9 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
             _content(reply), user_id=user_id, conversation_id=conversation_id, job_id=job_id)
     if finish == "length" and not getattr(reply, "tool_calls", None):
         first = _content(reply)
-        extra, extra_finish, _extra_generated, _extra_emitted = await run([
-            *messages,
-            AIMessage(content=first),
-            SystemMessage(content=CONTINUATION_NOTE),
-        ])
-        extra_text = _content(extra) if extra is not None else ""
-        if (
-            not quiet
-            and one_shot
-            and extra is not None
-            and not getattr(extra, "tool_calls", None)
-            and extra_text
-        ):
+        extra, extra_finish, extra_text = await run(
+            _continuing(chat), _continued(messages, first), before=first, last=True)
+        if not quiet and one_shot and not getattr(extra, "tool_calls", None) and extra_text:
             emit({"token": extra_text})
         combined = first + extra_text
         if extra_finish == "content_filter":
@@ -855,6 +1032,20 @@ async def _complete(chat, messages, *, text_only: bool = False, quiet: bool = Fa
     meta["dropped_tool_call"] = dropped
     reply.response_metadata = meta
     return reply
+
+
+def _continued(messages, said: str) -> list[Any]:
+    """The request that goes on after `said`. Without visible text it is the same request again: a provider can
+    refuse an empty assistant message."""
+    if not said.strip():
+        return [*messages]
+    return [*messages, AIMessage(content=said), SystemMessage(content=CONTINUATION_NOTE)]
+
+
+def _continuing(chat):
+    """The same model with the least thinking: going on needs none, and thinking takes room from the text."""
+    make = getattr(chat, "continuing", None)
+    return chat if make is None else make()
 
 
 def _asks_in_text(state: dict, reply) -> bool:
@@ -903,6 +1094,9 @@ def bot_prompt(prompt: str, bot: dict[str, Any] | None) -> str:
 def build_harness_graph(spec, checkpointer, *, model, db, core):
     tools_by_name = {tool.name: tool for tool in spec.tools}
     structured = {tool.name: to_structured_tool(tool) for tool in spec.tools}
+    write_names = frozenset(
+        name for name, tool in tools_by_name.items()
+        if tool.tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE))
     labels: dict[str, str] = {}
     if spec.id == "personal":
         from app.harness.personal.tools import CARD_LABEL as labels
@@ -973,9 +1167,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                     content=PAST_NOTE + as_data("\n\n".join(recalled), "past_conversations", None))
             attached = (state.get("context") or {}).get("evidenceText")
             if attached:
-                # Resolved in the runtime from context.evidenceIds; a source id is not a document id.
                 attached_block = SystemMessage(
-                    content=as_data(attached, "attached_sources", None))
+                    content=ATTACHED_NOTE + as_data(attached, "attached_sources", None))
         about = None if background else (spec.context(state) if spec.context is not None else None)
         remembered = "" if background else (state.get("summary") or "").strip()
         extras: list[SystemMessage] = []
@@ -985,8 +1178,34 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         extras.append(SystemMessage(content=now_note(datetime.now(UTC))))
         if about:
             extras.append(SystemMessage(content=about))
+        from app.harness.personal.connections import unconnected_note
+
+        from app.harness.personal.code_session import code_off
+        from app.harness.personal.terms import withheld_note, withheld_tools
+
+        # A service the terms withhold is named once, by withheld_note, not also as unconnected.
+        withheld = withheld_tools(state)
+        missing = unconnected_note(state.get("unconnected"), set(structured) - withheld)
+        if missing:
+            extras.append(SystemMessage(content=missing))
+        # Only the personal Bot reads the agreement. open_code_session stays registered while Code is off.
+        if spec.id == "personal":
+            switched_on = set(structured) - ({"open_code_session"} if code_off() else set())
+            closed = withheld_note(state, switched_on)
+            if closed:
+                extras.append(SystemMessage(content=closed))
+        from app.harness.personal.memory_consent import switch_note
+
+        # Only where memory came up: the other prompts stay as they are.
+        about_memory = any(word in str(m.content).lower() for m in rest
+                           for word in ("메모리", "기억", "memory", "remember"))
+        memory = switch_note(state.get("memory_on")) if about_memory else None
+        if memory:
+            extras.append(SystemMessage(content=memory))
         if attached_block is not None:
-            extras.append(attached_block)
+            # Next to the message it came with, after the earlier turns.
+            asked_at = max((i for i, m in enumerate(rest) if isinstance(m, HumanMessage)), default=0)
+            rest = [*rest[:asked_at], attached_block, *rest[asked_at:]]
         if past_block is not None:
             extras.append(past_block)
         if topics_block is not None:
@@ -999,10 +1218,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             identity = spec.identity(state.get("bot")) if spec.identity is not None else None
             if identity:
                 extras.append(SystemMessage(content=identity))
+            from app.harness.personal.prompt import reply_language_note
+
+            if turn_lang.get() != "en":
+                extras.append(SystemMessage(content=reply_language_note("ko")))
             if quick_block is not None:
                 extras.append(quick_block)
             if lines:
-                # Sentence templates come from other users' documents.
                 extras.append(
                     SystemMessage(
                         content=as_data("\n".join(lines), "reference_samples")
@@ -1027,10 +1249,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             asked = await open_questions(db, state.get("conversation_id"))
             if asked:
                 extras.append(SystemMessage(content=asked))
+        if turn_lang.get() == "en":
+            extras.append(SystemMessage(content=english_note()))
         messages = [fixed, *extras, *rest]
         stopped = int(state.get("declines") or 0) >= rejection.MAX_DECLINES
         repeated = bool(state.get("force_text"))
-        over = stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+        over = (
+            stopped or repeated or int(state.get("tool_calls_used") or 0) >= _CAP
+            or bool(state.get("final_attempt"))
+        )
         if over:
             note = (
                 rejection.STOP_NOTE
@@ -1043,7 +1270,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         from app.harness.personal.code_session import PLAN_NOTE
 
         plan_only = bool(state.get("plan_write"))
-        offered_names = tool_bundle(state, structured.keys())
+        guide_tools = _turn_guide_tools(state.get("messages") or [])
+        offered_names = tool_bundle(
+            {**state, "guide_tools": guide_tools}, structured.keys(), writes=write_names)
         offered = [tool for name, tool in structured.items() if name in offered_names]
         if plan_only:
             messages = [*messages, SystemMessage(content=PLAN_NOTE)]
@@ -1051,6 +1280,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if shortened:
             by_id = {m.id: m for m in shortened}
             messages = [by_id.get(getattr(m, "id", None), m) for m in messages]
+        messages = drop_unanswered_calls(messages)
         target = chat if over else chat.bind_tools(offered)
         thinking()
 
@@ -1064,21 +1294,37 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 conversation_id=str(state.get("conversation_id") or ""),
             )
 
+        short = ""
         try:
             reply = await call(messages)
         except DomainError as err:
-            if not is_context_overflow(err):
+            short = _short_of(err) if hasattr(chat, "closing") else ""
+            if not short and not is_context_overflow(err):
                 raise
             reply = None
-            async for retry_messages in recovery_messages(messages, remembered, chat):
-                try:
-                    reply = await call(retry_messages)
-                    break
-                except DomainError as again:
-                    if not is_context_overflow(again):
-                        raise
-            if reply is None:
-                raise
+            if short:
+                closing = [*messages, SystemMessage(content=_CLOSING_NOTES[short] + _CLOSING_RULE)]
+                if turn_lang.get() == "en":
+                    closing.append(SystemMessage(content=english_note()))
+                reply = await _complete(
+                    chat.closing(), closing, text_only=True, quiet=plan_only,
+                    user_id=str(state.get("user_id") or ""),
+                    conversation_id=str(state.get("conversation_id") or ""))
+                text = _CLOSING_TEXTS[short]
+                text = english_text(text) if turn_lang.get() == "en" else text
+                said = "" if _blank(reply) or _content(reply) == LENGTH_NOTICE else _content(reply).rstrip()
+                emit({"token": f"\n\n{text}" if said and not plan_only else text})
+                reply = AIMessage(content=f"{said}\n\n{text}" if said else text)
+            else:
+                async for retry_messages in recovery_messages(messages, remembered, chat):
+                    try:
+                        reply = await call(retry_messages)
+                        break
+                    except DomainError as again:
+                        if not is_context_overflow(again):
+                            raise
+                if reply is None:
+                    raise
 
         def log_empty(reply, attempt: int) -> None:
             meta = getattr(reply, "response_metadata", None) or {}
@@ -1095,12 +1341,15 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
 
         if not plan_only and _blank(reply):
             log_empty(reply, 1)
-            retry = await call([*messages, SystemMessage(content=_EMPTY_NOTE)])
+            retry_messages = [*messages, SystemMessage(content=_EMPTY_NOTE)]
+            if turn_lang.get() == "en":
+                retry_messages.append(SystemMessage(content=english_note()))
+            retry = await call(retry_messages)
             if _blank(retry):
                 log_empty(retry, 2)
             if retry is not None:
                 reply = retry
-        if not over and _asks_in_text(state, reply):
+        if not over and not short and _asks_in_text(state, reply):
             # Not streamed: the question is already on screen, and only a card may follow it.
             retry = await target.ainvoke([*messages, reply, SystemMessage(content=_CARD_NOTE)])
             if getattr(retry, "tool_calls", None):
@@ -1138,6 +1387,8 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             bot_kind=str(bot.get("kind")) if bot.get("kind") else None,
             read_guides=_guides_read(state.get("messages") or [], call_id),
             original_results=_original_results(state.get("messages") or []),
+            stored_results=_job_tool_results(
+                state.get("messages") or [], state.get("job_id")),
         )
 
     def _callable(state: dict, name: str):
@@ -1241,7 +1492,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
     def _declined(state: HarnessState, name: str, summary: str, tier: str, call_id: str,
                   used: int) -> Command:
         result = rejection.declined()
-        emit(_tool_event(name, "err", summary, tier, result))
+        emit(_tool_event(name, "err", summary, tier, result, declined=True))
         return _tool_command(
             state,
             [ToolMessage(content=json.dumps(result, ensure_ascii=False), tool_call_id=call_id)],
@@ -1332,6 +1583,9 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 seen[read_key] = count + 1
                 answer = {"notice": _REPEAT_NOTE}
                 emit(_tool_event(tool.name, "err", summary, tier, answer))
+                if count == 2:
+                    await _audit_refusal(db, state, tool.name, args, "REPEATED_CALL")
+                    await _loop_guard_card(db, state)
                 return _tool_command(
                     state,
                     [
@@ -1397,20 +1651,36 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
         if asks and meta["approval_kind"] != "DOCUMENT_EDIT":
             if tool.name in (state.get("declined_tools") or []):
                 return _declined(state, tool.name, summary, tier, call_id, used)
-            event, created = await create_tool_approval(
-                db,
-                user_id=state.get("user_id"),
-                conversation_id=state.get("conversation_id"),
-                job_id=state.get("job_id"),
-                tool=tool,
-                args=args,
-                tool_call_id=call_id,
-                allow_always=standing_options(
-                    tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
-            )
+            if tool.name == "open_code_session":
+                from app.harness.personal.code_session import code_refusal
+
+                # No card for a session that cannot open. After a tap the tool checks again itself.
+                refused = await code_refusal(
+                    db, str(state.get("user_id")), str(state.get("conversation_id")), str(job_of(state)))
+                if refused is not None:
+                    return _blocked_write(state, tool.name, summary, tier, call_id, used, refused)
+            try:
+                event, created = await create_tool_approval(
+                    db,
+                    user_id=state.get("user_id"),
+                    conversation_id=state.get("conversation_id"),
+                    job_id=state.get("job_id"),
+                    tool=tool,
+                    args=args,
+                    tool_call_id=call_id,
+                    allow_always=standing_options(
+                        tool.name, tier=tool_tier, mode=mode, origin=origin, exposure=exposure),
+                )
+            except MissingItem:
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, {
+                    "error": "NOT_FOUND",
+                    "message": "그 항목이 이미 없어서 묻지 않았어요. 사용자에게 없다고 알려 주세요.",
+                })
             if created:
-                emit(_tool_event(tool.name, "wait", summary, tier))
-                waiting(event["id"], "confirm", labels.get(tool.name))
+                asked = labels.get(tool.name)
+                emit(_tool_event(
+                    tool.name, "wait", summary, tier, label=waiting_text("confirm", asked)))
+                waiting(event["id"], "confirm", asked)
                 emit(event)
             answer = interrupt({
                 "approval_id": event["id"],
@@ -1423,11 +1693,23 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 await remember_site(db, state.get("conversation_id"), args.url)
         ctx = _context(state, call_id, mode, exposure, page.get("supplied"))
         working(tool_status(tool.name))
-        emit(_tool_event(tool.name, "run", summary, tier))
+        started = _utc_now()
+        emit(_tool_event(tool.name, "run", summary, tier, started_at=started))
+        if tool_tier in (Tier.SAFE_WRITE, Tier.RISKY_WRITE) and db is not None:
+            try:
+                await _audit_intent(db, state, tool.name, args)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "tool.executing audit failed: %s", type(exc).__name__)
+                blocked = {
+                    "error": "AUDIT_UNAVAILABLE",
+                    "message": "기록을 남기지 못해서 실행하지 않았어요.",
+                }
+                return _blocked_write(state, tool.name, summary, tier, call_id, used, blocked)
         result, ok, retried = await call_retrying(tool, args, ctx)
         if isinstance(result, Command):
             entered = {"entered": result.goto}
-            emit(_tool_event(tool.name, "ok", summary, tier, entered))
+            emit(_tool_event(tool.name, "ok", summary, tier, entered, started_at=started))
             update = dict(result.update or {})
             update["messages"] = [
                 *(update.get("messages") or []),
@@ -1438,7 +1720,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             update["tool_cache"] = cache
             return Command(update=update, goto=result.goto)
         tool_state = "ok" if ok else "err"
-        emit(_tool_event(tool.name, tool_state, summary, tier, result, retried))
+        emit(_tool_event(tool.name, tool_state, summary, tier, result, retried, started_at=started))
         if ok:
             await note_tool(
                 tool.name, args, result, user_id=str(state.get("user_id") or ""), db=db)
@@ -1486,11 +1768,13 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             tool = tools_by_name["open_code_session"]
             summary = structured[tool.name].metadata["summary"](args)
             working(tool_status(tool.name))
-            emit(_tool_event(tool.name, "run", summary, tool.tier.value))
+            started = _utc_now()
+            emit(_tool_event(tool.name, "run", summary, tool.tier.value, started_at=started))
             result = await tool.run(
                 _context(state, f"open-code:{job_of(state)}", AccessMode.AUTO, Exposure.NONE), args)
             ok = "error" not in result
-            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result))
+            emit(_tool_event(tool.name, "ok" if ok else "err", summary, tool.tier.value, result,
+                             started_at=started))
             said = tap_summary(result.get("title") or title, plan) if ok else tap_failure(result.get("error"))
             emit({"token": said})
             return {"messages": [AIMessage(content=said)], "code_request": False}
@@ -1500,7 +1784,6 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
             so the plan is rebuilt with one; a reply with no body gets no card."""
             from app.harness.personal.code_session import (
                 ask_open_code,
-                code_off,
                 plan_fallback_title,
                 plan_reply,
             )
@@ -1515,8 +1798,7 @@ def build_harness_graph(spec, checkpointer, *, model, db, core):
                 emit({"token": "기획서를 만들지 못했어요. 한 번 더 보내 주세요."})
                 return {}
             emit({"token": plan})
-            if not code_off():
-                await ask_open_code(db, state, plan)
+            await ask_open_code(db, state, plan)
             if reply is None:
                 return {"messages": [AIMessage(content=plan)]}
             reply.id = reply.id or uuid4().hex

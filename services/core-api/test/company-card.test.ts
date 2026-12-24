@@ -16,7 +16,7 @@ const NOW = "2026-10-21T00:00:00.000Z";
 
 type Call = { sql: string; params: Array<unknown> };
 
-const env = (): CoreEnv => ({ APP_ENV: "production", MANAGED_AI: "1" });
+const env = (): CoreEnv => ({ APP_ENV: "production", REAL_POSTINGS_ENABLED: "true", MANAGED_AI: "1" });
 const deps = (query: Deps["query"]): Deps => ({ query, now: () => new Date(NOW) });
 const empty: QueryResult = { rows: [], rowCount: 0 };
 

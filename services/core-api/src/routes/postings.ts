@@ -1,6 +1,7 @@
 import { isMissingRelation, isUndefinedColumn, isUnique, namesUndefinedColumn, one, query, withCalendar } from '../db.ts';
 import { objectKeyOf, readFile } from "../files.ts";
 import { applyConsentOf } from "../apply-consent.ts";
+import { langOf } from "./agenda.ts";
 import { missingContact } from "./contact.ts";
 import type { QueryResult } from '../db.ts';
 import type { JsonObject } from "../json.ts";
@@ -10,6 +11,7 @@ import {
   HttpError, asBool, codePoints, data, downloadHeaders, fieldError, jsonList, noContent, pageBody, requireUuid,
 } from "../http.ts";
 import { pageOf, pageResult, ts } from "../page.ts";
+import { switchedOff } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { stageEnteredAt } from "./applications.ts";
 import { DEADLINE_EVENT_COLS, ON_DEADLINE_EVENT, deadlineEventSelect } from "./calendar.ts";
@@ -373,6 +375,13 @@ const snapshotText = (value: unknown): string => {
   return String(value ?? "");
 };
 
+/** Every write that leaves a posting open goes through here. 409, because the web shows the message of a 409. */
+const refuseOpenPosting = (ctx: Ctx): void => {
+  if (!switchedOff(ctx.env, "REAL_POSTINGS_ENABLED")) {return;}
+  throw new HttpError(409, "POSTINGS_NOT_AVAILABLE", langOf(ctx.request.headers.get("accept-language"), ctx.user.locale) === "en"
+    ? "Publishing job postings isn't available yet. You can save a draft." : "공고 등록은 준비 중이에요. 지금은 초안으로 저장할 수 있어요.");
+};
+
 async function createPosting(ctx: Ctx): Promise<Response> {
   const body = await readObject(ctx.request);
   rejectFields(body, ["userId", "createdAt", "updatedAt", "revision", "id", "companyUserId"]);
@@ -415,6 +424,7 @@ async function createPosting(ctx: Ctx): Promise<Response> {
   }
   const draftSource = body.draftSource === null || body.draftSource === undefined ? null : String(body.draftSource);
   const account = await verifiedCompany(ctx);
+  if (postingStatus === "OPEN") {refuseOpenPosting(ctx);}
   const company = body.company === null || body.company === undefined ? account.name : textOf(body.company, "company", 1, 200).trim();
   if (!company) {throw fieldError("company", "company must be 1-200 characters");}
   const fields = searchFields(`${title} ${company}`);
@@ -575,13 +585,6 @@ const applySql = ({ calendar, stamp, snapshot }: ApplyTier): string => `WITH job
     FROM app, jsonb_array_elements_text($15::jsonb) AS r(id) JOIN sources s ON s.id = r.id::uuid AND s.user_id = $2
   )
   SELECT id FROM app`;
-
-const langOf = (acceptLanguage: string | null, userLocale: string): "ko" | "en" => {
-  const first = (acceptLanguage ?? "").trim().toLowerCase();
-  if (first.startsWith("en")) {return "en";}
-  if (first.startsWith("ko")) {return "ko";}
-  return userLocale.toLowerCase().startsWith("en") ? "en" : "ko";
-};
 
 /** A file whose original held a registration number is not sent to a company, nor one that nobody has looked into yet. */
 const refuseUncheckedFiles = (files: Array<Row>, language: string): void => {
@@ -766,6 +769,7 @@ const patchPosting = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   }
   if ("deadline" in body) {next.deadline = dateOf(body.deadline, "deadline");}
   if ("status" in body) {next.status = body.status;}
+  if (!current.closed_at && (next.status ?? "OPEN") === "OPEN") {refuseOpenPosting(ctx);}
   const fields = searchFields(`${String(next.title ?? "")} ${String(next.company ?? "")}`);
   const updated = await one(ctx.deps.query,
     `UPDATE job_postings SET company = $3, title = $4, job_category = $5, career_min = $6, career_max = $7, location = $8, employment_type = $9, description = $10, requirements = $11::jsonb, work_conditions = $12::jsonb, skills = $13::jsonb, preferred = $14::jsonb, image_key = $15, source_url = $16, deadline = $17, search_text = $18, search_choseong = $19, search_jamo = $20, status = $22, revision = revision + 1
@@ -1103,7 +1107,7 @@ const getApplicant = async (ctx: Ctx, postingRaw: string, applicationRaw: string
     snapshotDocuments(ctx, applicationId),
     applicationFiles(ctx, applicationId),
     one(ctx.deps.query,
-      `SELECT u.display_name, COALESCE(u.contact_email, u.email) AS email, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
+      `SELECT u.display_name, u.contact_email AS email, p.headline, p.job_category, p.tenure_years, p.careers, p.skills,
          (p.user_id IS NOT NULL AND COALESCE(s.profile_public, true) AND ${NOT_DELETING}) AS hub_public
        FROM users u LEFT JOIN profiles p ON p.user_id = u.id LEFT JOIN user_settings s ON s.user_id = u.id WHERE u.id = $1`,
       [String(application.user_id)]),

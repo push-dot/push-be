@@ -5,6 +5,7 @@ import type { Row } from "../src/db.ts";
 import { handle } from '../src/handler.ts';
 import type { CoreEnv, Deps } from '../src/handler.ts';
 import { resetLimits } from "../src/ratelimit.ts";
+import { jobOutcome } from "../src/routes/job-status.ts";
 
 const readJson = async <T>(res: Response): Promise<T> => {
   const body: T = await res.json();
@@ -167,4 +168,54 @@ test("queue over threshold delays the job instead of rejecting it", async () => 
   assert.equal(typeof body.data.retryAfterSec, "number");
   const insert = sqls.find((sql) => sql.includes("INSERT INTO ai_jobs")) || "";
   assert.match(insert, /run_after/);
+});
+
+test("job outcome maps each status and a waiting result", () => {
+  assert.equal(jobOutcome("QUEUED", null), null);
+  assert.equal(jobOutcome("RUNNING", null), null);
+  assert.equal(jobOutcome("RETRY", null), null);
+  assert.equal(jobOutcome("DONE", null), "succeeded");
+  assert.equal(jobOutcome("DONE", { fitScore: 80 }), "succeeded");
+  assert.equal(jobOutcome("DONE", { awaiting: "input" }), "interrupted");
+  assert.equal(jobOutcome("DONE", { awaiting: true }), "interrupted");
+  assert.equal(jobOutcome("DONE", { awaiting: false }), "succeeded");
+  assert.equal(jobOutcome("DONE", ["awaiting"]), "succeeded");
+  assert.equal(jobOutcome("FAILED", null), "failed");
+  assert.equal(jobOutcome("DEAD", null), "failed");
+  assert.equal(jobOutcome("CANCELLED", null), "cancelled");
+});
+
+const jobStatus = async (status: string, result: Row[string] = null): Promise<Row> => {
+  resetLimits();
+  const res = await handle(request("GET", `/api/v1/ai/jobs/${JOB}`), env, scripted((sql) => {
+    if (!sql.includes("FROM ai_jobs")) {return null;}
+    return {
+      id: JOB,
+      type: "fit",
+      status,
+      payload: null,
+      result,
+      error: null,
+      created_at: "2026-10-22T00:00:00Z",
+      updated_at: "2026-10-22T00:00:01Z",
+    };
+  }));
+  assert.equal(res.status, 200);
+  const body = await readJson<{ data: Row }>(res);
+  return body.data;
+};
+
+test("job status has no outcome or endedAt while the job is active", async () => {
+  const body = await jobStatus("RUNNING");
+  assert.equal(body.outcome, null);
+  assert.equal(body.endedAt, null);
+});
+
+test("job status reports outcome and endedAt once the job ended", async () => {
+  const done = await jobStatus("DONE", { fitScore: 80 });
+  assert.equal(done.outcome, "succeeded");
+  assert.equal(done.endedAt, "2026-10-22T00:00:01Z");
+  const waiting = await jobStatus("DONE", { awaiting: "input" });
+  assert.equal(waiting.outcome, "interrupted");
+  assert.equal(waiting.endedAt, "2026-10-22T00:00:01Z");
 });

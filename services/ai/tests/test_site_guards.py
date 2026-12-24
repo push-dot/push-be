@@ -31,6 +31,12 @@ from tests.test_site_tools import (
     ctx_of,
 )
 
+
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+
+
 GOOGLE_URL = "https://accounts.google.com/signin"
 PASSWORD_PROPS = {
     "tag": "input",

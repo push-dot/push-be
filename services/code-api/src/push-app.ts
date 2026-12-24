@@ -28,6 +28,8 @@ export interface PushAppTool {
   path: string;
   /** Argument names sent as a query string instead of a JSON body. */
   query?: ReadonlyArray<string>;
+  /** Query values this tool always sends, e.g. the box a list route requires. */
+  fixedQuery?: Readonly<Record<string, string>>;
   pathParams?: ReadonlyArray<string>;
 }
 
@@ -37,9 +39,9 @@ export const PUSH_APP_TOOLS: ReadonlyArray<PushAppTool> = [
   { name: "search_postings", description: "공고를 찾아요", tier: "READ", method: "GET", path: "/api/v1/postings", query: ["q"] },
   { name: "get_posting", description: "공고 내용을 봐요", tier: "READ", method: "GET", path: "/api/v1/postings/{posting_id}", pathParams: ["posting_id"] },
   { name: "list_bookmarks", description: "저장한 공고를 봐요", tier: "READ", method: "GET", path: "/api/v1/me/bookmarks" },
-  { name: "list_offers", description: "받은 제안을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers" },
+  { name: "list_offers", description: "받은 제안을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers", fixedQuery: { box: "received" } },
   { name: "get_offer", description: "제안 내용을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/offers/{offer_id}", pathParams: ["offer_id"] },
-  { name: "list_calendar_events", description: "일정을 봐요", tier: "READ", method: "GET", path: "/api/v1/calendar/events" },
+  { name: "list_calendar_events", description: "일정을 봐요", tier: "READ", method: "GET", path: "/api/v1/calendar/events", query: ["from", "to"], fixedQuery: { imported: "false" } },
   { name: "get_my_profile", description: "내 프로필을 봐요", tier: "READ", method: "GET", path: "/api/v1/me/profile" },
   { name: "search_profiles", description: "허브 프로필을 찾아요", tier: "READ", method: "GET", path: "/api/v1/profiles", query: ["q"] },
   { name: "list_posts", description: "글을 봐요", tier: "READ", method: "GET", path: "/api/v1/posts" },
@@ -90,7 +92,7 @@ export async function signCoreRequest(
 }
 
 export interface ToolCallContext {
-  /** Approval card id. Required for SAFE_WRITE and RISKY_WRITE. Sent as x-push-approval. */
+  /** Approval card id. Required for SAFE_WRITE and RISKY_WRITE. Sent as x-push-approval; core consumes the card single-use. */
   approvalId?: string;
   /** Employer company id. Sent as x-push-company when set. */
   companyId?: string;
@@ -124,6 +126,9 @@ export function buildCoreCall(toolName: string, args: JsonObject, idempotencyKey
     const value = args[name];
     if (value === undefined || value === null || value === "") {continue;}
     if (typeof value !== "string") {throw fieldError(name, "must be a string");}
+    query.set(name, value);
+  }
+  for (const [name, value] of Object.entries(tool.fixedQuery ?? {})) {
     query.set(name, value);
   }
   const bodyArgs: JsonObject = {};
@@ -218,7 +223,7 @@ export async function sendCore(caller: PushAppCaller, call: CoreCall, extra: { c
     const err = isJsonObject(payload) && isJsonObject(payload.error) ? payload.error : null;
     const code = err && typeof err.code === "string" ? err.code : "TOOL_FAILED";
     const message = err && typeof err.message === "string" ? err.message : "tool call failed";
-    throw new HttpError(response.status, code, message);
+    throw new HttpError(response.status, code, message, err?.details ?? null);
   }
   if (isJsonObject(payload) && "data" in payload) {return payload.data;}
   if (payload === null || isJsonObject(payload)) {return payload ?? {};}

@@ -1,17 +1,21 @@
 import { createSocialAccount } from "./phone-auth.ts";
-import { errorForLog } from "../error-log.ts";
+import { endAllConnections } from "../connections-off.ts";
 import { verifyPkce } from "../crypto.ts";
 import { isMissingRelation, isUndefinedColumn, isUnique, query, one } from "../db.ts";
 import type { Row } from "../db.ts";
 import { FREE_MAIL } from "../free-mail.ts";
 import { HttpError, asBool, data, randomToken, sha256Hex, withTrace } from "../http.ts";
+import { errorForLog } from "../error-log.ts";
 import type { JsonObject } from "../json.ts";
 import { ts } from "../page.ts";
+import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { revokeAppleGrant } from "./apple-auth.ts";
+import { NEWEST_TERMS_VERSION } from "../terms-versions.ts";
 import { fillProviderProfile } from "./provider-profile.ts";
 import { readObject } from "./recruiting-shared.ts";
 import { endBillingKeys, stopTossRenewal } from "./toss-billing.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
 
 const ACCESS_TTL = 900;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
@@ -19,15 +23,17 @@ const STATE_MS = 10 * 60 * 1000;
 const EXCHANGE_MS = 60 * 1000;
 const REAUTH_MS = 10 * 60 * 1000;
 const LOCAL_CALLBACK = /^http:\/\/(?:localhost|127\.0\.0\.1):(\d{1,5})\/auth\/callback$/;
-const USER_BY_ID_BASE = "SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider FROM users WHERE id = $1";
-const USER_BY_ID = "SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role FROM users WHERE id = $1";
-const USER_BY_TOKEN_BASE = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
-const USER_BY_TOKEN = "SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1";
+const CONSENTED_TERMS_USER = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = users.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
+const CONSENTED_TERMS_U = "(SELECT c.terms_version FROM user_consents c WHERE c.user_id = u.id AND c.age14_at IS NOT NULL) AS consented_terms_version";
+const USER_BY_ID_BASE = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+const USER_BY_ID = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider, (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role, ${CONSENTED_TERMS_USER} FROM users WHERE id = $1`;
+const USER_BY_TOKEN_BASE = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
+const USER_BY_TOKEN = `SELECT u.id, u.display_name, u.locale, u.plan, u.subscription_status, u.stripe_customer_id, u.period_ends_at, u.created_at, u.is_employer, u.email, u.provider, (SELECT company_id FROM company_members WHERE company_members.user_id = u.id) AS company_id, (SELECT role FROM company_members WHERE company_members.user_id = u.id) AS company_role, t.expires_at AS token_expires_at, ${CONSENTED_TERMS_U} FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1`;
 
-const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
-const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
+const REVOKE_ALL = "WITH refreshed AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = $3 WHERE user_id = $1 AND revoked_at IS NULL) UPDATE access_tokens SET expires_at = $2 WHERE user_id = $1";
+const ROTATE_REFRESH = "WITH revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'rotated' WHERE id = $1 AND revoked_at IS NULL RETURNING id), expired AS (UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM revoked)) SELECT id FROM revoked";
 // Logout deletes the device row of push token ($3). Without a token (device unknown, rows hold no session link) the Push app (app = push) deletes all its rows; push-bot deletes none.
-const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2 WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
+const LOGOUT = "WITH target AS (SELECT id, user_id FROM refresh_tokens WHERE token_hash = $1), revoked AS (UPDATE refresh_tokens SET revoked_at = $2, revoked_reason = 'logout' WHERE id IN (SELECT id FROM target) AND revoked_at IS NULL), devices AS (DELETE FROM user_devices WHERE user_id IN (SELECT user_id FROM target) AND ($3::text IS NULL AND $4::text = 'push' OR token = $3::text) AND app = $4::text) UPDATE access_tokens SET expires_at = $2 WHERE refresh_token_id IN (SELECT id FROM target)";
 
 const INSERT_EXCHANGE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11)";
 const INSERT_EXCHANGE_WITH_PICTURE = "INSERT INTO exchange_codes (code, user_id, code_challenge, expires_at, used_at, created_at, provider, provider_subject, email, email_verified, display_name, account_type, picture_url) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7,$8,$9,$10,$11,$12)";
@@ -51,6 +57,9 @@ const toDate = (value: unknown): Date => (value instanceof Date ? value : new Da
 
 const textOrNull = (value: unknown): string | null =>
   (value === null || value === undefined) || value === "" ? null : String(value);
+
+// A row selected without the consent column (the base fallback, or a test double) has no gate to fail.
+const termsVersionOf = (value: unknown): string | null => value === undefined ? NEWEST_TERMS_VERSION : textOrNull(value);
 
 export const emailTaken = (row: Row): HttpError => {
   const employer = asBool(row.is_employer);
@@ -154,6 +163,7 @@ function userFrom(row: Row): UserRow {
     accountType: asBool(row.is_employer) ? "EMPLOYER" : "PERSONAL",
     companyId: textOrNull(row.company_id),
     companyRole: textOrNull(row.company_role),
+    termsVersion: termsVersionOf(row.consented_terms_version),
   };
 }
 
@@ -242,7 +252,8 @@ export async function oauthStart(ctx: Ctx): Promise<Response> {
     throw new HttpError(400, "VALIDATION_ERROR", "not allowed", { field: "redirectUri" });
   }
   const state = randomToken();
-  const callback = new URL(ctx.request.url).origin + "/api/v1/auth/" + provider + "/callback";
+  const origin = provider === "google" ? callbackOrigin(ctx) : new URL(ctx.request.url).origin;
+  const callback = origin + "/api/v1/auth/" + provider + "/callback";
   const expires = new Date(ctx.now.getTime() + STATE_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose, account_type) VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,'LOGIN',$8)",
@@ -407,6 +418,7 @@ const resolveOAuthUser = async (ctx: Ctx, rec: Row): Promise<string> => {
     if (accountLabel(taken) !== accountType) {throw emailTaken(taken);}
     return String(taken.id);
   }
+  await noteSignup(ctx, userId, email);
   return userId;
 };
 
@@ -463,8 +475,10 @@ export async function exchange(ctx: Ctx): Promise<Response> {
   return data(200, await issue(ctx, userId), ctx.rid);
 }
 
-export async function revokeAll(ctx: Ctx, userId: string): Promise<void> {
-  await query(ctx.deps.query, REVOKE_ALL, [userId, ctx.now.toISOString()]);
+type RevokeReason = "reuse" | "password_reset" | "account_deleted" | "merged";
+
+export async function revokeAll(ctx: Ctx, userId: string, reason: RevokeReason): Promise<void> {
+  await query(ctx.deps.query, REVOKE_ALL, [userId, ctx.now.toISOString(), reason]);
 }
 
 export async function refresh(ctx: Ctx): Promise<Response> {
@@ -472,20 +486,24 @@ export async function refresh(ctx: Ctx): Promise<Response> {
   const token = requireString(body, "refreshToken");
   const hash = await sha256Hex(token);
   const rec = await one(ctx.deps.query,
-    "SELECT id, user_id, expires_at, revoked_at, login_at FROM refresh_tokens WHERE token_hash = $1",
+    "SELECT id, user_id, expires_at, revoked_at, revoked_reason, login_at FROM refresh_tokens WHERE token_hash = $1",
     [hash]);
-  if (!rec) {throw new HttpError(401, "UNAUTHENTICATED", "invalid refresh token");}
+  if (!rec) {throw new HttpError(401, "REFRESH_REVOKED", "refresh token is not valid");}
   if ((rec.revoked_at !== null && rec.revoked_at !== undefined)) {
-    await revokeAll(ctx, String(rec.user_id));
-    throw new HttpError(401, "UNAUTHENTICATED", "refresh token revoked");
+    const reason = (rec.revoked_reason === null || rec.revoked_reason === undefined) ? "" : String(rec.revoked_reason);
+    if (reason === "rotated" || reason === "reuse") {
+      await revokeAll(ctx, String(rec.user_id), "reuse");
+      throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
+    }
+    throw new HttpError(401, "REFRESH_REVOKED", "refresh token was revoked");
   }
   if (ctx.now.getTime() > Date.parse(String(rec.expires_at))) {
-    throw new HttpError(401, "TOKEN_EXPIRED", "access token expired");
+    throw new HttpError(401, "REFRESH_EXPIRED", "refresh token expired");
   }
   const revoked = await one(ctx.deps.query, ROTATE_REFRESH, [String(rec.id), ctx.now.toISOString()]);
   if (!revoked) {
-    await revokeAll(ctx, String(rec.user_id));
-    throw new HttpError(401, "UNAUTHENTICATED", "refresh token revoked");
+    await revokeAll(ctx, String(rec.user_id), "reuse");
+    throw new HttpError(401, "SESSION_REPLACED", "refresh token was already used");
   }
   return data(200, await issue(ctx, String(rec.user_id), (rec.login_at === null || rec.login_at === undefined) ? undefined : toDate(rec.login_at).toISOString()), ctx.rid);
 }
@@ -544,12 +562,13 @@ export async function markForDeletion(ctx: Ctx): Promise<void> {
       await query(q, "UPDATE companies SET deletion_requested_at = $2 WHERE id = $1", [leaving, ctx.now.toISOString()]);
       await stopTossRenewal(q, leaving, ctx.now);
     }
-    await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id);
+    await revokeAll({ ...ctx, deps: { ...ctx.deps, query: q } }, ctx.user.id, "account_deleted");
     await query(q, "DELETE FROM user_devices WHERE user_id = $1", [ctx.user.id]);
     // What the user typed into a secure card goes with the account request, not with the later purge.
-    for (const table of ["vault_secrets", "site_sessions", "site_logins", "vault_keys"]) {
+    for (const table of ["vault_secrets", "site_sessions", "site_logins", "code_api_keys", "vault_keys"]) {
       await query(q, `DELETE FROM ${table} WHERE user_id = $1`, [ctx.user.id]);
     }
+    await endAllConnections(q, ctx.user.id, ctx.now);
   });
   // Best effort: the hourly job deletes a key that is still there.
   if (leaving) {await endBillingKeys(ctx, leaving).catch(() => console.error(JSON.stringify({ tossKeyDeleteError: leaving })));}

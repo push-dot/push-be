@@ -10,8 +10,8 @@ from langchain_core.outputs import ChatGenerationChunk
 
 from app.domain import entities as ent
 from app.domain.plan_levers import levers_for
-from tests.stubs import StubAiUsageStore
 from tests.permits import PERMIT
+from tests.stubs import StubAiUsageStore
 
 
 class _CountingUsage(StubAiUsageStore):

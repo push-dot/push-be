@@ -14,6 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import uuid4
 
+from app.domain.ui_text import Verbatim, english, english_text
+
 V091 = "v0.9.1"
 V1 = "1.0"
 VERSIONS = (V091, V1)
@@ -75,6 +77,8 @@ def _neutral(kind: str, payload: dict, resolution: dict | None):
     if build is None or not sid:
         return None
     built = build(payload, resolution)
+    if payload.get("lang") == "en" and built is not None:
+        return (sid, english(built[0]), english(built[1]))
     return None if built is None else (sid, *built)
 
 
@@ -129,6 +133,9 @@ def frame(kind: str, projection: dict) -> dict:
         "surfaceId": projection["surfaceId"],
         "messages": projection["messages"],
     }
+
+
+EMPTY_VALUE = "비어 있음"  # a profile field with nothing in it (_profile_rows)
 
 
 def _text(cid: str, text: str, variant: str | None = None) -> dict:
@@ -234,6 +241,18 @@ def _diff(cid: str, hunks: list, document_id) -> dict:
     return component
 
 
+def _row_text(row: dict, in_english: bool) -> str:
+    """Server words in the turn's language; the user's and the tool's own values as they are."""
+    def said(text) -> str:
+        return english_text(str(text)) if in_english else str(text)
+
+    if "value" in row:
+        value = row["value"] if row.get("verbatim") else said(row["value"])
+        return Verbatim(f"{said(row.get('label', ''))} · {value}")
+    before = said(row["from"]) if row.get("from") == EMPTY_VALUE else row.get("from", "")
+    return Verbatim(f"{said(row.get('name', ''))} · {before} → {row.get('to', '')}")
+
+
 def _approval(p: dict, resolution):
     options = [option for option in _list(p.get("options")) if isinstance(option, dict)]
     ids = [option.get("id") for option in options]
@@ -255,12 +274,7 @@ def _approval(p: dict, resolution):
             parts.append(_text("detail", str(p["summary"])))
         for index, row in enumerate(_list(p.get("rows"))):
             if isinstance(row, dict):
-                text = (
-                    f"{row.get('label', '')} · {row.get('value', '')}"
-                    if "value" in row
-                    else f"{row.get('name', '')} · {row.get('from', '')} → {row.get('to', '')}"
-                )
-                parts.append(_text(f"row{index}", text))
+                parts.append(_text(f"row{index}", _row_text(row, p.get("lang") == "en")))
         if p.get("foot"):
             parts.append(_text("foot", str(p["foot"]), "caption"))
         pair = len(options) == 2

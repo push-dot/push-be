@@ -2,14 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 
-from app.harness.graph import _tool_event
-from app.harness.status import tool_status
-from app.harness.tools import RETRY_WARNING
+from datetime import datetime, timedelta
 
-STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+from pydantic import BaseModel
+
+from app.harness.graph import _tool_event, _utc_now, astream_harness, build_harness_graph
+from app.harness.policy import Tier
+from app.harness.status import tool_status
+from app.harness.tools import RETRY_WARNING, HarnessSpec, ToolContext, ToolSpec
+from tests.fakes import ScriptedChat
+
+STAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
 
 def test_ok_event_filters_result_and_computes_fields():
@@ -71,3 +80,76 @@ def test_wait_event_is_waiting_without_end_or_result():
     assert STAMP.match(event["startedAt"])
     assert "endedAt" not in event
     assert "result" not in event
+
+
+def test_utc_now_has_milliseconds():
+    assert STAMP.match(_utc_now())
+
+
+def test_started_at_with_milliseconds_is_echoed():
+    event = _tool_event(
+        "read_page", "ok", "읽는 중", "READ", started_at="2026-12-21T01:02:03.100Z")
+    assert event["startedAt"] == "2026-12-21T01:02:03.100Z"
+    assert STAMP.match(event["endedAt"])
+
+
+class _SlowArgs(BaseModel):
+    id: str
+
+
+class _Db:
+    def q(self):
+        return self
+
+    async def execute(self, sql, *args):
+        return "INSERT 1"
+
+    async def fetchrow(self, sql, *args):
+        return None
+
+    async def fetchval(self, sql, *args):
+        return args[0]
+
+
+async def test_sequential_run_and_ok_share_real_start_time():
+    async def slow(ctx: ToolContext, args: _SlowArgs) -> dict:
+        await asyncio.sleep(0.05)
+        return {"done": True}
+
+    def summary(args: _SlowArgs) -> str:
+        return args.id
+
+    spec = HarnessSpec(
+        id="personal",
+        prompt="help",
+        tools=[ToolSpec("slow_tool", Tier.SAFE_WRITE, _SlowArgs, slow, summary)],
+    )
+    model = ScriptedChat([
+        {"tool_calls": [
+            {"name": "slow_tool", "args": {"id": "x"}, "id": "c1", "type": "tool_call"},
+        ]},
+        {"content": "done"},
+    ])
+    graph = build_harness_graph(spec, MemorySaver(), model=model, db=_Db(), core=object())
+    payload = {
+        "messages": [HumanMessage(content="hi")],
+        "user_id": "00000000-0000-4000-8000-000000000001",
+        "company_id": None,
+        "conversation_id": "conv-1",
+        "job_id": "job-1",
+        "access_mode": "AUTO",
+        "tool_calls_used": 0,
+    }
+    config = {"configurable": {"thread_id": "conv-1"}}
+    events = [event async for event in astream_harness(graph, payload, config)]
+    tool_events = [
+        event for event in events
+        if event.get("type") == "tool" and event.get("name") == "slow_tool"
+    ]
+    assert [event["state"] for event in tool_events] == ["run", "ok"]
+    run, ok = tool_events
+    assert run["startedAt"]
+    assert ok["startedAt"] == run["startedAt"]
+    started = datetime.strptime(ok["startedAt"], "%Y-%m-%dT%H:%M:%S.%fZ")
+    ended = datetime.strptime(ok["endedAt"], "%Y-%m-%dT%H:%M:%S.%fZ")
+    assert ended - started > timedelta(0)

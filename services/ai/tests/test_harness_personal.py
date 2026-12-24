@@ -13,7 +13,7 @@ from app.domain.services.conversation import ConversationService
 from app.harness.approval import approval_id_for
 from app.harness.core_client import CoreClient
 from app.harness.graph import astream_harness, build_harness_graph
-from app.harness.personal.tools import PERSONAL_TOOLS, calendar_window, now_note
+from app.harness.personal.tools import FLAG_TOOL_ENV, PERSONAL_TOOLS, calendar_window, now_note
 from app.harness.policy import ALWAYS_ASK_TOOLS, Tier
 from app.harness.registry import REGISTRY
 from app.harness.router import select_harness
@@ -37,7 +37,7 @@ _TIERS = {
     "list_posts": Tier.READ,
     "get_fit_score": Tier.READ,
     "search_career_context": Tier.READ,
-    "open_code_session": Tier.READ,
+    "open_code_session": Tier.SAFE_WRITE,
     "read_page": Tier.EXTERNAL_READ,
     "read_sources": Tier.READ,
     "read_guide": Tier.READ,
@@ -47,8 +47,11 @@ _TIERS = {
     "search_calendar_events": Tier.READ,
     "find_free_slots": Tier.READ,
     "watch_calendar": Tier.RISKY_WRITE,
-    "drive_import_file": Tier.RISKY_WRITE,
-    "notion_import_page": Tier.RISKY_WRITE,
+    "propose_followup": Tier.RISKY_WRITE,
+    "drive_list_files": Tier.READ,
+    "drive_import_file": Tier.READ,
+    "notion_list_pages": Tier.READ,
+    "notion_import_page": Tier.READ,
     "github_list_files": Tier.READ,
     "github_read_file": Tier.READ,
     "request_secure_input": Tier.READ,
@@ -64,6 +67,7 @@ _TIERS = {
     "bookmark_posting": Tier.SAFE_WRITE,
     "unbookmark_posting": Tier.SAFE_WRITE,
     "create_calendar_event": Tier.SAFE_WRITE,
+    "create_google_event": Tier.RISKY_WRITE,
     "update_calendar_event": Tier.SAFE_WRITE,
     "update_application_stage": Tier.SAFE_WRITE,
     "edit_document": Tier.SAFE_WRITE,
@@ -77,6 +81,7 @@ _TIERS = {
     "list_recent_outcomes": Tier.READ,
     "list_worker_notes": Tier.READ,
     "list_tasks": Tier.READ,
+    "get_agenda": Tier.READ,
     "upsert_task": Tier.SAFE_WRITE,
     "suggest": Tier.READ,
     "offer_check": Tier.READ,
@@ -160,15 +165,23 @@ _CORE = {
     "send_offer": ({"profile_id": U, "message": "커피챗 하실래요?"}, ("POST", f"/api/v1/profiles/{U}/offer")),
     "list_calendar_events": ({}, ("GET", "/api/v1/calendar/events?from=")),
     "create_calendar_event": ({"type": "INTERVIEW", "title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"}, ("POST", "/api/v1/calendar/events")),
+    "create_google_event": (
+        {"title": "면접", "starts_at": "2026-10-23T01:00:00Z", "ends_at": "2026-10-23T02:00:00Z"},
+        ("POST", "/api/v1/integrations/google/events"),
+    ),
     "update_calendar_event": ({"event_id": E, "title": "면접"}, ("PATCH", f"/api/v1/calendar/events/{E}")),
     "delete_calendar_event": ({"event_id": E}, ("DELETE", f"/api/v1/calendar/events/{E}")),
     "list_posts": ({}, ("GET", "/api/v1/posts")),
     "create_post": ({"category": "dev", "title": "t", "body": "hello"}, ("POST", "/api/v1/posts")),
     "create_comment": ({"post_id": T, "body": "hi"}, ("POST", f"/api/v1/posts/{T}/comments")),
     "follow_user": ({"user_id": U}, ("POST", f"/api/v1/users/{U}/follow")),
+    "get_agenda": ({}, ("GET", "/api/v1/me/agenda")),
     "get_my_profile": ({}, ("GET", "/api/v1/me/profile")),
     "search_profiles": ({"q": "이하은"}, ("GET", "/api/v1/profiles")),
     "update_my_profile": ({"display_name": "김"}, ("PATCH", "/api/v1/me/profile")),
+    "propose_followup": (
+        {"at": "2026-10-23T01:00:00Z", "note": "다음 단계를 확인해요"},
+        ("POST", "/api/v1/internal/bots/push/followups")),
 }
 
 _WRITES = {"POST", "PATCH", "DELETE"}
@@ -204,7 +217,7 @@ async def test_core_tool_paths(name):
         return httpx.Response(200, json={"data": {}})
 
     core = CoreClient("http://core.test", "secret", httpx.MockTransport(handler))
-    tool = next(tool for tool in REGISTRY["personal"].tools if tool.name == name)
+    tool = next(tool for tool in PERSONAL_TOOLS if tool.name == name)
     ctx = ToolContext(
         user_id="user-1",
         company_id=None,
@@ -228,6 +241,26 @@ async def test_core_tool_paths(name):
         assert seen[0].headers["idempotency-key"]
     if seen[0].content:
         assert set(json.loads(seen[0].content)) <= _CORE_FIELDS
+
+
+async def test_get_agenda_keeps_only_what_the_answer_needs():
+    page = {"counts": {"needsMe": 1, "inProgress": 0, "doneToday": 2}, "sections": [
+        {"section": "needs_me", "nextCursor": None, "items": [
+            {"source": "task", "id": "t-1", "title": "자소서 고치기", "section": "needs_me",
+             "task": {"id": "t-1", "dueAt": "2026-12-23T00:00:00Z"}},
+            {"source": "suggestion", "id": "s-1", "title": "마감 임박", "suggestion": {}}]},
+        {"section": "in_progress", "items": []}]}
+    core = CoreClient("http://core.test", "secret", httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"data": page})))
+    tool = next(tool for tool in PERSONAL_TOOLS if tool.name == "get_agenda")
+    ctx = ToolContext(user_id="user-1", company_id=None, conversation_id="conv-1",
+                      job_id="job-1", tool_call_id="call-1", db=None, core=core)
+    assert await tool.run(ctx, tool.args_model()) == {
+        "counts": page["counts"],
+        "needs_me": [
+            {"title": "자소서 고치기", "kind": "task", "due_at": "2026-12-23T00:00:00Z"},
+            {"title": "마감 임박", "kind": "suggestion"}],
+        "in_progress": []}
 
 
 def test_now_note_gives_kst_date_weekday_and_time():
@@ -339,7 +372,7 @@ async def test_search_postings_phrase_hit_uses_one_call():
 
 _CORE_FIELDS = {
     "type", "title", "startsAt", "endsAt", "expectedRevision", "body", "category", "displayName", "headline",
-    "message", "documentIds", "sourceIds"}
+    "message", "documentIds", "sourceIds", "at", "note"}
 
 
 async def test_calendar_and_profile_bodies_use_core_names():
@@ -395,7 +428,7 @@ async def test_core_ids_cannot_rewrite_the_path():
 
 def test_core_paths_cover_non_python_tools():
     names = {tool.name for tool in REGISTRY["personal"].tools}
-    assert set(_CORE) == names - _PYTHON
+    assert set(_CORE) - set(FLAG_TOOL_ENV) == names - _PYTHON
 
 
 def test_router():
@@ -429,6 +462,9 @@ class _Approvals:
     async def fetchrow(self, sql, *args):
         self.calls.append((sql, args))
         return self.rows.get(str(args[0]))
+
+    async def fetchval(self, sql, *args):
+        return args[0]
 
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
@@ -631,6 +667,9 @@ class _ResumeDB:
     async def fetchrow(self, sql, *args):
         return None
 
+    async def fetchval(self, sql, *args):
+        return args[0]
+
     async def execute(self, sql, *args):
         self.calls.append((sql, args))
         return "UPDATE 1"
@@ -681,7 +720,7 @@ def _flow_graph(saver, model, db):
 def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
     payload = {
         "messages": [{"role": "user", "content": "서류 써줘"}],
-        "user_id": "user-1",
+        "user_id": "88888888-8888-4888-8888-888888888888",
         "conversation_id": conversation_id,
         "job_id": _JOB,
         "access_mode": "AUTO",
@@ -691,7 +730,7 @@ def _flow_input(conversation_id: str, phase: str | None = None) -> dict:
             "status": "active",
             "phase": phase,
             "conversation_id": conversation_id,
-            "user_id": "user-1",
+            "user_id": "88888888-8888-4888-8888-888888888888",
             "job_id": _JOB,
             "access_mode": "ALWAYS_ASK",
         }

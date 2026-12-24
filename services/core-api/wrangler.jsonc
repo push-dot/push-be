@@ -7,9 +7,10 @@
   // Not a public workers.dev host. The gateway reaches this worker
   // through the CORE service binding.
   "workers_dev": false,
-  // Hourly: notifications, Toss renewals, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
+  // Hourly: notifications, Toss renewals, ended Code and project runs, file purge. Daily 03:45 UTC: the orphan object sweep (src/index.ts DAILY_CRON).
   "triggers": { "crons": ["15 * * * *", "45 3 * * *"] },
-  "observability": { "enabled": true },
+  // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
   // start_code calls code-api over this binding. The worker must exist
@@ -34,6 +35,8 @@
     "STORE_SANDBOX_USER_IDS": "",
     // fo-web origin that verify, reset and invite mail links open.
     "APP_WEB_ORIGIN": "https://push-fo-web.youngjoon568.workers.dev",
+    // The web page of a Push Bot invite, <origin>/invite/<code>.
+    "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
     // Web origins OAuth login may return to at <origin>/auth/callback (comma list).
     "OAUTH_REDIRECT_ORIGINS": "https://push-fo-web.youngjoon568.workers.dev,https://push.devcyjoon.tech",
     // Optional SMS send caps, unset means default: PHONE_SEND_IPV4_DAILY (200 per IPv4 address per UTC day), PHONE_SEND_IP_DAILY (20 per IPv6 /64 per UTC day), PHONE_SEND_GLOBAL_HOURLY (500 per hour).
@@ -67,7 +70,9 @@
       // User files (FILES) and images (IMAGES), the staging buckets.
       "r2_buckets": [
         { "binding": "FILES", "bucket_name": "push-files-staging" },
-        { "binding": "IMAGES", "bucket_name": "push-images-staging" }
+        { "binding": "IMAGES", "bucket_name": "push-images-staging" },
+        // Locked copies of the database access record. The lock rule sits on the bucket, not here.
+        { "binding": "ACCESS_LOG", "bucket_name": "push-access-log-staging" }
       ],
       "vars": {
         "APP_ENV": "development",
@@ -76,14 +81,22 @@
         "DEV_USER_ID": "00000000-0000-4000-8000-000000000001",
         // The daily R2 orphan sweep queues for purge here. Production leaves it unset: log only until its first week is checked.
         "STORAGE_SWEEP_QUEUE": "1",
+        "ACCESS_LOG_DAYS": "730",
         "MANAGED_AI": "1",
+        "BOT_INVITE_WEB_ORIGIN": "https://push.devcyjoon.tech",
         // Bots and Code link to the job page instead of applying.
         "APPLY_ON_WEB_ONLY": "true",
-        // X-01/N-67: Gmail read/sync is on for staging. Production vars above stay untouched.
-        "GOOGLE_GMAIL_BETA_ENABLED": "true",
+        // Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production vars above stay untouched.
+        "GOOGLE_GMAIL_BETA_ENABLED": "false",
+        "GOOGLE_CALENDAR_ENABLED": "true",
+        "NOTION_ENABLED": "true",
+        "GOOGLE_DRIVE_ENABLED": "true",
+        "GITHUB_READ_ENABLED": "true",
         // F-36: Email Routing -> this worker. EMAIL_INBOUND_SECRET is a wrangler secret.
-        "EMAIL_INBOUND_ENABLED": "true",
-        "INBOUND_EMAIL_DOMAIN": "inbound-staging.push.app",
+        // Off until inbox.devcyjoon.tech has its DNS records and the staging@ rule.
+        "EMAIL_INBOUND_ENABLED": "false",
+        "INBOUND_EMAIL_DOMAIN": "inbox.devcyjoon.tech",
+        "INBOUND_EMAIL_MAILBOX": "staging",
         "QUEUE_BACKEND": "redis",
         "DISPATCH_ORIGIN": "https://dispatch-staging.187-127-112-169.sslip.io",
         // The VPS sms-api behind the dispatch host at /sms-api. It holds the SENS keys, which NCP allows only from the VPS IPv4.

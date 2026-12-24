@@ -1,24 +1,48 @@
 from __future__ import annotations
-from app.clock import utcnow
-from datetime import datetime
+
+import logging
+from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID
 
+from app.clock import utcnow
 from app.db import DB, NotFoundError
 from app.domain import entities as ent
+from app.domain.errors import internal, invalid_transition, not_found, validation_field
 from app.domain.services.evidence import request_ingest
-from app.domain.errors import internal, invalid_transition, not_found
 from app.infrastructure.store_ai import AiUsageStore
 from app.infrastructure.store_operations import OperationStore
 
+logger = logging.getLogger(__name__)
+
+
+async def _end_browser_handover(user_id: UUID) -> None:
+    """Best effort: the operation is already finished, and the lock expires on its own."""
+    try:
+        from app.browser.worker_client import gateway_for
+        from app.harness.personal.site_tools import BROWSER
+        gateway = gateway_for(BROWSER)
+        end = getattr(gateway, "end_handover", None)
+        if callable(end):
+            await end(SimpleNamespace(user_id=str(user_id)))
+    except Exception:
+        logger.warning("failed to end remote browser handover for %s", user_id)
+    try:
+        from app.harness.personal.site_tools import BROWSER
+        session = BROWSER.session_of(str(user_id))
+        if session is not None:
+            session.end_handover()
+    except Exception:
+        logger.warning("failed to end local browser handover for %s", user_id)
 
 
 class OperationService:
-    def __init__(self, db: DB, evidence_svc):
+    def __init__(self, db: DB, evidence_svc, end_handover=None):
         self.db = db
         self.ops = OperationStore(db)
         self.locks = AiUsageStore(db)
         self.evidence = evidence_svc
+        self._end_handover = end_handover if end_handover is not None else _end_browser_handover
 
     async def get(self, user_id: UUID, id_: UUID) -> ent.Operation:
         try:
@@ -47,6 +71,11 @@ class OperationService:
                 raise invalid_transition("operation does not await input")
             if op.type == ent.OP_EVIDENCE_IMPORT:
                 created = await self.evidence.complete_import_input(op, fields)
+            elif op.type == ent.OP_BROWSER_HANDOVER:
+                if fields.get("done") is not True:
+                    raise validation_field("fields.done", "must be true")
+                op.status = ent.OP_SUCCEEDED
+                op.input_request = None
             else:
                 raise invalid_transition("operation does not accept input")
             if op.status != ent.OP_NEEDS_INPUT:
@@ -60,13 +89,16 @@ class OperationService:
         await self.db.run(work)
         if created is not None:
             await request_ingest(self.evidence.core, user_id, {"evidenceId": str(created)})
+        if out is not None and out.type == ent.OP_BROWSER_HANDOVER:
+            await self._end_handover(user_id)
         return out
 
-    async def cancel(self, user_id: UUID, id_: UUID) -> ent.Operation:
+    async def cancel(self, user_id: UUID, id_: UUID) -> tuple[ent.Operation, bool]:
         out = None
+        changed = False
 
         async def work():
-            nonlocal out
+            nonlocal out, changed
             await self.locks.lock_user(user_id)
             try:
                 op = await self.ops.get(user_id, id_)
@@ -79,6 +111,7 @@ class OperationService:
             op.updated_at = utcnow()
             await self.ops.update(op)
             out = op
+            changed = True
 
         await self.db.run(work)
-        return out
+        return out, changed

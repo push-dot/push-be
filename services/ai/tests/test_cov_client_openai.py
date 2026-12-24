@@ -11,7 +11,9 @@ import pytest
 from app.domain import entities as ent
 from app.framework.provider_failure import ProviderHttpError
 from app.infrastructure.openai_client import (
-    OpenAIClient, completion_body, stream_body,
+    OpenAIClient,
+    completion_body,
+    stream_body,
 )
 
 KEY = "sk-test-not-a-real-key"

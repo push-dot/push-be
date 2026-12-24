@@ -1,9 +1,10 @@
 import { isReviewLogin, isReviewPhone } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
-import { HttpError, clientIp, data, fieldError, sha256Hex } from "../http.ts";
+import { HttpError, clientIp, data, fieldError, rateLimited, sha256Hex } from "../http.ts";
 import { ts } from "../page.ts";
-import { allow } from "../ratelimit.ts";
+import { allow, ipLimitKey } from "../ratelimit.ts";
 import { createSmsSender, smsConfigured } from "../sms/sender.ts";
+import { noteSignup } from "../signup-risk.ts";
 import type { Ctx, UserRow } from "../types.ts";
 import { clearDeletion, issue, resolveUser } from "./auth.ts";
 import { readObject } from "./recruiting-shared.ts";
@@ -127,7 +128,7 @@ const capSends = async (ctx: Ctx): Promise<void> => {
   const ipDaily = key.endsWith("::/64")
     ? envInt(ctx.env.PHONE_SEND_IP_DAILY, DEFAULT_IP_DAILY, 100_000)
     : envInt(ctx.env.PHONE_SEND_IPV4_DAILY, DEFAULT_IPV4_DAILY, 100_000);
-  if (!(await allow(ctx.deps.query, "phone-send-ip", key, ipDaily, nowMs, 1, DAY_MINUTES))) {
+  if (!(await allow(ctx.deps.query, "phone-send-ip", await ipLimitKey(ctx.env.AI_SHARED_SECRET, key), ipDaily, nowMs, 1, DAY_MINUTES))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: windowLeft(nowMs, DAY_MINUTES) });
   }
   // A hard global deny would let one sender lock everyone out, so past the cap this only raises a cost alarm.
@@ -223,7 +224,7 @@ export const consumePhoneCode = async (ctx: Ctx, id: string): Promise<void> => {
 const checkReviewCode = async (ctx: Ctx, phone: string, code: string): Promise<void> => {
   const max = envInt(ctx.env.PHONE_CODE_MAX_ATTEMPTS, DEFAULT_ATTEMPTS, 20);
   if (!(await allow(ctx.deps.query, "phone-review", phone, max, ctx.now.getTime(), 1, HOUR_MINUTES))) {
-    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max });
+    throw rateLimited(ctx.now.getTime(), "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: max }, HOUR_MINUTES);
   }
   if (!(await isReviewLogin(ctx.env, phone, code))) {throw new HttpError(400, "PHONE_CODE_INVALID", "code is invalid");}
 };
@@ -233,11 +234,13 @@ export const createSocialAccount = async (ctx: Ctx, social: Social): Promise<Res
   const userId = crypto.randomUUID();
   try {
     await insertSocial(ctx, userId, social, null, social.email);
+    await noteSignup(ctx, userId, social.email);
   } catch (error) {
     // The email already belongs to another account: keep the login, drop the email.
     if (!isUnique(error) || !social.email) {throw error;}
     try {
       await insertSocial(ctx, userId, social, null, null);
+      await noteSignup(ctx, userId, null);
     } catch (error_) {
       if (!isUnique(error_)) {throw error_;}
       throw taken(social.provider);
@@ -268,6 +271,7 @@ const verifyPhone = async (ctx: Ctx): Promise<Response> => {
     if (!raced) {throw taken("phone");}
     return finishOwned(ctx, String(raced.id), phone, false);
   }
+  await noteSignup(ctx, userId, null);
   return finishOwned(ctx, userId, phone, true);
 };
 

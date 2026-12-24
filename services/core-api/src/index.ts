@@ -1,4 +1,3 @@
-import { errorForLog } from "./error-log.ts";
 import { Client, neon, types } from "@neondatabase/serverless";
 import { setTag, withSentry } from "@sentry/cloudflare";
 
@@ -7,13 +6,20 @@ import type { QueryResult, Transaction } from './db.ts';
 import { handle } from './handler.ts';
 import type { CoreEnv } from './handler.ts';
 import { requestIdOf, traceIdOf } from './http.ts';
+import { copyAccessLog, expireAccessLog } from "./access-log.ts";
+import { reportAiBalance } from "./ai-balance.ts";
 import { AuthCache } from "./auth-cache.ts";
 import { ReadCache } from "./read-cache.ts";
 import { handleInboundEmail } from "./email-handler.ts";
 import type { InboundEmailMessage } from "./email-handler.ts";
-import { purgeExpiredAuditPartitions, purgeOldBrowserActions } from "./audit.ts";
+import { purgeExpiredAuditPartitions, purgeOldAdminAccessLog, purgeOldBrowserActions } from "./audit.ts";
+import { sweepPaymentRecords } from "./billing/payment-retention.ts";
 import { purgeFiles, sweepOrphans } from "./files.ts";
 import { purgeEphemeral } from "./routes/vault.ts";
+import { purgeOldGoogleEvents } from "./routes/integrations.ts";
+import { retryRevocations } from "./oauth-revocations.ts";
+import { settleDueRuns } from "./run-settle.ts";
+import { errorForLog } from "./error-log.ts";
 import {
   logRequest, observabilityConfig, reportError, sentryOptions,
 } from "./observability.ts";
@@ -108,13 +114,25 @@ const worker = {
         },
       ));
     }
+    ctx.waitUntil(reportAiBalance(env).catch((error: unknown) => {
+      console.error(`scheduled balance report threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(settleDueRuns({ env, deps }).catch((error: unknown) => {
+      console.error(`scheduled run settlement threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(copyAccessLog(deps.query, env.ACCESS_LOG, new Date()).catch((error: unknown) => {
+      console.error(`scheduled access log copy threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(expireAccessLog(deps.query, env.ACCESS_LOG, Number(env.ACCESS_LOG_DAYS ?? "730"), new Date()).catch((error: unknown) => {
+      console.error(`scheduled access log expiry threw: ${errorForLog(error)}`);
+    }));
     ctx.waitUntil(purgeEphemeral(deps.query, new Date()).catch((error: unknown) => {
       console.error(`scheduled vault purge threw: ${errorForLog(error)}`);
     }));
     ctx.waitUntil(purgeFiles(deps.query, { files: env.FILES, images: env.IMAGES }, new Date()).catch((error: unknown) => {
       console.error(`scheduled file purge threw: ${errorForLog(error)}`);
     }));
-    // Audit records are kept 12 months, records of actions on outside sites 1 year.
+    // D13: audit access records stay 12 months, browser_actions 1 year, admin_access_log 2 years.
     ctx.waitUntil(purgeExpiredAuditPartitions(deps.query, 12).then(
       (dropped) => {
         if (dropped > 0) {console.info(`scheduled audit retention dropped ${dropped} partitions`);}
@@ -123,6 +141,7 @@ const worker = {
         console.error(`scheduled audit retention threw: ${errorForLog(error)}`);
       },
     ));
+    // D13
     ctx.waitUntil(purgeOldBrowserActions(deps.query).then(
       (deleted) => {
         if (deleted > 0) {console.info(`scheduled browser action retention deleted ${deleted} rows`);}
@@ -131,6 +150,29 @@ const worker = {
         console.error(`scheduled browser action retention threw: ${errorForLog(error)}`);
       },
     ));
+    ctx.waitUntil(purgeOldGoogleEvents(deps.query).then(
+      (deleted) => {
+        if (deleted > 0) {console.info(`scheduled google event retention deleted ${deleted} rows`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled google event retention threw: ${errorForLog(error)}`);
+      },
+    ));
+    // D13
+    ctx.waitUntil(purgeOldAdminAccessLog(deps.query).then(
+      (deleted) => {
+        if (deleted > 0) {console.info(`scheduled admin access retention deleted ${deleted} rows`);}
+      },
+      (error: unknown) => {
+        console.error(`scheduled admin access retention threw: ${errorForLog(error)}`);
+      },
+    ));
+    ctx.waitUntil(sweepPaymentRecords(deps.query).catch((error: unknown) => {
+      console.error(`scheduled payment record sweep threw: ${errorForLog(error)}`);
+    }));
+    ctx.waitUntil(retryRevocations(deps, env, new Date()).catch((error: unknown) => {
+      console.error(`scheduled oauth revocation retry threw: ${errorForLog(error)}`);
+    }));
   },
 };
 

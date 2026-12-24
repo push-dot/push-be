@@ -382,11 +382,9 @@ test("event triggers read each service's change query", async () => {
       })));
     }
     if (sql.includes("FROM google_integrations")) {
-      return result([{ scopes: [
-        "https://www.googleapis.com/auth/calendar.events",
-        "https://www.googleapis.com/auth/drive.file",
-      ] }]);
+      return result([{ scopes: ["https://www.googleapis.com/auth/calendar.events"] }]);
     }
+    if (sql.includes("FROM google_drive_connections")) {return result([{ needs_reauth: false }]);}
     if (sql.includes("FROM user_email_aliases")) {return result([{ user_id: USER }]);}
     return result([]);
   };

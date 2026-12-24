@@ -1,19 +1,23 @@
-import { errorForLog } from "./error-log.ts";
+import { agreedTerms } from "./terms.ts";
 import { neon, types } from "@neondatabase/serverless";
 
 import { sweepAttachments } from "./attachments.ts";
 import { CodeSession, durableHost, toolEnv } from "./durable.ts";
-import { EgressGate, OpenRouterEgress } from "./egress-entry.ts";
+import { EgressGate, OpenRouterEgress, OwnKeyEgress } from "./egress-entry.ts";
 import { handle } from "./handler.ts";
+import { errorForLog } from "./error-log.ts";
 import { data, errorResponse, requestIdOf } from "./http.ts";
+import { keyState } from "./key-state.ts";
+import type { KeyCompany } from "./models.ts";
 import { CodeNonce, nonceStoreFrom } from "./nonce.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
 import { NO_SANDBOX } from "./runner.ts";
 import { SessionRuntime, capsOf, localHost } from "./session.ts";
+import { transferState } from "./transfer.ts";
 import type { CodeEnv } from "./types.ts";
 
-export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress };
+export { CodeSession, CodeNonce, EgressGate, OpenRouterEgress, OwnKeyEgress };
 
 // OID 1114 timestamp, 1184 timestamptz. Leave the wire text alone so
 // microseconds are not rounded through a JS Date.
@@ -28,6 +32,10 @@ function neonQuery(databaseUrl: string): Sql {
   const sql = neon(databaseUrl);
   return {
     query: async (text, params) => rowsOf(await sql.query(text, params ?? [])),
+    transaction: async (statements) => {
+      const results = await sql.transaction(statements.map((statement) => sql.query(statement.text, statement.params ?? [])));
+      return results.map((rows) => rowsOf(rows));
+    },
   };
 }
 
@@ -55,17 +63,16 @@ export async function handleWorker(request: Request, env: CodeEnv, ctx?: WorkerC
     const plan = rows[0]?.plan;
     return typeof plan === "string" ? plan : null;
   };
-  const agreedOf = async (userId: string): Promise<boolean> => {
-    const rows = await sql.query(`SELECT 1 FROM user_consents WHERE user_id = $1 AND ai_transfer_at IS NOT NULL`, [userId]);
-    return rows.length > 0;
-  };
+  const termsOf = (userId: string) => agreedTerms((text, params) => sql.query(text, params), userId);
+  const transferOf = (userId: string) => transferState((text, params) => sql.query(text, params), userId);
+  const keyStateOf = (userId: string, company: KeyCompany) => keyState((text, params) => sql.query(text, params), userId, company);
   const tools = toolEnv(env, globalThis.fetch.bind(globalThis), nowMs);
   const host = env.CODE_SESSIONS
     ? durableHost(env.CODE_SESSIONS)
     // Runs need the CodeSession container. Without the binding (development only) a run fails with SANDBOX_UNAVAILABLE.
     : localHost(new SessionRuntime(store, NO_SANDBOX, now, tools, ctx?.waitUntil, env.ATTACHMENTS, capsOf(env)));
   const nonces = env.CODE_NONCES ? nonceStoreFrom(env.CODE_NONCES) : undefined;
-  return handle(request, env, { store, host, now, nowMs, planOf, agreedOf, nonces, tools, bucket: env.ATTACHMENTS });
+  return handle(request, env, { store, host, now, nowMs, planOf, termsOf, transferOf, keyStateOf, nonces, tools, bucket: env.ATTACHMENTS });
 }
 
 /** Cron: unused uploads and the R2 objects of deleted attachments. */

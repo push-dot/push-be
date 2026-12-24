@@ -24,10 +24,15 @@ class Rows:
             return self.conversation
         if "FROM approvals" in sql:
             return self.approvals.get(str(args[0]))
+        if " AS name" in sql:  # a card names the record it is about (harness/card_rows.py)
+            return {"name": "이름", "starts_at": None, "ends_at": None}
         return None
 
     async def fetch(self, sql, *args):
         return []
+
+    async def fetchval(self, sql, *args):
+        return args[0] if args else None
 
     async def execute(self, sql, *args):
         self.executed.append((sql, args))
@@ -89,6 +94,7 @@ class ScriptedLC:
             content=reply.get("content") or "",
             tool_calls=reply.get("tool_calls") or [],
             usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15},
+            response_metadata=reply.get("response_metadata") or {},
         )
 
 

@@ -131,6 +131,10 @@ test("isNew clears on open, and the detail keeps the profile from apply time", a
   assert.deepEqual(again.body.data.applicant.skills, ["Go"]);
   assert.equal(again.body.data.applicant.displayName, "바뀐이름");
   assert.equal(again.body.data.applicant.email, `new-${applicant.slice(0, 8)}@person.test`);
+  // The login email is never shown in place of a deleted contact email.
+  await pg.query("UPDATE users SET contact_email = NULL, contact_email_verified_at = NULL WHERE id = $1", [applicant]);
+  const without = await call<DetailBody>(people, employer, "GET", `/api/v1/postings/${posting}/applicants/${applicationId}`);
+  assert.equal(without.body.data.applicant.email, "");
   assert.ok(again.body.data.applicant.capturedAt);
 
   const seen = await call<ListBody>(people, employer, "GET", `/api/v1/postings/${posting}/applicants`);

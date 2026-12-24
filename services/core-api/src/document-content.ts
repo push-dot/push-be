@@ -42,6 +42,33 @@ const validateUrl = (raw: string): void => {
 
 export const nodeText = (n: Node): string => String(n.text ?? "") + children(n).map(nodeText).join("");
 
+export type LineDiff = { unified: string; added: number; removed: number };
+
+// shortcut: O(n*m) LCS, fine for document sizes (hundreds of blocks); swap for Myers if documents grow
+export const lineDiff = (from: Array<string>, to: Array<string>): LineDiff => {
+  const n = from.length;
+  const m = to.length;
+  const lcs: Array<Array<number>> = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i][j] = from[i] === to[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+    }
+  }
+  const lines: Array<string> = [];
+  let added = 0;
+  let removed = 0;
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (from[i] === to[j]) {lines.push(" " + from[i]); i++; j++;}
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) {lines.push("-" + from[i]); removed++; i++;}
+    else {lines.push("+" + to[j]); added++; j++;}
+  }
+  while (i < n) {lines.push("-" + from[i]); removed++; i++;}
+  while (j < m) {lines.push("+" + to[j]); added++; j++;}
+  return { unified: lines.join("\n"), added, removed };
+};
+
 const walk = (n: Node, extracted: Map<string, string>, order: Array<string>): void => {
   const type = n.type;
   if (typeof type !== "string" || !ALLOWED.has(type)) {throw fieldError("content", "unsupported node type " + (type === null || type === undefined ? "None" : String(type)));}

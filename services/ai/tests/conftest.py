@@ -8,11 +8,17 @@ import os
 
 # Code and the site tools are off on production, which is the default; their own tests turn them off again.
 os.environ.setdefault("CODE_ENABLED", "true")
+os.environ.setdefault("REAL_POSTINGS_ENABLED", "true")
+# Terms 1.4 in effect, so every test user has what they describe; test_terms_1_4.py moves the day itself.
+os.environ.setdefault("TERMS_1_4_PUBLISHED_ON", "2026-01-01")
 
 from push_agent.harness.spec import register  # noqa: E402
 
 register()
 
+
+import ipaddress  # noqa: E402
+import socket  # noqa: E402
 
 import httpx  # noqa: E402
 import pytest  # noqa: E402
@@ -20,6 +26,44 @@ import pytest  # noqa: E402
 from app.framework.permit import AiPermit  # noqa: E402
 from app.infrastructure import files  # noqa: E402
 from tests.r2_fake import STORE  # noqa: E402
+
+
+def _is_local(address) -> bool:
+    if not isinstance(address, tuple):
+        return True  # AF_UNIX
+    host = address[0]
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _loopback_only(request, monkeypatch):
+    """Tests must never reach a remote host, even when the code under test regresses."""
+    if request.node.get_closest_marker("network"):
+        return
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def connect(self, address):
+        if not _is_local(address):
+            raise AssertionError(
+                f"test tried to reach {address!r}; fake it or mark the test network"
+            )
+        return real_connect(self, address)
+
+    def connect_ex(self, address):
+        if not _is_local(address):
+            raise AssertionError(
+                f"test tried to reach {address!r}; fake it or mark the test network"
+            )
+        return real_connect_ex(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
 
 
 @pytest.fixture(autouse=True)

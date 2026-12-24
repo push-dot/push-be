@@ -151,7 +151,7 @@ export const routes: Array<Route> = [
     params: [id],
     body: body(closed({ versionId: uuid }, []), false),
     responses: {
-      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime })),
+      200: ok(obj({ token: str, path: str, versionId: uuid, createdAt: dateTime, expiresAt: dateTime })),
     },
   }),
   del("core", "/api/v1/documents/{id}/share", {
@@ -160,6 +160,17 @@ export const routes: Array<Route> = [
     description: "Owner only. Sets revoked_at and does not delete the row. revoked is false when no share is active. 404 SHARING_UNAVAILABLE when document_shares is not migrated.",
     params: [id],
     responses: { 200: ok(obj({ revoked: bool })) },
+  }),
+  get("core", "/api/v1/documents/{id}/share", {
+    tag: "documents",
+    summary: "Get the active share of a document",
+    description: "Owner only. null when no share is active (revoked or past expiresAt). The token is never returned again; POST a new share to get a link. 404 SHARING_UNAVAILABLE when document_shares is not migrated.",
+    planned: true,
+    params: [id],
+    responses: {
+      200: ok(nullable(obj({ versionId: uuid, createdAt: dateTime, expiresAt: dateTime }))),
+      404: { description: "NOT_FOUND for a non-owner" },
+    },
   }),
   get("core", "/api/v1/documents/shared/{token}", {
     tag: "documents",
@@ -293,6 +304,29 @@ export const routes: Array<Route> = [
     params: [id, versionId],
     responses: { 200: ok(ref("DocumentVersion")) },
   }),
+  get("core", "/api/v1/documents/{id}/versions/{versionId}/diff", {
+    tag: "documents",
+    summary: "Line diff between two versions",
+    description: "One line per block text. from is against, to is versionId. unified is a unified diff without file headers.",
+    params: [id, versionId, { ...query("against", uuid, "The older version id"), required: true }],
+    responses: {
+      200: ok(obj({ from: uuid, to: uuid, fromNumber: int, toNumber: int, unified: str, added: int, removed: int })),
+      400: { description: "VALIDATION_ERROR: details.field against" },
+      404: { description: "NOT_FOUND: a version of another document, or not the owner" },
+    },
+  }),
+  post("core", "/api/v1/documents/{id}/versions/{versionId}/restore", {
+    tag: "documents",
+    summary: "Restore a version as a new version",
+    description: "Copies the version into a new latest version (changeNote restored from v<N>); no version is deleted. Saving clears the finalized version, as POST /versions does.",
+    params: [id, versionId],
+    body: body(strictRevision),
+    responses: {
+      201: { ...versionSaved, description: "Created" },
+      404: { description: "NOT_FOUND" },
+      409: { description: "REVISION_CONFLICT (details.currentRevision) or INVALID_TRANSITION for an archived document" },
+    },
+  }),
   get("ai", "/api/v1/documents/{id}/versions/{versionId}/export", {
     tag: "documents",
     summary: "Download a profile or finalized version as PDF or DOCX",
@@ -316,13 +350,21 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/sources", {
     tag: "sources",
     summary: "Upload a source file",
-    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
+    description: "Max 20 MiB (413 PAYLOAD_TOO_LARGE). Allowed file types: application/pdf, DOCX, text/plain, text/markdown, application/octet-stream. Queues an ingest job. Every upload is its own entry with its own id, also when the same file was uploaded before; the same bytes are stored and counted once. A PDF without readable text, a damaged one or one with a password is 422 UNREADABLE_SOURCE (details.field file) and nothing is stored; 503 TEMPORARILY_UNAVAILABLE when the server could not check the PDF, nothing is stored either. A scan the phone has read comes as one multipart request with textSource DEVICE, text, fileName, pageCount, residentNumberFound and, unless a registration number was found, the PDF as file: the server masks the text again, and the answer already has textQuality READABLE. With a registration number in the text or in the PDF only the masked text is kept, as text/plain with a name ending in .txt and originalRemovedReason RESIDENT_NUMBER. Text with fewer than 20 readable characters is 422 UNREADABLE_SOURCE (details.field text). Also accepts a raw body: Content-Type is the file's MIME type, the body is the file bytes, the query kind is required and X-File-Name carries the file name as percent-encoded UTF-8 (optionally prefixed UTF-8''). A missing or malformed X-File-Name is 400 VALIDATION_ERROR with details.field X-File-Name. The limit, type check, quota and response are the same as multipart.",
     params: [query("kind", { type: "string", minLength: 1 }, "Required for a raw body upload; multipart sends it as a form field")],
     body: {
       required: true,
       content: {
         "multipart/form-data": {
-          schema: obj({ kind: { type: "string", minLength: 1 }, file: { type: "string", format: "binary" } }),
+          schema: obj({
+            kind: { type: "string", minLength: 1 },
+            file: { type: "string", format: "binary", description: "Required, except with residentNumberFound true, where it is not kept. With textSource it must be a PDF." },
+            textSource: { ...enumOf("DEVICE"), description: "The phone read this scan. Needs text, fileName, pageCount and residentNumberFound." },
+            text: { type: "string", maxLength: 100_000, description: "The text the phone read, pages joined with a blank line, registration numbers already masked." },
+            fileName: { type: "string", minLength: 1, maxLength: 200 },
+            pageCount: { type: "integer", minimum: 1, maximum: 20 },
+            residentNumberFound: { ...enumOf("true", "false"), description: "true: the phone masked a registration number in the text." },
+          }, ["kind"]),
         },
         "application/octet-stream": { schema: { type: "string", format: "binary" } },
       },
@@ -612,7 +654,8 @@ export const schemas = {
     size: int,
     sha256: str,
     status: enumOf("STORED"),
-    textQuality: enumOf("UNKNOWN"),
+    textQuality: { ...enumOf("UNKNOWN", "READABLE"), description: "READABLE at once for a scan the phone has read; else UNKNOWN until the ingest job is done." },
+    originalRemovedReason: { ...nullable(enumOf("RESIDENT_NUMBER")), description: "As on GET /sources." },
     jobId: uuid,
   }),
   DocumentsLibraryItem: obj({

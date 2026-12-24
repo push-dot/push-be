@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from app.harness.source_text import read_source_text
+from app.harness.source_text import UNREAD_NOTES, read_source_text
 from app.infrastructure.doc_render import render_docx
 from app.rag import readers
 from app.rag.readers import DOCX
@@ -27,8 +27,8 @@ class _Db:
         return self.row
 
 
-def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None) -> dict:
-    row = {"file_name": name, "mime_type": mime, "object_key": object_key(text.encode())}
+def _row(text: str, *, mime="text/plain", name="resume.txt", ocr_text=None, unread=None) -> dict:
+    row = {"file_name": name, "mime_type": mime, "object_key": object_key(text.encode()), "unread": unread}
     if ocr_text is not None:
         row["ocr_text"] = ocr_text
     return row
@@ -64,6 +64,17 @@ async def test_an_image_only_pdf_without_ocr_text_stays_unreadable(monkeypatch):
     found = await read_source_text(
         _Db(_row("", mime="application/pdf", name="cv.pdf")), USER, SOURCE)
     assert found == {"error": "UNREADABLE_SOURCE"}
+
+
+@pytest.mark.parametrize("code", ["CONSENT_REQUIRED", "AI_TRANSFER_UPDATE_REQUIRED", "TRY_AGAIN"])
+async def test_an_unread_scan_names_the_reason_and_what_to_tell_the_user(monkeypatch, code):
+    async def empty(_data):
+        return ""
+
+    monkeypatch.setattr("app.harness.source_text.read_pdf_text", empty)
+    found = await read_source_text(
+        _Db(_row("", mime="application/pdf", name="cv.pdf", unread=code)), USER, SOURCE)
+    assert found == {"error": code, "note": UNREAD_NOTES[code]}
 
 
 async def test_an_unsupported_type_is_an_error():
@@ -108,7 +119,7 @@ def _word(text: str = _BODY, *, before: str = "", extra: dict[str, str] | None =
 
 
 async def _read_word(data: bytes) -> dict | None:
-    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": object_key(data)}
+    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": object_key(data), "unread": None}
     return await read_source_text(_Db(row), USER, SOURCE)
 
 
@@ -164,5 +175,5 @@ async def test_a_word_file_whose_original_was_removed_is_never_opened_again(monk
 
 
 async def test_a_word_file_whose_stored_bytes_are_gone_is_unreadable():
-    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": "test/removed"}
+    row = {"file_name": "cv.docx", "mime_type": DOCX, "object_key": "test/removed", "unread": None}
     assert await read_source_text(_Db(row), USER, SOURCE) == {"error": "UNREADABLE_SOURCE"}

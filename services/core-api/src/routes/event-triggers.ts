@@ -3,6 +3,7 @@ import { strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import type { Query } from "../db.ts";
 import { HttpError, data, fieldError, uuid5Url } from "../http.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { BOT_SERVICES, isService, serviceConnected, serviceFeature, serviceState } from "./service-registry.ts";
 
@@ -66,8 +67,8 @@ export const listEventTriggers = async (ctx: Ctx, rawBotId: string): Promise<Res
   ]);
   const triggers = rows.rows.map((row) => {
     const service = eventServiceOf(String(row.service));
-    const featureEnabled = service === "INTERNAL" ? true : serviceFeature(ctx.env, service);
-    const connected = service === "INTERNAL" ? true : serviceConnected(ctx.env, service, state);
+    const featureEnabled = service === "INTERNAL" ? true : serviceFeature(ctx.env, service, termsApply(ctx));
+    const connected = service === "INTERNAL" ? true : serviceConnected(ctx.env, service, state, termsApply(ctx));
     const enabled = row.enabled === true || row.enabled === "t";
     const internal = service === "INTERNAL";
     const pushOnly = !internal || String(row.bot_kind) === "push";

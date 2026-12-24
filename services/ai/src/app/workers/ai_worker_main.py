@@ -24,6 +24,7 @@ async def serve_api(app, worker) -> None:
         port=int(os.environ.get("PORT", "8080")),
         log_level="info",
         lifespan="off",
+        access_log=False,  # RequestIDMiddleware logs each request, with tokens in the path masked
         # Leave room for the worker's drain_s (8s) inside the compose 30s stop grace.
         timeout_graceful_shutdown=20,
     ))
@@ -80,7 +81,7 @@ async def run(app, *, queues, handlers, group, consumer, fair_queue=None) -> Non
         fair_queue=fair_queue,
         settle=settle,
         release=release,
-        circuit=ProviderCircuit(redis),
+        circuit=ProviderCircuit(redis, db=app.state.db),
         probe=managed_probe(getattr(app.state.deps, "config", None)),
     )
     stop_on_signals(worker.stop)

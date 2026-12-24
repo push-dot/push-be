@@ -16,10 +16,11 @@ def _shape(path: str) -> str:
     return re.sub(r"\{[^}]*\}", "{}", path)
 
 
-def _spec_routes(owners: set[str]) -> set[str]:
+def _spec_routes(owners: set[str], planned: bool = False) -> set[str]:
     return {f"{method.upper()} {_shape(path)}"
             for path, item in SPEC["paths"].items()
-            for method, op in item.items() if op["x-owner"] in owners}
+            for method, op in item.items()
+            if op["x-owner"] in owners and bool(op.get("x-planned")) == planned}
 
 
 def _app_routes() -> set[str]:
@@ -34,4 +35,10 @@ def test_every_ai_route_in_the_spec_is_mounted():
 
 
 def test_every_public_fastapi_route_is_in_the_spec():
-    assert sorted(_app_routes() - _spec_routes({"ai", "gateway"})) == []
+    spec = _spec_routes({"ai", "gateway"}) | _spec_routes({"ai", "gateway"}, planned=True)
+    assert sorted(_app_routes() - spec) == []
+
+
+def test_planned_ai_routes_are_not_mounted_yet():
+    # Drop planned: true in packages/contracts/spec in the commit that mounts the route.
+    assert sorted(_spec_routes({"ai"}, planned=True) & _app_routes()) == []

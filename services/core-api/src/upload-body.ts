@@ -40,8 +40,12 @@ export const fileNameHeader = (request: Request): string => {
   if (!match) {throw fieldError("X-File-Name", "must be percent-encoded UTF-8");}
   let name: string;
   try { name = decodeURIComponent(match[1]); } catch { throw fieldError("X-File-Name", "must be percent-encoded UTF-8"); }
-  if (name.trim() === "" || Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code < 0x20 || code === 0x7f)) {throw fieldError("X-File-Name", "must be a file name");}
-  if (name.length > MAX_FILE_NAME_CHARS) {throw fieldError("X-File-Name", "must be at most 200 characters");}
+  return checkedFileName(name, "X-File-Name");
+};
+
+export const checkedFileName = (name: string, field: string): string => {
+  if (name.trim() === "" || Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).some((code) => code < 0x20 || code === 0x7f)) {throw fieldError(field, "must be a file name");}
+  if (name.length > MAX_FILE_NAME_CHARS) {throw fieldError(field, "must be at most 200 characters");}
   return name;
 };
 

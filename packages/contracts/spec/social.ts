@@ -249,7 +249,10 @@ export const routes: Array<Route> = [
       title: nullable(text(0, 300)),
       aiRead: nullable(bool),
     }, ["url"])),
-    responses: { 201: ok(ref("ProfileLink"), "Created") },
+    responses: {
+      200: ok(ref("ProfileLink"), "the live link with the same address"),
+      201: ok(ref("ProfileLink"), "Created"),
+    },
   }),
   patch("core", "/api/v1/me/links/{id}", {
     tag,
@@ -285,9 +288,17 @@ export const routes: Array<Route> = [
     body: body(obj({ token: text(1, 4096), platform: enumOf("ios", "android"), app: enumOf("push", "push-bot") }, ["token", "platform"])),
     responses: { 201: ok(ref("Device"), "Created") },
   }),
-  del("core", "/api/v1/me/devices/{id}", {
+  post("core", "/api/v1/me/devices/unregister", {
     tag,
     summary: "Unregister a push device",
+    description: "Deletes the caller's device with this push token. 204 also when there is none. Use this instead of DELETE /me/devices/{id}: the token stays out of the URL.",
+    body: body(obj({ token: text(1, 4096) }, ["token"])),
+    responses: { 204: noContent },
+  }),
+  del("core", "/api/v1/me/devices/{id}", {
+    tag,
+    summary: "Unregister a push device (old apps)",
+    description: "Kept for apps released before POST /me/devices/unregister. Do not use it in new code: the push token is in the URL.",
     params: [pathParam("id", { type: "string", description: "URL-encoded push token" })],
     responses: { 204: noContent },
   }),

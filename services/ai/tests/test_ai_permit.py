@@ -15,6 +15,8 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from langchain_core.messages import HumanMessage
+
 from app.config import Config
 from app.domain import entities as ent
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
@@ -29,7 +31,6 @@ from app.harness import memory
 from app.harness.model import GateModel
 from app.infrastructure.openai_client import OpenAIClient
 from app.ingest import vision_text
-from langchain_core.messages import HumanMessage
 
 asyncpg = pytest.importorskip("asyncpg")
 URL = os.environ.get("BILLING_PG_URL", "")

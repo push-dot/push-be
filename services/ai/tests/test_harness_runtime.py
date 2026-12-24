@@ -2,19 +2,27 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from types import SimpleNamespace
 from typing import ClassVar
 from uuid import UUID
 
 import httpx
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AIMessageChunk,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.checkpoint.memory import MemorySaver
 from pydantic import BaseModel
 
 from app.config import Config
 from app.domain import entities as ent
 from app.domain.errors import FAILED_REPLY, DomainError
+from app.domain.ui_text import english_text
 from app.framework.provider_failure import ProviderHttpError
 from app.harness import jobs
 from app.harness import model as model_module
@@ -30,8 +38,8 @@ from app.infrastructure.store_chat_jobs import assistant_message_id
 from app.queue.worker import JobCancelled, JobFailed
 from tests.fakes import ScriptedChat
 from tests.harness_fakes import CONV, USER, Gate, Rows, ScriptedLC, managed_ai, run, service
-from tests.r2_fake import object_key
 from tests.permits import PERMIT
+from tests.r2_fake import object_key
 
 
 def _payload(text: str = "안녕", **extra) -> dict:
@@ -244,6 +252,52 @@ async def test_evidence_skip_resume_runs_no_turn(monkeypatch):
     await run(runtime, _payload(
         "", ai=None, job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
         resume={"approvalId": approval_id, "optionId": "skip"}))
+    assert svc.messages == []
+
+
+async def test_loop_guard_retry_other_runs_a_system_note_turn():
+    from app.harness.runtime import LOOP_RETRY_NOTE
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "LOOP_GUARD", "tool_args": None,
+    }
+    ScriptedLC.replies = [{"content": "다른 방법으로 해 볼게요"}]
+    svc = service(rows)
+    runtime = HarnessRuntime(svc, model_cls=ScriptedLC)
+    await run(runtime, _payload(
+        "", job_id="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        resume={"approvalId": approval_id, "optionId": "retry_other"}))
+
+    state = await runtime._graph(REGISTRY["personal"]).aget_state(
+        {"configurable": {"thread_id": str(CONV)}})
+    notes = [m.content for m in state.values["messages"] if isinstance(m, HumanMessage)]
+    assert LOOP_RETRY_NOTE in notes
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("ASSISTANT", "다른 방법으로 해 볼게요")]
+
+
+async def test_loop_guard_stop_runs_no_turn(monkeypatch):
+    from tests.harness_fakes import Rows
+
+    approval_id = "11111111-1111-4111-8111-111111111111"
+    rows = Rows({"company_id": None, "resume_state": None})
+    rows.approvals[approval_id] = {
+        "id": approval_id, "kind": "LOOP_GUARD", "tool_args": None,
+    }
+    svc = service(rows)
+    runtime = HarnessRuntime(svc)
+
+    async def fail(*args, **kwargs):
+        raise AssertionError("the graph ran")
+        yield
+
+    monkeypatch.setattr(HarnessRuntime, "_stream_graph", fail)
+    await run(runtime, _payload(
+        "", ai=None, job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        resume={"approvalId": approval_id, "optionId": "stop"}))
     assert svc.messages == []
 
 
@@ -1520,6 +1574,7 @@ class _SourceRows(Rows):
             return {
                 "file_name": "resume.txt",
                 "mime_type": "text/plain",
+                "unread": None,
                 "object_key": object_key(self.source_text.encode()),
             }
         return await super().fetchrow(sql, *args)
@@ -1543,7 +1598,75 @@ async def test_plain_chat_injects_attached_source_text(monkeypatch):
         HarnessRuntime(service(rows), model_cls=Capture),
         _payload("이력서 봐줘", context={"evidenceIds": [source_id]}),
     )
-    assert any(text in str(getattr(message, "content", "")) for message in seen)
+    said = [str(getattr(message, "content", "")) for message in seen]
+    block = next(index for index, content in enumerate(said) if text in content)
+    # The file has its name and id, the note says it is the one meant, and it stands right before its message.
+    assert f"resume.txt (document_id: {source_id})" in said[block]
+    assert said[block].startswith("사용자가 바로 다음 메시지에 붙인 파일이에요.")
+    assert said[block + 1] == "이력서 봐줘"
+
+
+async def test_an_attached_file_that_cannot_be_opened_now_is_still_named(monkeypatch):
+    async def broken(*_args):
+        raise RuntimeError("storage")
+
+    monkeypatch.setattr(runtime_module, "read_source_text", broken)
+    source_id = "13131313-1313-4313-8313-131313131313"
+    out = await runtime_module._evidence_text(object(), USER, [source_id])
+    assert source_id in out and "could not be read right now" in out
+
+
+async def test_tools_of_a_service_that_is_not_connected_are_not_offered(monkeypatch):
+    from dataclasses import replace
+
+    from app.harness.personal.tools import enabled_personal_tools
+    from app.harness.registry import REGISTRY
+    from tests.harness_fakes import ScriptedLC
+
+    for flag in ("GOOGLE_CALENDAR_ENABLED", "GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED"):
+        monkeypatch.setenv(flag, "true")
+    monkeypatch.setitem(REGISTRY, "personal", replace(REGISTRY["personal"], tools=enabled_personal_tools()))
+    offered, seen = [], []
+
+    class Capture(ScriptedLC):
+        def bind_tools(self, tools, **kwargs):
+            offered.append({tool.name if hasattr(tool, "name") else tool["function"]["name"] for tool in tools})
+            return super().bind_tools(tools, **kwargs)
+
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(str(message.content) for message in messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    class Connections(Rows):
+        async def fetchrow(self, sql, *args):
+            if "FROM google_drive_connections" in sql:
+                return {"gmail": False, "calendar": True, "drive": False, "notion": False, "github": True}
+            return await super().fetchrow(sql, *args)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(HarnessRuntime(service(Connections()), model_cls=Capture), _payload("내 드라이브 봐줘"))
+    assert {"search_calendar_events", "github_read_file", "list_calendar_events"} <= offered[-1]
+    assert not {"drive_list_files", "drive_import_file", "notion_list_pages", "notion_import_page"} & offered[-1]
+    assert any("아직 연결하지 않은 서비스: Google Drive, Notion." in content for content in seen)
+    assert not any("메모리 스위치" in content for content in seen)
+
+
+@pytest.mark.asyncio
+async def test_the_model_reads_the_memory_switch_when_memory_came_up():
+    seen = []
+
+    class Capture(ScriptedLC):
+        async def ainvoke(self, messages, **kwargs):
+            seen.extend(str(message.content) for message in messages)
+            return await super().ainvoke(messages, **kwargs)
+
+    class SwitchOn(Rows):
+        async def fetchval(self, sql, *args):
+            return 1 if "c.conversation_memory" in sql else await super().fetchval(sql, *args)
+
+    ScriptedLC.replies = [{"content": "네"}]
+    await run(HarnessRuntime(service(SwitchOn()), model_cls=Capture), _payload("메모리 켰어. 이거 기억해 줘"))
+    assert any("메모리 스위치: 지금 켜져 있어요." in content for content in seen)
 
 
 async def test_evidence_text_caps_each_document_and_marks_truncation():
@@ -1564,7 +1687,8 @@ async def test_evidence_text_caps_the_total_and_marks_truncation():
     ids = [f"13131313-1313-4313-8313-{index:012d}" for index in range(4)]
     out = await runtime_module._evidence_text(rows, USER, ids)
     assert SOURCE_TEXT_TRUNCATED in out
-    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + 120
+    headings = sum(len(f"### resume.txt (document_id: {source_id})\n\n\n") for source_id in ids)
+    assert len(out) <= SOURCE_TEXT_TOTAL_CAP + len(SOURCE_TEXT_TRUNCATED) * len(ids) + headings
 
 
 async def test_evidence_text_reports_an_unreadable_source_instead_of_text():
@@ -1648,6 +1772,7 @@ async def test_words_that_answer_the_card_still_go_to_the_gate(monkeypatch, text
 
 async def test_option_tap_still_answers_the_strategy_card(monkeypatch):
     from langgraph.types import Command
+
     from tests.harness_fakes import Rows
 
     resume = {"status": "active", "phase": "strategy"}
@@ -1707,10 +1832,11 @@ async def test_queue_turn_provider_rate_limit_streams_and_stores_the_fallback_re
     assert err.value.error["code"] == "PROVIDER_ERROR"
     assert err.value.error["details"]["cause"] == "rate_limit"
     assert ctx.events == [
-        ("token", {"text": jobs.FAILED_REPLY}),
+        ("token", {"text": english_text(jobs.FAILED_REPLY)}),
         ("error", {"error": err.value.error}),
     ]
-    assert [(m.role, m.text) for m in svc.messages] == [("ASSISTANT", jobs.FAILED_REPLY)]
+    assert [(m.role, m.text) for m in svc.messages] == [
+        ("ASSISTANT", english_text(jobs.FAILED_REPLY))]
     assert svc.messages[0].id == assistant_message_id(ctx.job["id"])
 
 
@@ -1853,13 +1979,10 @@ async def test_blank_after_a_lead_in_token_streams_and_stores_the_fallback(monke
 
 
 @pytest.mark.parametrize("text,expected", [
-    ("hello", "I couldn't write a reply. Please send it again in a moment."),
+    ("hello", english_text(FAILED_REPLY)),
     ("안녕", FAILED_REPLY),
 ])
 async def test_blank_answer_fallback_follows_the_user_language(monkeypatch, text, expected):
-    from app.domain.errors import FAILED_REPLY_EN
-
-    assert expected in {FAILED_REPLY, FAILED_REPLY_EN}
     svc, runtime = _blank_runtime(monkeypatch, _BlankGraph())
     ctx = _blank_ctx(text)
 
@@ -1889,6 +2012,34 @@ async def test_a_blank_background_run_is_silent_logged_and_waived(monkeypatch, c
     assert svc.messages == []
     assert svc.ops_created == []
     assert "turn.empty_reply" in caplog.text
+
+
+@pytest.mark.parametrize(("error", "attempts", "retried"), [
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 0, True),
+    (DomainError(502, "PROVIDER_ERROR", "down", {"cause": "upstream"}), 1, False),
+    (DomainError(502, "PROVIDER_ERROR", "no credit", {"cause": "credit"}), 0, False),
+    (DomainError(503, "NOT_CONFIGURED", "off"), 0, False),
+    (DomainError(402, "INSUFFICIENT_CREDITS", "low"), 0, False),
+])
+async def test_a_failed_background_run_tells_the_user_nothing_and_retries_once(
+        caplog, error, attempts, retried):
+    class Failing:
+        async def astream(self, state, **_kwargs):
+            raise error
+            yield
+
+    svc = service(Rows({"company_id": None, "resume_state": None}))
+    svc.graph = Failing()
+    ctx = _blank_ctx("오늘 할 일을 확인해요")
+    ctx.job["attempts"] = attempts
+    ctx.job["payload"].update(origin="routine", system_note=True)
+
+    with pytest.raises(jobs.BackgroundRetry if retried else JobFailed):
+        await jobs.run_queue_turn(svc, ctx, _not_cancelled)
+
+    assert ctx.events == []
+    assert svc.messages == []
+    assert "turn.background_failed" in caplog.text
 
 
 async def test_a_card_tap_after_a_routine_still_gets_the_fallback(monkeypatch):
@@ -1963,6 +2114,98 @@ class _RecordingLC(ScriptedLC):
     async def ainvoke(self, messages, **kwargs):
         type(self).seen.append(list(messages))
         return await super().ainvoke(messages, **kwargs)
+
+
+def _experience_rows() -> Rows:
+    return Rows({
+        "company_id": None, "resume_state": None, "bot_kind": "push", "bot_id": None,
+        "bot_name": "Push", "bot_company": None, "bot_posting_id": None, "bot_posting_title": None,
+    })
+
+
+async def test_english_personal_turn_is_english_in_tokens_status_cards_and_model_prompts():
+    from app.domain.a2ui import CARD_KINDS
+    from app.domain.services.conversation import _live_event
+    from app.harness.reply_lang import english_note
+
+    _RecordingLC.seen = []
+    ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(10)]
+    svc = service(_experience_rows())
+    items = await run(HarnessRuntime(svc, model_cls=_RecordingLC), _payload(
+        "Plan a small project that shows Customer support chatbot side project",
+        intent="experience"))
+
+    custom = [chunk for mode, chunk in items if mode == "custom"]
+    assert any(chunk.get("type") == "status" for chunk in custom)
+    for chunk in custom:
+        if "token" in chunk:
+            assert not re.search("[가-힣]", chunk["token"])
+        if chunk.get("type") == "status":
+            assert not re.search("[가-힣]", chunk["text"])
+        if chunk.get("type") in CARD_KINDS:
+            live = _live_event(chunk, "job")
+            assert live is not None
+            for projection in live[1]["a2ui"].values():
+                assert not re.search("[가-힣]", json.dumps(projection, ensure_ascii=False))
+
+    assert _RecordingLC.seen
+    for messages in _RecordingLC.seen:
+        system = [message.content for message in messages if isinstance(message, SystemMessage)]
+        assert system and system[-1].endswith(english_note())
+
+
+async def test_korean_personal_turn_keeps_its_card_and_prompt_korean():
+    _RecordingLC.seen = []
+    ScriptedLC.replies = [{"content": json.dumps({"message": "안녕하세요"})} for _ in range(10)]
+    svc = service(_experience_rows())
+    items = await run(HarnessRuntime(svc, model_cls=_RecordingLC), _payload(
+        "작은 프로젝트를 설계해줘", intent="experience"))
+
+    card = next(chunk for mode, chunk in items
+               if mode == "custom" and chunk.get("type") == "choice")
+    assert card["title"] == "무엇을 만들까요?"
+    assert all("Reply language: English" not in message.content
+               for messages in _RecordingLC.seen for message in messages)
+
+
+async def test_named_document_language_is_stored_and_reaches_output_prompts():
+    from app.harness.personal.resume.graph import _context, _output
+
+    for text, named in (("Write my resume in Korean", "Korean"), ("영어로 이력서 써줘", "English")):
+        ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(20)]
+        rows = Rows({"company_id": None, "resume_state": None})
+        svc = service(rows)
+        await run(HarnessRuntime(svc, model_cls=ScriptedLC), _payload(text, intent="match_posting"))
+        saved = json.loads(rows.conversation["resume_state"])
+        assert saved["inputs"]["document_language"] == named
+
+        _RecordingLC.seen = []
+        ScriptedLC.replies = [{"content": json.dumps({"message": "hello"})} for _ in range(5)]
+        state = {"user_id": str(USER), "conversation_id": str(CONV), "job_id": "job",
+                 "inputs": saved["inputs"]}
+        await _output(_RecordingLC(), "craft", state, _context(rows, state))
+        system = [message.content for message in _RecordingLC.seen[0]
+                  if isinstance(message, SystemMessage)]
+        assert f"Document language: {named}" in system[-1]
+        assert system[-1].endswith("this wins over every other language rule.")
+
+
+async def test_lang_of_turn_reads_the_last_user_message_for_a_tap():
+    from app.harness.reply_lang import lang_of_turn
+
+    class TapRows(Rows):
+        def __init__(self, texts):
+            super().__init__()
+            self.texts = texts
+
+        async def fetch(self, sql, *args):
+            return [{"text": text} for text in self.texts]
+
+    payload = {"text": "", "conversation_id": str(CONV), "lang": "en",
+               "resume": {"approvalId": "a", "optionId": "continue"}}
+    assert await lang_of_turn(TapRows(["Plan a small project"]), payload) == "en"
+    assert await lang_of_turn(TapRows(["작은 프로젝트 설계해줘"]), payload) == "ko"
+    assert await lang_of_turn(TapRows([]), payload) == "en"
 
 
 def _assert_provider_order(messages):
@@ -2142,6 +2385,24 @@ async def test_an_approval_card_with_other_calls_keeps_provider_order(option_id)
     _assert_provider_order(_RecordingLC.seen[0])
     assert not [path for method, path in requests if method == "GET"]
     assert [m.text for m in svc.messages if m.role == "ASSISTANT"][-1] == "일정 답"
+
+
+@pytest.mark.parametrize("mode", ["AUTO", "BYPASS"])
+async def test_a_task_turned_into_a_calendar_entry_is_offered_first(mode):
+    entry = {"type": "CUSTOM", "title": "포트폴리오 정리", "starts_at": "2026-12-28T00:00:00Z", "ends_at": "2026-12-28T01:00:00Z"}
+    ScriptedLC.replies = [
+        {"tool_calls": [{"name": "create_calendar_event", "args": entry, "id": "cc1", "type": "tool_call"}]},
+        {"content": "넣었어요"},
+    ]
+    requests, core = _core_recorder()
+    runtime = HarnessRuntime(service(Rows({"company_id": None, "resume_state": None})), model_cls=ScriptedLC)
+    runtime._core = core
+    first = await run(runtime, _payload("다음 주 월요일까지 포트폴리오 정리를 할 일로 저장해 줘", access_mode=mode))
+    card = _approval(first)
+    assert ("POST", "/api/v1/calendar/events") not in requests
+    await run(runtime, _payload("", job_id="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", access_mode=mode,
+                                resume={"approvalId": card["id"], "optionId": "approve"}))
+    assert ("POST", "/api/v1/calendar/events") in requests
 
 
 async def test_a_stored_bad_order_is_fixed_for_the_provider_not_rewritten():

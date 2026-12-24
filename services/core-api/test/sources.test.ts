@@ -22,7 +22,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0]);
 
 type Call = { sql: string; params: Array<unknown> };
 
-const bare: CoreEnv = { APP_ENV: "production" };
+const bare: CoreEnv = { APP_ENV: "production", AI_ORIGIN: "https://ai.example", AI_SHARED_SECRET: "shared" };
 const env: CoreEnv = { ...bare, FILES: new MemoryBucket() };
 
 const authRow = {
@@ -30,8 +30,17 @@ const authRow = {
   created_at: "2026-01-02T03:04:05Z", token_expires_at: "2099-01-01T00:00:00Z",
 };
 
+type PdfAnswer = { readable: boolean; scannedPage: boolean; residentNumber: boolean; text: string | null };
+const READABLE_PDF: PdfAnswer = { readable: true, scannedPage: false, residentNumber: false, text: null };
+/** The AI service's answer about a PDF; null: it does not answer. */
+const pdfCheck = (answer: PdfAnswer | null, asked: Array<Request> = []): typeof fetch => async (input, init) => {
+  asked.push(new Request(input, init));
+  return answer ? Response.json({ data: answer }) : new Response("bad gateway", { status: 502 });
+};
+
 const deps = (seen: Array<Call>): Deps => ({
   now: () => NOW,
+  fetch: pdfCheck(READABLE_PDF),
   query: async (sql, params = []) => {
     seen.push({ sql, params });
     if (sql.includes("access_tokens")) {return { rows: [authRow], rowCount: 1 };}
@@ -42,6 +51,21 @@ const deps = (seen: Array<Call>): Deps => ({
     return { rows: [], rowCount: 1 };
   },
 });
+
+const OTHER = "99999999-9999-4999-8999-999999999999";
+
+const depsFor = (userId: string, seen: Array<Call>): Deps => {
+  const base = deps(seen);
+  return {
+    ...base,
+    query: async (sql, params = []) => (sql.includes("access_tokens")
+      ? { rows: [{ ...authRow, id: userId }], rowCount: 1 }
+      : base.query(sql, params)),
+  };
+};
+
+const insertedKeys = (seen: Array<Call>): Array<unknown> =>
+  seen.flatMap((call) => (call.sql.includes("INSERT INTO sources") ? [call.params[9]] : []));
 
 const upload = (file: File | null, kind: string | null = "RESUME") => {
   const form = new FormData();
@@ -62,8 +86,9 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(res.status, 201);
   const body = await readJson<{ data: JsonObject }>(res);
   const sha = createHash("sha256").update(bytes).digest("hex");
-  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "jobId"]);
+  assert.deepEqual(Object.keys(body.data), ["id", "fileName", "mimeType", "size", "sha256", "status", "textQuality", "originalRemovedReason", "jobId"]);
   assert.equal(body.data.textQuality, "UNKNOWN");
+  assert.equal(body.data.originalRemovedReason, null);
   assert.equal(body.data.fileName, "cv.txt");
   assert.equal(body.data.mimeType, "text/plain");
   assert.equal(body.data.size, bytes.length);
@@ -73,7 +98,7 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.ok(insert);
   assert.equal(insert.params[0], body.data.id);
   assert.equal(insert.params[6], `db://sources/${body.data.id}`);
-  assert.equal(insert.params[9], `sources/${USER}/${String(body.data.id)}`);
+  assert.equal(insert.params[9], `sources/${USER}/sha256/${sha}`);
   assert.equal(insert.params[10], "RESUME");
   assert.match(insert.sql, /doc_kind/);
   assert.doesNotMatch(insert.sql, /\bcontent\b/);
@@ -86,15 +111,50 @@ test("source upload stores the bytes in R2, the key in postgres and enqueues an 
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO credit_reservations")), false);
 });
 
+test("one user's identical uploads share one content-hash object", async () => {
+  const seen: Array<Call> = [];
+  const bucket = new MemoryBucket();
+  const bytes = new TextEncoder().encode("same resume");
+  for (const name of ["first.txt", "second.txt"]) {
+    resetLimits();
+    const res = await handle(upload(new File([bytes], name, { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
+    assert.equal(res.status, 201);
+  }
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
+  assert.deepEqual(insertedKeys(seen), [key, key]);
+  assert.deepEqual([...bucket.objects.keys()], [key]);
+});
+
 test("a text file and its name are stored without a registration number", async () => {
   const seen: Array<Call> = [];
   const bucket = new MemoryBucket();
   resetLimits();
   const res = await handle(upload(new File(["생년 900101-1234567"], "이력서 900101-1234567.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
   assert.equal(res.status, 201);
-  const [stored] = [...bucket.objects.keys()];
-  assert.equal(await new Response(await (await bucket.get(stored))!.arrayBuffer()).text(), "생년 900101-1******");
+  const [key] = insertedKeys(seen);
+  assert.equal(key, `sources/${USER}/sha256/${createHash("sha256").update("생년 900101-1******").digest("hex")}`);
   assert.doesNotMatch(JSON.stringify(seen), /900101-1234567/);
+});
+
+test("another user's identical upload gets a different object key", async () => {
+  const seen: Array<Call> = [];
+  const bytes = new TextEncoder().encode("same resume");
+  resetLimits();
+  assert.equal((await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, deps(seen))).status, 201);
+  resetLimits();
+  assert.equal((await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), env, depsFor(OTHER, seen))).status, 201);
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  assert.deepEqual(insertedKeys(seen), [`sources/${USER}/sha256/${sha}`, `sources/${OTHER}/sha256/${sha}`]);
+});
+
+test("different bytes get different object keys", async () => {
+  const seen: Array<Call> = [];
+  for (const text of ["first resume", "second resume"]) {
+    resetLimits();
+    assert.equal((await handle(upload(new File([text], "cv.txt", { type: "text/plain" })), env, deps(seen))).status, 201);
+  }
+  const [first, second] = insertedKeys(seen);
+  assert.notEqual(first, second);
 });
 
 test("source upload retries without doc_kind when the column is missing", async () => {
@@ -562,8 +622,7 @@ test("an upload puts the bytes in R2 and the row keeps only the key", async () =
   const bytes = new TextEncoder().encode("hello resume");
   const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, deps(seen));
   assert.equal(res.status, 201);
-  const { data } = await readJson<{ data: JsonObject }>(res);
-  const key = `sources/${USER}/${String(data.id)}`;
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
   assert.deepEqual([...bucket.objects.keys()], [key]);
   assert.equal(bucket.objects.get(key)?.contentType, "text/plain");
   assert.deepEqual(bucket.objects.get(key)?.bytes, bytes);
@@ -580,18 +639,24 @@ test("without the FILES bucket an upload is 503 NOT_CONFIGURED and writes no row
   assert.equal(seen.some((call) => call.sql.includes("INSERT INTO sources")), false);
 });
 
-test("a failed insert removes the object it just put", async () => {
+test("a failed insert queues the object for the reference-checked purge instead of deleting it", async () => {
   resetLimits();
   const bucket = new MemoryBucket();
-  const base = deps([]);
+  const seen: Array<Call> = [];
+  const base = deps(seen);
   const failing: Deps = { ...base, query: async (sql, params) => {
     if (sql.includes("INSERT INTO sources")) {throw new Error("db down");}
     return base.query(sql, params);
   } };
-  const res = await handle(upload(new File(["x"], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
+  const bytes = new TextEncoder().encode("x");
+  const res = await handle(upload(new File([bytes], "cv.txt", { type: "text/plain" })), { ...env, FILES: bucket }, failing);
   assert.equal(res.status, 500);
-  assert.equal(bucket.objects.size, 0);
-  assert.equal(bucket.deleted.length, 1);
+  const key = `sources/${USER}/sha256/${createHash("sha256").update(bytes).digest("hex")}`;
+  assert.deepEqual(bucket.deleted, []);
+  assert.equal(bucket.objects.has(key), true);
+  const queued = seen.find((call) => call.sql.includes("INSERT INTO file_purges"));
+  assert.ok(queued);
+  assert.deepEqual(queued.params, [key]);
 });
 
 const contentRequest = (id: string): Request => new Request(`https://core.example/api/v1/sources/${id}/content`, { headers: { authorization: "Bearer t" } });
@@ -631,4 +696,127 @@ test("a source's type comes from its bytes: a PDF sent as octet-stream is stored
   assert.equal(res.status, 201);
   assert.equal((await readJson<{ data: JsonObject }>(res)).data.mimeType, "application/pdf");
   assert.equal(stored(seen)?.params[3], "application/pdf");
+});
+
+const PDF_BYTES = new TextEncoder().encode("%PDF-1.7 a made-up scan");
+const SCAN_TEXT = "경력증명서\n\n백엔드 개발자로 결제 서버를 다섯 해 동안 운영했어요.";
+// A made-up number: 1 January 1990.
+const NUMBER = "900101-1234567";
+const SCAN = { kind: "RESUME", textSource: "DEVICE", text: SCAN_TEXT, fileName: "경력증명서.pdf", pageCount: "2", residentNumberFound: "false" };
+
+type Uploaded = { status: number; body: { data?: JsonObject; error?: { code: string; details: JsonObject } }; seen: Array<Call>; bucket: MemoryBucket; asked: Array<Request> };
+
+const send = async (request: Request, check: PdfAnswer | null = READABLE_PDF): Promise<Uploaded> => {
+  resetLimits();
+  const [seen, bucket, asked] = [new Array<Call>(), new MemoryBucket(), new Array<Request>()];
+  const res = await handle(request, { ...env, FILES: bucket }, { ...deps(seen), fetch: pdfCheck(check, asked) });
+  return { status: res.status, body: await readJson(res), seen, bucket, asked };
+};
+
+const scan = (fields: Record<string, string | undefined> = {}, file: Uint8Array<ArrayBuffer> | null = PDF_BYTES): Request => {
+  const form = new FormData();
+  for (const [name, value] of Object.entries({ ...SCAN, ...fields })) {if (value !== undefined) {form.set(name, value);}}
+  if (file) {form.set("file", new File([file], "scan.pdf", { type: "application/pdf" }));}
+  return new Request("https://core.example/api/v1/sources", { method: "POST", headers: { authorization: "Bearer t", "idempotency-key": KEY }, body: form });
+};
+
+const nothingStored = (out: Uploaded): void => {
+  assert.equal(stored(out.seen), undefined);
+  assert.equal(out.bucket.objects.size, 0);
+  assert.equal(out.seen.some((call) => call.sql.includes("INSERT INTO ai_jobs")), false);
+};
+
+const pdfUpload = (): Request => rawUpload(PDF_BYTES, { "content-type": "application/pdf", "x-file-name": "cv.pdf" });
+
+test("a PDF without readable text is refused and nothing is stored", async () => {
+  const out = await send(pdfUpload(), { ...READABLE_PDF, readable: false, scannedPage: true });
+  assert.equal(out.status, 422);
+  assert.equal(out.body.error?.code, "UNREADABLE_SOURCE");
+  assert.deepEqual(out.body.error?.details, { field: "file", textQuality: "UNREADABLE" });
+  nothingStored(out);
+});
+
+test("a PDF with readable and scanned pages is stored; the check goes only to the AI service of Push", async () => {
+  const out = await send(pdfUpload(), { ...READABLE_PDF, scannedPage: true });
+  assert.equal(out.status, 201);
+  assert.equal(out.body.data?.textQuality, "UNKNOWN");
+  assert.deepEqual(out.asked.map((request) => request.url), ["https://ai.example/internal/pdf/check"]);
+  assert.equal(out.asked[0]?.headers.get("x-push-ai-secret"), "shared");
+});
+
+test("a PDF that cannot be checked is 503 and nothing is stored", async () => {
+  const out = await send(pdfUpload(), null);
+  assert.equal(out.status, 503);
+  assert.equal(out.body.error?.code, "TEMPORARILY_UNAVAILABLE");
+  nothingStored(out);
+});
+
+test("a scan the phone read is stored with its text and is readable at once", async () => {
+  const out = await send(scan());
+  assert.equal(out.status, 201);
+  assert.equal(out.body.data?.textQuality, "READABLE");
+  assert.equal(out.body.data?.originalRemovedReason, null);
+  assert.equal(out.body.data?.mimeType, "application/pdf");
+  assert.equal(out.body.data?.fileName, "경력증명서.pdf");
+  assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", SCAN_TEXT, 2, null]);
+  assert.deepEqual([...out.bucket.objects.values()].map((item) => item.bytes), [PDF_BYTES]);
+});
+
+test("a number found by the phone, in the text or in the PDF leaves only the masked text", async () => {
+  const masked = `${SCAN_TEXT}\n900101-1******`;
+  const cases: Array<[Request, PdfAnswer, string]> = [
+    // A file sent along is not kept.
+    [scan({ residentNumberFound: "true", text: masked }), READABLE_PDF, masked],
+    [scan({ residentNumberFound: "true", text: masked }, null), READABLE_PDF, masked],
+    [scan({ text: `${SCAN_TEXT}\n${NUMBER}` }), READABLE_PDF, masked],
+    [scan(), { ...READABLE_PDF, residentNumber: true, text: "x" }, SCAN_TEXT],
+  ];
+  for (const [request, check, text] of cases) {
+    const out = await send(request, check);
+    assert.equal(out.status, 201);
+    assert.equal(out.body.data?.mimeType, "text/plain");
+    assert.equal(out.body.data?.fileName, "경력증명서.txt");
+    assert.equal(out.body.data?.textQuality, "READABLE");
+    assert.equal(out.body.data?.originalRemovedReason, "RESIDENT_NUMBER");
+    assert.deepEqual(stored(out.seen)?.params.slice(10), ["RESUME", "READABLE", null, null, "RESIDENT_NUMBER"]);
+    assert.deepEqual([...out.bucket.objects.values()].map((item) => new TextDecoder().decode(item.bytes)), [text]);
+  }
+});
+
+test("text of a scan that says nothing is refused and nothing is stored", async () => {
+  for (const text of ["짧은 글", "\uFFFD".repeat(40), "\u0001".repeat(40)]) {
+    const out = await send(scan({ text }));
+    assert.equal(out.status, 422);
+    assert.equal(out.body.error?.code, "UNREADABLE_SOURCE");
+    assert.deepEqual(out.body.error?.details, { field: "text", textQuality: "UNREADABLE" });
+    nothingStored(out);
+  }
+});
+
+test("a scan upload names the field that is missing or wrong", async () => {
+  const cases: Array<[string, Request]> = [
+    ["textSource", scan({ textSource: "SERVER" })],
+    ["text", scan({ text: undefined })],
+    ["text", scan({ text: "가".repeat(100_001) })],
+    ["fileName", scan({ fileName: undefined })],
+    ["fileName", scan({ fileName: "가".repeat(201) })],
+    ["pageCount", scan({ pageCount: "21" })],
+    ["pageCount", scan({ pageCount: "1.5" })],
+    ["residentNumberFound", scan({ residentNumberFound: "yes" })],
+    ["file", scan({}, null)],
+    ["file", scan({}, new TextEncoder().encode("no pdf"))],
+  ];
+  for (const [field, request] of cases) {
+    const out = await send(request);
+    assert.equal(out.status, 400, field);
+    assert.equal(out.body.error?.code, "VALIDATION_ERROR");
+    assert.equal(out.body.error?.details.field, field);
+    nothingStored(out);
+  }
+});
+
+test("the longest text of a scan fits next to a file at the size limit", async () => {
+  const pdf = new Uint8Array(20 << 20);
+  pdf.set(PDF_BYTES);
+  assert.equal((await send(scan({ text: "가".repeat(100_000) }, pdf))).status, 201);
 });

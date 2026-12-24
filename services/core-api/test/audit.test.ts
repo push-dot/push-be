@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -6,6 +8,8 @@ import {
   auditArgKeys,
   auditStep,
   purgeExpiredAuditPartitions,
+  purgeOldAdminAccessLog,
+  purgeOldBrowserActions,
   recordAuditEvent,
 } from "../src/audit.ts";
 import type { Query, QueryResult } from "../src/db.ts";
@@ -64,6 +68,25 @@ test("purgeExpiredAuditPartitions calls the 24-month default", async () => {
   assert.equal(await purgeExpiredAuditPartitions(query), 2);
   assert.match(calls[0].text, /drop_expired_bot_audit_partitions/);
   assert.deepEqual(calls[0].params, [24]);
+});
+
+test("the hourly cron wires D13 retention", () => {
+  const index = readFileSync(resolve(import.meta.dirname, "../src/index.ts"), "utf8");
+  assert.match(index, /purgeExpiredAuditPartitions\(deps\.query, 12\)/);
+  assert.match(index, /purgeOldBrowserActions\(deps\.query\)/);
+  assert.match(index, /purgeOldAdminAccessLog\(deps\.query\)/);
+});
+
+test("D13 cron retention keeps audit partitions 12 months and raw access records 1 and 2 years", async () => {
+  const { calls, query } = recording([{ dropped: 1 }]);
+  assert.equal(await purgeExpiredAuditPartitions(query, 12), 1);
+  assert.equal(await purgeOldBrowserActions(query), 1);
+  assert.equal(await purgeOldAdminAccessLog(query), 1);
+  assert.deepEqual(calls[0].params, [12]);
+  assert.match(calls[1].text, /^DELETE FROM browser_actions WHERE id IN \(SELECT id FROM browser_actions/);
+  assert.match(calls[1].text, /created_at < now\(\) - interval '1 year' LIMIT 5000/);
+  assert.match(calls[2].text, /^DELETE FROM admin_access_log WHERE id IN \(SELECT id FROM admin_access_log/);
+  assert.match(calls[2].text, /created_at < now\(\) - interval '2 years' LIMIT 5000/);
 });
 test("audit steps are sent snake_case, the only form record_bot_audit_event accepts", () => {
   const STEP = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$/;

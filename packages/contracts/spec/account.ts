@@ -1,6 +1,6 @@
 import type { Route, Schema } from "./shared.ts";
 import {
-  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, dateTime, any, enumOf,
+  get, head, post, put, patch, del, ref, nullable, obj, closed, arr, str, int, bool, uuid, date, dateTime, any, enumOf,
   body, ok, okPage, okList, noContent, redirect, raw, pathParam, query, pageParams,
 } from "./shared.ts";
 
@@ -15,6 +15,16 @@ const messageReportBody = closed({
   reason: enumOf("harmful", "wrong", "other"),
   note: { type: "string", maxLength: 500 },
 }, ["messageId", "botId", "reason"]);
+const crashReportBody = closed({
+  appVersion: { type: "string", minLength: 1, maxLength: 32 },
+  build: { type: "string", minLength: 1, maxLength: 32 },
+  platform: enumOf("ios", "android"),
+  osVersion: { type: "string", minLength: 1, maxLength: 64 },
+  message: { type: "string", minLength: 1, maxLength: 2000 },
+  stack: { type: "string", maxLength: 65_536, description: "At most 65536 UTF-8 bytes" },
+  breadcrumbs: { type: "array", items: { type: "string", maxLength: 500 }, maxItems: 50 },
+  occurredAt: dateTime,
+}, ["appVersion", "build", "platform", "osVersion", "message", "occurredAt"]);
 const email: Schema = { type: "string", format: "email" };
 const password: Schema = { type: "string", minLength: 8, maxLength: 128, description: "8 to 128 code points" };
 const providerParam = pathParam("provider", enumOf("google", "github", "apple"));
@@ -28,6 +38,12 @@ const healthLive = raw(obj({
   version: { type: "string", description: "Present when SENTRY_RELEASE is configured at deploy time." },
 }, ["status", "service"]));
 
+const usageWindow = [
+  query("from", str, "Inclusive start; a date or date-time Date.parse accepts"),
+  query("to", str, "Inclusive end"),
+  query("bucket", { ...enumOf("day", "week", "month"), default: "month" }, "day and week buckets start in tz; month uses the periods billing uses"),
+  query("tz", { type: "string", default: "Asia/Seoul" }, "IANA time zone for day and week buckets. bucket=month ignores it and uses the periods billing uses."),
+];
 export const routes: Array<Route> = [
   get("gateway", "/health", {
     tag: "health",
@@ -128,9 +144,12 @@ export const routes: Array<Route> = [
     tag: "auth",
     summary: "Rotate refresh token",
     auth: "public",
-    description: "Reusing a revoked refresh token revokes every session of the user. An expired refresh token is 401 TOKEN_EXPIRED. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
+    description: "401 REFRESH_EXPIRED: the refresh token is past its expiry. 401 REFRESH_REVOKED: unknown token, or the session was ended (logout, password reset, account deletion or merge). 401 SESSION_REPLACED: this token was already rotated (another device or a second tab refreshed with it); every session of the user is revoked. Web: a request with the header `x-csrf: 1` keeps the refresh token in the HttpOnly cookie `push_rt` (Path /api/v1/auth, Secure, SameSite=Lax): the sign-in and refresh responses leave refreshToken out of the body and set the cookie, and a body without refreshToken reads it from the cookie (a refused refresh and a logout clear it). Without the header (the mobile app) the token stays in the body.",
     body: body(obj({ refreshToken: str }, [])),
-    responses: { 200: ok(ref("AuthTokens")) },
+    responses: {
+      200: ok(ref("AuthTokens")),
+      401: { description: "REFRESH_EXPIRED, REFRESH_REVOKED or SESSION_REPLACED" },
+    },
   }),
   post("core", "/api/v1/auth/logout", {
     tag: "auth",
@@ -156,6 +175,7 @@ export const routes: Array<Route> = [
       accountType: enumOf("EMPLOYER"),
       displayName: { type: "string", minLength: 1, maxLength: 80, description: "Trimmed. Blank after trim is rejected. Max 80 code points after trim." },
       agreeTerms: { type: "boolean", enum: [true], description: "The user checked one box: 만 14세 이상이며 이용약관과 개인정보 처리방침에 동의. Anything but true is 400 VALIDATION_ERROR (details.field agreeTerms). Verify stores age14, terms and privacy together, all at the signup time." },
+      termsVersion: { type: "string", minLength: 1, maxLength: 64, description: "The terms version the screen showed (GET /legal version). Omitted means 1.3. Same rule as PUT /me/consents/terms: 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now, before a code is mailed." },
     }, ["email", "accountType", "displayName", "agreeTerms"])),
     responses: { 202: ok(obj({ cooldownSeconds: int, expiresAt: dateTime }), "Accepted") },
   }),
@@ -310,6 +330,18 @@ export const routes: Array<Route> = [
     body: body(obj({ email, code: { type: "string", pattern: String.raw`^\d{6}$` } }, ["email", "code"])),
     responses: { 200: ok(obj({ email: str, verified: { type: "boolean", const: true } })) },
   }),
+  del("core", "/api/v1/me/contact/phone", {
+    tag: "auth",
+    summary: "Delete the contact phone",
+    description: "Removes the number and its phone login from the account. 409 PHONE_IS_LOGIN when the phone is the account's only login. The contact in applications already sent does not change. Safe to repeat.",
+    responses: { 200: ok(ref("Contact")), 409: { description: "PHONE_IS_LOGIN" } },
+  }),
+  del("core", "/api/v1/me/contact/email", {
+    tag: "auth",
+    summary: "Delete the contact email",
+    description: "Removes the contact email. The login email stays. Safe to repeat.",
+    responses: { 200: ok(ref("Contact")) },
+  }),
   get("core", "/api/v1/me/bot-access", {
     tag: "auth",
     summary: "Read my push-bot entry",
@@ -331,7 +363,7 @@ export const routes: Array<Route> = [
   post("core", "/api/v1/me/bot-access/invites", {
     tag: "auth",
     summary: "Make or return my push-bot invite link",
-    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is pushbot://invite/<code> and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
+    description: "Every admitted account has one reusable link, an invited one included. 201 when the link is made, 200 with the same link afterwards. The link is <web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off, and admits up to total accounts. 403 BOT_ACCESS_REQUIRED when the account is not admitted.",
     responses: { 201: ok(ref("BotInvite"), "Created"), 200: ok(ref("BotInvite")) },
   }),
   post("core", "/api/v1/me/bot-access/redeem", {
@@ -377,7 +409,7 @@ export const routes: Array<Route> = [
   del("core", "/api/v1/me", {
     tag: "auth",
     summary: "Delete account",
-    description: "Marks the account for deletion (logging in within 30 days restores it), and revokes all sessions. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
+    description: "Marks the account for deletion (logging in within 30 days restores it), revokes all sessions, and disconnects Google Calendar, Drive, Notion and GitHub at once with everything imported from them; a restored account connects them again. A sole company ADMIN also marks the company; an ADMIN with other members gets 409 ADMIN_TRANSFER_REQUIRED.",
     responses: { 204: noContent },
   }),
   post("core", "/api/v1/me/message-reports", {
@@ -390,6 +422,18 @@ export const routes: Array<Route> = [
       200: ok(obj({ id: uuid }), "Already reported"),
       400: { description: "VALIDATION_ERROR: bad reason, messageId or botId, or note" },
       404: { description: "NOT_FOUND: the message is not in the caller's conversation with that bot" },
+    },
+  }),
+  post("core", "/api/v1/me/crash-reports", {
+    tag: "auth",
+    summary: "Relay an app crash report",
+    description: "Forwards one app crash to error monitoring after scrubbing emails, phone numbers, tokens and long secrets. Nothing is stored. 202 when accepted. 400 VALIDATION_ERROR for a missing or oversized appVersion, build, osVersion or message, a platform outside ios and android, a stack over 65536 UTF-8 bytes, breadcrumbs that are not an array of at most 50 strings of 500 characters, or an occurredAt that is not a parseable date-time. 401 when the bearer token is missing or invalid. 429 RATE_LIMITED with details.reason TOO_MANY_REPORTS and details.maxPerHour 20 when the caller sent more than 20 reports in the last hour.",
+    body: body(crashReportBody),
+    responses: {
+      202: accepted,
+      400: { description: "VALIDATION_ERROR: a bad or missing field" },
+      401: { description: "UNAUTHENTICATED: missing or invalid bearer token" },
+      429: { description: "RATE_LIMITED: more than 20 crash reports in the last hour" },
     },
   }),
 
@@ -469,6 +513,42 @@ export const routes: Array<Route> = [
     description: "Visible to the job owner and members of the job's company.",
     params: [pathParam("id")],
     responses: { 200: ok(ref("AiJob")) },
+  }),
+  get("core", "/api/v1/ai/usage/summary", {
+    tag: "ai",
+    summary: "My AI usage per day, week or month and per model",
+    description: "Only the caller's rows. settledMicroCredits sums SETTLED cost_micro_credits; writeOffMicroCredits is the same period's WRITE_OFF ledger total; totalMicroCredits = max(0, settledMicroCredits - writeOffMicroCredits), so a month total equals billing spentMicroCredits. bucket=day and bucket=week start in tz (default Asia/Seoul); bucket=month uses the UTC billing periods and ignores tz. from and to are required ISO dates or date-times, at most 366 days apart. format=csv returns a usage.csv attachment with bucket, model, input_tokens, output_tokens, settled_micro_credits; a cell starting with =, +, -, @, tab or CR gets a leading apostrophe, at most 50000 rows, and more sets X-Truncated: true. 400 VALIDATION_ERROR for a bad bucket, tz, format or date.",
+    params: [
+      ...usageWindow,
+      query("format", { ...enumOf("json", "csv"), default: "json" }, "json (default) or a CSV attachment"),
+    ],
+    responses: {
+      200: ok(obj({
+        buckets: arr(obj({
+          start: dateTime,
+          models: arr(obj({ model: str, inputTokens: int, outputTokens: int, settledMicroCredits: int })),
+          settledMicroCredits: int,
+          writeOffMicroCredits: int,
+          totalMicroCredits: int,
+        })),
+      })),
+      400: { description: "VALIDATION_ERROR" },
+    },
+  }),
+  get("core", "/api/v1/ai/usage/export", {
+    tag: "ai",
+    summary: "My AI usage as CSV",
+    description: "Same window as /ai/usage/summary, including tz for day and week buckets and billing periods for month. Columns period_start, model, input_tokens, output_tokens, cost_micro_credits, then one write_off row per period. A cell starting with = + - @ tab or CR gets a leading '. At most 50000 rows; more sets X-Truncated: true.",
+    planned: true,
+    params: usageWindow,
+    responses: {
+      200: {
+        description: "CSV attachment",
+        headers: { "X-Truncated": { schema: { type: "string", enum: ["true"] } }, "Content-Disposition": { schema: str } },
+        content: { "text/csv": { schema: str } },
+      },
+      400: { description: "VALIDATION_ERROR" },
+    },
   }),
   post("core", "/api/v1/postings/{id}/fit", {
     tag: "ai",
@@ -591,6 +671,21 @@ export const routes: Array<Route> = [
     responses: { 204: noContent },
   }),
 
+  get("core", "/api/v1/legal", {
+    tag: "consents",
+    summary: "Current terms documents",
+    auth: "public",
+    description: "The newest published version of each document, its effective day (Korean date) and address. version is what to send as termsVersion. previous is the version still in force while a newer one is only announced, else null; it is also null while the current version has no page for the one before it.",
+    responses: { 200: ok(ref("LegalDocuments")) },
+  }),
+  put("core", "/api/v1/me/consents/connections/{service}", {
+    tag: "consents",
+    summary: "Agree to a connection",
+    description: "Before connecting Calendar, Drive or Notion, and before saving an API key of Anthropic or OpenAI for Code. service is calendar, drive, notion, anthropic or openai (the last two also need the plan and terms of GET /api/v1/me/code-keys: 403 PLAN_REQUIRED, TERMS_UPDATE_REQUIRED or FEATURE_DISABLED). Agreeing again returns the first record. Disconnecting, or deleting the key, withdraws it, and a new connection needs a new agreement; leaving the OAuth page does not. 400 VALIDATION_ERROR (details.field version) when version is not the current consentVersion of the connection's status. Without it connect, sync and import answer 403 CONNECTION_CONSENT_REQUIRED (details.service, details.version).",
+    params: [pathParam("service", { ...enumOf("calendar", "drive", "notion", "anthropic", "openai"), example: "calendar" })],
+    body: body(closed({ version: str, language: enumOf("ko", "en") })),
+    responses: { 200: ok(ref("ConnectionConsent")) },
+  }),
   get("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Get data consents",
@@ -599,14 +694,14 @@ export const routes: Array<Route> = [
   put("core", "/api/v1/me/consents", {
     tag: "consents",
     summary: "Update data consents",
-    description: "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them.",
-    body: body(obj({ referenceData: bool, aiTransfer: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 }, conversationMemory: bool, conversationMemoryVersion: { type: "string", enum: ["1.0", "1.1", "2.0"] } }, [])),
+    description: "Send referenceData, aiTransfer, conversationMemory, or any of them. aiTransfer true stores the AI overseas-transfer version and time; aiTransfer false clears both. referenceData false deletes the user's reference samples and leaves the AI transfer agreement alone. An older app that sends referenceData true without an aiTransfer key still grants the AI transfer. referenceData true turns the reference data on only with referenceDataVersion 2.0 and only while referenceConsent.available is true; otherwise it stays off. referenceData false needs no version, but only with the version it counts as an answer to the current question. Any other referenceDataVersion is 400 VALIDATION_ERROR. aiTransfer true without a version is stored as 1.0 and never replaces an agreement to the current notice. aiTransferVersion (1-64 characters) is accepted only with aiTransfer true, or with referenceData true when aiTransfer is absent, and stores the disclosure version and the time the user agreed to send data to third-party AI providers. conversationMemory is the optional Bot 대화 기억 consent: it stores the time and the consent wording version, and false deletes every stored conversation memory. conversationMemoryVersion names the wording the user saw (default 1.0). Bots save and recall past turns, saved memories and topic notes only while the consent is on. Turning it off keeps the saved memories, unused, until the user deletes them. marketing is the optional 제품 업데이트·광고 consent (same value as marketing on /me/consents/terms): it stores the choice and its time, and every choice from either endpoint is recorded in marketing_consent_events.",
+    body: body(obj({ referenceData: bool, referenceDataVersion: enumOf("2.0"), aiTransfer: bool, aiTransferVersion: { type: "string", minLength: 1, maxLength: 64 }, conversationMemory: bool, conversationMemoryVersion: { type: "string", enum: ["1.0", "1.1", "2.0"] }, marketing: bool }, [])),
     responses: { 200: ok(ref("Consents")) },
   }),
   put("core", "/api/v1/me/consents/terms", {
     tag: "consents",
     summary: "Store signup terms",
-    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A different version copies the previous agreement into user_consent_history and then stores the new version and timestamps. Any version is stored as sent, so a client on the previous text can still agree to it. Omitted version is 1.1.",
+    description: "Unknown keys are rejected. The body needs marketing, or all three of age14, serviceTerms, and privacy. Those three flags are accepted only as true and cannot be cleared. termsVersion is accepted only with those three, max 64 UTF-16 code units. It is stored on the first agreement. The same version again keeps the stored version and timestamps. A newer version copies the previous agreement into user_consent_history and then stores the new version and timestamps; an older one keeps the stored version and timestamps. 400 VALIDATION_ERROR (details.field termsVersion) for a version that cannot be agreed to now: not published yet, already replaced by a newer version in force, or unknown. Read GET /legal again then. Omitted version is 1.3. Each marketing value sent is recorded in marketing_consent_events.",
     body: body({
       ...obj({
         age14: bool,
@@ -677,7 +772,7 @@ export const schemas = {
   }, ["status", "source", "invitesLeft", "phoneVerified", "joinedAt", "admittedAt"]),
   BotInvite: obj({
     code: { type: "string", pattern: "^[0-9A-Z]{8}$" },
-    url: { type: "string", description: "pushbot://invite/<code>" },
+    url: { type: "string", description: "<web origin>/invite/<code>, or pushbot://invite/<code> while the web page is off" },
     createdAt: dateTime,
     usedAt: { ...nullable(dateTime), description: "The latest entry with the link; null when nobody used it" },
     remaining: { type: "integer", description: "People the link can still admit" },
@@ -743,7 +838,7 @@ export const schemas = {
     id: uuid,
     operationId: nullable(uuid),
     provider: str,
-    model: str,
+    model: { type: "string", description: "The model id, or \"browser\" (provider CLOUDFLARE, no tokens) for the time a cloud browser of Bot or chat was open." },
     managed: bool,
     inputTokens: int,
     outputTokens: int,
@@ -755,6 +850,8 @@ export const schemas = {
     id: uuid,
     type: enumOf("chat", "employer_ai", "document", "fit", "ingest", "notify"),
     status: enumOf("QUEUED", "RUNNING", "RETRY", "DONE", "FAILED", "DEAD", "CANCELLED"),
+    outcome: { ...nullable(ref("RunOutcome")), description: "DONE with result.awaiting: interrupted; DONE: succeeded; FAILED or DEAD: failed; CANCELLED: cancelled; otherwise null" },
+    endedAt: nullable(dateTime),
     progress: { ...any, description: "payload.progress or null" },
     result: { ...any, description: "Job result JSON or null" },
     error: { ...any, description: "Job error JSON or null" },
@@ -790,6 +887,20 @@ export const schemas = {
     expiresAt: dateTime,
     invitedAt: { ...dateTime, description: "Last send: expiresAt minus the 7 day invite TTL" },
   }),
+  LegalDocuments: obj({
+    version: str,
+    effectiveOn: date,
+    documents: obj({
+      termsOfService: ref("LegalDocument"),
+      privacyPolicy: ref("LegalDocument"),
+      privacyConsent: ref("LegalDocument"),
+      marketingConsent: ref("LegalDocument"),
+      paidTerms: ref("LegalDocument"),
+    }),
+    previous: nullable(obj({ version: str, effectiveOn: date, termsOfServiceUrl: str, privacyPolicyUrl: str })),
+  }),
+  LegalDocument: obj({ version: str, effectiveOn: date, url: str }),
+  ConnectionConsent: obj({ service: enumOf("calendar", "drive", "notion", "anthropic", "openai"), version: str, language: enumOf("ko", "en"), agreedAt: dateTime }),
   Consents: obj({
     referenceData: bool,
     updatedAt: nullable(dateTime),
@@ -800,8 +911,19 @@ export const schemas = {
       privacyAt: nullable(dateTime),
       marketing: bool,
       marketingAt: nullable(dateTime),
+      termsValid: { ...bool, description: "False when the user must agree to the terms again (also when there is no agreement, version null). True while the stored version is at least the newest version whose effective day has come, in Korean time: 1.1 until 2027-01-20, then 1.3, then 1.4 from its effective day (GET /legal). A version that is published but not in force yet is never required." },
     }),
-    aiTransfer: obj({ version: nullable(str), at: nullable(dateTime) }),
+    referenceConsent: obj({
+      available: { ...bool, description: "True on a server that neither stores nor uses sentences of a document. While false, do not show the question or offer turning it on; turning it off always works." },
+      version: nullable(str),
+      at: { ...nullable(dateTime), description: "When the user answered the current question" },
+      askAgain: { ...bool, description: "An earlier agreement was cancelled and the user has not answered the current question" },
+    }),
+    aiTransfer: obj({
+      version: nullable(str),
+      at: nullable(dateTime),
+      aiTransferValid: { ...bool, description: "True when the agreement covers the current notice (version 2.0 or newer, or web-employer-1.0). False with a version means: show the current notice." },
+    }),
     conversationMemory: obj({
       enabled: { ...bool, description: "False for an agreement to an older wording once coversSavedMemories is true" },
       consentVersion: { ...str, description: "The wording to show now" },

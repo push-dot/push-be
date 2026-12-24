@@ -1,15 +1,23 @@
 import { requireAgentConsent } from "../agent-consent.ts";
-import type { QueryResult } from "../db.ts";
+import { boundTransaction, ensureMonthlyGrant, lockOwner } from "../billing/credits.ts";
+import type { Query, QueryResult } from "../db.ts";
 import { one, query } from "../db.ts";
-import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
+import { QUEUED_STATUS } from "../ai-jobs.ts";
+import { HttpError, asBool, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
 import type { JsonObject } from "../json.ts";
+import { leastMicro, planTier } from "../jobs/config.ts";
+import type { QueueName } from "../jobs/config.ts";
+import { reserveCredits } from "../jobs/credits.ts";
+import { kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { ts } from "../page.ts";
 import type { Ctx } from "../types.ts";
+import { resolveLang } from "../reply-lang.ts";
 import { resolveBot } from "./bots.ts";
 import {
   CANONICAL_ACCESS, PERSONAL_INTENTS, SAVED_ACCESS_MODE, aiDto, allowChat, effortFor, enqueueChatMessage, forbidExtra,
   resolveApproval,
 } from "./conversations.ts";
+import { langOf } from "./agenda.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 const MATERIAL_KINDS = ["file", "document", "posting", "link"] as const;
@@ -114,6 +122,7 @@ export const sendToBot = async (ctx: Ctx, botId: string, { text, materials, inte
   if (ai) {ai.effort = effortFor("PERSONAL", ctx.user.plan);}
   const payload = {
     text, context: contextOf(materials), ai, accessMode, access_mode: accessMode, intent, applicationId: null,
+    lang: langOf(ctx.request.headers.get("accept-language"), ctx.user.locale),
   };
   try {
     const thread = await ensureThread(ctx, botId);
@@ -195,10 +204,141 @@ const findInChat = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   return data(200, { total, items }, ctx.rid);
 };
 
+const CARD_EVENT_KINDS = ["approval", "choice", "plan", "paper", "todo", "diff", "fit", "result"];
+
+const TURN_JOB = `SELECT j.id, j.user_id, j.company_id, j.plan, j.queue, j.status, j.conversation_id, j.payload, j.created_at
+  FROM ai_jobs j JOIN conversations c ON c.id = j.conversation_id
+  WHERE j.id = $1 AND j.type IN ('chat', 'employer_ai') AND c.bot_id = $2 AND c.user_id = $3`;
+
+const NEWER_TURN = `SELECT 1 FROM ai_jobs
+  WHERE conversation_id = $1 AND type IN ('chat', 'employer_ai') AND (created_at, id) > ($2::timestamptz, $3::uuid) LIMIT 1`;
+
+const ANSWERED = `SELECT (
+    (j.status = 'DONE' AND EXISTS (
+      SELECT 1 FROM messages m WHERE m.id = $2 AND btrim(m.text) <> ''))
+    OR EXISTS (SELECT 1 FROM chat_events e
+      WHERE e.job_id = j.id AND (e.type = ANY($3::text[]) OR e.type = 'file'))
+    OR EXISTS (SELECT 1 FROM approvals a WHERE a.job_id = j.id)
+    OR EXISTS (SELECT 1 FROM code.code_sessions s WHERE s.idempotency_key = 'bot-turn:' || j.id::text)
+  ) AS answered FROM ai_jobs j WHERE j.id = $1`;
+
+const isObject = (value: unknown): value is JsonObject =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const payloadOf = (raw: unknown): JsonObject => {
+  if (isObject(raw)) {return raw;}
+  if (typeof raw !== "string") {return {};}
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const readEmptyBody = async (request: Request): Promise<void> => {
+  const raw = await request.text();
+  if (!raw.trim()) {return;}
+  let body: unknown;
+  try { body = JSON.parse(raw); } catch { throw new HttpError(400, "VALIDATION_ERROR", "invalid request body"); }
+  if (!isObject(body)) {throw new HttpError(400, "VALIDATION_ERROR", "invalid request body");}
+  forbidExtra(body, []);
+};
+
+const findTurnJob = (ctx: Ctx, botId: string, turnId: string, q: Query = ctx.deps.query, lock = false): Promise<Row | null> =>
+  one(q, TURN_JOB + (lock ? " FOR UPDATE OF j" : ""), [turnId, botId, ctx.user.id]);
+
+const QUEUE_NAMES: ReadonlyArray<QueueName> = ["q:chat:priority", "q:chat", "q:agent:priority", "q:agent", "q:document", "q:ingest", "q:notify", "q:dead"];
+
+const queueNameOf = (value: unknown): QueueName => {
+  const name = QUEUE_NAMES.find((candidate) => candidate === value);
+  if (name === undefined) {throw new Error(`unknown queue ${String(value)}`);}
+  return name;
+};
+
+const retryTurn = async (ctx: Ctx, idRaw: string, turnRaw: string): Promise<Response> => {
+  const bot = await resolveBot(ctx, idRaw);
+  await requireAgentConsent(ctx);
+  await readEmptyBody(ctx.request);
+  const turnId = requireUuid(turnRaw, "turnId");
+  const botId = String(bot.id);
+  const existing = await findTurnJob(ctx, botId, turnId);
+  if (!existing) {throw notFound();}
+  const stored = payloadOf(existing.payload);
+  const lang = resolveLang(typeof stored.text === "string" ? stored.text : "", stored.lang);
+  await allowChat(ctx, isObject(stored.ai) ? stored.ai : null);
+  const transaction = ctx.deps.transaction;
+  if (!transaction) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const outcome = await transaction(async (tx) => {
+    await boundTransaction(tx, "3s");
+    const companyId = existing.company_id === null || existing.company_id === undefined
+      ? undefined : String(existing.company_id);
+    const audience = companyId ? "EMPLOYER" : "PERSONAL";
+    await lockOwner(tx, audience, companyId ?? String(existing.user_id));
+    const job = await findTurnJob(ctx, botId, turnId, tx, true);
+    if (!job) {throw notFound();}
+    const status = String(job.status);
+    if (status === "QUEUED" || status === "RETRY" || status === "RUNNING") {
+      return { kind: "active" as const, status: status === "RUNNING" ? "RUNNING" : "PENDING" };
+    }
+    const newer = await one(tx, NEWER_TURN, [String(job.conversation_id), job.created_at, job.id]);
+    if (newer) {throw new HttpError(409, "TURN_NOT_LATEST", "a newer turn exists");}
+    if (status === "CANCELLED") {throw new HttpError(409, "TURN_CANCELLED", "turn was cancelled");}
+    const assistantId = await uuid5Url(`push:chat:${turnId}:assistant`);
+    const answered = await one(tx, ANSWERED, [turnId, assistantId, CARD_EVENT_KINDS]);
+    if (asBool(answered?.answered)) {throw new HttpError(409, "TURN_ANSWERED", "turn already answered");}
+    const reservation = await one(tx,
+      "SELECT amount_micro, status FROM credit_reservations WHERE job_id = $1 FOR UPDATE", [turnId]);
+    if (reservation && String(reservation.status) !== "RESERVED") {
+      await ensureMonthlyGrant(tx, {
+        audience,
+        plan: job.plan === null || job.plan === undefined ? null : String(job.plan),
+        ownerId: companyId ?? String(job.user_id),
+        now: ctx.now,
+      });
+      const amount = BigInt(String(reservation.amount_micro ?? "0"));
+      const onFree = !companyId && planTier(job.plan) === "FREE";
+      const held = await reserveCredits(tx, {
+        userId: String(job.user_id),
+        companyId,
+        amount,
+        least: onFree ? leastMicro("chat", "FREE") : amount,
+        now: ctx.now,
+      });
+      await query(tx,
+        "UPDATE credit_reservations SET status = 'RESERVED', settled_micro = NULL, amount_micro = $3, updated_at = $2 WHERE job_id = $1",
+        [turnId, ctx.now.toISOString(), held.toString()]);
+    }
+    const operationId = await uuid5Url(`push:chat:${turnId}:op`);
+    const now = ctx.now.toISOString();
+    await query(tx, "DELETE FROM chat_events WHERE job_id = $1 AND type IN ('done', 'error', 'token')", [turnId]);
+    await query(tx, "DELETE FROM messages WHERE id = $1", [assistantId]);
+    await query(tx, "UPDATE ai_usage SET operation_id = NULL WHERE operation_id = $1", [operationId]);
+    await query(tx, "DELETE FROM operations WHERE id = $1", [operationId]);
+    await query(tx,
+      "UPDATE ai_jobs SET status = 'QUEUED', attempts = 0, error = NULL, heartbeat_at = NULL, run_after = $2, updated_at = $2 WHERE id = $1",
+      [turnId, now]);
+    await query(tx,
+      `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS("$2")} FROM ai_jobs j WHERE j.id = $1`,
+      [turnId, lang]);
+    await query(tx, "INSERT INTO outbox (job_id, queue) VALUES ($1, $2)", [turnId, String(job.queue)]);
+    return { kind: "retried" as const, queue: queueNameOf(job.queue) };
+  });
+  if (outcome.kind === "active") {
+    return data(200, { turnId, status: outcome.status }, ctx.rid);
+  }
+  const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(outcome.queue), ctx.traceId ?? ctx.rid);
+  if (ctx.deps.waitUntil) {ctx.deps.waitUntil(kick);}
+  else {await kick;}
+  return data(202, { turnId, status: "PENDING" }, ctx.rid);
+};
+
 export const dispatchBotChat = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
   const send = path.match(/^\/api\/v1\/bots\/([^/]+)\/messages\/stream$/);
   if (method === "POST" && send) {return postBotMessage(ctx, send[1]);}
+  const retry = path.match(/^\/api\/v1\/bots\/([^/]+)\/turns\/([^/]+)\/retry$/);
+  if (method === "POST" && retry) {return retryTurn(ctx, retry[1], retry[2]);}
   const card = path.match(/^\/api\/v1\/bots\/([^/]+)\/approvals\/([^/]+)$/);
   if (method === "POST" && card) {return answerBotCard(ctx, card[1], card[2]);}
   const matches = path.match(/^\/api\/v1\/bots\/([^/]+)\/transcript\/matches$/);

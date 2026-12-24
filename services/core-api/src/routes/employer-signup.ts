@@ -1,11 +1,11 @@
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { HttpError, clientIp, data, sha256Hex } from "../http.ts";
-import { allow } from "../ratelimit.ts";
+import { allow, ipLimitKey } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
 import { emailTaken } from "./auth.ts";
 import { checkBusiness, readBusiness } from "./companies.ts";
-import { TERMS_VERSION } from "./consents.ts";
+import { TERMS_VERSION } from "../terms-versions.ts";
 import { checkPhoneCode, codeOf, consumePhoneCode, phoneOf, sendPhoneCode } from "./phone-auth.ts";
 import { readObject } from "./recruiting-shared.ts";
 
@@ -17,7 +17,7 @@ const PHONE_SEND_PATH = "/api/v1/auth/email/signup/phone/send";
 const PHONE_PATH = "/api/v1/auth/email/signup/phone";
 const STEPS_PER_MINUTE = 10;
 
-export const SIGNUP_COLUMNS = "s.email, s.password_hash, s.is_employer, s.display_name, s.consent_reference, s.created_at, s.email_verified_at, s.b_no, s.company_name, s.legal_name, s.representative_name, s.business_verified_at, s.phone, s.phone_verified_at";
+export const SIGNUP_COLUMNS = "s.email, s.password_hash, s.is_employer, s.display_name, s.consent_reference, s.created_at, s.terms_version, s.email_verified_at, s.b_no, s.company_name, s.legal_name, s.representative_name, s.business_verified_at, s.phone, s.phone_verified_at";
 const BY_TICKET = `SELECT t.id, t.used_at, t.expires_at, t.signup_id, ${SIGNUP_COLUMNS} FROM email_tokens t JOIN email_signups s ON s.id = t.signup_id WHERE t.token_hash = $1 AND t.kind = 'VERIFY'`;
 const COMPANY_BY_BNO = "SELECT id FROM companies WHERE b_no = $1";
 const USER_BY_EMAIL = "SELECT id, is_employer FROM users WHERE lower(email) = lower($1)";
@@ -50,7 +50,7 @@ export const missingStep = (row: Row): "BUSINESS" | "PHONE" | null => {
 };
 
 const limit = async (ctx: Ctx, kind: string): Promise<void> => {
-  if (!(await allow(ctx.deps.query, kind, clientIp(ctx.request), STEPS_PER_MINUTE, ctx.now.getTime()))) {
+  if (!(await allow(ctx.deps.query, kind, await ipLimitKey(ctx.env.AI_SHARED_SECRET, clientIp(ctx.request)), STEPS_PER_MINUTE, ctx.now.getTime()))) {
     throw new HttpError(429, "RATE_LIMITED", "too many requests", { retryAfterSec: 60 });
   }
 };
@@ -109,7 +109,7 @@ export const createEmployer = async (ctx: Ctx, row: Row, passwordHash: string): 
     await query(ctx.deps.query, CREATE_EMPLOYER, [
       userId, email, String(row.display_name), now, passwordHash, String(row.phone),
       crypto.randomUUID(), String(row.b_no), String(row.company_name), row.legal_name ?? null, row.representative_name ?? null,
-      row.consent_reference === true, TERMS_VERSION, row.created_at,
+      false, row.terms_version ?? TERMS_VERSION, row.created_at,
     ]);
   } catch (error) {
     if (!isUnique(error)) {throw error;}

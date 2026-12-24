@@ -1,18 +1,25 @@
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
+import { auditActorFromRequest, recordAuditEvent } from "../audit.ts";
 import { parseTimeField, strictBody, strictObject } from "../body.ts";
-import { base64ToBytes, bytesToBase64, decryptAes, encryptAes, masterKey, verifyPkce } from "../crypto.ts";
+import { masterKey, verifyPkce } from "../crypto.ts";
 import { classifyNewMessages } from "../mail-classification.ts";
 import { one, query } from "../db.ts";
-import type { QueryResult } from "../db.ts";
+import { callbackOrigin } from "../oauth-origin.ts";
+import { revokeGoogle } from "../oauth-revocations.ts";
+import { InvalidGrant, tokenRequest } from "../google-oauth.ts";
+import type { Tokens } from "../google-oauth.ts";
+import type { Query, QueryResult } from "../db.ts";
 import { HttpError, data, fieldError, noContent, parseUuid, randomToken, withTrace } from "../http.ts";
 import { listPage, pageOf, ts } from "../page.ts";
 import { formatJsonTimestamp, pyJson } from "../time.ts";
+import { cipher, open, seal } from "../token-seal.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
+import { consentStatus, requireConnectionConsent, withdrawConnectionConsent } from "./connection-consents.ts";
 
 const PURPOSE = "google";
 const SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.readonly";
 const SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events";
-const SCOPE_DRIVE = "https://www.googleapis.com/auth/drive.file";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const APP_CALLBACK = "push://integrations/google/callback";
 const WEB_CALLBACK = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/integrations\/google\/callback$/;
@@ -22,6 +29,9 @@ const GMAIL_FETCH_CONCURRENCY = 10;
 const GMAIL_PAGE_SIZE = 25;
 // Keeps one sync call under the Workers per-invocation subrequest limit, with room for other calls.
 const SYNC_SUBREQUEST_BUDGET = 40;
+/** The only part of a Google calendar that is kept. The Bot names the same days (AI: tools.py GOOGLE_DAYS_BACK/AHEAD). */
+const CALENDAR_DAYS_BACK = 30;
+const CALENDAR_DAYS_AHEAD = 180;
 const GI_COLS = "user_id, encode(access_ciphertext, 'base64') AS access_ciphertext, encode(access_nonce, 'base64') AS access_nonce, encode(refresh_ciphertext, 'base64') AS refresh_ciphertext, encode(refresh_nonce, 'base64') AS refresh_nonce, scopes, token_expires_at, gmail_history_id, calendar_sync_token, last_synced_at, needs_reauth, created_at, updated_at";
 const GM_COLS = "id, user_id, external_id, thread_id, application_id, sender, subject, snippet, received_at, created_at";
 // Search adds the classification columns. Plain list reads keep their old shape and SQL.
@@ -36,9 +46,8 @@ type NewIntegration = {
   created_at: string | null; updated_at: string | null;
 };
 type MessageList = { ids: Array<string>; next: string; history: string };
-type EventList = { events: Array<GoogleEvent>; next: string };
+type EventList = { events: Array<GoogleEvent>; page: string; calendarName: string };
 type Integration = Row & { scopes: Array<string> };
-type Tokens = { accessToken: string; refreshToken: string; expiresIn: number; scope: string };
 type MessageMeta = { id: string; threadId: string; sender: string; subject: string; snippet: string; receivedAt: string | null };
 type GoogleEvent = { id: string; status: string; summary: string; timeZone: string; startsAt: string; endsAt: string };
 
@@ -46,20 +55,19 @@ const isRow = (value: unknown): value is Row => typeof value === "object" && val
 const objectOf = (value: unknown): Row => (isRow(value) ? value : {});
 const rowList = (value: unknown): Array<Row> => (Array.isArray(value) ? value.filter(isRow) : []);
 
-class SyncTokenInvalid extends Error {}
-
-/** The refresh token is revoked or expired: retrying cannot help, the user must reconnect (O-210). */
-export class InvalidGrant extends Error {}
+export { InvalidGrant };
 
 const notConfigured = (message: string): HttpError => new HttpError(503, "NOT_CONFIGURED", message);
 const unauthenticated = (message: string): HttpError => new HttpError(401, "UNAUTHENTICATED", message);
 const providerError = (message: string): HttpError => new HttpError(502, "PROVIDER_ERROR", message);
 const integrationRequired = (): HttpError => new HttpError(409, "INTEGRATION_REQUIRED", "google account is not connected");
 const notFound = (): HttpError => new HttpError(404, "NOT_FOUND", "resource not found");
+const appRedirect = (base: string, params: Record<string, string>, rid: string): Response =>
+  new Response(null, { status: 302, headers: { location: `${base}?${new URLSearchParams(params)}`, "x-request-id": rid } });
 
 const configured = (ctx: Ctx): boolean => Boolean(ctx.env.GOOGLE_CLIENT_ID && ctx.env.GOOGLE_CLIENT_SECRET);
 // Off unless the environment turns it on: production waits for the privacy policy that covers it.
-const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true";
+const connectable = (ctx: Ctx): boolean => configured(ctx) && ctx.env.GOOGLE_CALENDAR_ENABLED === "true" && termsApply(ctx);
 const gmailBeta = (ctx: Ctx): boolean => ctx.env.GOOGLE_GMAIL_BETA_ENABLED === "true";
 const http = (ctx: Ctx): typeof fetch => withTrace(ctx.traceId ?? ctx.rid, ctx.deps.fetch ?? fetch);
 const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx.now.getTime() + ms));
@@ -67,21 +75,6 @@ const addMs = (ctx: Ctx, ms: number): string => formatJsonTimestamp(new Date(ctx
 const routerCheck = (ctx: Ctx): void => {
   if (!configured(ctx)) {throw notConfigured("google integration is not configured");}
 };
-
-/** `GoogleService._check`: client credentials and the token cipher. */
-const cipher = async (ctx: Ctx): Promise<CryptoKey> => {
-  if (!configured(ctx)) {throw notConfigured("google integration is not configured");}
-  if (!ctx.env.TOKEN_ENCRYPTION_KEY) {throw notConfigured("token encryption is not configured");}
-  return masterKey(ctx.env.TOKEN_ENCRYPTION_KEY);
-};
-
-const seal = async (key: CryptoKey, text: string, userId: string): Promise<{ ct: string; nonce: string }> => {
-  const out = await encryptAes(key, text, userId, PURPOSE);
-  return { ct: bytesToBase64(out.ciphertext), nonce: bytesToBase64(out.nonce) };
-};
-
-const open = (key: CryptoKey, ct: unknown, nonce: unknown, userId: string): Promise<string> =>
-  decryptAes(key, base64ToBytes(String(ct).replaceAll(/\s+/g, "")), base64ToBytes(String(nonce).replaceAll(/\s+/g, "")), userId, PURPOSE);
 
 const loadIntegration = async (ctx: Ctx): Promise<Integration | null> => {
   const row = await one(ctx.deps.query, `SELECT ${GI_COLS} FROM google_integrations WHERE user_id = $1`, [ctx.user.id]);
@@ -176,32 +169,16 @@ const eventDto = (row: Row) => ({
 const requireConnection = async (ctx: Ctx): Promise<Integration> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {throw integrationRequired();}
+  await requireConnectionConsent(ctx, "calendar");
   return gi;
-};
-
-const tokenRequest = async (ctx: Ctx, form: Record<string, string>): Promise<Tokens> => {
-  const res = await http(ctx)("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(form).toString(),
-  });
-  const body = objectOf(await res.json().catch(() => ({})));
-  if (body.error === "invalid_grant") {throw new InvalidGrant();}
-  if (res.status !== 200 || !body.access_token) {throw new Error(`google token request failed: status ${res.status}`);}
-  return {
-    accessToken: String(body.access_token),
-    refreshToken: String(body.refresh_token ?? ""),
-    expiresIn: Number(body.expires_in ?? 0),
-    scope: String(body.scope ?? ""),
-  };
 };
 
 const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: string; refreshed: boolean }> => {
   const key = await masterKey(String(ctx.env.TOKEN_ENCRYPTION_KEY || ""));
-  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id);
+  const token = await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id, PURPOSE);
   const expires = (gi.token_expires_at === null || gi.token_expires_at === undefined) ? null : Date.parse(String(ts(gi.token_expires_at)));
   if (expires === null || ctx.now.getTime() <= expires - 60_000 || !gi.refresh_ciphertext) {return { token, refreshed: false };}
-  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id);
+  const refresh = await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id, PURPOSE);
   let fresh: Tokens;
   try {
     fresh = await tokenRequest(ctx, {
@@ -215,7 +192,7 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
     throw new HttpError(409, "NEEDS_REAUTH", "google authorization expired");
   }
   gi.needs_reauth = false;
-  const sealed = await seal(key, fresh.accessToken, ctx.user.id);
+  const sealed = await seal(key, fresh.accessToken, ctx.user.id, PURPOSE);
   gi.access_ciphertext = sealed.ct;
   gi.access_nonce = sealed.nonce;
   if (fresh.expiresIn > 0) {gi.token_expires_at = addMs(ctx, fresh.expiresIn * 1000);}
@@ -227,16 +204,6 @@ const accessTokenFor = async (ctx: Ctx, gi: Integration): Promise<{ token: strin
 export const googleAccessToken = async (ctx: Ctx): Promise<string> => {
   routerCheck(ctx);
   const gi = await requireConnection(ctx);
-  return (await accessTokenFor(ctx, gi)).token;
-};
-
-/** Drive imports only work after the user granted drive.file for files they picked. */
-export const googleDriveToken = async (ctx: Ctx): Promise<string> => {
-  routerCheck(ctx);
-  const gi = await requireConnection(ctx);
-  if (!gi.scopes.includes(SCOPE_DRIVE)) {
-    throw new HttpError(409, "INTEGRATION_REQUIRED", "google drive is not connected");
-  }
   return (await accessTokenFor(ctx, gi)).token;
 };
 
@@ -282,15 +249,13 @@ const googleTime = (dateTime: string, date: string): string => {
   return formatJsonTimestamp(new Date(0));
 };
 
-const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<EventList> => {
-  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=100";
-  if (syncToken) {url += "&syncToken=" + encodeURIComponent(syncToken);}
-  else {
-    const since = new Date(ctx.now.getTime() - 90 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-    url += "&singleEvents=true&timeMin=" + encodeURIComponent(since);
-  }
+/** Every sync reads the whole window: a sync token would never report an event that only moved into it with time. */
+const listEvents = async (ctx: Ctx, token: string, pageToken: string): Promise<EventList> => {
+  const day = (days: number): string => encodeURIComponent(new Date(ctx.now.getTime() + days * 86_400_000).toISOString());
+  let url = "https://www.googleapis.com/calendar/v3/calendars/primary/events?maxResults=2500&singleEvents=true"
+    + `&timeMin=${day(-CALENDAR_DAYS_BACK)}&timeMax=${day(CALENDAR_DAYS_AHEAD)}`;
+  if (pageToken) {url += "&pageToken=" + encodeURIComponent(pageToken);}
   const { status, body } = await getJson(ctx, token, url);
-  if (status === 410) {throw new SyncTokenInvalid();}
   if (status !== 200) {throw new Error(`calendar list failed: status ${status}`);}
   const items = rowList(body.items);
   const events = items.map((it) => {
@@ -303,12 +268,10 @@ const listEvents = async (ctx: Ctx, token: string, syncToken: string): Promise<E
       endsAt: googleTime(String(end.dateTime ?? ""), String(end.date ?? "")),
     };
   });
-  return { events, next: String(body.nextSyncToken ?? "") };
+  return { events, page: String(body.nextPageToken ?? ""),
+    calendarName: String(body.summary ?? "").trim().slice(0, 200) };
 };
 
-const revoke = async (ctx: Ctx, token: string): Promise<void> => {
-  await http(ctx)("https://oauth2.googleapis.com/revoke?token=" + encodeURIComponent(token), { method: "POST" });
-};
 
 /** Runs `task` over `items`, at most `size` at a time, keeping input order. */
 const inBatches = async <T, R>(items: Array<T>, size: number, task: (item: T) => Promise<R>): Promise<Array<R>> => {
@@ -326,30 +289,34 @@ const SYNC_SQL = `WITH msg AS (
     FROM jsonb_to_recordset($3::jsonb) AS m(id uuid, external_id text, thread_id text, sender text, subject text, snippet text, received_at timestamptz)
     ON CONFLICT (user_id, external_id) DO UPDATE SET thread_id = EXCLUDED.thread_id, sender = EXCLUDED.sender, subject = EXCLUDED.subject, snippet = EXCLUDED.snippet, received_at = EXCLUDED.received_at
   ), gone AS (
-    DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE' AND external_id IN (SELECT jsonb_array_elements_text($4::jsonb))
+    DELETE FROM calendar_events WHERE $4::boolean AND user_id = $1 AND source = 'GOOGLE' AND updated_at < $2
+      AND external_id NOT IN (SELECT e.external_id FROM jsonb_to_recordset($5::jsonb) AS e(external_id text))
   )
   INSERT INTO calendar_events (${EVENT_COLS})
   SELECT e.id, $1, 1, NULL, 'CUSTOM', e.title, e.starts_at, e.ends_at, e.time_zone, 'GOOGLE', e.external_id, '', $2, $2
   FROM jsonb_to_recordset($5::jsonb) AS e(id uuid, title text, starts_at timestamptz, ends_at timestamptz, time_zone text, external_id text)
-  ON CONFLICT (user_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, time_zone = EXCLUDED.time_zone, notes = '', revision = calendar_events.revision + 1, updated_at = EXCLUDED.updated_at`;
+  ON CONFLICT (user_id, external_id) WHERE external_id IS NOT NULL DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, time_zone = EXCLUDED.time_zone, notes = '',
+    revision = calendar_events.revision + CASE WHEN (calendar_events.title, calendar_events.starts_at, calendar_events.ends_at, calendar_events.time_zone)
+      IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.starts_at, EXCLUDED.ends_at, EXCLUDED.time_zone) THEN 1 ELSE 0 END,
+    updated_at = EXCLUDED.updated_at`;
 
-/** Every synced message and event in one round trip instead of one per row. */
-const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null): Promise<void> => {
+/** Every synced message and event in one round trip instead of one per row. `whole`: stored Google events that are not in `events` go. */
+const persistSync = async (ctx: Ctx, messages: Array<MessageMeta>, events: Array<GoogleEvent>, now: string | null, whole: boolean): Promise<void> => {
   const rows = lastById(messages).map((m) => ({
     id: crypto.randomUUID(), external_id: m.id, thread_id: m.threadId, sender: m.sender, subject: maskResidentNumbers(m.subject), snippet: maskResidentNumbers(m.snippet), received_at: m.receivedAt,
   }));
   const latest = lastById(events);
-  const cancelled = latest.filter((ev) => ev.status === "cancelled").map((ev) => ev.id);
   const upserts = latest.filter((ev) => ev.status !== "cancelled").map((ev) => ({
     id: crypto.randomUUID(), title: maskResidentNumbers(ev.summary), starts_at: ev.startsAt, time_zone: ev.timeZone || "UTC", external_id: ev.id,
     ends_at: Date.parse(ev.endsAt) <= Date.parse(ev.startsAt) ? formatJsonTimestamp(new Date(Date.parse(ev.startsAt) + 3_600_000)) : ev.endsAt,
   }));
-  await query(ctx.deps.query, SYNC_SQL, [ctx.user.id, now, JSON.stringify(rows), JSON.stringify(cancelled), JSON.stringify(upserts)]);
+  await query(ctx.deps.query, SYNC_SQL, [ctx.user.id, now, JSON.stringify(rows), whole, JSON.stringify(upserts)]);
 };
 
 // Routes.
 
-export const googleStatus = async (ctx: Ctx): Promise<Response> => data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+export const googleStatus = async (ctx: Ctx): Promise<Response> =>
+  data(200, { ...statusOf(ctx, await loadIntegration(ctx)), ...await consentStatus(ctx, "calendar") }, ctx.rid);
 
 export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   const { values } = await strictBody(ctx.request, {
@@ -364,15 +331,17 @@ export const googleConnect = async (ctx: Ctx): Promise<Response> => {
   if (!values.codeChallenge) {throw fieldError("codeChallenge", "required");}
   const redirectUri = String(values.redirectUri);
   if (redirectUri !== APP_CALLBACK && !WEB_CALLBACK.test(redirectUri)) {throw fieldError("redirectUri", "not allowed");}
+  await requireConnectionConsent(ctx, "calendar");
   const state = randomToken();
-  const callbackUrl = ctx.url.origin + "/api/v1/integrations/google/callback";
+  const callbackUrl = callbackOrigin(ctx) + "/api/v1/integrations/google/callback";
   const expiresAt = addMs(ctx, STATE_TTL_MS);
   await query(ctx.deps.query,
     "INSERT INTO oauth_states (state, provider, code_challenge, redirect_uri, final_uri, expires_at, created_at, user_id, purpose) VALUES ($1,'google',$2,$3,$4,$5,$6,$7,'GOOGLE')",
     [state, values.codeChallenge, callbackUrl, redirectUri, expiresAt, ts(ctx.now), ctx.user.id]);
   const params = new URLSearchParams({
     client_id: String(ctx.env.GOOGLE_CLIENT_ID), redirect_uri: callbackUrl, response_type: "code", state,
-    scope: SCOPE_GMAIL + " " + SCOPE_CALENDAR, access_type: "offline", prompt: "consent",
+    // D5: Gmail is asked for only while its beta flag is on (off in production until Google verification).
+    scope: gmailBeta(ctx) ? SCOPE_GMAIL + " " + SCOPE_CALENDAR : SCOPE_CALENDAR, access_type: "offline", prompt: "consent",
   });
   return data(200, { authorizationUrl: AUTH_URL + "?" + params.toString(), state, expiresAt }, ctx.rid);
 };
@@ -389,6 +358,10 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
   if (ctx.now.getTime() > Date.parse(String(ts(rec.expires_at))) || rec.purpose !== "GOOGLE" || (rec.user_id === null || rec.user_id === undefined)) {
     throw unauthenticated("state expired");
   }
+  const appCallback = rec.final_uri ? String(rec.final_uri) : APP_CALLBACK;
+  if (ctx.url.searchParams.get("error") || !code) {
+    return appRedirect(appCallback, { status: "error", reason: "authorization_denied", state }, ctx.rid);
+  }
   const userId = String(rec.user_id);
   let tokens: Tokens;
   try {
@@ -397,16 +370,15 @@ export const googleCallback = async (ctx: Ctx): Promise<Response> => {
       code, redirect_uri: String(rec.redirect_uri), grant_type: "authorization_code",
     });
   } catch {
-    throw providerError("provider token exchange failed");
+    return appRedirect(appCallback, { status: "error", reason: "exchange_failed", state }, ctx.rid);
   }
   const payload = pyJson({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, scope: tokens.scope, expiresIn: tokens.expiresIn });
-  const sealed = await seal(key, payload, userId);
+  const sealed = await seal(key, payload, userId, PURPOSE);
   const integrationCode = randomToken();
   await query(ctx.deps.query,
     "INSERT INTO integration_codes (code, user_id, code_challenge, payload, expires_at, used_at, created_at) VALUES ($1,$2,$3,$4::jsonb,$5,NULL,$6)",
     [integrationCode, userId, rec.code_challenge, JSON.stringify({ ciphertext: sealed.ct, nonce: sealed.nonce }), addMs(ctx, CODE_TTL_MS), ts(ctx.now)]);
-  const target = (rec.final_uri ? String(rec.final_uri) : APP_CALLBACK) + "?code=" + integrationCode;
-  return new Response(null, { status: 302, headers: { location: target, "x-request-id": ctx.rid } });
+  return appRedirect(appCallback, { code: integrationCode, state }, ctx.rid);
 };
 
 export const googleComplete = async (ctx: Ctx): Promise<Response> => {
@@ -427,12 +399,12 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   let payload: Row;
   try {
     const bundle = objectOf(rec.payload);
-    payload = objectOf(JSON.parse(await open(key, bundle.ciphertext, bundle.nonce, ctx.user.id)));
+    payload = objectOf(JSON.parse(await open(key, bundle.ciphertext, bundle.nonce, ctx.user.id, PURPOSE)));
   } catch {
     throw new HttpError(500, "INTERNAL", "internal error");
   }
   const now = ts(ctx.now);
-  const access = await seal(key, String(payload.accessToken), ctx.user.id);
+  const access = await seal(key, String(payload.accessToken), ctx.user.id, PURPOSE);
   const gi: NewIntegration = {
     access_ciphertext: access.ct, access_nonce: access.nonce, refresh_ciphertext: null, refresh_nonce: null,
     scopes: String(payload.scope ?? "").split(/\s+/).filter(Boolean), token_expires_at: null,
@@ -440,32 +412,55 @@ export const googleComplete = async (ctx: Ctx): Promise<Response> => {
   };
   if (payload.expiresIn) {gi.token_expires_at = addMs(ctx, Number(payload.expiresIn) * 1000);}
   if (payload.refreshToken) {
-    const refresh = await seal(key, String(payload.refreshToken), ctx.user.id);
+    const refresh = await seal(key, String(payload.refreshToken), ctx.user.id, PURPOSE);
     gi.refresh_ciphertext = refresh.ct;
     gi.refresh_nonce = refresh.nonce;
   }
   const marked = await query(ctx.deps.query, "UPDATE integration_codes SET used_at = $2 WHERE code = $1 AND used_at IS NULL", [code, now]);
   if (!marked.rowCount) {throw unauthenticated("code expired or already used");}
   await putIntegration(ctx, gi);
-  return data(200, statusOf(ctx, await loadIntegration(ctx)), ctx.rid);
+  // The new connection may be another account; the next sync names it.
+  await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = NULL WHERE user_id = $1", [ctx.user.id]);
+  return googleStatus(ctx);
 };
 
 export const googleDisconnect = async (ctx: Ctx): Promise<Response> => {
   const gi = await loadIntegration(ctx);
   if (!gi) {return noContent(ctx.rid);}
-  let key: CryptoKey | null;
-  try { key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null; } catch { key = null; }
-  try {
-    if (!key) {throw new Error("no cipher");}
-    await revoke(ctx, await open(key, gi.access_ciphertext, gi.access_nonce, ctx.user.id));
-  } catch {
-    if (key && gi.refresh_ciphertext) {
-      try { await revoke(ctx, await open(key, gi.refresh_ciphertext, gi.refresh_nonce, ctx.user.id)); } catch { /* best effort, as in Python */ }
+  const sealed = gi.refresh_ciphertext && gi.refresh_nonce
+    ? { ct: String(gi.refresh_ciphertext), nonce: String(gi.refresh_nonce) }
+    : { ct: String(gi.access_ciphertext), nonce: String(gi.access_nonce) };
+  const revocationId = crypto.randomUUID();
+  const work = async (q: Query): Promise<void> => {
+    await query(q,
+      "INSERT INTO oauth_revocations (id, user_id, provider, token_ciphertext, token_nonce, attempts, next_attempt_at, created_at) VALUES ($1,$2,'google',decode($3,'base64'),decode($4,'base64'),0,$5,$6)",
+      [revocationId, ctx.user.id, sealed.ct, sealed.nonce, addMs(ctx, 3_600_000), ts(ctx.now)]);
+    await query(q,
+      "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE') DELETE FROM google_integrations WHERE user_id = $1",
+      [ctx.user.id]);
+    await query(q, "DELETE FROM google_calendar_channels WHERE user_id = $1", [ctx.user.id]);
+    await query(q, "DELETE FROM calendar_changes WHERE user_id = $1", [ctx.user.id]);
+    await withdrawConnectionConsent(q, ctx.user.id, "calendar", ctx.now);
+  };
+  await (ctx.deps.transaction ?? ((run: typeof work) => run(ctx.deps.query)))(work);
+  const drive = await one(ctx.deps.query,
+    "SELECT 1 FROM google_drive_connections WHERE user_id = $1", [ctx.user.id]);
+  if (!drive) {
+    // This was the last Google connection: older waiting revocations become due now.
+    await query(ctx.deps.query,
+      "UPDATE oauth_revocations SET next_attempt_at = $3 WHERE user_id = $1 AND provider = 'google' AND id <> $2",
+      [ctx.user.id, revocationId, ts(ctx.now)]);
+    let token: string | null = null;
+    try {
+      const key = ctx.env.TOKEN_ENCRYPTION_KEY ? await masterKey(ctx.env.TOKEN_ENCRYPTION_KEY) : null;
+      if (key) {token = await open(key, sealed.ct, sealed.nonce, ctx.user.id, PURPOSE);}
+    } catch {
+      token = null;
+    }
+    if (token !== null && await revokeGoogle(http(ctx), token)) {
+      await query(ctx.deps.query, "DELETE FROM oauth_revocations WHERE id = $1", [revocationId]);
     }
   }
-  await query(ctx.deps.query,
-    "WITH m AS (DELETE FROM google_messages WHERE user_id = $1), e AS (DELETE FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE'), s AS (DELETE FROM sources WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE') DELETE FROM google_integrations WHERE user_id = $1",
-    [ctx.user.id]);
   return noContent(ctx.rid);
 };
 
@@ -509,23 +504,25 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
       "google access token unavailable");
   }
   const messages: Array<MessageMeta> = [];
-  let events: Array<GoogleEvent> = [];
+  const events: Array<GoogleEvent> = [];
   let historyId = (gi.gmail_history_id === null || gi.gmail_history_id === undefined) ? null : String(gi.gmail_history_id);
-  let syncToken = (gi.calendar_sync_token === null || gi.calendar_sync_token === undefined) ? null : String(gi.calendar_sync_token);
+  let wholeCalendar = false;
   let gmailPageToken = "";
+  let calendarName = "";
   // A continuation call only pages Gmail; the first call of the session already synced the calendar.
   if (!continuation && gi.scopes.includes(SCOPE_CALENDAR)) {
-    let listed: EventList = { events: [], next: "" };
-    try {
-      spent += 1;
-      listed = await listEvents(ctx, token, syncToken ?? "");
-    } catch (error) {
-      if (!(error instanceof SyncTokenInvalid)) {await fail("PROVIDER_ERROR", "calendar event list failed");}
-      spent += 1;
-      try { listed = await listEvents(ctx, token, ""); } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
+    let pageToken = "";
+    for (let pages = 0; pages < 10 && !wholeCalendar; pages += 1) {
+      let listed: EventList = { events: [], page: "", calendarName: "" };
+      try {
+        spent += 1;
+        listed = await listEvents(ctx, token, pageToken);
+      } catch { await fail("PROVIDER_ERROR", "calendar event list failed"); }
+      events.push(...listed.events);
+      calendarName = listed.calendarName || calendarName;
+      pageToken = listed.page;
+      wholeCalendar = !pageToken;
     }
-    events = listed.events;
-    if (listed.next) {syncToken = listed.next;}
   }
   if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL)) {
     gmailPageToken = continuation;
@@ -556,7 +553,7 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     value: { messages: 0, events: 0, lastSyncedAt: now },
   };
   try {
-    await persistSync(ctx, messages, events, now);
+    await persistSync(ctx, messages, events, now, wholeCalendar);
     let classified = 0;
     if (gmailBeta(ctx) && gi.scopes.includes(SCOPE_GMAIL) && messages.length > 0
       && spent < SYNC_SUBREQUEST_BUDGET && (ctx.env.AI_ORIGIN || "").trim()) {
@@ -571,7 +568,10 @@ export const googleSync = async (ctx: Ctx): Promise<Response> => {
     if (classified > 0) {value.classified = classified;}
     if (gmailPageToken) {Object.assign(value, { hasMore: true, gmailPageToken });}
     result = { kind: "GOOGLE_SYNC", value };
-    await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: syncToken, last_synced_at: now, updated_at: now });
+    await putIntegration(ctx, { ...gi, gmail_history_id: historyId, calendar_sync_token: null, last_synced_at: now, updated_at: now });
+    if (calendarName) {
+      await query(ctx.deps.query, "UPDATE google_integrations SET calendar_name = $2 WHERE user_id = $1", [ctx.user.id, calendarName]);
+    }
     await query(ctx.deps.query, "UPDATE operations SET status = 'SUCCEEDED', result = $2::jsonb, updated_at = $3 WHERE id = $1",
       [op.id, JSON.stringify(result), now]);
   } catch {
@@ -702,6 +702,92 @@ export const googleEvents = async (ctx: Ctx): Promise<Response> => {
   return listPage(ctx.deps.query, ctx.rid, EVENT_COLS, "calendar_events", where, params, page, eventDto);
 };
 
+/**
+ * What fell out of the window goes, and so does everything of a user whose sync has not worked for 30 days:
+ * each sync that works stamps updated_at on every event it keeps.
+ */
+export const purgeOldGoogleEvents = async (q: Query): Promise<number> => {
+  const result = await q(`DELETE FROM calendar_events WHERE id IN (
+    SELECT id FROM calendar_events WHERE source = 'GOOGLE'
+      AND (ends_at < now() - make_interval(days => $1) OR updated_at < now() - interval '30 days') LIMIT 5000)`, [CALENDAR_DAYS_BACK]);
+  return result.rowCount ?? 0;
+};
+
+const GOOGLE_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+
+export const googleCreateEvent = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.GOOGLE_CALENDAR_ENABLED !== "true" || !termsApply(ctx)) {
+    throw new HttpError(403, "FEATURE_DISABLED", "google calendar is not enabled");
+  }
+  routerCheck(ctx);
+  const { values } = await strictBody(ctx.request, {
+    title: { kind: "str", required: true },
+    startsAt: { kind: "str", required: true },
+    endsAt: { kind: "str", required: true },
+  });
+  const title = String(values.title);
+  if (title.length < 1 || title.length > 300) {throw fieldError("title", "must be 1 to 300 characters");}
+  const startsAt = parseTimeField(String(values.startsAt), "startsAt");
+  const endsAt = parseTimeField(String(values.endsAt), "endsAt");
+  if (Date.parse(endsAt) <= Date.parse(startsAt)) {throw fieldError("endsAt", "must be after startsAt");}
+  const gi = await requireConnection(ctx);
+  if (!gi.scopes.includes(SCOPE_CALENDAR)) {throw integrationRequired();}
+  const { token: accessToken } = await accessTokenFor(ctx, gi);
+  const key = parseUuid(ctx.request.headers.get("idempotency-key") || "");
+  const eventId = (key ?? crypto.randomUUID()).replaceAll("-", "").toLowerCase();
+  const requested = {
+    id: eventId,
+    summary: title,
+    start: { dateTime: startsAt },
+    end: { dateTime: endsAt },
+  };
+  const res = await http(ctx)(GOOGLE_EVENTS, {
+    method: "POST",
+    headers: { authorization: "Bearer " + accessToken, "content-type": "application/json" },
+    body: JSON.stringify(requested),
+  });
+  let body: Row;
+  if (res.status === 409) {
+    const existing = await getJson(ctx, accessToken, GOOGLE_EVENTS + "/" + eventId);
+    if (existing.status !== 200) {throw providerError("calendar event was not added");}
+    body = existing.body;
+  } else if (res.status >= 200 && res.status < 300) {
+    body = objectOf(await res.json().catch(() => ({})));
+  } else {
+    throw providerError("calendar event was not added");
+  }
+  const start = objectOf(body.start);
+  const end = objectOf(body.end);
+  const event: GoogleEvent = {
+    id: String(body.id ?? eventId),
+    status: String(body.status ?? "confirmed"),
+    summary: String(body.summary ?? title),
+    timeZone: String(start.timeZone ?? ""),
+    startsAt: start.dateTime || start.date
+      ? googleTime(String(start.dateTime ?? ""), String(start.date ?? ""))
+      : startsAt,
+    endsAt: end.dateTime || end.date
+      ? googleTime(String(end.dateTime ?? ""), String(end.date ?? ""))
+      : endsAt,
+  };
+  const now = ts(ctx.now);
+  await persistSync(ctx, [], [event], now, false);
+  const row = await one(ctx.deps.query,
+    `SELECT ${EVENT_COLS} FROM calendar_events WHERE user_id = $1 AND source = 'GOOGLE' AND external_id = $2`,
+    [ctx.user.id, event.id]);
+  if (!row) {throw new HttpError(500, "INTERNAL", "internal error");}
+  const actor = auditActorFromRequest(ctx.request, ctx.user.id);
+  await recordAuditEvent(ctx.deps.query, {
+    eventCode: "calendar.event.created",
+    trigger: actor.kind === "bot_turn" ? "bot_turn" : "user",
+    step: "googleCreateEvent",
+    actor,
+    targetId: String(row.id),
+    args: { title, startsAt, endsAt },
+  });
+  return data(201, eventDto(row), ctx.rid);
+};
+
 export const googleLinkMessage = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   const id = parseUuid(idRaw);
   const { values } = await strictBody(ctx.request, { applicationId: { kind: "uuid", required: true } });
@@ -731,6 +817,7 @@ export const dispatchIntegrations = async (ctx: Ctx, path: string): Promise<Resp
   if (path === base + "/sync" && method === "POST") {return googleSync(ctx);}
   if (path === base + "/messages" && method === "GET") {return googleMessages(ctx);}
   if (path === base + "/events" && method === "GET") {return googleEvents(ctx);}
+  if (path === base + "/events" && method === "POST") {return googleCreateEvent(ctx);}
   const message = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)$/);
   if (message && method === "GET") {return googleMessage(ctx, message[1]);}
   const link = path.match(/^\/api\/v1\/integrations\/google\/messages\/([^/]+)\/link$/);

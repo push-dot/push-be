@@ -140,3 +140,26 @@ test("conversation memory is forgotten by the clear route, by opting out and wit
   assert.equal(await turnsOf(user.id), 0, "opting out deletes what was kept");
   assert.equal(await turnsOf(stranger.id), 1);
 });
+
+test("a user lists and deletes topic notes, and forgetting everything takes them too", async (t) => {
+  if (!db) {return t.skip(SKIP);}
+  const user = await db.person("FREE");
+  const stranger = await db.person("FREE");
+  const note = async (slug: string, title: string): Promise<string> => {
+    const id = crypto.randomUUID();
+    await db!.pg.query("INSERT INTO user_memory_topics (id, user_id, slug, title, body) VALUES ($1, $2, $3, $4, '내용')", [id, user.id, slug, title]);
+    return id;
+  };
+  const pay = await note("pay", "연봉");
+  await note("place", "근무지");
+
+  const listed = await db.call(user, "GET", "/me/memory-topics");
+  assert.equal(listed.status, 200);
+  assert.match(JSON.stringify(listed.body.data), /"title":"연봉","body":"내용","botId":null/);
+  assert.deepEqual((await db.call(stranger, "GET", "/me/memory-topics")).body.data, []);
+  assert.equal((await db.call(stranger, "DELETE", `/me/memory-topics/${pay}`)).status, 404);
+  assert.equal((await db.call(user, "DELETE", `/me/memory-topics/${pay}`)).status, 204);
+  assert.equal((await db.call(user, "DELETE", `/me/memory-topics/${pay}`)).status, 404);
+  assert.equal((await db.call(user, "DELETE", "/me/memories")).status, 204);
+  assert.deepEqual((await db.call(user, "GET", "/me/memory-topics")).body.data, []);
+});

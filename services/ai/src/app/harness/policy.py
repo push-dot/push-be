@@ -74,13 +74,21 @@ ALWAYS_ASK_TOOLS = frozenset(
         "apply_to_posting",
         "accept_offer",
         "change_applicant_stage",
+        "propose_followup",
         "watch_calendar",
+        "create_google_event",
     }
 )
 
 # A browser submit leaves Push and cannot be undone, so it always shows a card, BYPASS included.
 # Kept separate from ALWAYS_ASK_TOOLS so the registry test keeps its original meaning.
 BROWSER_SUBMIT_TOOLS = frozenset({"site_submit", "submit_form"})
+
+
+# Asks in every mode too. open_code_session: the whole task text leaves the chat, so the user reads it first.
+# create_calendar_event: the Bot may put an entry in the calendar in place of something it cannot do, and that needs
+# the user's yes. Not in ALWAYS_ASK_TOOLS: core has no approval route for it, the app adds entries itself.
+OFFER_FIRST = frozenset({"create_calendar_event", "open_code_session"})
 
 
 # Own-data writes that still show a card in every mode except BYPASS, which turns cards off.
@@ -103,6 +111,7 @@ EXTERNAL_SEND_TOOLS = frozenset(
         "update_published_posting",
         "publish_posting",
         "close_posting",
+        "create_google_event",
         "site_submit",
         "submit_form",
         "fill_form",
@@ -136,6 +145,7 @@ def standing_options(
         tool in ALWAYS_ASK_TOOLS
         or tool in BROWSER_SUBMIT_TOOLS
         or tool in ASK_UNLESS_BYPASS
+        or tool in OFFER_FIRST
         or tool in EXTERNAL_SEND_TOOLS
     ):
         return False
@@ -193,7 +203,7 @@ def decide(
     on its own, whatever the access mode says (F-40)."""
     origin_ = origin if isinstance(origin, Origin) else Origin(origin)
     exposure_ = exposure if isinstance(exposure, Exposure) else Exposure(exposure)
-    if tool in ALWAYS_ASK_TOOLS or tool in BROWSER_SUBMIT_TOOLS:
+    if tool in ALWAYS_ASK_TOOLS or tool in BROWSER_SUBMIT_TOOLS or tool in OFFER_FIRST:
         return Decision.ASK
     if tool in ASK_UNLESS_BYPASS and mode is not AccessMode.BYPASS:
         return Decision.ASK

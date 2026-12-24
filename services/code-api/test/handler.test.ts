@@ -6,6 +6,7 @@ import type { CodeDeps } from "../src/handler.ts";
 import { toolEnv } from "../src/durable.ts";
 import { allowedModels } from "../src/models.ts";
 import { MemoryNonceStore } from "../src/nonce.ts";
+import type { TransferState } from "../src/transfer.ts";
 import { MockRunner } from "./mock-runner.ts";
 import { localHost, SessionRuntime } from "../src/session.ts";
 import type { ToolEnv } from "../src/session.ts";
@@ -19,7 +20,8 @@ function app(runner = new MockRunner()) {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -75,6 +77,33 @@ test("creating, listing, and reading a session follows the signed user", async (
   assert.equal(one.status, 200);
   const stranger = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${body.data.id}`, "", { userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }));
   assert.equal(stranger.status, 404);
+});
+
+test("session create, list, and read expose the last run outcome and endedAt", async () => {
+  const api = app();
+  const created = await api.call(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Outcome", text: "ship it" })));
+  assert.equal(created.status, 201);
+  const body = await read<{ data: { id: string; outcome: string | null; endedAt: string | null } }>(created);
+  assert.ok("outcome" in body.data);
+  assert.ok("endedAt" in body.data);
+
+  let detail: { data: { status: string; outcome: string | null; endedAt: string | null } } | null = null;
+  for (let i = 0; i < 100; i += 1) {
+    const res = await api.call(await signedRequest("GET", `/api/v1/code/sessions/${body.data.id}`, ""));
+    detail = await read<{ data: { status: string; outcome: string | null; endedAt: string | null } }>(res);
+    if (detail.data.status === "completed") {break;}
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+  }
+  assert.equal(detail?.data.status, "completed");
+  assert.equal(detail?.data.outcome, "succeeded");
+  assert.equal(detail?.data.endedAt, NOW.toISOString());
+
+  const listed = await api.call(await signedRequest("GET", "/api/v1/code/sessions", ""));
+  const list = await read<{ data: Array<{ id: string; outcome: string | null; endedAt: string | null }> }>(listed);
+  assert.deepEqual(
+    list.data.map((session) => ({ id: session.id, outcome: session.outcome, endedAt: session.endedAt })),
+    [{ id: body.data.id, outcome: "succeeded", endedAt: NOW.toISOString() }],
+  );
 });
 
 test("an internal create is rejected for a user audience and a mismatched user", async () => {
@@ -150,7 +179,8 @@ test("a failed start is deleted so the same idempotency key runs on retry", asyn
   const runtime = new SessionRuntime(store, mock, () => NOW, tools);
   let fail = true;
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: {
       fetch: async (request) => {
@@ -233,11 +263,42 @@ test("a bad percent-encoding in a plugin id is a 404", async () => {
   assert.equal(res.status, 404);
 });
 
+test("a GPT model needs the current AI transfer notice, on create and on a follow-up; other models do not", async () => {
+  const store = new MemoryStore();
+  const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
+  let transfer: TransferState = { agreed: true, needs: "2.0" };
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(),
+    termsOf: async () => "1.4", transferOf: () => Promise.resolve(transfer), nonces: new MemoryNonceStore(),
+    keyStateOf: async () => null,
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const send = async (path: string, body: { title?: string; model?: string; text?: string }) => handle(await signedRequest("POST", path, JSON.stringify(body)), env, deps);
+  const gpt = { title: "GPT", model: "openai/gpt-6-luna" };
+  type Refused = { error: { code: string; details: { version?: string } | null } };
+
+  const old = await send("/api/v1/code/sessions", gpt);
+  assert.equal(old.status, 403);
+  const refused = await read<Refused>(old);
+  assert.deepEqual([refused.error.code, refused.error.details?.version], ["AI_TRANSFER_UPDATE_REQUIRED", "2.0"]);
+  assert.equal((await send("/api/v1/code/sessions", { title: "Claude", model: "anthropic/claude-haiku-5-5" })).status, 201);
+
+  transfer = { agreed: true, needs: null };
+  const made = await send("/api/v1/code/sessions", gpt);
+  assert.equal(made.status, 201);
+  const { data: session } = await read<{ data: { id: string } }>(made);
+  transfer = { agreed: false, needs: "2.0" };
+  const follow = await send(`/api/v1/code/sessions/${session.id}/messages/stream`, { text: "go on" });
+  assert.equal(follow.status, 403);
+  assert.equal((await read<Refused>(follow)).error.code, "CONSENT_REQUIRED");
+});
+
 test("a live BASIC plan is refused when the signature still says PRO", async () => {
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: localHost(runtime),
     now: () => NOW,
@@ -259,7 +320,7 @@ test("without the AI transfer agreement no session starts, and the next message 
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
   let agreed = true;
   const deps: CodeDeps = {
-    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), agreedOf: async () => agreed,
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), termsOf: async () => "1.4", transferOf: async () => ({ agreed, needs: null }), keyStateOf: async () => null,
   };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const created = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "Agreed" })), env, deps);
@@ -387,7 +448,8 @@ test("session files come from core as the session user, filtered and capped", as
   const store = new MemoryStore();
   const runtime = new SessionRuntime(store, new MockRunner(), () => NOW, tools);
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
     tools: { secret: "core-secret", origin: "https://gateway.example", fetchImpl: coreFetch, nowMs: () => NOW.getTime() },
   };
@@ -459,7 +521,8 @@ test("the client's abort reaches the session host on a message stream", async ()
   const store = new MemoryStore();
   const signals: Array<AbortSignal> = [];
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store,
     host: {
       fetch: async (request) => {
@@ -490,7 +553,8 @@ function data204(_request: Request): Response {
 test("Code is off on production until CODE_ENABLED: nothing starts, reading still works", async () => {
   const store = new MemoryStore();
   const deps: CodeDeps = {
-    agreedOf: async () => true,
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }),
+    keyStateOf: async () => null,
     store, host: localHost(new SessionRuntime(store, new MockRunner(), () => NOW, tools)),
     now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
   };
@@ -501,4 +565,93 @@ test("Code is off on production until CODE_ENABLED: nothing starts, reading stil
   const listed = await handle(await signedRequest("GET", "/api/v1/code/sessions", ""), env, deps);
   assert.equal(listed.status, 200);
   assert.deepEqual((await read<{ data: Array<unknown> }>(listed)).data, []);
+});
+
+test("own key: the source is chosen like the model, needs a saved key of the model's company, and never falls back", async () => {
+  const store = new MemoryStore();
+  const runner = new MockRunner();
+  const runtime = new SessionRuntime(store, runner, () => NOW, tools);
+  let state: "OK" | "REFUSED" | null = null;
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async (_userId, company) => (company === "ANTHROPIC" ? state : null),
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  type Answer = { data?: { id: string; keySource: string }; error?: { code: string; details: { company?: string; reason?: string } | null } };
+  const send = async (path: string, body: Record<string, string>, extra: Parameters<typeof signedRequest>[3] = {}) => {
+    const res = await handle(await signedRequest("POST", path, JSON.stringify(body), extra), env, deps);
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) {return { status: res.status, body: {}, text: await text(res) };}
+    return { status: res.status, body: await read<Answer>(res), text: "" };
+  };
+  const own = { title: "Own", keySource: "OWN_KEY", model: "anthropic/claude-sonnet-5-5" };
+  const none = await send("/api/v1/code/sessions", own);
+  assert.deepEqual([none.status, none.body.error?.code, none.body.error?.details], [409, "CODE_KEY_REQUIRED", { company: "ANTHROPIC" }]);
+  state = "REFUSED";
+  assert.equal((await send("/api/v1/code/sessions", own)).body.error?.code, "CODE_KEY_REFUSED");
+  state = "OK";
+  const credits = await send("/api/v1/code/sessions", { ...own, model: "deepseek/deepseek-v4.1-flash-1017" });
+  assert.deepEqual([credits.status, credits.body.error?.code, credits.body.error?.details?.reason], [403, "MODEL_NOT_ALLOWED", "OWN_KEY"]);
+  assert.equal((await send("/api/v1/code/sessions", { ...own, keySource: "MINE" })).status, 400);
+  assert.equal((await send("/api/v1/code/sessions", { title: "Plain" })).body.data?.keySource, "CREDITS");
+
+  const made = await send("/api/v1/code/sessions", own);
+  assert.deepEqual([made.status, made.body.data?.keySource], [201, "OWN_KEY"]);
+  const id = made.body.data?.id ?? "";
+  const stream = `/api/v1/code/sessions/${id}/messages/stream`;
+  // The session keeps the source, so a model of credits only is refused until the user chooses credits.
+  assert.equal((await send(stream, { text: "go", model: "deepseek/deepseek-v4.1-flash-1017" })).body.error?.code, "MODEL_NOT_ALLOWED");
+  assert.equal((await send(stream, { text: "go" })).status, 200);
+  assert.equal(runner.seen.at(-1)?.ownKey, true);
+  assert.equal((await send(stream, { text: "go", keySource: "CREDITS" })).status, 200);
+  assert.equal(runner.seen.at(-1)?.ownKey, false);
+  assert.equal((await store.getSession(id))?.keySource, "CREDITS");
+  // A session core opens for the Bot always runs on credits.
+  const bot = await send("/internal/code/sessions", { ...own, userId: USER }, { audience: "internal" });
+  assert.equal(bot.body.data?.keySource, "CREDITS");
+});
+
+test("core ends a running turn whose key was deleted; the app cannot", async () => {
+  const store = new MemoryStore();
+  const ends: Array<string> = [];
+  const stopped = new AbortController();
+  const running = new Promise<void>((resolve) => { stopped.signal.addEventListener("abort", () => { resolve(); }); });
+  const runtime = new SessionRuntime(store, {
+    run: async () => { await running; return "completed"; },
+    endOwnRun: (code) => { ends.push(code); stopped.abort(); },
+  }, () => NOW, tools);
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null,
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const made = await handle(await signedRequest("POST", "/api/v1/code/sessions", JSON.stringify({ title: "x", text: "go" })), env, deps);
+  const { data: session } = await read<{ data: { id: string } }>(made);
+  const path = `/internal/code/sessions/${session.id}/end`;
+  const send = async (extra: Parameters<typeof signedRequest>[3], code = "CODE_KEY_DELETED") =>
+    (await handle(await signedRequest("POST", path, JSON.stringify({ code }), extra), env, deps)).status;
+  assert.equal(await send({}), 401);
+  assert.equal(await send({ audience: "internal" }, "RUN_FAILED"), 400);
+  assert.equal(await send({ audience: "internal", userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" }), 404);
+  assert.deepEqual(ends, []);
+  assert.equal(await send({ audience: "internal" }), 202);
+  assert.deepEqual(ends, ["CODE_KEY_DELETED"]);
+});
+
+test("a user terms 1.4 do not apply to gets the answers of Code switched off, and can still stop a run", async () => {
+  const { store, runner } = app();
+  const runtime = new SessionRuntime(store, runner, () => NOW, tools);
+  const deps: CodeDeps = {
+    store, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(),
+    transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, termsOf: async () => "1.3",
+  };
+  const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
+  const code = async (method: string, path: string, body: string, extra: Parameters<typeof signedRequest>[3] = {}): Promise<string | undefined> => {
+    const res = await handle(await signedRequest(method, path, body, extra), env, deps);
+    return (await read<{ error?: { code: string } }>(res)).error?.code;
+  };
+  const id = "00000000-0000-4000-8000-0000000000c1";
+  assert.equal(await code("POST", "/api/v1/code/sessions", "{}"), "CODE_UNAVAILABLE");
+  assert.equal(await code("GET", "/api/v1/code/sessions", ""), undefined);
+  assert.notEqual(await code("POST", `/api/v1/code/sessions/${id}/stream/cancel`, ""), "CODE_UNAVAILABLE");
+  assert.notEqual(await code("POST", `/internal/code/sessions/${id}/end`, JSON.stringify({ code: "CODE_KEY_DELETED" }), { audience: "internal" }), "CODE_UNAVAILABLE");
 });

@@ -1,13 +1,14 @@
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { isUndefinedColumn, one, query } from "../db.ts";
-import { objectKeyOf, readFile, requireFilesBucket, sourceKey } from "../files.ts";
-import { HttpError, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
+import { objectKeyOf, readFile, requireFilesBucket } from "../files.ts";
+import { HttpError, codePoints, data, downloadHeaders, fieldError, noContent, pageBody, requireUuid } from "../http.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import { pageOf, ts } from "../page.ts";
 import { encodeCursor, parseUtc } from "../time.ts";
 import type { Ctx } from "../types.ts";
-import { fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
-import { DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, normalizeText, sniffDocument } from "../upload-rules.ts";
+import { checkPdf } from "../pdf-check.ts";
+import { checkedFileName, fileNameHeader, isMultipart, mimeBody, rawMimeType, readCapped, tooLarge } from "../upload-body.ts";
+import { DEVICE_TEXT_MAX_CHARS, DOCUMENT_MAX_BYTES, FORM_OVERHEAD_BYTES, assertStorageRoom, declaredTooLarge, isPdf, isReadableText, normalizeText, sniffDocument } from "../upload-rules.ts";
 import { readObject, textOf } from "./recruiting-shared.ts";
 
 type Row = NonNullable<Awaited<ReturnType<typeof one>>>;
@@ -17,12 +18,40 @@ export const SOURCE_UPLOAD_BODY_CAP = DOCUMENT_MAX_BYTES + FORM_OVERHEAD_BYTES;
 const hex = (buf: ArrayBuffer): string => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
 type SourceUpload = { kind: string; fileName: string; mime: string; bytes: Uint8Array<ArrayBuffer> };
+/** A scan the phone read before the upload. No bytes: the file stayed on the phone because its text holds a number. */
+type DeviceUpload = { kind: string; fileName: string; bytes: Uint8Array<ArrayBuffer> | null; text: string; pageCount: number };
 
-const readMultipart = async (request: Request): Promise<SourceUpload> => {
+const DEVICE_MAX_PAGES = 20;
+
+const readDevice = async (form: FormData, kind: string): Promise<DeviceUpload> => {
+  if (form.get("textSource") !== "DEVICE") {throw fieldError("textSource", "must be DEVICE");}
+  const field = (name: string): string => {
+    const value = form.get(name);
+    if (typeof value !== "string" || value === "") {throw fieldError(name, "required");}
+    return value;
+  };
+  const fileName = checkedFileName(field("fileName"), "fileName");
+  const text = field("text").replaceAll("\r\n", "\n").replaceAll("\0", "");
+  if (codePoints(text) > DEVICE_TEXT_MAX_CHARS) {throw fieldError("text", `must be at most ${DEVICE_TEXT_MAX_CHARS} characters`);}
+  const pageCount = Number(field("pageCount"));
+  if (!Number.isInteger(pageCount) || pageCount < 1 || pageCount > DEVICE_MAX_PAGES) {throw fieldError("pageCount", `must be 1-${DEVICE_MAX_PAGES}`);}
+  const found = field("residentNumberFound");
+  if (found !== "true" && found !== "false") {throw fieldError("residentNumberFound", "must be true or false");}
+  if (found === "true") {return { kind, fileName, bytes: null, text, pageCount };}
+  const file = form.get("file");
+  if (!(file instanceof File)) {throw fieldError("file", "required without a number in the text");}
+  if (file.size > DOCUMENT_MAX_BYTES) {throw tooLarge();}
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (!isPdf(bytes)) {throw fieldError("file", "must be a PDF");}
+  return { kind, fileName, bytes, text, pageCount };
+};
+
+const readMultipart = async (request: Request): Promise<SourceUpload | DeviceUpload> => {
   if (declaredTooLarge(request, DOCUMENT_MAX_BYTES)) {throw tooLarge();}
   const form = await request.formData();
   const kind = form.get("kind");
   if (!kind || typeof kind !== "string") {throw fieldError("kind", "required");}
+  if (form.has("textSource")) {return readDevice(form, kind);}
   const file = form.get("file");
   if (!(file instanceof File)) {throw fieldError("file", "required");}
   if (file.size > DOCUMENT_MAX_BYTES) {throw tooLarge();}
@@ -46,36 +75,74 @@ const maskedText = (bytes: Uint8Array<ArrayBuffer> | null): Uint8Array<ArrayBuff
   return masked === text ? bytes : new TextEncoder().encode(masked);
 };
 
-export const createSource = async (ctx: Ctx): Promise<Response> => {
-  const { kind, fileName: name, mime: declared, bytes } = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
-  const fileName = maskResidentNumbers(name);
-  const mime = sniffDocument(bytes, declared);
-  if (mime === null) {throw fieldError("file", "unsupported file type " + declared);}
-  const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(bytes)) : bytes;
-  if (payload === null) {throw fieldError("file", "unsupported file type " + declared);}
-  await assertStorageRoom(ctx.deps.query, ctx.user.id, payload.length);
-  const sha = hex(await crypto.subtle.digest("SHA-256", payload));
-  const id = crypto.randomUUID();
-  const docKind = kind.trim().slice(0, 40) || null;
-  const bucket = requireFilesBucket(ctx.env.FILES);
-  const objectKey = sourceKey(ctx.user.id, id);
-  await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
-  const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
+/** What a source row holds. text and pageCount: of a scan the phone read. */
+type NewSource = { fileName: string; mime: string; payload: Uint8Array<ArrayBuffer>; quality: string; text: string | null; pageCount: number | null; removed: string | null };
+
+const unreadable = (field: string): HttpError =>
+  new HttpError(422, "UNREADABLE_SOURCE", "the source has no readable text", { field, textQuality: "UNREADABLE" });
+
+const fromFile = async (ctx: Ctx, upload: SourceUpload): Promise<NewSource> => {
+  const mime = sniffDocument(upload.bytes, upload.mime);
+  if (mime === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
+  const payload = mime === "text/plain" || mime === "text/markdown" ? maskedText(normalizeText(upload.bytes)) : upload.bytes;
+  if (payload === null) {throw fieldError("file", "unsupported file type " + upload.mime);}
+  if (mime === "application/pdf" && !(await checkPdf(ctx, payload)).readable) {throw unreadable("file");}
+  return { fileName: maskResidentNumbers(upload.fileName), mime, payload, quality: "UNKNOWN", text: null, pageCount: null, removed: null };
+};
+
+/** The phone masked its text already; here it is masked again and the text inside the PDF is checked. With a number only the masked text is kept. */
+const fromDevice = async (ctx: Ctx, upload: DeviceUpload): Promise<NewSource> => {
+  const text = maskResidentNumbers(upload.text);
+  if (!isReadableText(text)) {throw unreadable("text");}
+  const fileName = maskResidentNumbers(upload.fileName);
+  if (upload.bytes !== null && text === upload.text && !(await checkPdf(ctx, upload.bytes)).residentNumber) {
+    return { fileName, mime: "application/pdf", payload: upload.bytes, quality: "READABLE", text, pageCount: upload.pageCount, removed: null };
+  }
+  return {
+    fileName: fileName.replace(/\.[^.]{1,5}$/, "") + ".txt", mime: "text/plain", payload: new TextEncoder().encode(text),
+    quality: "READABLE", text: null, pageCount: null, removed: "RESIDENT_NUMBER",
+  };
+};
+
+/** The row of a new file. When it cannot be written, the object is queued for deletion. */
+const insertSource = async (ctx: Ctx, stored: Array<unknown>, objectKey: string, docKind: string | null, { quality, text, pageCount, removed }: NewSource): Promise<void> => {
   try {
     try {
-      await query(ctx.deps.query,
+      await (quality === "UNKNOWN" ? query(ctx.deps.query,
         "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
-        [...stored, docKind]);
+        [...stored, docKind]) : query(ctx.deps.query,
+        "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key, doc_kind, text_quality, ocr_text, page_count, original_removed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+        [...stored, docKind, quality, text, pageCount, removed]));
     } catch (error) {
-      if (!isUndefinedColumn(error)) {throw error;}
+      // Without its columns the text of a scan would be lost.
+      if (!isUndefinedColumn(error) || quality !== "UNKNOWN") {throw error;}
       await query(ctx.deps.query,
         "INSERT INTO sources (id, user_id, file_name, mime_type, size, sha256, path, status, created_at, object_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         stored);
     }
   } catch (error) {
-    await bucket.delete(objectKey).catch(() => undefined);
+    await query(ctx.deps.query, "INSERT INTO file_purges (object_key) VALUES ($1) ON CONFLICT (object_key) DO NOTHING", [objectKey]).catch(() => undefined);
     throw error;
   }
+};
+
+export const createSource = async (ctx: Ctx): Promise<Response> => {
+  const upload = await (isMultipart(ctx.request) ? readMultipart(ctx.request) : readRaw(ctx.request));
+  const source = await ("text" in upload ? fromDevice(ctx, upload) : fromFile(ctx, upload));
+  const { fileName, mime, payload, quality, removed } = source;
+  const sha = hex(await crypto.subtle.digest("SHA-256", payload));
+  const objectKey = `sources/${ctx.user.id}/sha256/${sha}`;
+  const same = (await query(ctx.deps.query, "SELECT 1 FROM sources WHERE user_id = $1 AND object_key = $2 LIMIT 1", [ctx.user.id, objectKey])).rows;
+  await assertStorageRoom(ctx.deps.query, ctx.user.id, same.length > 0 ? 0 : payload.length);
+  // Always a new entry, also for the same file: a client deletes the id it got when the person cancels the upload.
+  const id = crypto.randomUUID();
+  const docKind = upload.kind.trim().slice(0, 40) || null;
+  const bucket = requireFilesBucket(ctx.env.FILES);
+  // A queued purge may already have picked this key; drop it before the row that uses it lands.
+  await query(ctx.deps.query, "DELETE FROM file_purges WHERE object_key = $1", [objectKey]);
+  await bucket.put(objectKey, payload, { httpMetadata: { contentType: mime } });
+  const stored = [id, ctx.user.id, fileName, mime, payload.length, sha, `db://sources/${id}`, "STORED", ctx.now.toISOString(), objectKey];
+  await insertSource(ctx, stored, objectKey, docKind, source);
   const { jobId } = await enqueueJob(ctx.deps.query, {
     now: ctx.now,
     type: "ingest",
@@ -86,7 +153,7 @@ export const createSource = async (ctx: Ctx): Promise<Response> => {
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher("q:ingest"), ctx.traceId ?? ctx.rid);
   return data(201, {
     id, fileName, mimeType: mime, size: payload.length, sha256: sha, status: "STORED",
-    textQuality: "UNKNOWN", jobId,
+    textQuality: quality, originalRemovedReason: removed, jobId,
   }, ctx.rid);
 };
 
@@ -202,7 +269,7 @@ export const getSourceContent = async (ctx: Ctx, idRaw: string): Promise<Respons
  * Career evidence that cites a source keeps the source. The CTE `used` counts that evidence of the
  * caller $1 for the source $2, and a statement that removes the source does so only when `used.n = 0`.
  */
-export const CITING_EVIDENCE = "used AS (SELECT count(*)::int AS n FROM career_evidence WHERE user_id = $1 AND provenance->>'sourceId' = $2::uuid::text)";
+export const CITING_EVIDENCE = "used AS (SELECT count(*)::int AS n FROM career_evidence WHERE user_id = $1 AND NOT archived AND provenance->>'sourceId' = $2::uuid::text)";
 
 export const refuseCited = (used: unknown): void => {
   if (Number(used) > 0) {

@@ -10,7 +10,7 @@
 import { CODE_ATTACHMENTS_PATH, applyCodeHeaders, maxBodyBytes, signCodeRequest, verifyCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
 import { CODE_PLAN_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
-import { errorResponse } from "../http.ts";
+import { errorResponse, finishError, unavailable } from "../http.ts";
 import { requireUser } from "../middleware/auth.ts";
 import type { Deps, FrontEnv } from "../types.ts";
 
@@ -59,12 +59,13 @@ export async function proxyInternalCodeSession(
       : await fetch(origin ? `${origin}${gatewayPath}` : CODE_WORKER_URL(workerPath), init);
     const out = new Headers(res.headers);
     if (!out.has("x-request-id")) {out.set("x-request-id", rid);}
+    if (res.status >= 400) {return await finishError(res, out, rid);}
     if (res.status === 204 || res.status === 205 || res.status === 304) {
       return new Response(null, { status: res.status, headers: out });
     }
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
   } catch {
-    return errorResponse(500, "INTERNAL", "internal error", rid);
+    return unavailable(rid);
   }
 }
 

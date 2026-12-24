@@ -85,6 +85,10 @@ x-ai-env: &ai-env
   CHECKPOINTER: postgres
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
+  # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
+  MEMORY_CONSENT_2_REQUIRED: ${MEMORY_CONSENT_2_REQUIRED:-}
+  # The day terms 1.4 is published (YYYY-MM-DD). Core and code-api get the same GitHub variable (ci.yml).
+  TERMS_1_4_PUBLISHED_ON: ${TERMS_1_4_PUBLISHED_ON:-}
   # The Bot and Code link to the job page instead of applying.
   APPLY_ON_WEB_ONLY: "true"
   OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
@@ -183,11 +187,12 @@ services:
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      ADMIN_TOKENS: ${ADMIN_TOKENS:-}
       DISCORD_ALERT_WEBHOOK_URL: ${DISCORD_ALERT_WEBHOOK_URL:-}
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
       ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
-      # Read only: how much of this key's limit is used (queue/alerts.py). Empty skips the check.
+      # Read only: how much of this key's limit is used (queue/alerts.py). Empty skips the check. Core reports the account's credit.
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       AI_BASE_URL: ${AI_BASE_URL:-https://openrouter.ai/api/v1}
       # POST /admin/notices pushes every device and mails every employer. Empty skips that channel.

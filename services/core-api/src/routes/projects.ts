@@ -234,11 +234,13 @@ export const createRun = async (ctx: Ctx, idRaw: string): Promise<Response> => {
     prompt: { kind: "str", required: true },
   });
   const provider = String(values.provider);
-  const dir = String(values.workingDirectory);
+  const path = String(values.workingDirectory);
   const prompt = String(values.prompt);
   const executable = EXECUTABLES.get(provider);
   if (executable === undefined) {throw fieldError("provider", "unsupported provider");}
-  if (!dir.startsWith("/")) {throw fieldError("workingDirectory", "absolute path required");}
+  if (!path.startsWith("/")) {throw fieldError("workingDirectory", "absolute path required");}
+  // A full path names the user of the computer; the folder name is enough to recognise the run.
+  const dir = path.split("/").filter(Boolean).at(-1) ?? "/";
   if (!prompt) {throw fieldError("prompt", "required");}
   const bp = await loadBlueprint(ctx, projectId);
   if (bp.state !== "SELECTED" && bp.state !== "IN_PROGRESS") {throw transition("blueprint must be selected before creating a run");}
@@ -657,10 +659,12 @@ const assertStartLimits = async (ctx: Ctx, access: string): Promise<void> => {
   if (access === "BYOK") {
     const since = new Date(ctx.now.getTime() - 86_400_000).toISOString();
     const used = await one(ctx.deps.query,
-      "SELECT count(*)::int AS n FROM cli_runs WHERE user_id = $1 AND key_mode = 'BYOK' AND started_at >= $2",
+      "SELECT count(*)::int AS n, min(started_at) AS oldest FROM cli_runs WHERE user_id = $1 AND key_mode = 'BYOK' AND started_at >= $2",
       [ctx.user.id, since]);
     if (Number(used?.n ?? 0) >= BYOK_DAILY_LIMIT) {
-      throw new HttpError(429, "BYOK_DAILY_LIMIT", "BYOK runs are limited to 5 per day");
+      throw new HttpError(429, "BYOK_DAILY_LIMIT", "BYOK runs are limited to 5 per day", {
+        retryAfterSec: Math.max(1, Math.ceil((Date.parse(String(used?.oldest)) + 86_400_000 - ctx.now.getTime()) / 1000)),
+      });
     }
   }
   const recent = await query(ctx.deps.query,
@@ -738,7 +742,7 @@ export const startActionRun = async (ctx: Ctx, runRaw: string): Promise<Response
       const issued = await issueRunKey(ctx, runId, reserved ?? 0n, async (hash) => {
         managedHash = hash;
         await query(ctx.deps.query, "UPDATE project_run_credits SET managed_key_hash = $2, updated_at = $3 WHERE run_id = $1", [runId, hash, now]);
-      });
+      }, "project");
       secretValue = issued.key;
     } else {
       secretValue = key ?? "";

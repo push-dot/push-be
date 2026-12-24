@@ -5,11 +5,19 @@
  * writes the structured JSON console line and sends nothing.
  */
 
-import { captureException, withScope } from "@sentry/cloudflare";
+import { captureException, captureMessage, withScope } from "@sentry/cloudflare";
 import type { ErrorEvent, EventHint } from "@sentry/cloudflare";
 
 import { codeOf, errorDetail, typeOf } from "./error-log.ts";
 import type { ErrorDetail } from "./error-log.ts";
+
+export type AppCrashEvent = {
+  message: string;
+  stack: string;
+  breadcrumbs: Array<string>;
+  tags: Record<string, string>;
+  occurredAt: string;
+};
 
 export interface ObservabilityEnv {
   APP_ENV?: string;
@@ -33,6 +41,7 @@ export type CaptureError = (error: unknown, tags: Record<string, string>) => voi
 
 const DEFAULT_DD_SITE = "datadoghq.com";
 const URL_USERINFO = /([a-z][a-z0-9+.-]*:\/\/)[^/\s:]+:[^@\s/]+@/gi;
+// Routes whose path carries a push, invite, reset or share token. The token must not reach a log, a trace or an error.
 const SECRET_PATH = /(\/me\/devices\/(?!unregister\b)|\/auth\/email\/password-reset\/|\/companies\/invites\/|\/invite\/|\/(?:conversations|documents)\/shared\/)[^/?#\s"']+/g;
 const SECRET_ASSIGN = /(password|secret|token|api_key|database_url)=([^\s,;]+)/gi;
 
@@ -152,6 +161,18 @@ export function captureToSentry(error: unknown, tags: Record<string, string>): v
   withScope((scope) => {
     for (const [key, value] of Object.entries(tags)) {scope.setTag(key, value);}
     captureException(error);
+  });
+}
+
+export function captureAppCrash(report: AppCrashEvent): void {
+  withScope((scope) => {
+    scope.setTag("source", "app");
+    for (const [key, value] of Object.entries(report.tags)) {scope.setTag(key, value);}
+    // The app's type alone would put every TypeError into one issue.
+    scope.setFingerprint(["app", report.message, ...report.stack.split("\n").slice(0, 3)]);
+    scope.setExtra("stack", report.stack);
+    for (const breadcrumb of report.breadcrumbs) {scope.addBreadcrumb({ message: breadcrumb, category: "app" });}
+    captureMessage(report.message, "error");
   });
 }
 

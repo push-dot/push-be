@@ -12,7 +12,9 @@
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
-    "lastSyncedAt": "2026-10-20T00:00:00Z"
+    "lastSyncedAt": "2026-10-20T00:00:00Z",
+    "consentRequired": false,
+    "consentVersion": "1.0"
    }
   }
  },
@@ -322,12 +324,12 @@
  {
   "name": "callback web",
   "status": 302,
-  "location": "http://localhost:5174/integrations/google/callback?code=AdaX00ahQ56ENntHEa4vaaLUE9fofdygIFJeAsZc1jM"
+  "location": "http://localhost:5174/integrations/google/callback?code=AdaX00ahQ56ENntHEa4vaaLUE9fofdygIFJeAsZc1jM&state=state-ok"
  },
  {
   "name": "callback default",
   "status": 302,
-  "location": "push://integrations/google/callback?code=jv7LSht3ZU_iJ3PdnepIRb7aF3r6WIgW1Yur9r-PJO0"
+  "location": "push://integrations/google/callback?code=jv7LSht3ZU_iJ3PdnepIRb7aF3r6WIgW1Yur9r-PJO0&state=state-default"
  },
  {
   "name": "callback reused",
@@ -414,7 +416,9 @@
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
-    "lastSyncedAt": null
+    "lastSyncedAt": null,
+    "consentRequired": false,
+    "consentVersion": "1.0"
    }
   }
  },
@@ -443,7 +447,9 @@
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
-    "lastSyncedAt": null
+    "lastSyncedAt": null,
+    "consentRequired": false,
+    "consentVersion": "1.0"
    }
   }
  },
@@ -564,7 +570,7 @@
   "body": [
    {
     "gmail_history_id": "777",
-    "calendar_sync_token": "sync-2",
+    "calendar_sync_token": null,
     "last_synced_at": "2026-10-22 12:00:00+00"
    }
   ]
@@ -678,7 +684,9 @@
     ],
     "gmailStatus": "CONNECTED",
     "calendarStatus": "CONNECTED",
-    "lastSyncedAt": "2026-10-22T12:00:00Z"
+    "lastSyncedAt": "2026-10-22T12:00:00Z",
+    "consentRequired": false,
+    "consentVersion": "1.0"
    }
   }
  },
@@ -702,7 +710,9 @@
     "scopes": [],
     "gmailStatus": "DISCONNECTED",
     "calendarStatus": "DISCONNECTED",
-    "lastSyncedAt": null
+    "lastSyncedAt": null,
+    "consentRequired": true,
+    "consentVersion": "1.0"
    }
   }
  },

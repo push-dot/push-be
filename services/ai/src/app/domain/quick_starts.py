@@ -213,12 +213,12 @@ _SPECS = {
     },
     "calendar": {
         "read_tools": ("list_calendar_events", "list_bookmarks", "list_applications"),
-        "write_tools": ("create_calendar_event", "update_calendar_event"),
+        "write_tools": ("create_calendar_event", "update_calendar_event", "create_google_event"),
         "instruction": (
             "빠른 시작은 캘린더 관리예요. "
             "list_calendar_events로 이번 주 지원, 면접, 마감, 커피챗을 봐요. "
             "일정을 만들거나 고칠 때는 create_calendar_event 또는 update_calendar_event를 써요. "
-            "그 도구는 묻지 않고 바로 실행해요. 무엇을 바꿨는지 알려 줘요. 일정을 지우지 않아요."
+            "새 일정은 승인 카드가 먼저 떠요. 고치는 것은 바로 반영되니 무엇을 바꿨는지 알려 줘요. 일정을 지우지 않아요."
         ),
         "inputs": _calendar_inputs,
     },

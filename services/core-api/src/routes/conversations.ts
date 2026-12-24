@@ -1,6 +1,7 @@
 import { requireAgentConsent } from "../agent-consent.ts";
 import { maskResidentNumbers } from "../../../../packages/contracts/src/resident-number.ts";
 import { QUEUED_STATUS, enqueueResumeJob } from "../ai-jobs.ts";
+import { aheadText, resolveLang, waitingText } from "../reply-lang.ts";
 import { VAULT_KINDS, scrubChatText } from "../vault/guards.ts";
 import { scheduleChatJob } from "../conversations/schedule-chat-job.ts";
 import type { Row } from "../db.ts";
@@ -10,13 +11,16 @@ import { HttpError, codePoints, data, downloadHeaders, noContent, requireUuid, u
 import { checkBackpressure } from "../jobs/backpressure.ts";
 import { assertPlanAllows, planTier, queueFor } from "../jobs/config.ts";
 import { nextMonthlyReset } from "../jobs/credits.ts";
+import { enqueueIngest } from "../jobs/ingest.ts";
 import { CODE_OFF_MESSAGE, codeOff } from "../../../code-api/src/plan.ts";
 import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
+import { langOf } from "./agenda.ts";
 import { rejectArchived } from "./documents.ts";
 
 const AI_PROVIDERS = new Set(["OPENAI", "OPENROUTER", "CLAUDE", "GEMINI", "GROK"]);
@@ -61,7 +65,7 @@ export const CANONICAL_ACCESS: AccessModes = {
   CONFIRM_ACTIONS: "ALWAYS_ASK",
 };
 const REJECT_WAITING = "rejected AS (UPDATE approvals SET status = 'REJECTED', updated_at = now(), revision = revision + 1 WHERE conversation_id = (SELECT id FROM conv) AND status = 'PENDING' AND kind NOT IN ('RESUME_GATE', 'EMPLOYER_GATE') AND (kind = 'TOOL_ACTION' OR job_id IS NOT NULL) AND EXISTS (SELECT 1 FROM msg) RETURNING id)";
-const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE"]);
+const RESUMABLE = new Set(["TOOL_ACTION", "RESUME_GATE", "EMPLOYER_GATE", "LOOP_GUARD"]);
 const EVIDENCE_REFS = "SELECT (a->>'id')::uuid FROM messages m, jsonb_array_elements(m.attachments) a WHERE m.user_id = $1 AND a->>'type' = 'EVIDENCE' AND a->>'id' IS NOT NULL";
 export const SAVED_ACCESS_MODE = "SELECT to_jsonb(s)->>'ai_access_mode' AS ai_access_mode FROM user_settings s WHERE s.user_id = $1";
 const ARCHIVE_ORPHAN_EVIDENCE = "UPDATE career_evidence e SET archived = true, revision = e.revision + 1, updated_at = $3"
@@ -345,6 +349,7 @@ export const enqueueChatMessage = async (
   const guarded = scrubChatText(rawText);
   const text = guarded.text;
   const payload: JsonObject = typeof rawPayload.text === "string" ? { ...rawPayload, text: scrubChatText(rawPayload.text).text } : rawPayload;
+  const lang = resolveLang(text, payload.lang);
   const owned = await one(ctx.deps.query,
     "SELECT c.id, c.company_id, co.plan AS company_plan, u.plan AS user_plan FROM conversations c LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = $2 WHERE c.id = $1 AND ((c.company_id IS NULL AND c.user_id = $2) OR (" + memberOfCaller("c.company_id", "$2") + "))",
     [conversationId, ctx.user.id]);
@@ -371,12 +376,25 @@ export const enqueueChatMessage = async (
     liveOwner,
     runAfter: delayed ? new Date(ctx.now.getTime() + pressure.retryAfterSec * 1000) : undefined,
   }, ctx.deps.transaction);
+  if (headerKey) {
+    const existing = await one(ctx.deps.query,
+      "SELECT conversation_id, payload->>'text' AS text FROM ai_jobs WHERE user_id = $1 AND idempotency_key = $2",
+      [ctx.user.id, headerKey]);
+    if (existing) {
+      const sameChat = existing.conversation_id !== null && existing.conversation_id !== undefined
+        && String(existing.conversation_id) === conversationId;
+      const sameText = existing.text !== null && existing.text !== undefined && String(existing.text) === text;
+      if (!sameChat || !sameText) {
+        throw new HttpError(409, "IDEMPOTENCY_CONFLICT", "idempotency key conflict");
+      }
+    }
+  }
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
   const inserted = await one(ctx.deps.query,
     "WITH conv AS (SELECT id FROM conversations WHERE id = $2 AND ((company_id IS NULL AND user_id = $1) OR (" + memberOfCaller("company_id", "$1") + "))), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $4, $1, conv.id, 'USER', $5, $6::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
-    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
-    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments)]);
+    + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', " + QUEUED_STATUS("$7") + " FROM ai_jobs j WHERE j.id = $3 AND EXISTS (SELECT 1 FROM msg) RETURNING job_id) SELECT conv.id FROM conv",
+    [ctx.user.id, conversationId, jobId, messageId, text, JSON.stringify(attachments), lang]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   const kick = withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
@@ -391,7 +409,7 @@ export const enqueueChatMessage = async (
     progress: pressure.ok ? null : {
       phase: "queued",
       ahead: pressure.ahead,
-      text: `앞에 ${pressure.ahead}개 대기`,
+      text: aheadText(lang, pressure.ahead),
     },
     result: { kind: "CHAT_MESSAGE", value: { jobId } },
     error: null,
@@ -467,6 +485,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const draft = {
     text: body.text, context, ai, accessMode: canonical, access_mode: canonical, intent, applicationId: messageApplicationId,
+    lang: langOf(ctx.request.headers.get("accept-language"), ctx.user.locale),
   };
   // The redis path scrubs inside enqueueChatMessage.
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() === "redis") {
@@ -474,6 +493,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
   }
   const guarded = scrubChatText(body.text);
   const text = guarded.text;
+  const lang = resolveLang(text, draft.lang);
   const payload = { ...draft, text };
   const jobId = crypto.randomUUID();
   const messageId = await uuid5Url("push:chat:" + jobId + ":user");
@@ -482,7 +502,7 @@ export async function postMessage(ctx: Ctx, idRaw: string): Promise<Response> {
     + "job AS (INSERT INTO chat_jobs (id, user_id, conversation_id, payload) SELECT $3, $1, conv.id, $4::jsonb FROM conv RETURNING id), "
     + "msg AS (INSERT INTO messages (id, user_id, conversation_id, role, text, attachments, operation_id, created_at) SELECT $6, $1, conv.id, 'USER', $7, '[]'::jsonb, NULL, now() FROM conv ON CONFLICT (id) DO NOTHING RETURNING id), "
     + REJECT_WAITING + ", ev AS (INSERT INTO chat_events (job_id, type, payload) SELECT job.id, 'status', $5::jsonb FROM job RETURNING job_id) SELECT job.id FROM job JOIN ev ON ev.job_id = job.id LEFT JOIN msg ON true",
-    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: "대기 중" }), messageId, guarded.text]);
+    [ctx.user.id, conversationId, jobId, JSON.stringify(payload), JSON.stringify({ text: waitingText(lang) }), messageId, guarded.text]);
   if (!inserted) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
   if (guarded.found) {await noteSecretInChat(ctx, jobId, messageId);}
   await scheduleChatJob(ctx, jobId, (owned.company_id === null || owned.company_id === undefined) ? undefined : String(owned.company_id));
@@ -537,7 +557,9 @@ export const postAttachment = async (ctx: Ctx, idRaw: string): Promise<Response>
     await query(ctx.deps.query,
       "INSERT INTO conversation_attachments (id, conversation_id, company_id, file_name, mime_type, object_key, size, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
       [id, conversationId, String(row.company_id), maskResidentNumbers(file.name), mime, key, content.byteLength, ctx.user.id]);
+    await enqueueIngest(ctx, { attachmentId: id });
   } catch (error) {
+    await query(ctx.deps.query, "DELETE FROM conversation_attachments WHERE id = $1", [id]).catch(() => undefined);
     await bucket.delete(key).catch(() => undefined);
     throw error;
   }
@@ -601,7 +623,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   // Checked before the card is spent so a FREE user can still answer it later.
   if (optionId === "start_code") {
-    if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+    if (codeOff(ctx.env) || !termsApply(ctx)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
     assertPlanAllows(ctx.user.plan, "code_session");
     await requireAgentConsent(ctx, { ownFiles: false });
   }

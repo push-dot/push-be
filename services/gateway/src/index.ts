@@ -3,7 +3,7 @@ import { setTag, withSentry } from "@sentry/cloudflare";
 
 import { withNeonRetry } from './db-retry.ts';
 import { handle } from './handler.ts';
-import type { FrontEnv, Query } from './handler.ts';
+import type { Deps, FrontEnv, Query } from './handler.ts';
 import { requestIdOf } from './http.ts';
 import {
   logRequest, observabilityConfig, reportError, reportServerError, sentryOptions,
@@ -40,7 +40,8 @@ const worker = {
         : async () => {
           throw new Error("DATABASE_URL is not configured");
         };
-      response = await handle(request, env, { query, waitUntil: later });
+      const slots = env.DATABASE_URL ? neonSlots(query) : undefined;
+      response = await handle(request, env, { query, slots, waitUntil: later });
     } catch (error) {
       reportError(error, config, request, rid, { waitUntil: later });
       response = new Response(
@@ -62,4 +63,24 @@ function neonQuery(databaseUrl: string): Query {
     const rows = await sql.query(text, params);
     return rows;
   });
+}
+
+const SLOT_ACQUIRE = "SELECT concurrency_slot_acquire($1, $2, $3::int, $4::int) AS ok";
+const SLOT_RENEW = "UPDATE concurrency_slots SET expires_at = now() + ($3::int * interval '1 millisecond') WHERE scope = $1 AND holder = $2";
+const SLOT_RELEASE = "DELETE FROM concurrency_slots WHERE scope = $1 AND holder = $2";
+
+// The lock, expiry and insert run in one database function (migration 0158), so every call is one checked statement.
+function neonSlots(query: Query): NonNullable<Deps["slots"]> {
+  return {
+    async acquire(scope, holder, cap, ttlMs) {
+      const rows = await query(SLOT_ACQUIRE, [scope, holder, cap, ttlMs]);
+      return rows[0]?.ok === true;
+    },
+    async renew(scope, holder, ttlMs) {
+      await query(SLOT_RENEW, [scope, holder, ttlMs]);
+    },
+    async release(scope, holder) {
+      await query(SLOT_RELEASE, [scope, holder]);
+    },
+  };
 }

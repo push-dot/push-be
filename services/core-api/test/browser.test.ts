@@ -39,6 +39,7 @@ const ctxOf = (
     }),
     env: {
       APP_ENV: "development",
+      BOT_SITE_ACTIONS_ENABLED: "true",
       INTERNAL_API_SECRET: SECRET,
       ...options.env,
     },
@@ -83,7 +84,7 @@ test("browser actions store labels and outcome, never input values", async () =>
 test("on production a read site leaves no row, and the audit event names the host alone", async () => {
   const { calls, query } = recording();
   const response = await recordBrowserAction(ctxOf(query, {
-    env: { APP_ENV: "production" },
+    env: { BOT_SITE_ACTIONS_ENABLED: "" },
     body: { action: "close", origin: "https://shop.example.test", path: "/people/kim", outcome: "ok" },
   }));
   assert.equal(response.status, 204);

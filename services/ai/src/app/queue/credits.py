@@ -1,7 +1,18 @@
 import logging
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 logger = logging.getLogger(__name__)
+
+_KST = timezone(timedelta(hours=9))
+# Blank turns a user gets free per KST day; the rest are charged like any other failure.
+_BLANK_FREE_PER_DAY = 3
+
+
+def _kst_day_start(now: datetime) -> datetime:
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    return now.astimezone(_KST).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
 # Keep in step with core-api jobs/credits.ts availableMicro: ledger credits - settled usage - open reservations.
 _USER = (
@@ -32,9 +43,26 @@ _WRITTEN_OFF_USER = (
 _WRITTEN_OFF_COMPANY = (
     "SELECT COALESCE(SUM(amount_micro_credits), 0) FROM billing_ledger WHERE company_id = $1 "
     "AND user_id IS NULL AND type = 'WRITE_OFF' AND (reference_id = $2 OR reference_id LIKE $3)")
+# A blank reply ends a user turn FAILED and a silent background run DONE.
 _EMPTY_REPLY_ENDED = (
     "SELECT (status = 'FAILED' AND error->'details'->>'cause' = 'EMPTY_REPLY') "
     "OR (status = 'DONE' AND result->>'cause' = 'EMPTY_REPLY') FROM ai_jobs WHERE id = $1")
+# Other jobs of this user already written off for a blank reply today. A charged one has no
+# writeoff row, so it does not count. The ledger owner condition lets each use its reference index.
+_BLANK_WRITE_OFFS_USER = (
+    "SELECT count(DISTINCT j.id) FROM ai_jobs j "
+    "WHERE j.user_id = $1 AND j.id <> $2 AND "
+    "((j.status = 'FAILED' AND j.error->'details'->>'cause' = 'EMPTY_REPLY') "
+    "OR (j.status = 'DONE' AND j.result->>'cause' = 'EMPTY_REPLY')) "
+    "AND EXISTS (SELECT 1 FROM billing_ledger l WHERE l.user_id = $1 AND l.type = 'WRITE_OFF' "
+    "AND l.reference_id = 'writeoff:' || j.id::text AND l.created_at >= $3)")
+_BLANK_WRITE_OFFS_COMPANY = (
+    "SELECT count(DISTINCT j.id) FROM ai_jobs j "
+    "WHERE j.user_id = $1 AND j.id <> $2 AND "
+    "((j.status = 'FAILED' AND j.error->'details'->>'cause' = 'EMPTY_REPLY') "
+    "OR (j.status = 'DONE' AND j.result->>'cause' = 'EMPTY_REPLY')) "
+    "AND EXISTS (SELECT 1 FROM billing_ledger l WHERE l.company_id = $4 AND l.user_id IS NULL "
+    "AND l.type = 'WRITE_OFF' AND l.reference_id = 'writeoff:' || j.id::text AND l.created_at >= $3)")
 _WRITE_OFF_USER = (
     "INSERT INTO billing_ledger (id, user_id, type, amount_micro_credits, balance_after, reference_id, created_at) "
     "SELECT $1, $2, 'WRITE_OFF', $3::bigint, COALESCE((SELECT balance_after FROM billing_ledger WHERE user_id = $2 "
@@ -46,6 +74,27 @@ _WRITE_OFF_COMPANY = (
 # Settle, retry and reconcile run in the worker and the dispatcher's maintain pass. A webhook can hold the company row
 # for several store calls, so they give up after this (55P03) and the reconcile pass closes the reservation later.
 LOCK_TIMEOUT = "3s"
+
+
+# Only a personal chat turn starts with a small hold; the other job types hold their whole estimate.
+_CHAT_HOLD = (
+    "SELECT r.user_id, r.company_id, r.amount_micro, (SELECT COALESCE(SUM(u.cost_micro_credits), 0) FROM ai_usage u "
+    "WHERE u.job_id = r.job_id AND u.status = 'SETTLED') AS used, (SELECT COALESCE(SUM(u.cost_micro_credits), 0) "
+    "FROM ai_usage u WHERE u.job_id = r.job_id AND u.status = 'SETTLED' AND u.id <> $2) AS others FROM credit_reservations r JOIN ai_jobs j ON j.id = r.job_id "
+    "WHERE r.job_id = $1 AND r.status = 'RESERVED' AND j.type = 'chat'")
+# Project and Code runs hold in their own tables (core-api jobs/credits.ts USER_RESERVED).
+_RUN_HOLDS = (
+    "SELECT (SELECT COALESCE(SUM(amount_micro), 0) FROM project_run_credits WHERE user_id = $1 AND status = 'RESERVED')"
+    " + (SELECT COALESCE(SUM(amount_micro), 0) FROM code_run_credits WHERE user_id = $1 AND status = 'RESERVED')")
+_OTHER_HOLDS_USER = (
+    "SELECT COALESCE(SUM(amount_micro), 0) FROM credit_reservations "
+    "WHERE user_id = $1 AND status = 'RESERVED' AND job_id <> $2")
+_OTHER_HOLDS_COMPANY = (
+    "SELECT COALESCE(SUM(amount_micro), 0) FROM credit_reservations "
+    "WHERE company_id = $1 AND status = 'RESERVED' AND job_id <> $2")
+_GROW_HOLD = "UPDATE credit_reservations SET amount_micro = $2, updated_at = $3 WHERE job_id = $1 AND status = 'RESERVED'"
+# Why a hold cannot grow; core-api jobs/credits.ts sends the same words in details.reason.
+RUNNING_TURNS, BALANCE = "RUNNING_TURNS", "BALANCE"
 
 
 class ShortBalance(Exception):
@@ -84,6 +133,42 @@ async def available_micro(conn, user_id, company_id, *, unused_holds: bool = Fal
     return int(await conn.fetchval(_UNCOMMITTED_COMPANY if unused_holds else _AVAILABLE_COMPANY, company_id))
 
 
+async def raise_hold(conn, job_id, usage_id, total: int, now, *, least: int | None = None) -> str | None:
+    """Grow a chat turn's hold to `total` (what the turn used plus the most its open calls can cost) plus what the job
+    spent outside the turn. usage_id is the turn's own ai_usage row: it has only the last call until the turn ends, and
+    `total` already has it. When the balance does not reach `total` but does reach `least`, the hold takes all that is
+    left. None when it is covered, else RUNNING_TURNS (other running work holds the credits) or BALANCE.
+    Run it in a transaction: the owner row stays locked from the balance read to the write, so two turns never both
+    take the last credits."""
+    hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
+    if hold is None or int(hold["amount_micro"]) >= int(hold["others"]) + total:
+        return None
+    user_id, company_id = hold["user_id"], hold["company_id"]
+    await lock_owner(conn, user_id, company_id)
+    hold = await conn.fetchrow(_CHAT_HOLD, job_id, usage_id)
+    if hold is None or int(hold["amount_micro"]) >= (goal := int(hold["others"]) + total):
+        return None
+    # The balance below is already without the written usage and without the unused part of this hold.
+    more = goal - max(int(hold["amount_micro"]), int(hold["used"]))
+    available = await available_micro(conn, user_id, company_id, unused_holds=True)
+    others = int(await conn.fetchval(
+        _OTHER_HOLDS_USER if company_id is None else _OTHER_HOLDS_COMPANY, company_id or user_id, job_id))
+    if company_id is None:
+        runs = int(await conn.fetchval(_RUN_HOLDS, user_id))
+        available, others = available - runs, others + runs
+    if available < more and least is not None:
+        everything = goal - more + max(available, 0)
+        if everything >= int(hold["others"]) + least:
+            goal, more = everything, max(available, 0)
+    if available < more:
+        logger.info("hold of job %s stays at %d, wanted %d, available %d, other holds %d",
+                    job_id, int(hold["amount_micro"]), goal, available, others)
+        return RUNNING_TURNS if available + others >= more else BALANCE
+    await conn.execute(_GROW_HOLD, job_id, goal, now)
+    logger.info("hold of job %s raised from %d to %d", job_id, int(hold["amount_micro"]), goal)
+    return None
+
+
 async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
     """Close the job's open reservation as SETTLED or RELEASED; returns (held, used), None when none was open.
 
@@ -91,7 +176,8 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
     written off (a WRITE_OFF ledger row and a log line), so the user is never charged into a negative balance for an
     overrun they could not see. A job that ended with cause EMPTY_REPLY (FAILED for a user
     turn, DONE for a silent background run) is waived instead: its whole settled usage is written off,
-    less what an earlier close of the same job already wrote off.
+    less what an earlier close of the same job already wrote off. At most three other jobs of the same
+    user a KST day are waived; the rest are charged like any other ended job.
     """
     async with conn.transaction():
         owner = await conn.fetchrow(
@@ -113,6 +199,14 @@ async def _close(conn, job_id, now, status: str) -> tuple[int, int] | None:
             return None
         amount, used = int(row["amount_micro"]), int(row["settled_micro"])
         waived = bool(await conn.fetchval(_EMPTY_REPLY_ENDED, job_id))
+        if waived:
+            since = _kst_day_start(now)
+            if company_id is None:
+                others = await conn.fetchval(_BLANK_WRITE_OFFS_USER, user_id, job_id, since)
+            else:
+                others = await conn.fetchval(
+                    _BLANK_WRITE_OFFS_COMPANY, user_id, job_id, since, company_id)
+            waived = int(others) < _BLANK_FREE_PER_DAY
         if waived:
             owner_id = user_id if company_id is None else company_id
             base = f"writeoff:{job_id}"

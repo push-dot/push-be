@@ -197,6 +197,22 @@ async def test_vision_provider_refusal_fails_closed_without_an_unpinned_retry():
     assert capture.body["provider"] == VISION_US
 
 
+def test_allowed_providers_equal_the_companies_the_policy_names():
+    """문구와 버전을 먼저 고친다: change the consent text and its version before this list."""
+    import json
+    from pathlib import Path
+
+    from app.domain.plan_levers import _US_PROVIDERS, _VISION_PROVIDERS
+
+    named = json.loads(
+        (Path(__file__).parents[3] / "packages/contracts/ai-providers.json").read_text(encoding="utf-8"))
+    chat = {name for model, only in _US_PROVIDERS if "embedding" not in model for name in only}
+    embedding = {name for model, only in _US_PROVIDERS if "embedding" in model for name in only}
+    assert sorted(chat) == named["chat"]
+    assert sorted(embedding) == named["embedding"]
+    assert sorted(_VISION_PROVIDERS) == named["scan"]
+
+
 @pytest.mark.parametrize("model", [FREE, "deepseek/deepseek-v4.1-flash-1214"])
 async def test_both_companies_busy_is_the_normal_error_and_no_third_one_is_named(model):
     """OpenRouter tries the companies in `order`; with allow_fallbacks off it stops after them."""

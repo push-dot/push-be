@@ -78,6 +78,10 @@ x-ai-env: &ai-env
   CHECKPOINTER: postgres
   PLAYWRIGHT_NO_SANDBOX: "1"
   AI_SHARED_SECRET: ${AI_SHARED_SECRET:?AI_SHARED_SECRET is required}
+  # "true": only a version 2.0 memory agreement counts. Core gets the same GitHub variable (ci.yml).
+  MEMORY_CONSENT_2_REQUIRED: ${MEMORY_CONSENT_2_REQUIRED:-}
+  # The day terms 1.4 is published (YYYY-MM-DD). Core and code-api get the same GitHub variable (ci.yml).
+  TERMS_1_4_PUBLISHED_ON: ${TERMS_1_4_PUBLISHED_ON:-}
   DEV_AUTH_TOKEN: ${DEV_AUTH_TOKEN:-}
   # The Bot and Code link to the job page instead of applying.
   APPLY_ON_WEB_ONLY: "true"
@@ -88,18 +92,27 @@ x-ai-env: &ai-env
   R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
   R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
   R2_FILES_BUCKET: ${R2_FILES_BUCKET:-}
-  CHAT_MAX_OUTPUT_TOKENS: "4096"
   MODEL_FREE: deepseek/deepseek-v4.1-flash-1017
   MODEL_FALLBACK: anthropic/claude-haiku-5-5
   # langchain-openai first-chunk timeout (default 120 s = the whole subagent limit); leaves room for the fallback.
   LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S: "45"
-  MODEL_PRO: deepseek/deepseek-v4.1-flash-1017
-  MODEL_ULTRA: deepseek/deepseek-v4.1-flash-1017
+  # Cheap by default. The staging variables MODEL_PRO and MODEL_ULTRA switch to the real models for a test.
+  MODEL_PRO: ${MODEL_PRO:-deepseek/deepseek-v4.1-flash-1017}
+  MODEL_ULTRA: ${MODEL_ULTRA:-deepseek/deepseek-v4.1-flash-1017}
   MODEL_EMPLOYER_ULTRA: deepseek/deepseek-v4.1-flash-1017
   LIGHT_MODEL: ${LIGHT_MODEL:-}
   AGENT_LIGHT_MODEL: ${AGENT_LIGHT_MODEL:-}
-  # X-01/N-67: Gmail read/sync on for staging; production compose.yaml is separate.
-  GOOGLE_GMAIL_BETA_ENABLED: ${GOOGLE_GMAIL_BETA_ENABLED:-true}
+  # Gmail stays off (legal decision 2026-12-22). Calendar is on for staging; production compose.yaml is separate.
+  GOOGLE_GMAIL_BETA_ENABLED: "false"
+  GOOGLE_CALENDAR_ENABLED: "true"
+  NOTION_ENABLED: "true"
+  GOOGLE_DRIVE_ENABLED: "true"
+  GITHUB_READ_ENABLED: "true"
+  # Pages that need JavaScript open in services/browser-worker (8 hours a month, 2 at once). Without
+  # the secret the local browser is used. Site login and form filling stay off (BOT_SITE_ACTIONS_ENABLED).
+  BROWSER_BACKEND: cloudflare
+  BROWSER_WORKER_ORIGIN: https://push-be-browser-worker-staging.youngjoon568.workers.dev
+  BROWSER_WORKER_HMAC_SECRET: ${BROWSER_WORKER_HMAC_SECRET:-}
   EMBEDDING_PROVIDER: tei
   TEI_EMBED_URL: http://embed:80
   RERANK_PROVIDER: similarity
@@ -127,6 +140,7 @@ services:
       DISPATCH_PORT: "8091"
       DISPATCH_SECRET: ${DISPATCH_SECRET:?DISPATCH_SECRET is required}
       ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      ADMIN_TOKENS: ${ADMIN_TOKENS:-}
       # POST /admin/notices: send a test notice to test accounts only (userIds).
       EXPO_ACCESS_TOKEN: ${EXPO_ACCESS_TOKEN:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}

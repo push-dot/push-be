@@ -37,10 +37,36 @@ class _MockPinned(httpx.MockTransport):
         self.pins: dict = {}
 
 
-def _pinned(monkeypatch, handler) -> _MockPinned:
+def _raw_pinned(monkeypatch, handler) -> _MockPinned:
+    """A fake transport with the real robots and per-site pause checks."""
     transport = _MockPinned(handler)
     monkeypatch.setattr(web_page, "_PinnedTransport", lambda: transport)
+    web_page._robots_cache.clear()
+    web_page._last_site_request.clear()
     return transport
+
+
+def _pinned(monkeypatch, handler) -> _MockPinned:
+    """A fake transport with the real robots and per-site pause checks."""
+    return _raw_pinned(monkeypatch, handler)
+
+
+def _no_robots(handler):
+    """Existing fetch tests: answer robots.txt with 404 without recording it."""
+
+    def wrapped(request):
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return handler(request)
+
+    return wrapped
+
+
+def _no_pause(monkeypatch) -> None:
+    async def no_pause(_host):
+        return None
+
+    monkeypatch.setattr(web_page, "_pause_site", no_pause)
 
 
 def _html(body: str) -> str:
@@ -257,7 +283,7 @@ async def test_fetch_page_text_pins_resolved_ip_and_extracts_html(monkeypatch):
         return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"},
                               text=_html(long_body))
 
-    transport = _pinned(monkeypatch, handler)
+    transport = _pinned(monkeypatch, _no_robots(handler))
 
     async def no_render(url):
         raise AssertionError("long static text must not trigger a browser render")
@@ -277,7 +303,7 @@ async def test_fetch_page_text_pins_idna_host_as_connected(monkeypatch):
         pins_seen.append(dict(transport.pins))
         return httpx.Response(200, headers={"content-type": "text/plain"}, text="ok")
 
-    transport = _pinned(monkeypatch, handler)
+    transport = _pinned(monkeypatch, _no_robots(handler))
     assert await web_page.fetch_page_text("https://bücher.de/") == "ok"
     assert pins_seen == [{"xn--bcher-kva.de": ["93.184.216.34"]}]
 
@@ -291,8 +317,8 @@ async def test_fetch_page_text_caps_total_time_for_slow_drip(monkeypatch):
             await asyncio.sleep(0.05)
             yield b"a"
 
-    _pinned(monkeypatch, lambda r: httpx.Response(
-        200, headers={"content-type": "text/plain"}, content=drip()))
+    _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
+        200, headers={"content-type": "text/plain"}, content=drip())))
     with pytest.raises(TimeoutError):
         await web_page.fetch_page_text("https://slow.example/")
 
@@ -300,8 +326,8 @@ async def test_fetch_page_text_caps_total_time_for_slow_drip(monkeypatch):
 async def test_fetch_page_text_caps_render_time(monkeypatch):
     monkeypatch.setattr(web_page, "_RENDER_DEADLINE", 0.05)
     _dns(monkeypatch, {"spa.example": ["93.184.216.34"]})
-    _pinned(monkeypatch, lambda r: httpx.Response(
-        200, headers={"content-type": "text/html"}, text=_html("Loading")))
+    _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
+        200, headers={"content-type": "text/html"}, text=_html("Loading"))))
 
     async def hang(url):
         await asyncio.sleep(10)
@@ -321,7 +347,7 @@ async def test_fetch_page_text_revalidates_each_redirect_hop(monkeypatch):
             return httpx.Response(302, headers={"location": "https://b.example/final"})
         return httpx.Response(200, headers={"content-type": "text/plain"}, text="plain body")
 
-    transport = _pinned(monkeypatch, handler)
+    transport = _pinned(monkeypatch, _no_robots(handler))
     assert await web_page.fetch_page_text("https://a.example/") == "plain body"
     assert pins_seen == [
         ("a.example", {"a.example": ["93.184.216.34"]}),
@@ -342,7 +368,7 @@ async def test_fetch_page_text_blocks_redirect_to_unsafe_target(monkeypatch, loc
         hosts.append(request.url.host)
         return httpx.Response(302, headers={"location": location})
 
-    _pinned(monkeypatch, handler)
+    _pinned(monkeypatch, _no_robots(handler))
     with pytest.raises(ValueError, match=match):
         await web_page.fetch_page_text("https://pub.example/")
     assert hosts == ["pub.example"]
@@ -356,7 +382,8 @@ async def test_fetch_page_text_follows_relative_redirect_and_caps_hops(monkeypat
         paths.append(request.url.path)
         return httpx.Response(301, headers={"location": f"/hop{len(paths)}"})
 
-    _pinned(monkeypatch, handler)
+    _no_pause(monkeypatch)
+    _pinned(monkeypatch, _no_robots(handler))
     with pytest.raises(ValueError, match="too many redirects"):
         await web_page.fetch_page_text("https://loop.example/start")
     assert paths == ["/start", "/hop1", "/hop2", "/hop3", "/hop4", "/hop5"]
@@ -367,8 +394,8 @@ async def test_fetch_page_text_rejects_error_status_and_binary(monkeypatch):
     _pinned(monkeypatch, lambda r: httpx.Response(404))
     with pytest.raises(ValueError, match="http status 404"):
         await web_page.fetch_page_text("https://pub.example/")
-    _pinned(monkeypatch, lambda r: httpx.Response(
-        200, headers={"content-type": "application/pdf"}, content=b"%PDF"))
+    _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
+        200, headers={"content-type": "application/pdf"}, content=b"%PDF")))
     with pytest.raises(ValueError, match="unsupported content type application/pdf"):
         await web_page.fetch_page_text("https://pub.example/")
 
@@ -382,8 +409,8 @@ async def test_fetch_page_text_stops_reading_after_max_bytes(monkeypatch):
             sent.append(1)
             yield b"a" * 65536
 
-    _pinned(monkeypatch, lambda r: httpx.Response(
-        200, headers={"content-type": "text/plain"}, content=body()))
+    _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
+        200, headers={"content-type": "text/plain"}, content=body())))
     text = await web_page.fetch_page_text("https://big.example/")
     assert text == "a" * web_page._MAX_TEXT
     assert len(sent) * 65536 <= web_page._MAX_BYTES + 65536
@@ -391,8 +418,9 @@ async def test_fetch_page_text_stops_reading_after_max_bytes(monkeypatch):
 
 async def test_fetch_page_text_short_page_uses_longer_render(monkeypatch):
     _dns(monkeypatch, {"spa.example": ["93.184.216.34"]})
-    _pinned(monkeypatch, lambda r: httpx.Response(
-        200, headers={"content-type": "text/html"}, text=_html("<div id=app>Loading</div>")))
+    _no_pause(monkeypatch)
+    _pinned(monkeypatch, _no_robots(lambda r: httpx.Response(
+        200, headers={"content-type": "text/html"}, text=_html("<div id=app>Loading</div>"))))
     rendered = []
 
     async def render(url):
@@ -624,7 +652,7 @@ async def test_fetch_page_text_decodes_declared_charset_and_asks_for_identity(mo
         return httpx.Response(200, headers={"content-type": "text/plain; charset=euc-kr"},
                               content="채용 공고".encode("euc-kr"))
 
-    _pinned(monkeypatch, handler)
+    _pinned(monkeypatch, _no_robots(handler))
     assert await web_page.fetch_page_text("https://kr.example/") == "채용 공고"
     assert seen == ["identity"]
 

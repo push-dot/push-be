@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any, Optional
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, computed_field
 
 from app.domain.entities.base import Model
 
@@ -55,6 +55,7 @@ class Approval(Model):
 
 
 OP_EVIDENCE_IMPORT = "EVIDENCE_IMPORT"
+OP_BROWSER_HANDOVER = "BROWSER_HANDOVER"
 OP_JOB_ANALYSIS = "JOB_ANALYSIS"
 OP_DOCUMENT_GENERATE = "DOCUMENT_GENERATE"
 OP_DOCUMENT_REVISE = "DOCUMENT_REVISE"
@@ -73,6 +74,8 @@ OP_SUCCEEDED = "SUCCEEDED"
 OP_FAILED = "FAILED"
 OP_CANCELLED = "CANCELLED"
 TERMINAL_OP_STATUSES = {OP_SUCCEEDED, OP_FAILED, OP_CANCELLED}
+
+HANDOVER_MINUTES = 10
 
 
 def terminal_operation_status(s: str) -> bool:
@@ -115,3 +118,18 @@ class Operation(Model):
     pending_payload: Any = Field(default=None, exclude=True)
     created_at: datetime
     updated_at: datetime
+
+    @computed_field
+    @property
+    def outcome(self) -> Optional[str]:
+        return {
+            OP_SUCCEEDED: "succeeded",
+            OP_NEEDS_INPUT: "interrupted",
+            OP_CANCELLED: "cancelled",
+            OP_FAILED: "failed",
+        }.get(self.status)
+
+    @computed_field
+    @property
+    def ended_at(self) -> Optional[datetime]:
+        return self.updated_at if self.outcome is not None else None

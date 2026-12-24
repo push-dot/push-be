@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import httpx
@@ -11,19 +12,29 @@ import pytest
 from app.browser.gateway import (
     BrowserGateway,
     form_hash,
+    guard_private_navigation,
     normalize_origin,
     sanitize_form,
 )
 from app.browser.worker_client import BrowserWorkerClient, RemoteGateway, _flatten
+from app.clock import utcnow
 from app.domain.access_mode import AccessMode
 from app.harness.personal import site_tools
 from app.harness.personal.site_tools import (
+    LiveViewArgs,
     SubmitFormArgs,
     ViewPageArgs,
+    request_live_view,
     submit_form,
 )
 from app.harness.policy import Decision, Tier, decide
 from app.harness.tools import ToolContext
+
+
+@pytest.fixture(autouse=True)
+def _site_actions_on(monkeypatch):
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
+
 
 DOMAIN = "shop.example.test"
 URL = f"https://{DOMAIN}/apply"
@@ -33,6 +44,7 @@ URL = f"https://{DOMAIN}/apply"
 def writes_on(monkeypatch):
     """Development and staging: the Bot may log in and write on outside sites."""
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
 
 
 class FakePage:
@@ -70,6 +82,28 @@ class FakeLocator:
         self.filled.append(value)
 
 
+class FakeRequest:
+    def __init__(self, url, *, navigation=True):
+        self.url = url
+        self._navigation = navigation
+
+    def is_navigation_request(self):
+        return self._navigation
+
+
+class FakeRoute:
+    def __init__(self, request):
+        self.request = request
+        self.aborted: str | None = None
+        self.continued = False
+
+    async def abort(self, code=None):
+        self.aborted = code or "aborted"
+
+    async def continue_(self):
+        self.continued = True
+
+
 class FakeSession:
     def __init__(
         self, *, form=None, elements=(), locators=None, page=None, on_site=True, blocker=None
@@ -100,6 +134,7 @@ class FakeSession:
         self._filled = {}
         self._login_forms = set()
         self._file_ids = {}
+        self.handover_until: datetime | None = None
 
     async def snapshot(self):
         return {
@@ -117,6 +152,19 @@ class FakeSession:
 
     def on_site(self):
         return self._on_site
+
+    def in_handover(self, now):
+        until = self.handover_until
+        if until is None:
+            return False
+        if until.tzinfo is None:
+            until = until.replace(tzinfo=UTC)
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        return now < until
+
+    def end_handover(self):
+        self.handover_until = None
 
     def element(self, i):
         return self._locators.get(i)
@@ -369,19 +417,18 @@ async def test_submit_form_clicks_once_and_records_only_labels(monkeypatch):
     assert result["status"] == "submitted"
     assert result["submitted"] is True
     assert session._locators[2].clicks == 1
-    inserts = [sql for sql, _params in db.executed if "INSERT INTO browser_actions" in sql]
-    assert len(inserts) == 1
-    stored = json.dumps(
-        [params for sql, params in db.executed if "INSERT INTO browser_actions" in sql],
-        default=str,
-    )
+    inserts = [
+        params for sql, params in db.executed if "INSERT INTO browser_actions" in sql
+    ]
+    assert [params[7] for params in inserts] == ["attempted", "submitted"]
+    stored = json.dumps(inserts, default=str)
     assert "홍길동" not in stored and "hunter2" not in stored
 
 
 async def test_production_keeps_no_site_record_and_the_audit_event_names_the_host_alone(monkeypatch):
     from app.browser.gateway import record_action
 
-    monkeypatch.delenv("APP_ENV")
+    monkeypatch.delenv("BOT_SITE_ACTIONS_ENABLED")
     db = FakeDB()
     await record_action(ctx_of(db), action="close", session=session_for(), outcome="ok")
     assert not [sql for sql, _params in db.executed if "browser_actions" in sql]
@@ -511,3 +558,172 @@ async def test_run_tool_records_legacy_site_submit_without_values(monkeypatch):
     assert inserts[0][3] == "submit"
     assert inserts[0][12] == ["이름"]
     assert "홍길동" not in json.dumps(inserts, default=str)
+
+
+class RaisingQuery(FakeQuery):
+    async def execute(self, sql, *params):
+        if "INSERT INTO browser_actions" in sql:
+            raise RuntimeError("db down")
+        await super().execute(sql, *params)
+
+
+class RaisingDB(FakeDB):
+    def q(self):
+        return RaisingQuery(self)
+
+
+async def test_fill_form_refuses_when_intent_audit_unavailable(monkeypatch):
+    session = wire(monkeypatch, session_for())
+    gateway = BrowserGateway(FakeBrowser(session))
+    snap = await gateway.snapshot(session)
+
+    result = await gateway.fill_form(ctx_of(RaisingDB()), snap["snapshot_id"], {"이름": "김철수"})
+
+    assert result == {"status": "refused", "reason": "AUDIT_UNAVAILABLE"}
+    assert session.filled == []
+
+
+async def test_submit_form_refuses_when_intent_audit_unavailable(monkeypatch):
+    session = wire(monkeypatch, session_for())
+    gateway = BrowserGateway(FakeBrowser(session))
+    snap = await gateway.snapshot(session)
+
+    result = await gateway.submit_form(
+        ctx_of(RaisingDB()),
+        snapshot_id=snap["snapshot_id"],
+        label="제출",
+        expected_form_hash=snap["form_hash"],
+        approval_id=str(uuid4()),
+    )
+
+    assert result == {"status": "refused", "reason": "AUDIT_UNAVAILABLE"}
+    assert session._locators[2].clicks == 0
+
+
+async def test_submit_form_records_attempted_before_click(monkeypatch):
+    session = wire(monkeypatch, session_for())
+    gateway = BrowserGateway(FakeBrowser(session))
+    snap = await gateway.snapshot(session)
+    calls: list[str] = []
+
+    class LoggingQuery(FakeQuery):
+        async def execute(self, sql, *params):
+            if "INSERT INTO browser_actions" in sql:
+                calls.append(f"insert:{params[7]}")
+            await super().execute(sql, *params)
+
+    class LoggingDB(FakeDB):
+        def q(self):
+            return LoggingQuery(self)
+
+    session._locators[2].on_click = lambda: calls.append("click")
+
+    result = await gateway.submit_form(
+        ctx_of(LoggingDB()),
+        snapshot_id=snap["snapshot_id"],
+        label="제출",
+        expected_form_hash=snap["form_hash"],
+        approval_id=str(uuid4()),
+    )
+
+    assert result["status"] == "submitted"
+    assert calls == ["insert:attempted", "click", "insert:submitted"]
+    assert calls.count("click") == 1
+
+
+async def test_handover_refuses_actions_until_end_or_expiry(monkeypatch):
+    session = wire(monkeypatch, session_for())
+    gateway = BrowserGateway(FakeBrowser(session))
+    snap = await gateway.snapshot(session)
+    session.handover_until = utcnow() + timedelta(minutes=5)
+
+    fill = await gateway.fill_form(ctx_of(), snap["snapshot_id"], {"이름": "김철수"})
+    submit = await gateway.submit_form(
+        ctx_of(),
+        snapshot_id=snap["snapshot_id"],
+        label="제출",
+        expected_form_hash=snap["form_hash"],
+        approval_id=str(uuid4()),
+    )
+
+    assert fill == {"status": "refused", "reason": "HANDOVER"}
+    assert submit == {"status": "refused", "reason": "HANDOVER"}
+    assert session.filled == []
+    assert all(locator.clicks == 0 for locator in session._locators.values())
+
+    session.end_handover()
+    assert session.handover_until is None
+    ok = await gateway.fill_form(ctx_of(), snap["snapshot_id"], {"이름": "김철수"})
+    assert ok["status"] == "ok"
+    assert session.filled == [("이름", "김철수")]
+
+    session.handover_until = utcnow() - timedelta(minutes=1)
+    again = await gateway.fill_form(ctx_of(), ok["snapshot_id"], {"이름": "김철수"})
+    assert again["status"] == "ok"
+
+
+async def test_request_live_view_holds_handover_for_ten_minutes_not_token_lifetime(monkeypatch):
+    session = session_for()
+    monkeypatch.setattr(site_tools, "BROWSER", FakeBrowser(session))
+
+    class LiveGateway:
+        def __init__(self, result):
+            self.result = result
+
+        async def live_view(self, ctx):
+            return self.result
+
+    monkeypatch.setattr(
+        site_tools,
+        "gateway_for",
+        lambda browser: LiveGateway(
+            {"status": "live_view", "url": "https://viewer.example/t", "expires_in": 60}
+        ),
+    )
+    before = utcnow()
+    result = await request_live_view(ctx_of(), LiveViewArgs())
+
+    assert result["status"] == "live_view"
+    assert session.handover_until is not None
+    assert before + timedelta(minutes=10) <= session.handover_until
+    assert session.handover_until <= utcnow() + timedelta(minutes=10)
+
+    monkeypatch.setattr(
+        site_tools,
+        "gateway_for",
+        lambda browser: LiveGateway({"status": "live_view", "url": "https://viewer.example/t"}),
+    )
+    session.handover_until = None
+    await request_live_view(ctx_of(), LiveViewArgs())
+    assert session.handover_until is not None
+    assert session.handover_until > utcnow() + timedelta(minutes=9)
+
+
+async def test_private_navigation_route_blocks_non_public_addresses(monkeypatch):
+    monkeypatch.setattr(
+        "app.browser.gateway._resolve_public", lambda host: ["93.184.216.34"]
+    )
+
+    for url in ("http://169.254.169.254/", "https://10.0.0.1/"):
+        route = FakeRoute(FakeRequest(url))
+        await guard_private_navigation(route)
+        assert route.aborted == "blockedbyclient"
+        assert route.continued is False
+
+    public = FakeRoute(FakeRequest("https://example.com/"))
+    await guard_private_navigation(public)
+    assert public.continued is True
+    assert public.aborted is None
+
+    subresource = FakeRoute(FakeRequest("http://169.254.169.254/", navigation=False))
+    await guard_private_navigation(subresource)
+    assert subresource.continued is True
+    assert subresource.aborted is None
+
+    def private_resolver(host):
+        raise ValueError("host resolves to a private address")
+
+    monkeypatch.setattr("app.browser.gateway._resolve_public", private_resolver)
+    resolved_private = FakeRoute(FakeRequest("https://evil.example/"))
+    await guard_private_navigation(resolved_private)
+    assert resolved_private.aborted == "blockedbyclient"

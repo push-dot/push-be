@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.harness.personal import memories
+from app.harness.personal.memory_consent import switch_note, switch_state
 from app.harness.personal.tools import RecallMemoriesArgs, _recall_memories
 from app.harness.tools import ToolContext
 
@@ -222,8 +223,11 @@ async def test_only_the_new_wording_counts_once_it_is_required(db, monkeypatch):
     await switch(db, user, True, "1.1")
     assert await memories.memory_lines(db, user) == []
     assert (await memories.remember(db, user, "연봉은 6천 이상"))["reason"] == "MEMORY_OFF"
+    assert "꺼져 있어요" in switch_note(await switch_state(db, user))
     await switch(db, user, True, "2.0")
     assert await memories.memory_lines(db, user) == ["원격 근무를 원해요"]
+    assert "켜져 있어요" in switch_note(await switch_state(db, str(user)))
+    assert switch_note(await switch_state(None, user)) is None
 
 
 def test_the_hash_of_a_deleted_memory_is_the_same_in_core(monkeypatch):
@@ -275,7 +279,28 @@ async def test_pinned_and_rule_memories_are_never_archived_by_the_keep_limit(db)
     assert active == memories.KEEP_LIMIT
 
 
-async def test_remember_reports_added_refreshed_truncated_and_schedule_status(db):
+async def test_decision_kind_is_accepted_and_never_archived_by_the_keep_limit(db):
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    decision = await memories.remember(
+        db, user, "퇴사 시기는 내가 정해", bot_id=bot, kind="decision"
+    )
+    assert decision["saved"] is True
+    row = await db.q().fetchrow(
+        "SELECT kind, archived_at FROM user_memories WHERE id = $1", decision["memory_id"]
+    )
+    assert row["kind"] == "decision" and row["archived_at"] is None
+
+    for i in range(memories.KEEP_LIMIT + 5):
+        await memories.remember(db, user, f"결정과 무관한 사실 {i}번", bot_id=bot)
+    row = await db.q().fetchrow(
+        "SELECT archived_at FROM user_memories WHERE id = $1", decision["memory_id"]
+    )
+    assert row["archived_at"] is None
+
+
+async def test_remember_reports_added_refreshed_too_long_and_schedule_status(db):
     db, made = db
     user = await person(db, made)
     bot = await company_bot(db, user, "A")
@@ -287,10 +312,17 @@ async def test_remember_reports_added_refreshed_truncated_and_schedule_status(db
     assert refreshed["status"] == "refreshed"
     assert refreshed["memory_id"] == added["memory_id"]
 
+    before = await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
     long_text = "가" * (memories.TEXT_MAX + 40)
-    truncated = await memories.remember(db, user, long_text, bot_id=bot)
-    assert truncated["status"] == "truncated"
-    assert len(truncated["text"]) == memories.TEXT_MAX
+    too_long = await memories.remember(db, user, long_text, bot_id=bot)
+    assert too_long["status"] == "too_long"
+    assert too_long["reason"] == "TOO_LONG"
+    assert too_long["limit"] == memories.TEXT_MAX
+    assert too_long["length"] == len(long_text)
+    assert (
+        await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
+        == before
+    )
 
     before = await db.q().fetchval("SELECT count(*) FROM user_memories WHERE user_id = $1", user)
     rejected = await memories.remember(db, user, "내일 2시 1차 면접이 있어요", bot_id=bot)
@@ -335,6 +367,61 @@ async def test_topic_titles_omit_the_body_and_are_scoped_like_memory(db):
         "title": "B 조건",
         "body": "B 본문",
     }
+
+
+async def test_topics_merge_particle_only_titles_keep_source_and_refuse_forgotten_facts(db, monkeypatch):
+    from app.harness.personal import memory_topics
+
+    monkeypatch.setenv("AI_SHARED_SECRET", "test-key")
+
+    db, made = db
+    user = await person(db, made)
+    bot = await company_bot(db, user, "A")
+    conversation = uuid4()
+
+    first = await memory_topics.upsert_topic(
+        db, user, "career", "이직 준비", "첫 본문", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert first["saved"] is True
+    second = await memory_topics.upsert_topic(
+        db, user, "career-2", "이직 준비는", "둘째 본문", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert second["saved"] is True
+    assert second["slug"] == "career"
+
+    rows = await db.q().fetch(
+        "SELECT slug, title, body, norm_key, source_conversation_id, source_tool "
+        "FROM user_memory_topics WHERE user_id = $1",
+        user,
+    )
+    assert len(rows) == 1
+    assert rows[0]["slug"] == "career"
+    assert rows[0]["title"] == "이직 준비는"
+    assert rows[0]["body"] == "둘째 본문"
+    assert rows[0]["norm_key"] == "이직준비"
+    assert rows[0]["source_conversation_id"] == conversation
+    assert rows[0]["source_tool"] == "write_memory_topic"
+
+    saved = await memories.remember(db, user, "토스에서 일하고 싶어요.", bot_id=bot)
+    assert saved["status"] == "added"
+    gone = await memories.forget(db, user, saved["memory_id"], bot_id=bot)
+    assert gone["forgotten"] is True
+    blocked = await memory_topics.upsert_topic(
+        db, user, "career", "이직 준비", "- 토스에서 일하고 싶어\n* 다른 사실", bot_id=bot,
+        conversation_id=conversation, tool="write_memory_topic",
+    )
+    assert blocked == {
+        "saved": False,
+        "reason": "TOMBSTONE",
+        "lines": ["토스에서 일하고 싶어"],
+    }
+    after = await db.q().fetch(
+        "SELECT slug, title, body FROM user_memory_topics WHERE user_id = $1", user
+    )
+    assert len(after) == 1
+    assert after[0]["body"] == "둘째 본문"
 
 
 async def test_recent_outcomes_reads_the_application_timeline_directly(db):

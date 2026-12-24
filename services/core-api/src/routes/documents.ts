@@ -3,7 +3,7 @@ import { objectKeyOf, readFile } from "../files.ts";
 import type { DbValue, QueryResult } from "../db.ts";
 import { isMissingRelation, isUnique, one, query } from "../db.ts";
 import { searchFields } from "../hangul.ts";
-import { blocksOf, codePointSlice, computeQuality, hunkEdits, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
+import { blocksOf, codePointSlice, computeQuality, hunkEdits, lineDiff, qualityOf, replaced, validateDocumentContent } from '../document-content.ts';
 import type { Block, Quality } from '../document-content.ts';
 import { HttpError, data, fieldError, hashJson, pageBody, parseUuid, randomToken, requireUuid, sha256Hex } from "../http.ts";
 import type { JsonObject } from "../json.ts";
@@ -20,6 +20,7 @@ const KINDS = new Set(["RESUME", "PORTFOLIO", "COVER_LETTER", "CAREER_STATEMENT"
 const TEMPLATE_ALIASES = new Map([["CLASSIC", "SIMPLE"], ["COMPACT", "ATS"]]);
 const TEMPLATES = new Set(["SIMPLE", "MODERN", "CREATIVE", "ATS", "CLASSIC", "COMPACT"]);
 const TEMPLATE_MESSAGE = "must be SIMPLE, MODERN, CREATIVE, ATS, CLASSIC or COMPACT";
+const SHARE_TTL_DAYS = 30;
 
 type Row = QueryResult["rows"][number];
 type Values = Awaited<ReturnType<typeof strictBody>>["values"];
@@ -67,6 +68,8 @@ interface FreshVersion {
   id: string; document_id: string; application_id: DbValue; number: number;
   content: unknown; blocks: Array<Block>; change_note: string; quality: Quality; created_at: string | null;
 }
+
+const blockLines = (row: Row): Array<string> => blocksOf(row.blocks).map((b) => String(b.text ?? ""));
 
 const versionDto = (row: Row | FreshVersion) => ({
   id: String(row.id),
@@ -361,6 +364,33 @@ export const getVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): P
   const versionId = requireUuid(versionRaw, "versionId");
   await loadDocument(ctx, id);
   return data(200, versionDto(await loadVersion(ctx, id, versionId)), ctx.rid);
+};
+
+export const diffVersions = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const versionId = requireUuid(versionRaw, "versionId");
+  const against = requireUuid(ctx.url.searchParams.get("against") ?? "", "against");
+  await loadDocument(ctx, id);
+  const to = await loadVersion(ctx, id, versionId);
+  const from = await loadVersion(ctx, id, against);
+  const diff = lineDiff(blockLines(from), blockLines(to));
+  return data(200, {
+    from: String(from.id), to: String(to.id), fromNumber: Number(from.number), toNumber: Number(to.number),
+    unified: diff.unified, added: diff.added, removed: diff.removed,
+  }, ctx.rid);
+};
+
+export const restoreVersion = async (ctx: Ctx, idRaw: string, versionRaw: string): Promise<Response> => {
+  const id = requireUuid(idRaw, "id");
+  const versionId = requireUuid(versionRaw, "versionId");
+  const { values } = await strictBody(ctx.request, {
+    expectedRevision: { kind: "int", required: true },
+  });
+  const expected = Number(values.expectedRevision);
+  const doc = await loadMutable(ctx, id);
+  if (Number(doc.revision) !== expected) {throw conflict(doc.revision);}
+  const version = await loadVersion(ctx, id, versionId);
+  return data(201, await saveVersion(ctx, doc, expected, version.content, blocksOf(version.blocks), "restored from v" + version.number), ctx.rid);
 };
 
 export const createVersion = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -1011,21 +1041,23 @@ const shareDocument = async (ctx: Ctx, idRaw: string): Promise<Response> => {
   await loadVersion(ctx, id, pinned);
   const token = randomToken();
   const now = ts(ctx.now);
+  const expiresAt = ts(new Date(ctx.now.getTime() + SHARE_TTL_DAYS * 86_400_000));
   try {
+    // expires_at is created_at + 30 days, same as conversation shares (0071).
     await query(ctx.deps.query,
       `WITH revoked AS (
          UPDATE document_shares SET revoked_at = $6::timestamptz
          WHERE document_id = $2::uuid AND revoked_at IS NULL
          RETURNING id
        )
-       INSERT INTO document_shares (id, document_id, version_id, token_hash, created_by, created_at)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::timestamptz)`,
+       INSERT INTO document_shares (id, document_id, version_id, token_hash, created_by, created_at, expires_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::text, $5::uuid, $6::timestamptz, $6::timestamptz + interval '30 days')`,
       [crypto.randomUUID(), id, pinned, await sha256Hex(token), ctx.user.id, now]);
   } catch (error) {
     if (isMissingRelation(error)) {throw sharingUnavailable();}
     throw error;
   }
-  return data(200, { token, path: `/api/v1/documents/shared/${token}`, versionId: pinned, createdAt: now }, ctx.rid);
+  return data(200, { token, path: `/api/v1/documents/shared/${token}`, versionId: pinned, createdAt: now, expiresAt }, ctx.rid);
 };
 
 const revokeShare = async (ctx: Ctx, idRaw: string): Promise<Response> => {
@@ -1052,8 +1084,8 @@ const readShare = async (ctx: Ctx, token: string): Promise<Response> => {
        FROM document_shares s
        JOIN document_versions v ON v.id = s.version_id
        JOIN documents d ON d.id = s.document_id
-       WHERE s.token_hash = $1::text AND s.revoked_at IS NULL AND d.status <> 'ARCHIVED'`,
-      [await sha256Hex(token)]);
+       WHERE s.token_hash = $1::text AND s.revoked_at IS NULL AND s.expires_at > $2::timestamptz AND d.status <> 'ARCHIVED'`,
+      [await sha256Hex(token), ts(ctx.now)]);
   } catch (error) {
     if (isMissingRelation(error)) {throw sharingUnavailable();}
     throw error;
@@ -1074,6 +1106,10 @@ export const dispatchDocuments = async (ctx: Ctx, path: string): Promise<Respons
     if (method === "POST") {return createDocument(ctx);}
     return null;
   }
+  const versionDiff = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions\/([^/]+)\/diff$/);
+  if (versionDiff && method === "GET") {return diffVersions(ctx, versionDiff[1], versionDiff[2]);}
+  const versionRestore = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions\/([^/]+)\/restore$/);
+  if (versionRestore && method === "POST") {return restoreVersion(ctx, versionRestore[1], versionRestore[2]);}
   const versions = path.match(/^\/api\/v1\/documents\/([^/]+)\/versions(?:\/([^/]+))?$/);
   if (versions) {
     if (!versions[2] && method === "GET") {return listVersions(ctx, versions[1]);}

@@ -78,6 +78,16 @@ test("google integration routes go to core", () => {
   assert.equal(ownerOf("POST", `/api/v1/integrations/google/messages/${ID}/link`), "core");
 });
 
+test("drive integration routes go to core", () => {
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/connect"), "core");
+  assert.equal(ownerOf("GET", "/api/v1/integrations/drive/callback"), "core");
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/exchange"), "core");
+  assert.equal(ownerOf("POST", "/api/v1/integrations/drive/import"), "core");
+  assert.equal(ownerOf("DELETE", `/api/v1/integrations/drive/files/${ID}`), "core");
+  assert.equal(ownerOf("GET", "/api/v1/integrations/drive"), "core");
+  assert.equal(ownerOf("DELETE", "/api/v1/integrations/drive"), "core");
+});
+
 test("document routes go to core except rendering and the AI revision proposal", () => {
   assert.equal(ownerOf("GET", "/api/v1/documents"), "core");
   assert.equal(ownerOf("POST", "/api/v1/documents"), "core");
@@ -86,6 +96,8 @@ test("document routes go to core except rendering and the AI revision proposal",
   assert.equal(ownerOf("GET", `/api/v1/documents/${ID}/versions`), "core");
   assert.equal(ownerOf("POST", `/api/v1/documents/${ID}/versions`), "core");
   assert.equal(ownerOf("GET", `/api/v1/documents/${ID}/versions/${ID}`), "core");
+  assert.equal(ownerOf("GET", `/api/v1/documents/${ID}/versions/${ID}/diff`), "core");
+  assert.equal(ownerOf("POST", `/api/v1/documents/${ID}/versions/${ID}/restore`), "core");
   for (const sub of ["review", "finalize", "archive", "restore"]) {assert.equal(ownerOf("POST", `/api/v1/documents/${ID}/${sub}`), "core");}
   assert.equal(ownerOf("POST", `/api/v1/documents/${ID}/revisions/${ID}/apply`), "core");
   assert.equal(ownerOf("GET", `/api/v1/documents/${ID}/exports`), "core");
@@ -105,4 +117,11 @@ test("ownerOf sends the share routes to core", () => {
   assert.equal(ownerOf("GET", "/api/v1/documents/shared/tok"), "core");
   assert.notEqual(ownerOf("GET", "/api/v1/documents/shared/tok"), "deny");
   assert.notEqual(ownerOf("GET", "/api/v1/documents/shared/tok"), "python");
+});
+
+test("deleting a Code session goes to core, and nothing else under it does", () => {
+  assert.equal(ownerOf("DELETE", `/api/v1/code/sessions/${ID}`), "core");
+  assert.equal(ownerOf("PATCH", `/api/v1/code/sessions/${ID}`), "deny");
+  assert.equal(ownerOf("DELETE", `/api/v1/code/sessions/${ID}/files`), "deny");
+  assert.equal(ownerOf("DELETE", `/api/v1/me/memory-topics/${ID}`), "core");
 });

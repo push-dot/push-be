@@ -3,6 +3,7 @@ import type { StoreReceipts } from "./billing/stores.ts";
 import type { Query, QueryResult, Transaction } from "./db.ts";
 import type { FilesBucket } from "./files.ts";
 import type { Mailer } from "./mail/mailer.ts";
+import type { AppCrashEvent } from "./observability.ts";
 import type { ReadCache } from "./read-cache.ts";
 import type { SmsSender } from "./sms/sender.ts";
 
@@ -42,11 +43,15 @@ export interface CoreEnv {
   GOOGLE_CALENDAR_ENABLED?: string;
   GOOGLE_CALENDAR_WEBHOOK_URL?: string;
   GOOGLE_DRIVE_ENABLED?: string;
+  /** Korean date (YYYY-MM-DD) terms 1.4 is published on; it takes effect 30 days later. Unset: not published. */
+  TERMS_1_4_PUBLISHED_ON?: string;
   NOTION_ENABLED?: string;
-  NOTION_API_TOKEN?: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
   GITHUB_READ_ENABLED?: string;
   /** F-36 inbound email: Email Routing target domain, worker shared secret, and the on switch. */
   INBOUND_EMAIL_DOMAIN?: string;
+  INBOUND_EMAIL_MAILBOX?: string;
   EMAIL_INBOUND_SECRET?: string;
   EMAIL_INBOUND_ENABLED?: string;
   GITHUB_CLIENT_ID?: string;
@@ -76,6 +81,10 @@ export interface CoreEnv {
   FILES?: FilesBucket;
   /** R2 bucket push-images: uploaded images (avatars, logos, posting and post images). Unbound: new images keep bytes in Postgres. */
   IMAGES?: FilesBucket;
+  /** Locked copies of the database access record (access-log.ts). Without it nothing is copied. */
+  ACCESS_LOG?: FilesBucket;
+  /** Days the access records stay, in the database and in the bucket. */
+  ACCESS_LOG_DAYS?: string;
   /** "1": the daily sweep queues unreferenced R2 objects for purge. Unset: it only logs them. */
   STORAGE_SWEEP_QUEUE?: string;
   /** code-api service binding. Preferred over CODE_ORIGIN. */
@@ -96,6 +105,15 @@ export interface CoreEnv {
   MEMORY_CONSENT_2_REQUIRED?: string;
   COMPANY_MAIL_ENABLED?: string;
   PROJECT_RUNS_ENABLED?: string;
+  /** "true": companies can open postings. Off, a posting can only be a draft or closed. The AI service has the same setting. */
+  REAL_POSTINGS_ENABLED?: string;
+  /** "true": users who agreed to terms 1.4 can use their own API key for Code (code-keys.ts). */
+  OWN_CODE_KEYS_ENABLED?: string;
+  /** Model calls one own-key run may make. Default 500. */
+  CODE_KEY_MAX_CALLS?: string;
+  /** The container size of Code runs, the same value as in code-api. Only shows what 30 minutes cost; a run is held and charged by the size code-api sends. */
+  CODE_INSTANCE?: string;
+  BOT_SITE_ACTIONS_ENABLED?: string;
   /** N-105 browser-worker: service binding, or HTTPS origin + shared HMAC secret. */
   BROWSER_WORKER?: { fetch(input: Request): Promise<Response> };
   BROWSER_WORKER_ORIGIN?: string;
@@ -106,6 +124,8 @@ export interface CoreEnv {
   BROWSER_VIEWER_SECRET?: string;
   APP_WEB_ORIGIN?: string;
   OAUTH_REDIRECT_ORIGINS?: string;
+  /** HTTPS origin OAuth callbacks are registered on; empty uses the request origin. */
+  OAUTH_CALLBACK_ORIGIN?: string;
   PHONE_SMS_MODE?: string;
   /** HTTPS origin of the VPS sms-api. Sends with DISPATCH_SECRET; empty leaves SMS unconfigured. */
   SMS_API_ORIGIN?: string;
@@ -117,6 +137,8 @@ export interface CoreEnv {
   PHONE_CODE_MAX_ATTEMPTS?: string;
   /** Comma list of E.164 phones (team accounts) that enter push-bot without an open seat or an invite. */
   BOT_STAFF_PHONES?: string;
+  /** Web origin of the invite page (<origin>/invite/<code>). Empty: the link opens the app only (pushbot://). Set it once the page is live. */
+  BOT_INVITE_WEB_ORIGIN?: string;
   /** "true" admits every verified personal account to push-bot without a seat or invite. Off by default. */
   BOT_ACCESS_OPEN?: string;
   /** App Review login for push-bot: this one E.164 phone logs in with BOT_REVIEW_CODE, without SMS. Production only. */
@@ -129,6 +151,12 @@ export interface CoreEnv {
   IAP_BOT_PRODUCT_PRO?: string;
   IAP_BOT_PRODUCT_ULTRA?: string;
   IAP_BOT_PRODUCT_TOPUP?: string;
+  /** Limits of Code per plan as JSON (code-limits.ts). Unset: the numbers in the code. */
+  CODE_LIMITS?: string;
+  /** The most credits a going Code run counts with in the limits (code-limits.ts). Default 100. */
+  CODE_RUNNING_CREDITS?: string;
+  /** Price of cloud browser time in micro-USD an hour (browser-charge.ts). Unset: the price in the code. */
+  BROWSER_MICRO_PER_HOUR?: string;
   STORE_SANDBOX_USER_IDS?: string;
   APPLE_BUNDLE_ID?: string;
   APPLE_BOT_BUNDLE_ID?: string;
@@ -152,6 +180,8 @@ export interface Deps {
   now?: () => Date;
   fetch?: typeof fetch;
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** Replaced in tests, so a wait takes no time. */
+  sleep?: (ms: number) => Promise<void>;
   mailer?: Mailer;
   sms?: SmsSender;
   stores?: StoreReceipts;
@@ -161,6 +191,8 @@ export interface Deps {
   authCache?: AuthCache;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;
+  /** App crash forwarder. Injected so tests can observe it; defaults to captureAppCrash. */
+  crash?: (report: AppCrashEvent) => void;
 }
 
 export interface UserRow {
@@ -177,6 +209,7 @@ export interface UserRow {
   accountType: "PERSONAL" | "EMPLOYER";
   companyId: string | null;
   companyRole: string | null;
+  termsVersion?: string | null;
 }
 
 export interface Ctx {

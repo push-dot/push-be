@@ -44,6 +44,7 @@ log:
 # Access log on stdout, kept by journald for 14 days (harden.sh).
 # The privacy policy says these logs keep no user IP: client address fields and all
 # headers (cf-connecting-ip, x-forwarded-for) are dropped; Traefik drops fields only in json format.
+# The path is dropped too: a share token can be in it. The AI server logs each path with the token masked.
 # Rate limiting reads the rate_limits table, not this log.
 accessLog:
   format: json
@@ -52,5 +53,7 @@ accessLog:
       ClientAddr: drop
       ClientHost: drop
       ClientPort: drop
+      RequestPath: drop
+      RequestLine: drop
     headers:
       defaultMode: drop

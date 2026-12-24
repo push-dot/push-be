@@ -14,6 +14,7 @@ import httpx
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from app.api.errors import error_text
 from app.clock import utcnow
 from app.db import is_pool_closed_error
 from app.domain.errors import DomainError, missing_provider_key
@@ -23,6 +24,7 @@ from app.framework.provider_failure import (
     provider_error_should_not_retry,
     provider_failure,
 )
+from app.framework.tasks import spawn
 from app.framework.trace import bind_trace_id, current_trace_id
 from app.harness.core_client import CoreError, idempotency_key
 from app.observability import get_datadog_trace_context, trace_span
@@ -119,7 +121,8 @@ async def notify_turn_done(core, job, result, outcome: str | None = None) -> Non
             return
         logger.warning("ai-done notify failed, retrying once",
                        extra={"job_id": str(job.get("id"))})
-        task = asyncio.create_task(_retry_ai_done(core, job, user_id, body, key))
+        task = spawn(_retry_ai_done(core, job, user_id, body, key),
+                     name="worker.retry_ai_done")
         _notify_retries.add(task)
         task.add_done_callback(_notify_retries.discard)
 
@@ -158,7 +161,8 @@ async def notify_doc_done(
         if not _notify_retryable(err):
             logger.warning("doc-done notify failed", exc_info=False)
             return
-        task = asyncio.create_task(_retry_doc_done(core, job, body, key))
+        task = spawn(_retry_doc_done(core, job, body, key),
+                     name="worker.retry_doc_done")
         _notify_retries.add(task)
         task.add_done_callback(_notify_retries.discard)
 
@@ -236,7 +240,7 @@ class Worker:
         self._stop = asyncio.Event()
 
     async def run_forever(self) -> None:
-        tasks = [asyncio.create_task(self._loop()) for _ in range(self.concurrency)]
+        tasks = [spawn(self._loop(), name="worker.loop") for _ in range(self.concurrency)]
         try:
             await self._stop.wait()
             # Loops finish the job in hand; whatever outlives the drain is cancelled
@@ -291,7 +295,9 @@ class Worker:
             return False
         ai = (job.get("payload") or {}).get("ai") or {}
         provider = str(details.get("provider") or ai.get("provider") or "OPENAI")
-        opened = await self.circuit.record_failure(provider, self.now())
+        opened = await self.circuit.record_failure(
+            provider, self.now(), cause=details.get("cause")
+        )
         if not opened and not await self.circuit.is_open(provider):
             return False
         await self._hold(job, msg)
@@ -470,7 +476,8 @@ class Worker:
             deadlines = job_deadlines()
             runner = asyncio.current_task()
             assert runner is not None  # _run always runs inside a task
-            beat = asyncio.create_task(self._beat(job, renew_lock, slots, member, lost, runner))
+            beat = spawn(self._beat(job, renew_lock, slots, member, lost, runner),
+                  name="worker.heartbeat")
             try:
                 async with asyncio.timeout(deadlines.get(job["type"], deadlines["chat"])):
                     result = await self.handlers[job["type"]](JobContext(job, heartbeat, emit, log))
@@ -559,7 +566,7 @@ class Worker:
                     "details": None,
                 })
             try:
-                info = await self.db.fail(job["id"], {"message": str(err)}, self.now())
+                info = await self.db.fail(job["id"], {"message": error_text(err)}, self.now())
             except Exception as fail_err:
                 if not is_pool_closed_error(fail_err):
                     raise
@@ -574,7 +581,7 @@ class Worker:
                 await self.queue.ack(msg.queue, self.group, msg.id)
                 return "lost"
             if info["status"] == "DEAD":
-                await self.queue.dead(job["id"], str(err))
+                await self.queue.dead(job["id"], error_text(err))
                 await self.release(self.db, job["id"])
                 await notify_turn_done(self._core(), job, None, "failed")
             else:
@@ -676,7 +683,7 @@ async def _noop(*_args, **_kwargs):
 
 async def _shield_bookkeeping(coro: Awaitable[object]) -> None:
     """Let claim release / settle finish even when the job task is cancelled."""
-    task = asyncio.create_task(coro)
+    task = spawn(coro, name="worker.shield_bookkeeping")
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:

@@ -17,6 +17,7 @@ from app.framework.models import _content
 from app.framework.untrusted import DATA_RULE, as_data
 from app.harness.evidence_loop.ledger import quoted_in, squash  # noqa: F401  (squash: re-exported for callers)
 from app.harness.policy import Tier
+from app.harness.reply_lang import phase_note
 from app.harness.tools import ToolSpec, to_structured_tool
 
 # The light tier the codebase already runs (plan_levers' FREE default): reading and extraction, not judgement.
@@ -144,7 +145,7 @@ async def _never(_ctx, _args) -> dict:
 async def single_call(model, system: str, brief: dict) -> dict:
     """A subagent with nothing to choose: one call, one JSON answer."""
     reply = await model.ainvoke([
-        SystemMessage(content=system + "\n\n" + DATA_RULE),
+        SystemMessage(content=system + "\n\n" + DATA_RULE + phase_note()),
         HumanMessage(content=as_data(json.dumps(brief, ensure_ascii=False), "brief", None)),
     ])
     return parse(_content(reply))
@@ -157,7 +158,7 @@ async def run_subagent(model, name: str, summary: str, system: str, brief: dict,
     specs = [ToolSpec(tool, Tier.READ, spec[0], _never, lambda _args, tool=tool: tool) for tool, spec in tools.items()]
     specs.append(ToolSpec("finding", Tier.READ, FindingArgs, _never, lambda _args: "finding"))
     bound = [to_structured_tool(spec) for spec in specs]
-    messages: list = [SystemMessage(content=system + "\n\n" + DATA_RULE),
+    messages: list = [SystemMessage(content=system + "\n\n" + DATA_RULE + phase_note()),
                       HumanMessage(content=as_data(json.dumps(brief, ensure_ascii=False), "brief", None))]
     used, rounds, history = 0, 0, []
 

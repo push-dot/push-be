@@ -1,7 +1,7 @@
-import { errorForLog } from "../error-log.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row } from "../db.ts";
 import { HttpError, asBool, data, fieldError, requireUuid, sha256Hex, uuid5Url } from "../http.ts";
+import { errorForLog } from "../error-log.ts";
 import { kickAfterCommit } from "../jobs/enqueue.ts";
 import { queued, sendNotification } from "../push/notify.ts";
 import type { Notice } from "../push/notify.ts";
@@ -10,8 +10,8 @@ import { plainLine } from "./bots.ts";
 import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
-import { runRoutines } from "./routines.ts";
-import { switchedOff } from "../switches.ts";
+import { runProposedFollowups, runRoutines } from "./routines.ts";
+import { switchedOff, termsSql } from "../switches.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -95,7 +95,7 @@ const DUE_DEADLINES = claimed(`SELECT b.user_id, p.id, p.title, 'deadline:' || b
 
 const DUE_REMINDERS = claimed(`SELECT e.user_id, e.id, e.title, 'remind:' || e.id AS dedupe_key
     FROM calendar_events e LEFT JOIN user_settings s ON s.user_id = e.user_id
-    WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND COALESCE(s.notify_deadline, true)`);
+    WHERE e.remind_at IS NOT NULL AND e.remind_at <= $1::timestamptz AND e.remind_at > $3::timestamptz AND connection_consented(e.user_id, e.source) AND COALESCE(s.notify_deadline, true)`);
 
 // One row per user and posting: a bookmark or an application the user has not submitted yet. The push bot is
 // the delivery target, so its mute and the user's deadline setting decide whether the row leaves the query.
@@ -123,6 +123,7 @@ const BRIEFING_INTERVIEWS = `SELECT e.user_id, e.id, e.title, e.starts_at, e.id:
     FROM users u
     JOIN calendar_events e ON e.user_id = u.id AND e.type = 'INTERVIEW'
       AND e.starts_at >= $1::timestamptz AND e.starts_at < $2::timestamptz
+      AND connection_consented(e.user_id, e.source)
     JOIN bots pb ON pb.user_id = u.id AND pb.kind = 'push' AND pb.deleted_at IS NULL AND NOT pb.notifications_muted
     LEFT JOIN user_settings s ON s.user_id = u.id
     LEFT JOIN LATERAL (
@@ -363,9 +364,10 @@ export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.ma
   };
 });
 
-const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tasks
+const dueWaitingTasks = (ctx: Ctx): string => `SELECT id, user_id, title, waiting_since FROM bot_tasks
   WHERE status = 'waiting' AND waiting_since IS NOT NULL
     AND waiting_since <= $1::timestamptz - interval '3 days'
+    AND ${termsSql(ctx.env, ctx.now, "bot_tasks.user_id")}
   ORDER BY waiting_since LIMIT 500`;
 
 /**
@@ -373,7 +375,7 @@ const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tas
  * leaving and re-entering waiting starts a new episode; hourly reruns do not repeat.
  */
 export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
-  const due = await query(ctx.deps.query, DUE_WAITING_TASKS, [ctx.now.toISOString()]);
+  const due = await query(ctx.deps.query, dueWaitingTasks(ctx), [ctx.now.toISOString()]);
   let sent = 0;
   for (const row of due.rows) {
     const waitingSince = new Date(String(row.waiting_since)).getTime();
@@ -406,10 +408,9 @@ export const recordAiDone = async (ctx: Ctx): Promise<Response> => {
   const conversationId = requireUuid(String(body.conversationId ?? ""), "conversationId");
   const jobId = requireUuid(String(body.jobId ?? ""), "jobId");
   const outcome = outcomeOf(body.outcome);
-  if (outcome !== "waiting") {
-    const suppress = await routineJobOutcome(ctx, jobId, outcome);
-    if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
-  }
+  // A run that ends with a card is over too: the answer to the card is a new job.
+  const suppress = await routineJobOutcome(ctx, jobId, outcome === "failed" ? "failed" : "done");
+  if (suppress && outcome === "failed") {return data(201, { id: null }, ctx.rid);}
   const row = await one(ctx.deps.query, THREAD, [conversationId, userId]);
   // A failure adds no message, so the read marker cannot tell whether the user saw it.
   const seen = outcome !== "failed" && alreadyRead(row?.unread);
@@ -528,6 +529,12 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   } catch (error) {
     console.error(JSON.stringify({ routineError: errorForLog(error) }));
   }
+  let followups = 0;
+  try {
+    if (checks) {followups = await runProposedFollowups(ctx);}
+  } catch (error) {
+    console.error(JSON.stringify({ followupError: errorForLog(error) }));
+  }
   let eventWakes = 0;
   try {
     if (checks) {eventWakes = await runEventTriggers(ctx);}
@@ -537,6 +544,7 @@ export const runNotificationJobs = async (ctx: Ctx): Promise<Response> => {
   const counts = { briefings, deadlines, reminders, watched };
   if (taskReminders > 0) {Object.assign(counts, { taskReminders });}
   if (routines > 0) {Object.assign(counts, { routines });}
+  if (followups > 0) {Object.assign(counts, { followups });}
   if (eventWakes > 0) {Object.assign(counts, { eventWakes });}
   return data(200, counts, ctx.rid);
 };

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from app.harness.core_client import CoreClient
 from app.harness.personal.tools import PERSONAL_TOOLS, enabled_personal_tools
@@ -79,6 +81,57 @@ async def test_drive_and_notion_imports_wrap_text(monkeypatch):
     assert "결제 시스템" in notion_out["text"]
 
 
+async def test_drive_list_files_wraps_names(monkeypatch):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/integrations/drive"
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "enabled": True,
+                    "connected": True,
+                    "needsReauth": False,
+                    "files": [
+                        {
+                            "id": "file123",
+                            "name": "이력서",
+                            "mimeType": "text/plain",
+                            "status": "READY",
+                            "sourceId": "s1",
+                            "pickedAt": "2026-12-22T00:00:00Z",
+                        }
+                    ],
+                }
+            },
+        )
+
+    tool = _tool("drive_list_files")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert result["connected"] is True
+    assert result["needsReauth"] is False
+    assert result["files"][0]["id"] == "file123"
+    assert result["files"][0]["name"].startswith('<data source="google_drive">')
+    assert "이력서" in result["files"][0]["name"]
+    assert result["files"][0]["mimeType"] == "text/plain"
+    assert result["files"][0]["status"] == "READY"
+
+
+@pytest.mark.parametrize("code", ["NOT_FOUND", "INTEGRATION_REQUIRED", "NEEDS_REAUTH"])
+async def test_drive_import_surfaces_connection_errors(monkeypatch, code):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": {"code": code, "message": "no"}})
+
+    drive = _tool("drive_import_file")
+    result = await drive.run(
+        _ctx(handler), drive.args_model.model_validate({"file_id": "file123"})
+    )
+    assert result == {"error": code}
+
+
 async def test_github_tools_wrap_repository_text(monkeypatch):
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
 
@@ -122,6 +175,20 @@ async def test_github_tools_wrap_repository_text(monkeypatch):
     assert "hello" in read_out["text"]
 
 
+@pytest.mark.parametrize("code", ["NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED"])
+async def test_notion_import_surfaces_reconnect_errors(monkeypatch, code):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(409, json={"error": {"code": code, "message": "no"}})
+
+    notion = _tool("notion_import_page")
+    result = await notion.run(
+        _ctx(handler), notion.args_model.model_validate({"page_id": "page-1234"})
+    )
+    assert result == {"error": code}
+
+
 async def test_external_service_tools_are_off_without_flags(monkeypatch):
     for flag in ("GOOGLE_DRIVE_ENABLED", "NOTION_ENABLED", "GITHUB_READ_ENABLED"):
         monkeypatch.delenv(flag, raising=False)
@@ -130,22 +197,27 @@ async def test_external_service_tools_are_off_without_flags(monkeypatch):
         _ctx(lambda _request: httpx.Response(500)),
         drive.args_model.model_validate({"file_id": "file123"}),
     ) == {"error": "FEATURE_DISABLED"}
+    drive_list = _tool("drive_list_files")
+    assert await drive_list.run(
+        _ctx(lambda _request: httpx.Response(500)),
+        drive_list.args_model.model_validate({}),
+    ) == {"error": "FEATURE_DISABLED"}
     names = {tool.name for tool in enabled_personal_tools()}
-    assert not {"drive_import_file", "notion_import_page", "github_read_file"} & names
+    assert not {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} & names
 
     monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
     monkeypatch.setenv("NOTION_ENABLED", "true")
     monkeypatch.setenv("GITHUB_READ_ENABLED", "true")
     names = {tool.name for tool in enabled_personal_tools()}
-    assert {"drive_import_file", "notion_import_page", "github_read_file"} <= names
+    assert {"drive_list_files", "drive_import_file", "notion_import_page", "github_read_file"} <= names
 
 
-async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monkeypatch):
+async def test_outside_sites_are_read_but_never_filled_in_or_submitted(monkeypatch):
     from app.harness.personal.prompt import fixed_prompt
     from app.harness.personal.site_tools import SITE_TOOLS
 
     site = {tool.name for tool in SITE_TOOLS}
-    monkeypatch.delenv("APP_ENV", raising=False)  # production is the default
+    monkeypatch.delenv("BOT_SITE_ACTIONS_ENABLED", raising=False)
     assert site & {tool.name for tool in enabled_personal_tools()} == {
         "site_open", "site_close", "view_page"}
     assert "외부 사이트에 로그인하거나 입력하거나 제출할 수 없어요" in fixed_prompt()
@@ -155,7 +227,7 @@ async def test_production_reads_outside_sites_but_never_fills_in_or_submits(monk
     assert "로그인 정보를 저장하는 기능은 아직 없어요" in fixed_prompt()
     assert "request_secure_input" not in fixed_prompt() and "보안 입력" not in fixed_prompt()
     assert "같은 민감한 값을 채팅으로 물어보지 않아요" in fixed_prompt()
-    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
     assert site | secrets <= {tool.name for tool in enabled_personal_tools()}
     assert "request_secure_input" in fixed_prompt()
     assert "fill_form" in fixed_prompt()
@@ -198,5 +270,75 @@ async def test_code_is_off_on_production_for_every_plan(monkeypatch):
 
     monkeypatch.delenv("APP_ENV", raising=False)
     monkeypatch.delenv("CODE_ENABLED", raising=False)
-    result = await open_code_session(None, OpenCodeSessionArgs())
+    nothing = SimpleNamespace(db=None, user_id="", conversation_id="", job_id="")
+    result = await open_code_session(nothing, OpenCodeSessionArgs())
     assert result["error"] == "CODE_UNAVAILABLE"
+
+
+async def test_drive_list_files_names_nothing_without_the_agreement(monkeypatch):
+    monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": {
+            "connected": True, "needsReauth": False, "consentRequired": True,
+            "files": [{"id": "file123", "name": "이력서", "mimeType": "text/plain", "status": "READY"}]}})
+
+    tool = _tool("drive_list_files")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert result == {"error": "CONNECTION_CONSENT_REQUIRED"}
+
+
+@pytest.mark.parametrize("name", ["drive_import_file", "notion_import_page"])
+def test_a_file_the_user_picked_is_read_without_a_card_and_stays_outside_text(name):
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from app.domain.access_mode import AccessMode
+    from app.harness.graph import _exposure
+    from app.harness.policy import Decision, Exposure, Tier, decide
+
+    tool = _tool(name)
+    assert {decide(mode, tool.tier, name) for mode in AccessMode} == {Decision.EXECUTE}
+    state = {"messages": [
+        HumanMessage("읽어 줘"),
+        AIMessage("", tool_calls=[{"id": "c1", "name": name, "args": {}}]),
+        ToolMessage("바깥 글", tool_call_id="c1")]}
+    seen = _exposure(state, {name: tool})
+    assert seen is Exposure.RUN
+    # A write after it still asks.
+    assert decide(AccessMode.AUTO, Tier.SAFE_WRITE, "remember", exposure=seen) is Decision.ASK
+
+
+async def test_a_notion_page_the_user_did_not_pick_says_so(monkeypatch):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    notion = _tool("notion_import_page")
+    result = await notion.run(
+        _ctx(lambda _request: httpx.Response(403, json={"error": {"code": "PAGE_NOT_SELECTED", "message": "no"}})),
+        notion.args_model.model_validate({"page_id": "page-1234"}))
+    assert result == {"error": "PAGE_NOT_SELECTED"}
+
+
+async def test_the_picked_notion_pages_are_listed_with_the_id_the_import_takes(monkeypatch):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    page = "01234567-89ab-cdef-0123-456789abcdef"
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(200, json={"data": {"pageIds": [page], "pages": [{"id": page, "title": "등산 계획"}]}})
+
+    tool = _tool("notion_list_pages")
+    result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
+    assert seen == [("GET", "/api/v1/integrations/notion/pages")]
+    assert result["pages"][0]["id"] == page
+    assert result["pages"][0]["title"].startswith('<data source="notion">')
+    assert "등산 계획" in result["pages"][0]["title"]
+
+
+@pytest.mark.parametrize("code", ["NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED"])
+async def test_the_notion_list_says_why_it_cannot_answer(monkeypatch, code):
+    monkeypatch.setenv("NOTION_ENABLED", "true")
+    tool = _tool("notion_list_pages")
+    result = await tool.run(
+        _ctx(lambda _request: httpx.Response(409, json={"error": {"code": code, "message": "no"}})),
+        tool.args_model.model_validate({}))
+    assert result == {"error": code}

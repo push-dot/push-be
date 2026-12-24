@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ACTION_RULES, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, RESTORE, OPENROUTER_MODEL, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
+import { ACTION_RULES, TOKEN_ENV, ownKeyConfig, CHECKPOINT, CHECKPOINT_FILE, ContainerRunner, INSTALL_PLUGINS, RESTORE, OPENROUTER_MODEL, PROXIED_KEY, PUSH_ACTION, REPLY_RULES, actionDraftOf, branchOf, diffEvents, opencodeConfig, parseAgentLine, pluginFiles, redactor } from "../src/agent.ts";
 import type { Action, ActionDraft } from "../src/actions.ts";
 import { coreRuns } from "../src/core-runs.ts";
 import type { CoreRuns, PublishedAs, PullRequestDraft, RunUsage } from "../src/core-runs.ts";
@@ -15,12 +15,13 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
+import { forwardOwnKey } from "../src/own-key.ts";
 import type { CheckpointStore, Proposal, RunInput, RunnerEvent, StoredCheckpoint } from "../src/runner.ts";
 import { bucketCheckpoint } from "../src/checkpoint.ts";
 import { SandboxError, containerSandbox, instanceOf, linesOf } from "../src/sandbox.ts";
 import { SessionRuntime } from "../src/session.ts";
 import { MemoryStore } from "../src/store.ts";
-import type { ContainerLike, ExecOptions, Instance, ReadyTiming, KeyProxy, Sandbox, SandboxProcess, StartWhy } from "../src/sandbox.ts";
+import type { ContainerLike, ExecOptions, Instance, OwnRun, ReadyTiming, KeyProxy, Sandbox, SandboxProcess, StartWhy } from "../src/sandbox.ts";
 import { MemoryBucket } from "./memory-bucket.ts";
 
 const SESSION = "0f3c2a1b-1111-4222-8333-444455556666";
@@ -88,7 +89,7 @@ class FakeSandbox implements Sandbox {
   killed = 0;
   agent: (signal: AbortSignal) => AsyncIterable<string>;
   agentExit = 0;
-  keyProxy?: KeyProxy;
+  keyProxy: KeyProxy | undefined = { setKey: async () => undefined, setOwnRun: async () => undefined };
   allowlist?: boolean;
   diff: Array<string> = PATCH;
   ahead = 1;
@@ -189,12 +190,15 @@ class FakeSandbox implements Sandbox {
   }
 }
 
+type StartInput = Parameters<CoreRuns["start"]>[0];
+
 class FakeCore implements CoreRuns {
-  started: Array<{ runId: string; sessionId: string; model: string; repoFullName: string | null }> = [];
-  settled: Array<{ runId: string; usage: RunUsage; instance: Instance }> = [];
+  started: Array<StartInput> = [];
+  settled: Array<{ runId: string; usage: RunUsage; instance: Instance; waive?: boolean; keyRefused?: boolean }> = [];
   pulls: Array<PullRequestDraft> = [];
   failStart: HttpError | null = null;
   timing: JsonObject | null = null;
+  purchased = false;
   /** Each call, in order: start, key (when asked), keyed (when answered), settle. */
   calls: Array<string> = [];
   keys: Array<string> = [];
@@ -204,11 +208,11 @@ class FakeCore implements CoreRuns {
   /** Runs as the key answers, before the runner sees it. */
   onKey: (() => void) | null = null;
 
-  start(input: { runId: string; sessionId: string; model: string; repoFullName: string | null }) {
+  start(input: StartInput) {
     this.calls.push("start");
     if (this.failStart) {return Promise.reject(this.failStart);}
     this.started.push(input);
-    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, timing: this.timing });
+    return Promise.resolve({ githubToken: input.repoFullName ? GH_TOKEN : null, purchasedCredits: this.purchased, timing: this.timing });
   }
 
   async key(runId: string) {
@@ -221,9 +225,9 @@ class FakeCore implements CoreRuns {
     return OR_KEY;
   }
 
-  settle(runId: string, usage: RunUsage, instance: Instance) {
+  settle(runId: string, usage: RunUsage, instance: Instance, waive?: boolean, keyRefused?: boolean) {
     this.calls.push("settle");
-    this.settled.push({ runId, usage: { ...usage }, instance });
+    this.settled.push({ runId, usage: { ...usage }, instance, waive, keyRefused });
     return Promise.resolve();
   }
 
@@ -233,7 +237,7 @@ class FakeCore implements CoreRuns {
   }
 
   pushTokens: Array<string> = [];
-  failPush: HttpError | null = null;
+  failPush: Error | null = null;
   pushAs: PublishedAs = "app";
 
   pushToken(runId: string) {
@@ -303,8 +307,9 @@ test("a run clones the repo, streams the agent, commits, keeps the commits for a
   assert.deepEqual(events.find((event) => event.kind === "publish_pending")?.payload, {
     publishId: "pub-1", files: [{ path: "src/app.ts", status: "modified", added: 1, removed: 1 }], totals: { files: 1, added: 1, removed: 1 },
   });
-  assert.deepEqual(core.started, [{ runId: core.settled[0]?.runId, sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" }]);
+  assert.deepEqual(core.started, [{ runId: core.settled[0]?.runId, sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app", ownKey: false, instance: "standard-1" }]);
   assert.deepEqual(core.settled[0]?.usage, { input: 2000, output: 500, reasoning: 50, cacheRead: 4000, cacheWrite: 100 });
+  assert.equal(core.settled[0]?.waive, false);
   const done = events.at(-1)?.payload ?? {};
   assert.equal(done.prUrl, undefined);
   assert.equal(done.publishId, "pub-1");
@@ -332,7 +337,7 @@ test("secrets stay out of events and each reaches only the command that needs it
   assert.doesNotMatch(stored, /sk-or-v1-/);
   assert.doesNotMatch(stored, /ghs_/);
   const agentEnv = sandbox.envOf("opencode");
-  assert.equal(agentEnv.OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(agentEnv.OPENROUTER_API_KEY, PROXIED_KEY);
   assert.equal(Object.values(agentEnv).some((value) => value.includes(GH_TOKEN)), false);
   assert.equal(agentEnv.OPENCODE_DISABLE_PROJECT_CONFIG, "1");
   assert.doesNotMatch(agentEnv.OPENCODE_CONFIG_CONTENT ?? "", /sk-or-v1-/);
@@ -376,6 +381,60 @@ test("an agent error ends failed with AGENT_FAILED and settles", async () => {
   assert.equal(core.settled.length, 1);
 });
 
+test("an agent that ends with no text and no changes fails EMPTY_REPLY and settles with waive", async () => {
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  sandbox.diff = [];
+  sandbox.ahead = 0;
+  const core = new FakeCore();
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "failed");
+  const error = events.at(-1);
+  assert.equal(error?.kind, "error");
+  assert.equal(error?.payload.code, "EMPTY_REPLY");
+  assert.equal(events.some((event) => event.kind === "token" || event.kind === "done"), false);
+  assert.equal(core.settled.length, 1);
+  assert.equal(core.settled[0]?.waive, true);
+});
+
+test("an agent that ends with no text but a diff stores the fixed line and completes", async () => {
+  const sandbox = new FakeSandbox([step(10, 1)]);
+  const core = new FakeCore();
+  const { outcome, events } = await run(sandbox, core);
+  assert.equal(outcome, "completed");
+  assert.deepEqual(events.filter((event) => event.kind === "token").map((event) => event.payload.text), [
+    "Please review the 1 changed files.",
+  ]);
+  assert.equal(events.at(-1)?.kind, "done");
+  assert.equal(events.at(-1)?.payload.summary, "Please review the 1 changed files.");
+  assert.equal(core.settled[0]?.waive, false);
+
+  const korean = await run(new FakeSandbox([step(1, 1)]), new FakeCore(), { prompt: "플래그 이름을 바꿔 줘" });
+  const tokens = korean.events.filter((event) => event.kind === "token").map((event) => event.payload.text);
+  assert.deepEqual(tokens, ["변경한 파일 1개를 확인해 주세요."]);
+  assert.equal(korean.events.at(-1)?.payload.summary, "변경한 파일 1개를 확인해 주세요.");
+});
+
+test("no text and no diff but a proposed action stores the action line", async () => {
+  const sandbox = new FakeSandbox([step(1, 1)]);
+  sandbox.diff = [];
+  sandbox.ahead = 0;
+  sandbox.proposals = [line({ type: "issue", title: "Flaky test", body: null, target: null })];
+  const action: Action = {
+    id: "act-1", sessionId: SESSION, type: "issue", status: "PENDING", repo: "ada/app",
+    target: { kind: "repo", number: null, url: null }, title: "Flaky test", body: null, merge: null,
+    result: null, actedAs: null, error: null, idempotencyKey: null,
+    createdAt: "2026-12-16T00:00:00.000Z", decidedAt: null,
+  };
+  const { outcome, events } = await run(sandbox, new FakeCore(), {
+    proposeAction: () => Promise.resolve({ action, created: true }),
+  });
+  assert.equal(outcome, "completed");
+  assert.deepEqual(events.filter((event) => event.kind === "token").map((event) => event.payload.text), [
+    "I've added an action for you to review.",
+  ]);
+  assert.equal(events.at(-1)?.payload.summary, "I've added an action for you to review.");
+});
+
 test("no credits: the run fails with the core error and nothing starts in the sandbox", async () => {
   const sandbox = new FakeSandbox([]);
   const core = new FakeCore();
@@ -387,6 +446,27 @@ test("no credits: the run fails with the core error and nothing starts in the sa
   assert.equal(sandbox.readied, 0);
   assert.deepEqual(core.calls, ["start"]);
   assert.equal(core.settled.length, 0);
+});
+
+test("a used up Code limit ends the run with the limit and the time it opens; other refusals keep their details to themselves", async () => {
+  const core = new FakeCore();
+  const details = { limit: "FIVE_HOURS", reason: "USED", opensAt: "2026-12-23T09:00:00Z" };
+  core.failStart = new HttpError(429, "CODE_LIMIT_REACHED", "code limit reached", details);
+  const refused = await run(new FakeSandbox([]), core);
+  assert.equal(refused.outcome, "failed");
+  assert.deepEqual([refused.events.at(-1)?.payload.code, refused.events.at(-1)?.payload.details], ["CODE_LIMIT_REACHED", details]);
+  core.failStart = new HttpError(402, "INSUFFICIENT_CREDITS", "insufficient credits", { reason: "RUNNING_TURNS" });
+  assert.equal((await run(new FakeSandbox([]), core)).events.at(-1)?.payload.details, undefined);
+});
+
+test("a run on purchased credits says so when it starts and when it is done", async () => {
+  for (const purchased of [true, false]) {
+    const core = new FakeCore();
+    core.purchased = purchased;
+    const { events } = await run(new FakeSandbox([text("Done."), step(1, 1)]), core);
+    const said = events.flatMap((event) => (event.payload.purchasedCredits ? [event.payload.phase ?? event.kind] : []));
+    assert.deepEqual(said, purchased ? ["running", "done"] : []);
+  }
 });
 
 test("the agent waits for both the key and the container: the container starts before the key answers", async () => {
@@ -406,7 +486,7 @@ test("the agent waits for both the key and the container: the container starts b
   const { outcome, events } = await pending;
   assert.equal(outcome, "completed");
   assert.deepEqual(core.calls, ["start", "key", "keyed", "settle"]);
-  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, PROXIED_KEY);
   assert.deepEqual(core.keys, [core.settled[0]?.runId]);
   assert.deepEqual(events.slice(0, 2).map((event) => event.payload.phase), ["preparing", "running"]);
 });
@@ -470,7 +550,7 @@ test("a session without a repository works in a scratch folder and opens no pull
   assert.equal(core.pulls.length, 0);
   assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "git"), false);
   assert.equal(events.at(-1)?.payload.prUrl, undefined);
-  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, OR_KEY);
+  assert.equal(sandbox.envOf("opencode").OPENROUTER_API_KEY, PROXIED_KEY);
 });
 
 test("a follow-up keeps the open pull request link and the agent session", async () => {
@@ -781,7 +861,11 @@ test("through the session runtime: /cancel stops the agent, the session goes idl
   assert.equal((await post(rt, "/start", id, JSON.stringify({ text: "add a test" }))).status, 202);
   await until(() => sandbox.execs.some((exec) => exec.argv[0] === "opencode"));
   const cancelled = await post(rt, "/cancel", id);
-  assert.equal(cancelled.status, 200);
+  assert.equal(cancelled.status, 202);
+  const cancelledBody: { data: { status: string; outcome: string | null; endedAt: string | null } } = await cancelled.json();
+  assert.equal(cancelledBody.data.status, "idle");
+  assert.equal(cancelledBody.data.outcome, "cancelled");
+  assert.equal(cancelledBody.data.endedAt, AT);
   assert.equal((await store.getSession(id))?.status, "idle");
   await until(() => core.settled.length === 1);
   assert.ok(sandbox.killed >= 1);
@@ -947,6 +1031,30 @@ test("through the session runtime: a failed push marks the publish FAILED and ap
   assert.equal(presentPublish((await store.getPublish(id)) ?? PUBLISH).status, "PUBLISHED");
 });
 
+test("through the session runtime: a database error during the push stores and returns only its SQLSTATE", async () => {
+  const store = new MemoryStore();
+  const bucket = new MemoryBucket();
+  const sandbox = new FakeSandbox([text("x"), step(1, 1)]);
+  const core = new FakeCore();
+  const rt = new SessionRuntime(store, new ContainerRunner({ sandbox, core: () => core }), () => new Date(AT), { secret: "test-secret", origin: "", fetchImpl: fetch, nowMs: () => 0 }, undefined, bucket);
+  const id = await liveSession(store);
+  await post(rt, "/start", id, JSON.stringify({ text: "first" }));
+  await until(async () => (await store.getSession(id))?.status === "completed");
+  core.failPush = Object.assign(
+    new Error('duplicate key value violates unique constraint "users_email_key" Key (email)=(someone@example.com)'),
+    { code: "23505", constraint: "users_email_key", table: "users" },
+  );
+  const failed = await approve(rt, id, "k");
+  assert.equal(failed.status, 502);
+  const failedBody: { error: { code: string; message: string } } = await failed.json();
+  assert.equal(failedBody.error.code, "GITHUB_PUSH_FAILED");
+  assert.equal(failedBody.error.message, "database error");
+  assert.equal(JSON.stringify(failedBody).includes("someone@example.com"), false);
+  const stored = await store.getPublish(id);
+  assert.deepEqual(stored?.error, { code: "DATABASE_ERROR", message: "database error" });
+  assert.equal(JSON.stringify(stored ?? null).includes("someone@example.com"), false);
+});
+
 test("with a repository the agent gets push-action; what it proposed becomes pending actions, scrubbed, after the run", async () => {
   const sandbox = new FakeSandbox([text("Done."), step(10, 10)]);
   sandbox.proposals = [
@@ -1047,14 +1155,34 @@ test("core's start answer gives the run its repository token and only the number
     },
   };
   const core = coreRuns({ secret: "s".repeat(32), origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
-  const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app" });
-  assert.deepEqual(grant, { githubToken: GH_TOKEN, timing: { lookup: 80, github: 640 } });
+  const grant = await core.start({ runId: "r", sessionId: SESSION, model: "anthropic/claude-sonnet-5-5", repoFullName: "ada/app", ownKey: false, instance: "standard-1" });
+  assert.deepEqual(grant, { githubToken: GH_TOKEN, purchasedCredits: false, timing: { lookup: 80, github: 640 } });
   assert.equal(await core.key("r"), OR_KEY);
   assert.deepEqual(sent.map((item) => item.path), ["/api/v1/internal/code-runs", "/api/v1/internal/code-runs/r/key"]);
   assert.equal(sent[1]?.body, "{}");
   // An answer without a key fails the run: it never runs keyless.
   keyAnswer = { runId: "r" };
   await assert.rejects(core.key("r"), (error: unknown) => error instanceof HttpError && error.code === "RUN_START_FAILED");
+});
+
+test("core settle sends waive only for a run that ended without a reply", async () => {
+  const sent: Array<string> = [];
+  const binding = {
+    fetch: async (request: Request) => {
+      sent.push(await request.text());
+      return Response.json({ data: {} });
+    },
+  };
+  const core = coreRuns({ secret: "test-secret", origin: "", binding, fetchImpl: fetch, nowMs: () => 0 }, USER);
+  const usage = { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5 };
+  await core.settle("r", usage, "standard-1");
+  await core.settle("r", usage, "standard-1", true);
+  await core.settle("r", usage, "standard-1", false, true);
+  assert.deepEqual(sent.map((body) => JSON.parse(body) as unknown), [
+    { usage, instance: "standard-1" },
+    { usage, instance: "standard-1", waive: true },
+    { usage, instance: "standard-1", keyRefused: true },
+  ]);
 });
 
 /** A checkpoint store that remembers what was done to it. */
@@ -1409,6 +1537,7 @@ const proxyOf = (keys: Array<string>, fail = false): KeyProxy => ({
     keys.push(key);
     if (fail && key) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", `no CA for ${key}`);}
   },
+  setOwnRun: async () => undefined,
 });
 
 test("key proxy on: the agent gets a dummy key and the CA env, the real key is set for the run and cleared after", async () => {
@@ -1419,11 +1548,19 @@ test("key proxy on: the agent gets a dummy key and the CA env, the real key is s
   assert.equal(outcome, "completed");
   assert.deepEqual(keys, [OR_KEY, ""]);
   const env = sandbox.envOf("opencode");
-  assert.equal(env.OPENROUTER_API_KEY, "push-proxied");
+  assert.equal(env.OPENROUTER_API_KEY, PROXIED_KEY);
   assert.equal(env.NODE_EXTRA_CA_CERTS, "/etc/cloudflare/certs/cloudflare-containers-ca.crt");
   assert.equal(env.SSL_CERT_FILE, "/etc/ssl/certs/ca-certificates.crt");
   for (const exec of sandbox.execs) {assert.ok(!JSON.stringify(exec.options.env ?? {}).includes(OR_KEY));}
   assert.ok(!JSON.stringify(events).includes(OR_KEY));
+});
+
+test("a normal proxied run never puts the real key in an exec env value", async () => {
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  const { outcome } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "completed");
+  const values = sandbox.execs.flatMap((exec) => Object.values(exec.options.env ?? {}));
+  assert.equal(values.includes(OR_KEY), false);
 });
 
 test("key proxy on: a failed agent run still clears the key", async () => {
@@ -1449,13 +1586,16 @@ test("key proxy on: a container that cannot use the proxy fails the run before t
   assert.ok(!JSON.stringify(events).includes(OR_KEY));
 });
 
-test("key proxy off: the agent gets the real key and no proxy env", async () => {
+test("no key proxy: run fails KEY_PROXY_UNAVAILABLE and no exec env contains the real key", async () => {
   const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
-  await run(sandbox, new FakeCore());
-  const env = sandbox.envOf("opencode");
-  assert.equal(env.OPENROUTER_API_KEY, OR_KEY);
-  assert.equal(env.NODE_EXTRA_CA_CERTS, undefined);
-  assert.equal(env.SSL_CERT_FILE, undefined);
+  sandbox.keyProxy = undefined;
+  const { outcome, events } = await run(sandbox, new FakeCore());
+  assert.equal(outcome, "failed");
+  assert.equal(events.at(-1)?.payload.code, "KEY_PROXY_UNAVAILABLE");
+  assert.equal(sandbox.execs.some((exec) => exec.argv[0] === "opencode"), false);
+  for (const exec of sandbox.execs) {
+    assert.equal(Object.values(exec.options.env ?? {}).includes(OR_KEY), false);
+  }
 });
 
 /** A container that records the intercepts and what runs as root. `caExit` is what the CA script exits with. */
@@ -1549,4 +1689,167 @@ test("networkBlocked: one network_blocked status per distinct host per run, none
   assert.ok(blocked.every((event) => event.kind === "status"));
   await runner.networkBlocked("late.example");
   assert.equal(events.filter((event) => event.payload.phase === "network_blocked").length, 2);
+});
+
+const answer = (status: number, body: string, headers: Record<string, string> = {}) => () => new Response(body, { status, headers });
+const USER_KEY = "sk-ant-api03-PLANTEDMARK0123456789abcdef";
+
+/** A sandbox whose agent makes its model calls through the real own-key proxy, as the container's intercept does. */
+class OwnKeySandbox extends FakeSandbox {
+  runs: Array<OwnRun | null> = [];
+  openrouter: Array<string> = [];
+  calls: Array<Request> = [];
+  company: Array<() => Response> = [];
+  statuses: Array<number> = [];
+  coreKey: () => string = () => USER_KEY;
+  runner: ContainerRunner | null = null;
+
+  constructor(steps: number) {
+    super([]);
+    this.keyProxy = {
+      setKey: async (key) => { this.openrouter.push(key); },
+      setOwnRun: async (own) => { this.runs.push(own); },
+    };
+    const call = (): Promise<Response> => this.model();
+    this.agent = async function* () {
+      for (let i = 0; i < steps; i += 1) {
+        const res = await call();
+        if (!res.ok) {
+          yield line({ type: "error", error: { name: "APIError", data: { message: await res.text() } } });
+          return;
+        }
+        yield step(100, 10);
+      }
+      yield text("Done.");
+    };
+  }
+
+  async model(): Promise<Response> {
+    const res = await forwardOwnKey(new Request("https://api.anthropic.com/v1/messages", {
+      method: "POST", headers: { "x-api-key": this.envOf("opencode")[TOKEN_ENV] ?? "" }, body: JSON.stringify({ model: "claude-sonnet-5-5", messages: [] }),
+    }), {
+      run: this.runs.at(-1) ?? null,
+      key: async () => this.coreKey(),
+      stop: async (own, code, retryAfterSec) => { this.runner?.endOwnRun(code, { runId: own.runId, retryAfterSec }); },
+      refuse: async () => new Response("refused", { status: 403 }),
+      fetchImpl: async (request) => { this.calls.push(request); return (this.company.shift() ?? (() => new Response("data: ok")))(); },
+      wait: async () => undefined,
+    });
+    this.statuses.push(res.status);
+    return res;
+  }
+}
+
+const ownRun = async (sandbox: OwnKeySandbox, core: FakeCore) => {
+  const events: Array<RunnerEvent> = [];
+  sandbox.runner = new ContainerRunner({ sandbox, core: () => core });
+  const outcome = await sandbox.runner.run(input({ ownKey: true, savePublish: keep([]) }), async (event) => { events.push(event); }, new AbortController().signal);
+  return { outcome, events, error: events.find((event) => event.kind === "error")?.payload };
+};
+
+test("a run on the user's own key never reaches OpenRouter and never asks for a key of ours", async (t) => {
+  const logged: Array<unknown> = [];
+  for (const name of ["info", "error", "log", "warn"] as const) {t.mock.method(console, name, (...args: Array<unknown>) => { logged.push(args); });}
+  const [sandbox, core] = [new OwnKeySandbox(3), new FakeCore()];
+  const { outcome, events } = await ownRun(sandbox, core);
+  t.mock.restoreAll();
+  assert.equal(outcome, "completed");
+  // No key of ours: not asked for, not set in the OpenRouter proxy, and nothing in the container that could name OpenRouter.
+  assert.deepEqual(core.calls, ["start", "settle"]);
+  assert.deepEqual(sandbox.openrouter, []);
+  const env = sandbox.envOf("opencode");
+  assert.equal(env.OPENROUTER_API_KEY, undefined);
+  assert.equal(JSON.stringify(env).toLowerCase().includes("openrouter"), false);
+  // Every call went to the company, with the user's key put in outside.
+  assert.deepEqual(sandbox.calls.map((request) => [request.url, request.headers.get("x-api-key")]), Array.from({ length: 3 }, () => ["https://api.anthropic.com/v1/messages", USER_KEY]));
+  assert.deepEqual([core.started[0]?.ownKey, core.started[0]?.instance], [true, "standard-1"]);
+  assert.equal(core.settled[0]?.keyRefused, false);
+  // The proxy knows the run while it goes, and nothing after it.
+  assert.equal(sandbox.runs.length, 2);
+  assert.equal(sandbox.runs[1], null);
+  assert.equal(sandbox.runs[0]?.token, env[TOKEN_ENV]);
+  // Neither the key nor its last 4 characters is in the container, an event or a log; the token is in no event and no log.
+  const container = JSON.stringify(sandbox.execs);
+  const outside = JSON.stringify([events, logged]);
+  assert.equal(container.includes("PLANTEDMARK") || outside.includes("PLANTEDMARK"), false);
+  assert.equal(outside.includes(env[TOKEN_ENV] ?? "none"), false);
+});
+
+test("the own-key config has the company and the run's model only, for the titles too", () => {
+  for (const [company, model, id, npm] of [["ANTHROPIC", "anthropic/claude-opus-5-5", "claude-opus-5-5", "@ai-sdk/anthropic"], ["OPENAI", "openai/gpt-6.1-terra", "gpt-6.1-terra", "@ai-sdk/openai"]] as const) {
+    const config: unknown = JSON.parse(ownKeyConfig(company, model));
+    assert.ok(isJsonObject(config) && isJsonObject(config.provider) && isJsonObject(config.provider.push) && isJsonObject(config.provider.push.models));
+    const { push } = config.provider;
+    assert.deepEqual([config.model, config.small_model, config.enabled_providers, Object.keys(config.provider)], [`push/${id}`, `push/${id}`, ["push"], ["push"]]);
+    assert.deepEqual([push.npm, Object.keys(config.provider.push.models)], [npm, [id]]);
+  }
+});
+
+test("a refused key, no money, a rate limit and core's refusals end the run with their own code, once, without credits", async () => {
+  const limit = answer(429, "rate_limit_error", { "retry-after": "3" });
+  const cases: Array<{ company?: Array<() => Response>; core?: HttpError; code: string; details: JsonObject; calls: number; keyRefused?: boolean }> = [
+    { company: [answer(401, `Incorrect API key provided: ${USER_KEY}`)], code: "CODE_KEY_REFUSED", details: {}, calls: 1, keyRefused: true },
+    { company: [answer(403, "unsupported_country_region_territory")], code: "CODE_KEY_NOT_ALLOWED", details: {}, calls: 1 },
+    { company: [answer(429, "insufficient_quota")], code: "CODE_KEY_NO_FUNDS", details: {}, calls: 1 },
+    { company: [limit, limit], code: "CODE_KEY_RATE_LIMITED", details: { retryAfterSec: 3 }, calls: 2 },
+    { core: new HttpError(429, "CODE_KEY_CALL_LIMIT", "x"), code: "CODE_KEY_CALL_LIMIT", details: {}, calls: 0 },
+    { core: new HttpError(409, "CODE_KEY_DELETED", "x"), code: "CODE_KEY_DELETED", details: {}, calls: 0 },
+    { core: new HttpError(403, "CONSENT_REQUIRED", "x"), code: "CONSENT_REQUIRED", details: {}, calls: 0 },
+  ];
+  for (const one of cases) {
+    const [sandbox, core] = [new OwnKeySandbox(2), new FakeCore()];
+    sandbox.company = one.company ?? [];
+    const refusal = one.core;
+    if (refusal) {sandbox.coreKey = () => { throw refusal; };}
+    const { outcome, events, error } = await ownRun(sandbox, core);
+    assert.equal(outcome, "failed", one.code);
+    assert.deepEqual([error?.code, error?.details], [one.code, { company: "ANTHROPIC", ...one.details }]);
+    assert.equal(events.filter((event) => event.kind === "error").length, 1);
+    // The agent program saw a 403, which it does not repeat.
+    assert.deepEqual([sandbox.calls.length, sandbox.statuses], [one.calls, [403]], one.code);
+    assert.equal(core.settled[0]?.keyRefused, one.keyRefused === true);
+    assert.equal(core.calls.includes("key"), false);
+    assert.equal(JSON.stringify(events).includes("PLANTEDMARK"), false);
+  }
+});
+
+test("deleting the key ends a run at once with CODE_KEY_DELETED, not as cancelled; a run on credits goes on", async () => {
+  const waiting = hang();
+  const events: Array<RunnerEvent> = [];
+  const runner = new ContainerRunner({ sandbox: waiting, core: () => new FakeCore() });
+  const going = runner.run(input({ ownKey: true }), async (event) => {
+    events.push(event);
+    if (event.payload.phase === "running") {setTimeout(() => {
+      runner.endOwnRun("CODE_KEY_DELETED", { runId: "another-run" });
+      runner.endOwnRun("CODE_KEY_DELETED");
+    }, 5);}
+  }, new AbortController().signal);
+  assert.equal(await going, "failed");
+  assert.deepEqual([events.at(-1)?.kind, events.at(-1)?.payload.code, events.at(-1)?.payload.details], ["error", "CODE_KEY_DELETED", { company: "ANTHROPIC" }]);
+  assert.ok(waiting.killed > 0);
+
+  const sandbox = new FakeSandbox([text("Done."), step(1, 1)]);
+  const credits = new ContainerRunner({ sandbox, core: () => new FakeCore() });
+  assert.equal(await credits.run(input({ savePublish: keep([]) }), async () => { credits.endOwnRun("CODE_KEY_DELETED"); }, new AbortController().signal), "completed");
+});
+
+test("the config folder keeps OpenCode from installing its plugin package during a run", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "push-config-"));
+  try {
+    const script = INSTALL_PLUGINS.replace('"/home/agent/.config/opencode"', JSON.stringify(dir));
+    const install = (files: Array<{ path: string; body: string }>): void => {
+      execFileSync(process.execPath, ["-e", script], { input: JSON.stringify(files) });
+    };
+    install([{ path: "skills/p1/a/SKILL.md", body: "one" }]);
+    install([{ path: "skills/p2/b/SKILL.md", body: "two" }]);
+    // OpenCode 1.19.6 (core/src/npm.ts) skips the install when node_modules exists and the lock file's root names the package.
+    assert.equal(existsSync(path.join(dir, "node_modules")), true);
+    const lock: unknown = JSON.parse(readFileSync(path.join(dir, "package-lock.json"), "utf8"));
+    assert.deepEqual(lock, { packages: { "": { dependencies: { "@opencode-ai/plugin": "1.19.6" } } } });
+    // The second run's files replace the first run's.
+    assert.equal(readFileSync(path.join(dir, "skills/p2/b/SKILL.md"), "utf8"), "two");
+    assert.equal(existsSync(path.join(dir, "skills/p1")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

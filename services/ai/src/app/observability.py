@@ -26,9 +26,10 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
 from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import Event, ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import TraceIdRatioBased
+from opentelemetry.trace import Status
 
 from app.framework import error_log
 
@@ -193,6 +194,31 @@ def _text_only(record: logging.LogRecord) -> logging.LogRecord:
     return out
 
 
+def _exception_type(event: Event) -> str:
+    return str((event.attributes or {}).get("exception.type", ""))
+
+
+class _CleanSpans(BatchSpanProcessor):
+    """Takes values out of a span before export: an outgoing call keeps its host, an exception its type."""
+
+    # shortcut: private fields (a finished span has no public setter); test_observability pins them.
+    def on_end(self, span: ReadableSpan) -> None:
+        if span.kind is trace_api.SpanKind.CLIENT:
+            span._attributes = {
+                key: error_log.host_of(str(value)) if key in ("http.url", "url.full") else value
+                for key, value in (span.attributes or {}).items()
+            }
+        if span.events:
+            span._events = [
+                Event("exception", {"exception.type": _exception_type(event)}, event.timestamp)
+                if event.name == "exception"
+                else event
+                for event in span.events
+            ]
+        span._status = Status(span.status.status_code)
+        super().on_end(span)
+
+
 def _init_otel(settings: ObservabilitySettings) -> None:
     global _tracer_provider, _logger_provider, _log_handler, _tracer, _httpx_instrumented
 
@@ -211,7 +237,7 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         sampler=TraceIdRatioBased(settings.dd_traces_sample_rate), resource=resource
     )
     tracer_provider.add_span_processor(
-        BatchSpanProcessor(
+        _CleanSpans(
             OTLPSpanExporter(endpoint=_signal_endpoint(settings, "traces"), headers=headers),
             max_queue_size=BATCH_MAX_QUEUE_SIZE,
             max_export_batch_size=BATCH_MAX_EXPORT_BATCH_SIZE,
@@ -239,6 +265,17 @@ def _init_otel(settings: ObservabilitySettings) -> None:
         _httpx_instrumented = True
 
 
+def _mask_span_paths(span: Any, _scope: dict[str, Any]) -> None:
+    """A token in a request path, and the whole query string, stay out of the exported span."""
+    from app.api.errors import redact
+
+    for key, value in dict(getattr(span, "attributes", None) or {}).items():
+        if key in ("http.target", "http.url", "url.path", "url.full"):
+            span.set_attribute(key, redact(str(value)).partition("?")[0])
+        elif key == "url.query":
+            span.set_attribute(key, "")
+
+
 def instrument_fastapi_app(app: Any) -> None:
     """Traces FastAPI requests, except the health checks."""
     if _tracer_provider is None or getattr(app.state, "_otel_instrumented", False):
@@ -246,7 +283,8 @@ def instrument_fastapi_app(app: Any) -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     FastAPIInstrumentor.instrument_app(
-        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz,readyz"
+        app, tracer_provider=_tracer_provider, excluded_urls="healthz,/api/v1/healthz,readyz",
+        server_request_hook=_mask_span_paths,
     )
     app.state._otel_instrumented = True
 
@@ -297,6 +335,8 @@ def sanitize_event(event: dict[str, Any], hint: Any = None) -> dict[str, Any]:
     if isinstance(request, dict):
         request.pop("data", None)
         request.pop("query_string", None)
+        if isinstance(request.get("url"), str):
+            request["url"] = redact(request["url"])
         headers = request.get("headers")
         if isinstance(headers, dict):
             request["headers"] = {

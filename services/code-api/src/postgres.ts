@@ -8,14 +8,22 @@
 import { isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import { mergeableOf } from "./actions.ts";
+import type { KeySource } from "./models.ts";
 import type { Action, ActionTarget } from "./actions.ts";
 import type { Publish, PublishFile, PublishStatus } from "./publish.ts";
 import type {
-  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionStatus, SessionStore,
+  AttachmentMeta, CodeEvent, CodeMessage, EventKind, EventPage, MessageRole, NewSession, PluginInstall, Session, SessionOutcome, SessionStatus, SessionStore,
 } from "./types.ts";
+
+export interface SqlStatement {
+  text: string;
+  params?: Array<unknown>;
+}
 
 export interface Sql {
   query(text: string, params?: Array<unknown>): Promise<Array<JsonObject>>;
+  /** Runs every statement in one transaction, in order, and returns each statement's rows. */
+  transaction(statements: Array<SqlStatement>): Promise<Array<Array<JsonObject>>>;
 }
 
 export function rowsOf(value: unknown): Array<JsonObject> {
@@ -72,6 +80,11 @@ function statusOf(value: Json): SessionStatus {
   return "failed";
 }
 
+function outcomeOf(value: Json | undefined): SessionOutcome | null {
+  if (value === "succeeded" || value === "interrupted" || value === "cancelled" || value === "failed") {return value;}
+  return null;
+}
+
 function roleOf(value: Json): MessageRole {
   if (value === "user" || value === "assistant" || value === "system") {return value;}
   return "system";
@@ -86,6 +99,9 @@ function uniqueViolation(error: unknown): boolean {
   if (typeof error !== "object" || error === null || !("code" in error)) {return false;}
   return error.code === "23505";
 }
+
+const stringsOf = (value: Json | undefined): Array<string> =>
+  arrayOf(value).filter((item): item is string => typeof item === "string");
 
 function objectOf(value: Json | undefined): JsonObject {
   if (typeof value === "string") {
@@ -110,7 +126,10 @@ function sessionOf(row: JsonObject): Session {
     approvalId: strOrNull(row, "approval_id"),
     botId: strOrNull(row, "bot_id"),
     model: strOrNull(row, "model"),
+    keySource: row.key_source === "OWN_KEY" ? "OWN_KEY" : "CREDITS",
     idempotencyKey: strOrNull(row, "idempotency_key"),
+    outcome: outcomeOf(row.last_outcome),
+    endedAt: strOrNull(row, "ended_at") ? time(row, "ended_at") : null,
     createdAt: time(row, "created_at"),
     updatedAt: time(row, "updated_at"),
   };
@@ -214,6 +233,7 @@ function installOf(row: JsonObject): PluginInstall {
     enabled: row.enabled === true || row.enabled === "t" || row.enabled === "true",
     version: str(row, "version"),
     config: objectOf(row.config),
+    grantedPermissions: stringsOf(row.granted_permissions),
     createdAt: time(row, "created_at"),
     updatedAt: time(row, "updated_at"),
   };
@@ -247,17 +267,17 @@ export function postgresStore(sql: Sql): SessionStore {
     async insertSession(row: NewSession): Promise<Session | null> {
       const rows = await q(
         `INSERT INTO code.code_sessions
-           (id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, idempotency_key, created_at, updated_at)
-         VALUES ($1,$2,$3,'idle',$4,NULL,$5,$6,$7,$10,$8,$9,$9)
+           (id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, key_source, idempotency_key, created_at, updated_at)
+         VALUES ($1,$2,$3,'idle',$4,NULL,$5,$6,$7,$10,$11,$8,$9,$9)
          ON CONFLICT (owner_user_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
-         RETURNING id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, idempotency_key, created_at, updated_at`,
-        [row.id, row.ownerUserId, row.title, row.repoFullName, row.conversationId, row.approvalId, row.botId, row.idempotencyKey, row.at, row.model],
+         RETURNING id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, key_source, idempotency_key, last_outcome, ended_at, created_at, updated_at`,
+        [row.id, row.ownerUserId, row.title, row.repoFullName, row.conversationId, row.approvalId, row.botId, row.idempotencyKey, row.at, row.model, row.keySource ?? "CREDITS"],
       );
       return rows[0] ? sessionOf(rows[0]) : null;
     },
     async findByIdempotency(userId: string, idempotencyKey: string): Promise<Session | null> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, key_source, idempotency_key, last_outcome, ended_at, created_at, updated_at
          FROM code.code_sessions WHERE owner_user_id = $1 AND idempotency_key = $2`,
         [userId, idempotencyKey],
       );
@@ -265,7 +285,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async listSessions(userId: string, limit: number): Promise<Array<Session>> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, key_source, idempotency_key, last_outcome, ended_at, created_at, updated_at
          FROM code.code_sessions WHERE owner_user_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2`,
         [userId, limit],
       );
@@ -273,7 +293,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async getSession(id: string): Promise<Session | null> {
       const rows = await q(
-        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, idempotency_key, created_at, updated_at
+        `SELECT id, owner_user_id, title, status, repo_full_name, pr_url, conversation_id, approval_id, bot_id, model, key_source, idempotency_key, last_outcome, ended_at, created_at, updated_at
          FROM code.code_sessions WHERE id = $1`,
         [id],
       );
@@ -282,8 +302,22 @@ export function postgresStore(sql: Sql): SessionStore {
     async deleteSession(id: string): Promise<void> {
       await q(`DELETE FROM code.code_sessions WHERE id = $1`, [id]);
     },
-    async setStatus(id: string, status: SessionStatus, at: string): Promise<void> {
-      await q(`UPDATE code.code_sessions SET status = $2, updated_at = $3 WHERE id = $1`, [id, status, at]);
+    async setStatus(id: string, status: SessionStatus, at: string, outcome?: SessionOutcome | null): Promise<void> {
+      if (outcome === undefined) {
+        await q(`UPDATE code.code_sessions SET status = $2, updated_at = $3 WHERE id = $1`, [id, status, at]);
+        return;
+      }
+      if (outcome === null) {
+        await q(
+          `UPDATE code.code_sessions SET status = $2, updated_at = $3, last_outcome = NULL, ended_at = NULL WHERE id = $1`,
+          [id, status, at],
+        );
+        return;
+      }
+      await q(
+        `UPDATE code.code_sessions SET status = $2, updated_at = $3, last_outcome = $4, ended_at = $3 WHERE id = $1`,
+        [id, status, at, outcome],
+      );
     },
     async runningCounts(userId: string, since: string): Promise<{ mine: number; total: number }> {
       const rows = await q(
@@ -292,6 +326,41 @@ export function postgresStore(sql: Sql): SessionStore {
         [userId, since],
       );
       return { mine: Number(rows[0]?.mine ?? 0), total: Number(rows[0]?.total ?? 0) };
+    },
+    async acquireRunSlots(holder, userId, caps, ttlMs): Promise<"ok" | "user" | "service"> {
+      const userScope = `code:user:${userId}`;
+      const results = await sql.transaction([
+        { text: "SELECT pg_advisory_xact_lock(hashtext('code:total'))" },
+        {
+          text: "DELETE FROM concurrency_slots WHERE scope IN ($1, 'code:total') AND expires_at <= now()",
+          params: [userScope],
+        },
+        {
+          text: `INSERT INTO concurrency_slots (scope, holder, expires_at)
+                 SELECT s, $2, now() + ($5::int * interval '1 millisecond')
+                 FROM unnest(ARRAY[$1, 'code:total']) AS s
+                 WHERE (SELECT count(*) FROM concurrency_slots WHERE scope = $1) < $3
+                   AND (SELECT count(*) FROM concurrency_slots WHERE scope = 'code:total') < $4
+                 ON CONFLICT (scope, holder) DO UPDATE SET expires_at = EXCLUDED.expires_at
+                 RETURNING scope`,
+          params: [userScope, holder, caps.perUser, caps.total, ttlMs],
+        },
+        {
+          text: "SELECT (SELECT count(*) FROM concurrency_slots WHERE scope = $1) AS mine",
+          params: [userScope],
+        },
+      ]);
+      if ((results[2]?.length ?? 0) > 0) {return "ok";}
+      return Number(results[3]?.[0]?.mine ?? 0) >= caps.perUser ? "user" : "service";
+    },
+    async releaseRunSlots(holder, userId): Promise<void> {
+      await q(
+        "DELETE FROM concurrency_slots WHERE holder = $1 AND scope IN ($2, 'code:total')",
+        [holder, `code:user:${userId}`],
+      );
+    },
+    async setKeySource(id: string, keySource: KeySource, at: string): Promise<void> {
+      await q(`UPDATE code.code_sessions SET key_source = $2, updated_at = $3 WHERE id = $1`, [id, keySource, at]);
     },
     async setModel(id: string, model: string, at: string): Promise<void> {
       await q(`UPDATE code.code_sessions SET model = $2, updated_at = $3 WHERE id = $1`, [id, model, at]);
@@ -517,7 +586,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async listInstalls(userId: string): Promise<Array<PluginInstall>> {
       const rows = await q(
-        `SELECT user_id, plugin_id, enabled, version, config, created_at, updated_at
+        `SELECT user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at
          FROM code.plugin_installs WHERE user_id = $1`,
         [userId],
       );
@@ -525,7 +594,7 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async getInstall(userId: string, pluginId: string): Promise<PluginInstall | null> {
       const rows = await q(
-        `SELECT user_id, plugin_id, enabled, version, config, created_at, updated_at
+        `SELECT user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at
          FROM code.plugin_installs WHERE user_id = $1 AND plugin_id = $2`,
         [userId, pluginId],
       );
@@ -533,32 +602,46 @@ export function postgresStore(sql: Sql): SessionStore {
     },
     async insertInstall(row): Promise<void> {
       await q(
-        `INSERT INTO code.plugin_installs (user_id, plugin_id, enabled, version, config, created_at, updated_at)
-         SELECT $1, $2, $3, $4, $5::jsonb, $6, $6
+        `INSERT INTO code.plugin_installs (user_id, plugin_id, enabled, version, config, granted_permissions, created_at, updated_at)
+         SELECT $1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $7
          WHERE NOT EXISTS (
            SELECT 1 FROM code.plugin_dismissals WHERE user_id = $1 AND plugin_id = $2
          )
          ON CONFLICT (user_id, plugin_id) DO NOTHING`,
-        [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), row.at],
+        [row.userId, row.pluginId, row.enabled, row.version, JSON.stringify(row.config), JSON.stringify(row.grantedPermissions), row.at],
       );
     },
-    async updateInstall(userId, pluginId, version, config, at): Promise<boolean> {
+    async updateInstall(userId, pluginId, version, config, grantedPermissions, at): Promise<boolean> {
       const rows = await q(
-        `UPDATE code.plugin_installs SET version = $3, config = $4::jsonb, updated_at = $5
+        `UPDATE code.plugin_installs SET version = $3, config = $4::jsonb, granted_permissions = $5::jsonb, updated_at = $6
          WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
-        [userId, pluginId, version, JSON.stringify(config), at],
+        [userId, pluginId, version, JSON.stringify(config), JSON.stringify(grantedPermissions), at],
       );
       return rows.length > 0;
     },
-    async setEnabled(userId, pluginId, enabled, at): Promise<boolean> {
-      const rows = await q(
-        `UPDATE code.plugin_installs SET enabled = $3, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
-        [userId, pluginId, enabled, at],
-      );
+    async setEnabled(userId, pluginId, enabled, at, grantedPermissions): Promise<boolean> {
+      const rows = grantedPermissions === undefined
+        ? await q(
+          `UPDATE code.plugin_installs SET enabled = $3, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
+          [userId, pluginId, enabled, at],
+        )
+        : await q(
+          `UPDATE code.plugin_installs SET enabled = $3, granted_permissions = $5::jsonb, updated_at = $4 WHERE user_id = $1 AND plugin_id = $2 RETURNING plugin_id`,
+          [userId, pluginId, enabled, at, JSON.stringify(grantedPermissions)],
+        );
       return rows.length > 0;
     },
     async removeInstall(userId, pluginId): Promise<void> {
       await q(`DELETE FROM code.plugin_installs WHERE user_id = $1 AND plugin_id = $2`, [userId, pluginId]);
+    },
+    async recordInstallEvent(event): Promise<void> {
+      await q(
+        `INSERT INTO code.plugin_install_events
+           (user_id, plugin_id, action, from_version, to_version, from_permissions, to_permissions, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)`,
+        [event.userId, event.pluginId, event.action, event.fromVersion, event.toVersion,
+          jsonOrNull(event.fromPermissions), jsonOrNull(event.toPermissions), event.at],
+      );
     },
     async listDismissals(userId): Promise<Array<string>> {
       const rows = await q(`SELECT plugin_id FROM code.plugin_dismissals WHERE user_id = $1`, [userId]);

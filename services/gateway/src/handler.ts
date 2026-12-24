@@ -6,7 +6,7 @@
  */
 
 import type { Deps, FrontEnv } from "./types.ts";
-import { errorResponse, fieldError, parseUuid, preflight, requestIdOf, withCors } from "./http.ts";
+import { errorResponse, fieldError, localizeError, parseUuid, preflight, requestIdOf, requestLang, withCors } from "./http.ts";
 import { maskResidentNumbersInBody } from "./middleware/resident-number.ts";
 import { observabilityConfig, reportError } from "./observability.ts";
 import { authMe } from "./routes/auth.ts";
@@ -46,11 +46,11 @@ export async function handle(request: Request, env: FrontEnv, deps: Deps): Promi
   }
   try {
     const response = await route(request, env, deps, url, path, rid);
-    return withCors(request, env, response);
+    return withCors(request, env, await localizeError(response, requestLang(request)));
   } catch (error) {
     reportError(error, observabilityConfig(env, SERVICE), request, rid, { capture: deps.capture, waitUntil: deps.waitUntil });
     try {
-      return withCors(request, env, errorResponse(500, "INTERNAL", "internal error", rid));
+      return withCors(request, env, await localizeError(errorResponse(500, "INTERNAL", "internal error", rid), requestLang(request)));
     } catch {
       return errorResponse(500, "INTERNAL", "internal error", rid);
     }

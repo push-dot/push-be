@@ -78,7 +78,7 @@ test("auth and idempotency errors match the Python middleware", async () => {
     body: '{"refreshToken":"nope"}',
   }), env(), deps(query));
   assert.equal(refresh.status, 401);
-  assert.equal((await jsonOf<{ error: { message: string } }>(refresh)).error.message, "invalid refresh token");
+  assert.equal((await jsonOf<{ error: { message: string } }>(refresh)).error.message, "refresh token is not valid");
 
   const key = await handle(new Request("https://core.example/api/v1/conversations", {
     method: "POST",

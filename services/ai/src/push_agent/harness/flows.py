@@ -16,7 +16,6 @@ approval cards whose answers resume the same thread.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
@@ -31,6 +30,8 @@ from app.clock import utcnow
 from push_agent.domain.employer_baseline import baseline_stats
 from push_agent.domain.fair_hiring import DECISION_DISCLAIMER, banned_in_posting
 from app.domain.plan_levers import levers_for
+from app.domain.resident_number import mask_resident_numbers
+from app.framework.tasks import spawn
 from app.harness.approvals import insert_chat_approval
 from push_agent.harness import nodes
 from push_agent.harness.nodes import DOC_LIMIT
@@ -55,6 +56,7 @@ from app.harness.evidence_loop.verify import fact_check, unsupported_numbers
 from app.harness.status import job_of
 from app.harness.tools import emit
 from app.infrastructure.files import stored_bytes
+from push_agent.harness.tools import postings_off
 from push_agent.infrastructure.store_employer import EmployerStore, posting_text
 
 FLOWS = ("posting", "review", "interview", "sourcing")
@@ -554,7 +556,8 @@ def build_flows(
             made=[f"공고 초안: {draft.title}"],
             decided=decided,
             left=left,
-            next="아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요",
+            next=("아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 초안으로 저장해 주세요" if postings_off() else
+                  "아직 저장하지 않았어요. 공고 편집에서 열기를 눌러 저장하고 게시해 주세요"),
         )
         reply = render(final) + "\n\n" + fence
         emit({"token": reply})
@@ -630,7 +633,7 @@ def build_flows(
         found = await store.attachment(
             flow["attachment_id"], state.get("conversation_id"), state.get("company_id")
         )
-        if found is None or found["mime_type"] != "application/pdf":
+        if found is None or found["mime_type"] not in ("application/pdf", "text/plain"):
             reply = "이 대화에 올린 PDF를 찾지 못했어요. 다시 올려 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
@@ -641,7 +644,9 @@ def build_flows(
             reply = "어떤 공고로 볼지 알려 주세요. 공고 관리에서 골라 주세요."
             emit({"token": reply})
             return _done(state, "cancelled", reply=reply)
-        text = await read_pdf(await stored_bytes(found))
+        raw = await stored_bytes(found)
+        text = (mask_resident_numbers(raw.decode("utf-8", errors="replace"))
+                if found["mime_type"] == "text/plain" else await read_pdf(raw))
         emit(line("read_documents", "ok", "첨부 서류 읽기", found["file_name"]))
         return flow_update(
             state,
@@ -673,8 +678,9 @@ def build_flows(
         light = _light(state)
         claims = None
         if light is not None:
-            claims = asyncio.ensure_future(
-                run_stage([Task("claims", lambda: _read_claims(light, documents))]))
+            claims = spawn(
+                run_stage([Task("claims", lambda: _read_claims(light, documents))]),
+                name="flows.claims")
         try:
             matched = await match()
         except BaseException:

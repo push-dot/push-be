@@ -86,6 +86,44 @@ test("links: create infers the kind from the host", async () => {
   }
 });
 
+test("links: create returns the live link with the same address instead of a second row", async () => {
+  const stored = new Map<string, Row>();
+  const w = world((sql, params) => {
+    if (sql.startsWith("SELECT id, kind, url, title, status, fit_count, ai_read, created_at FROM user_links")) {
+      return [...stored.values()].filter((row) => row.user_id === params[0] && !row.deleted_at);
+    }
+    if (sql.startsWith("INSERT INTO user_links")) {
+      const id = String(params[0]);
+      stored.set(id, {
+        id, user_id: String(params[1]), kind: String(params[2]), url: String(params[3]),
+        title: String(params[4]), status: String(params[5]), fit_count: 0,
+        ai_read: params[6] === true, created_at: String(params[7]), deleted_at: null,
+      });
+      return [];
+    }
+    if (sql.startsWith("UPDATE user_links SET deleted_at = $3")) {
+      const row = stored.get(String(params[0]));
+      if (!row || row.user_id !== params[1] || row.deleted_at) {return [];}
+      row.deleted_at = String(params[2]);
+      return [{ id: row.id }];
+    }
+    return undefined;
+  });
+
+  const first = await w.call("POST", "/api/v1/me/links", { url: "https://example.com/a" });
+  assert.equal(first.status, 201);
+  const again = await w.call("POST", "/api/v1/me/links", { url: "https://Example.com/a/" });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.data.id, first.body.data.id);
+  assert.equal(stored.size, 1);
+
+  assert.equal((await w.call("DELETE", `/api/v1/me/links/${first.body.data.id}`)).status, 204);
+  const afterDelete = await w.call("POST", "/api/v1/me/links", { url: "https://example.com/a" });
+  assert.equal(afterDelete.status, 201);
+  assert.notEqual(afterDelete.body.data.id, first.body.data.id);
+  assert.equal(stored.size, 2);
+});
+
 test("links: create validates url, kind, managed fields and aiRead", async () => {
   const cases: Array<[unknown, number, unknown]> = [
     [{ url: "ftp://x.example" }, 400, { field: "url" }],
@@ -193,6 +231,11 @@ test("devices: register upserts the caller's push token and delete removes it", 
   const del = await w.call("DELETE", `/api/v1/me/devices/${encodeURIComponent("ExponentPushToken[abc]")}`);
   assert.equal(del.status, 204);
   assert.deepEqual(w.seen.at(-1)!.params, [ME, "ExponentPushToken[abc]"]);
+
+  const unregister = await w.call("POST", "/api/v1/me/devices/unregister", { token: "ExponentPushToken[def]" });
+  assert.equal(unregister.status, 204);
+  assert.deepEqual(w.seen.filter((c) => c.sql.startsWith("DELETE FROM user_devices")).at(-1)?.params, [ME, "ExponentPushToken[def]"]);
+  assert.equal((await w.call("POST", "/api/v1/me/devices/unregister", {})).status, 400);
 });
 
 test("notifications: unread count, list mapping and pagination", async () => {

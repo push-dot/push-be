@@ -60,6 +60,7 @@ STEPS = (
 
 # The status line of a tool while it runs, keyed by tool name. A short noun and "는 중", no period.
 TOOL_STATUS = {
+    "propose_followup": "후속 연락을 잡는 중",
     "request_secure_input": "보안 입력을 준비하는 중",
     "request_secret_use": "비밀 사용을 확인하는 중",
     "site_open": "사이트를 여는 중",
@@ -92,11 +93,16 @@ TOOL_STATUS = {
     "read_page": "페이지를 읽는 중",
     "read_sources": "자료를 함께 읽는 중",
     "read_guide": "안내서를 읽는 중",
+    "drive_list_files": "Drive 파일을 보는 중",
+    "notion_list_pages": "Notion 페이지를 보는 중",
     "recall_result": "도구 결과를 다시 읽는 중",
     "open_code_session": "코드 세션을 여는 중",
     "bookmark_posting": "공고를 저장하는 중",
     "unbookmark_posting": "저장한 공고에서 빼는 중",
     "create_calendar_event": "일정을 추가하는 중",
+    "create_google_event": "Google 캘린더에 일정을 추가하는 중",
+    "drive_import_file": "Drive 파일을 읽는 중",
+    "notion_import_page": "Notion 페이지를 읽는 중",
     "update_calendar_event": "일정을 고치는 중",
     "edit_document": "서류를 고치는 중",
     "start_document": "서류 작성을 준비하는 중",
@@ -109,6 +115,7 @@ TOOL_STATUS = {
     "list_recent_outcomes": "최근 지원 결과를 보는 중",
     "list_worker_notes": "워커 노트를 보는 중",
     "list_tasks": "할 일을 보는 중",
+    "get_agenda": "오늘 할 일을 보는 중",
     "upsert_task": "할 일을 저장하는 중",
     "suggest": "챙겨볼 제안을 남기는 중",
     "offer_check": "확인 카드를 준비하는 중",
@@ -269,13 +276,17 @@ def working(text: str) -> None:
     _send("working", text)
 
 
+def waiting_text(card_for: CardFor, label: str | None = None) -> str:
+    return f"{label} · 확인을 기다리는 중" if label else WAITING[card_for]
+
+
 def waiting(card_id: object, card_for: CardFor, label: str | None = None) -> None:
     """Sent once per card, just before its `approval` or `choice`. `since` is its asking time.
     A write's card says what it waits on by its label (personal/tools.py CARD_LABEL)."""
     run = current_run.get()
     if run is None or not run.announce:
         return
-    text = f"{label} · 확인을 기다리는 중" if label else WAITING[card_for]
+    text = waiting_text(card_for, label)
     run.last = ("waiting", text)
     emit(
         {

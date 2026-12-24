@@ -5,6 +5,8 @@ import { planTier } from "./jobs/config.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "./jobs/enqueue.ts";
 import { scheduleChatJob } from "./conversations/schedule-chat-job.ts";
 import type { Json, JsonObject } from "./json.ts";
+import { resolveLang, waitingText } from "./reply-lang.ts";
+import type { Lang } from "./reply-lang.ts";
 import type { Ctx } from "./types.ts";
 
 export type ResumeJob = {
@@ -14,7 +16,7 @@ export type ResumeJob = {
   idempotencyKey?: string;
 };
 
-const CARRIED = ["ai", "access_mode", "accessMode", "intent", "origin"] as const;
+const CARRIED = ["ai", "access_mode", "accessMode", "intent", "origin", "lang"] as const;
 
 const CONVERSATION = `SELECT c.company_id, co.plan AS company_plan, u.plan AS user_plan,
     (SELECT payload FROM ai_jobs WHERE conversation_id = c.id AND type IN ('chat', 'employer_ai') ORDER BY created_at DESC LIMIT 1) AS last
@@ -32,21 +34,24 @@ const LEGACY_INSERT = `WITH job AS (
  * as the bot state defines it (bot_state_v.job_ahead, 0054), so the stream and the bot list say the
  * same number. Outside a bot thread, and once the job runs, it is 0.
  */
-export const QUEUED_STATUS = `jsonb_build_object(
+export const QUEUED_STATUS = (langParam: string) => `jsonb_build_object(
     'text', CASE WHEN j.run_after > now()
       AND COALESCE((SELECT v.job_ahead FROM bot_state_v v
         WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id), 0) > 0
-      THEN '앞에 ' || (SELECT v.job_ahead FROM bot_state_v v
-        WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id) || '개 대기'
-      ELSE '대기 중' END,
+      THEN CASE WHEN ${langParam} = 'en'
+        THEN (SELECT v.job_ahead FROM bot_state_v v
+          WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id) || ' ahead of you'
+        ELSE '앞에 ' || (SELECT v.job_ahead FROM bot_state_v v
+          WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id) || '개 대기' END
+      ELSE CASE WHEN ${langParam} = 'en' THEN 'Waiting' ELSE '대기 중' END END,
     'phase', 'queued',
     'since', to_char(j.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
     'ahead', COALESCE((SELECT v.job_ahead FROM bot_state_v v
       WHERE v.user_id = j.user_id AND v.thread_id = j.conversation_id AND v.job_id = j.id), 0))`;
 
-const STATUS = `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS} FROM ai_jobs j WHERE j.id = $1`;
+const STATUS = `INSERT INTO chat_events (job_id, type, payload) SELECT j.id, 'status', ${QUEUED_STATUS("$2")} FROM ai_jobs j WHERE j.id = $1`;
 
-const WAITING = JSON.stringify({ text: "대기 중" });
+const WAITING = (lang: Lang) => JSON.stringify({ text: waitingText(lang) });
 
 const isJsonObject = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -64,11 +69,13 @@ const carried = (raw: DbValue): JsonObject => {
 export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string> => {
   const conversation = await one(ctx.deps.query, CONVERSATION, [job.conversationId, job.userId]);
   if (!conversation) {throw new HttpError(404, "NOT_FOUND", "resource not found");}
-  const payload = { ...carried(conversation.last), text: "", ...job.payload };
+  const payload: JsonObject = { ...carried(conversation.last), text: "", ...job.payload };
+  // A card tap carries no text: the language of the last job stands in for the user's last message.
+  const lang = resolveLang(typeof payload.text === "string" ? payload.text : "", payload.lang);
   const companyId = (conversation.company_id === null || conversation.company_id === undefined) ? undefined : String(conversation.company_id);
   if ((ctx.env.QUEUE_BACKEND || "").trim().toLowerCase() !== "redis") {
     const jobId = crypto.randomUUID();
-    await one(ctx.deps.query, LEGACY_INSERT, [jobId, job.userId, job.conversationId, JSON.stringify(payload), WAITING]);
+    await one(ctx.deps.query, LEGACY_INSERT, [jobId, job.userId, job.conversationId, JSON.stringify(payload), WAITING(lang)]);
     await scheduleChatJob(ctx, jobId, companyId);
     return jobId;
   }
@@ -82,7 +89,7 @@ export const enqueueResumeJob = async (ctx: Ctx, job: ResumeJob): Promise<string
     idempotencyKey: job.idempotencyKey,
     conversationId: job.conversationId,
   }, ctx.deps.transaction);
-  await one(ctx.deps.query, STATUS, [jobId]);
+  await one(ctx.deps.query, STATUS, [jobId, lang]);
   await withDispatcher(ctx.env, ctx.deps.fetch ?? fetch, () => kickDispatcher(queue), ctx.traceId ?? ctx.rid);
   return jobId;
 };

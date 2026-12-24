@@ -5,9 +5,11 @@
  * as images through OpenCode's read tool.
  */
 
-import { errorForLog } from "./error-log.ts";
 import { attachmentKey } from "./blobs.ts";
 import type { BlobBucket } from "./blobs.ts";
+import { maskResidentNumbers } from "../../../packages/contracts/src/resident-number.ts";
+import type { PdfCheck } from "./core-runs.ts";
+import { errorForLog } from "./error-log.ts";
 import { HttpError, fieldError, parseUuid } from "./http.ts";
 import type { AttachmentFile, AttachmentMeta, SessionStore } from "./types.ts";
 
@@ -98,17 +100,40 @@ export async function readUpload(bytes: Uint8Array, contentType: string): Promis
   return { name: displayName(file.name), declared: file.type || "", content };
 }
 
+type Attached = { name: string; kind: AttachmentKind; mediaType: string; content: Uint8Array };
+
+/**
+ * What of the upload may reach a model. A PDF goes there with its page images, so one with a scanned page is refused and
+ * one with a registration number becomes its masked text. The number is masked in a text file too.
+ */
+async function checked(file: Attached, check: (pdf: Uint8Array) => Promise<PdfCheck>): Promise<Attached> {
+  if (file.kind === "text") {
+    const text = new TextDecoder().decode(file.content);
+    const masked = maskResidentNumbers(text);
+    return masked === text ? file : { ...file, content: new TextEncoder().encode(masked) };
+  }
+  if (file.kind !== "pdf") {return file;}
+  const pdf = await check(file.content);
+  if (pdf.scannedPage || !pdf.readable) {
+    throw new HttpError(422, "UNREADABLE_SOURCE", "the PDF has a page without readable text", { field: "file", textQuality: "UNREADABLE" });
+  }
+  if (pdf.maskedText === null) {return file;}
+  return { name: file.name.replace(/\.pdf$/i, "") + ".txt", kind: "text", mediaType: "text/plain", content: new TextEncoder().encode(pdf.maskedText) };
+}
+
 /**
  * Stores one upload for `userId`: the bytes go to R2 first, then the metadata row. If the row cannot be
  * written, the object is deleted again.
  */
 export async function storeUpload(
   store: SessionStore, bucket: BlobBucket | undefined, userId: string, bytes: Uint8Array, contentType: string, now: Date,
+  check: (pdf: Uint8Array) => Promise<PdfCheck>,
 ): Promise<AttachmentMeta> {
   if (!bucket) {throw new HttpError(503, "NOT_CONFIGURED", "attachment storage is not configured");}
-  const upload = await readUpload(bytes, contentType);
-  const type = classify(upload.content, upload.declared);
+  const sent = await readUpload(bytes, contentType);
+  const type = classify(sent.content, sent.declared);
   if (!type) {throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "attach an image (png, jpeg, gif, webp), a PDF, or a text file");}
+  const upload = await checked({ name: maskResidentNumbers(sent.name), content: sent.content, ...type }, check);
   await store.deleteUnusedAttachments(userId, new Date(now.getTime() - UNUSED_TTL_MS).toISOString());
   const usage = await store.attachmentUsage(userId);
   if (usage.files >= USER_QUOTA.files || usage.bytes + upload.content.byteLength > USER_QUOTA.bytes) {
@@ -116,14 +141,14 @@ export async function storeUpload(
   }
   const id = crypto.randomUUID();
   const objectKey = attachmentKey(userId, id);
-  await bucket.put(objectKey, upload.content, { httpMetadata: { contentType: type.mediaType } });
+  await bucket.put(objectKey, upload.content, { httpMetadata: { contentType: upload.mediaType } });
   try {
     return await store.insertAttachment({
       id,
       ownerUserId: userId,
       name: upload.name,
-      mediaType: type.mediaType,
-      kind: type.kind,
+      mediaType: upload.mediaType,
+      kind: upload.kind,
       sizeBytes: upload.content.byteLength,
       objectKey,
       at: now.toISOString(),

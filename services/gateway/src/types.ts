@@ -65,6 +65,12 @@ export interface Deps {
   now?: () => Date;
   limits?: { user: number; public: number; windowMs: number };
   waitUntil?: (promise: Promise<unknown>) => void;
+  /** Shared per-user concurrency slots. Undefined in local dev, which falls back to isolate memory. */
+  slots?: {
+    acquire(scope: string, holder: string, cap: number, ttlMs: number): Promise<boolean>;
+    renew(scope: string, holder: string, ttlMs: number): Promise<void>;
+    release(scope: string, holder: string): Promise<void>;
+  };
   fetch?: typeof fetch;
   /** Sentry exception capture. Injected so tests can observe it; the Worker entry supplies the real one. */
   capture?: (error: unknown, tags: Record<string, string>) => void;

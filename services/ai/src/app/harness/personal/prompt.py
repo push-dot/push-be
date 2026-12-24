@@ -9,6 +9,7 @@ from typing import Any
 from langchain_core.messages import SystemMessage
 
 from app.config import site_writes_off
+from app.domain.app_screens import SCREENS, screens_note
 
 _REFERENCES = Path(__file__).resolve().parents[2] / "resources" / "super-resume" / "references"
 
@@ -21,14 +22,18 @@ BILLING_WEB = (
     f"마이 {_ARROW} 설정에서 할 수 있어요."
 )
 BILLING_APP = (
-    "결제, 플랜 변경, 동의 변경, 계정 삭제, 회사 인증은 하지 않아요. "
-    f"마이 {_ARROW} 설정에서 할 수 있어요."
+    "결제, 플랜 변경, 동의 변경, 회원 탈퇴, 회사 인증은 대신 하지 않아요. "
+    f"결제와 플랜은 {SCREENS['plan'].ko}, 동의는 {SCREENS['account'].ko}, "
+    f"회원 탈퇴는 {SCREENS['delete_account'].ko}에서 사용자가 해요."
 )
 GUIDE_NOTE = (
     "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
     "site_apply, documents, job_search가 있어요."
 )
-
+GUIDE_NOTE_NO_SITE = (
+    "긴 절차가 필요하면 read_guide(name)로 안내서를 읽어요. "
+    "documents, job_search가 있어요."
+)
 
 # What the lines about logins say while site_writes_off(): first words of the line, then the line instead ("" drops it).
 _NO_LOGINS = {
@@ -70,7 +75,7 @@ def capability_block() -> str:
     lines = [
         "지금 이 대화에서 할 수 없는 일이에요.",
         "- 결제, 이용 등급 변경, 동의 변경, 계정 삭제, 회사 인증은 할 수 없어요. "
-        f"마이 {_ARROW} 설정에서 할 수 있어요.",
+        "사용자가 앱 화면에서 해요.",
         "- 메일 보내기와 외부 사이트의 되돌릴 수 없는 실행은 사용자 승인 없이는 할 수 없어요.",
         "- 비밀번호, 인증 코드, 주민등록번호, 카드 번호는 채팅으로 받지 않아요.",
     ]
@@ -88,17 +93,22 @@ def capability_block() -> str:
     if tasks_off():
         lines.append(
             "- 할 일 목록을 저장하거나, 정해진 시간에 먼저 확인하고 알려 줄 수 없어요. "
-            "날짜가 있는 일은 캘린더 일정으로 추가할 수 있어요.")
+            "날짜가 있는 일은 캘린더 일정으로 추가할 수 있어요. 추가하기 전에 승인 카드가 떠요.")
     if os.environ.get("GOOGLE_GMAIL_BETA_ENABLED") == "true":
         lines.append("- Gmail은 읽기만 돼요. 메일 보내기, 삭제, 라벨 바꾸기는 할 수 없어요.")
     else:
         lines.append("- Gmail과 외부 메일은 읽을 수 없어요.")
     if os.environ.get("GOOGLE_CALENDAR_ENABLED") == "true":
-        lines.append("- Google 캘린더는 읽고 빈 시간을 찾아요. 캘린더 변경은 승인 카드로만 돼요.")
+        lines.append("- Google 캘린더는 읽고 빈 시간을 찾고 일정을 추가할 수 있어요. 사용자가 Google 캘린더에 넣어 달라고 하면 create_google_event를 써요. 추가하기 전에 승인 카드가 떠요. 이미 있는 Google 일정을 고치거나 지울 수는 없어요.")  # noqa: E501
     if os.environ.get("GOOGLE_DRIVE_ENABLED") == "true":
-        lines.append("- Google Drive는 사용자가 고른 파일만 읽어요.")
+        lines.append(
+            "- Google Drive는 사용자가 연결 화면에서 고른 파일만 읽어요. "
+            "고른 파일은 drive_list_files로 확인하고 내용은 drive_import_file로 읽어요. "
+            f"목록에 없는 파일을 물으면 {SCREENS['connections'].ko}에서 그 파일을 골라 달라고 해요. "
+            "Drive를 검색하거나 파일을 고치거나 지울 수는 없어요."
+        )
     if os.environ.get("NOTION_ENABLED") == "true":
-        lines.append("- Notion은 사용자가 고른 페이지만 읽어요.")
+        lines.append("- Notion은 사용자가 고른 페이지만 읽어요. 고른 페이지는 notion_list_pages로 확인하고 내용은 notion_import_page로 읽어요.")
     if os.environ.get("GITHUB_READ_ENABLED") == "true":
         lines.append("- GitHub 저장소는 읽기만 돼요.")
     return "\n".join(lines)
@@ -126,7 +136,8 @@ def fixed_prompt() -> str:
     """The one fixed system prompt every user shares, with the fixed tail blocks."""
     from app.framework.untrusted import DATA_RULE
 
-    return f"{personal_prompt()}\n{DATA_RULE}\n{GUIDE_NOTE}\n{capability_block()}\n"
+    guide_note = GUIDE_NOTE_NO_SITE if site_writes_off() else GUIDE_NOTE
+    return f"{personal_prompt()}\n{DATA_RULE}\n{guide_note}\n{capability_block()}\n"
 
 
 def identity_prompt(bot: dict[str, Any] | None) -> str:
@@ -144,7 +155,7 @@ def identity_prompt(bot: dict[str, Any] | None) -> str:
         title = quote(bot.get("postingTitle") or "제목 없음")
         line += f" 기준 공고: {title} (posting_id {bot['postingId']})."
     line += f" 자신을 말할 때는 {quote(name)}이나 Bot이라고 하고, 에이전트라고 하지 않아요."
-    return f"{line}\n{PLAN_APP}\n{BILLING_APP}"
+    return f"{line}\n{PLAN_APP}\n{BILLING_APP}\n{screens_note()}"
 
 
 def fixed_system_message(prompt: str, *, cache: bool = False) -> SystemMessage:
@@ -155,3 +166,15 @@ def fixed_system_message(prompt: str, *, cache: bool = False) -> SystemMessage:
             content=[{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
         )
     return SystemMessage(content=prompt)
+
+
+def reply_language_note(lang: str | None) -> str:
+    """Reply language: the user's own message first, then the request/user locale
+    (Korean default)."""
+    fallback = "English" if lang == "en" else "Korean"
+    return (
+        "Reply language: write every reply, card title and choice label in the language "
+        "of the user's latest message. If that message has no clear language (only a link, "
+        f"a name, numbers or emoji), use {fallback}. "
+        "The Korean writing rules apply only when you reply in Korean."
+    )

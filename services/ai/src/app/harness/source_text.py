@@ -18,6 +18,14 @@ UNREADABLE_NOTE = (
     "This file could not be read: it is damaged or holds no text. Tell the user so in one plain sentence, ask for "
     "another file or the text itself, and never show an error code. Answer the rest of the message.")
 
+_NOTICE = "Tell the user that you did not read this file because they have not confirmed the notice about sending data abroad; the app shows the notice next to the file. Answer the rest of the message."
+# What the Bot says about a scan that was not read. The codes are source_unread_reason() in SQL.
+UNREAD_NOTES = {
+    "CONSENT_REQUIRED": _NOTICE,
+    "AI_TRANSFER_UPDATE_REQUIRED": _NOTICE,
+    "TRY_AGAIN": "Tell the user that the text of this file could not be read right now and that they can try again in a moment. The file is kept. Answer the rest of the message.",
+}
+
 
 def _uuid(value) -> UUID | None:
     try:
@@ -29,7 +37,8 @@ def _uuid(value) -> UUID | None:
 async def read_source_text(db, user_id, source_id) -> dict | None:
     """A stored source's text, or None when the id is not one of the user's sources.
 
-    Readable: {"title", "text"}. A source that exists but cannot be read: {"error"}.
+    Readable: {"title", "text"}. A source that exists but cannot be read: {"error"}. A scan names why it was not
+    read yet: CONSENT_REQUIRED, AI_TRANSFER_UPDATE_REQUIRED or TRY_AGAIN, with a note on what to tell the user.
     Extraction is per call on purpose: no extracted-text cache.
     """
     if db is None:
@@ -40,8 +49,9 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
         return None
     row = await db.q().fetchrow(
         "SELECT file_name, mime_type, object_key, "
-        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text "
-        "FROM sources WHERE id = $1 AND user_id = $2",
+        "COALESCE(to_jsonb(sources)->>'ocr_text','') AS ocr_text, "
+        "source_unread_reason(user_id, mime_type, text_quality, ocr_text) AS unread "
+        "FROM sources WHERE id = $1 AND user_id = $2 AND connection_consented(user_id, origin)",
         source,
         owner,
     )
@@ -74,5 +84,7 @@ async def read_source_text(db, user_id, source_id) -> dict | None:
     else:
         return {"error": "UNSUPPORTED_TYPE"}
     if assess_text_quality(text) == UNREADABLE:
-        return {"error": "UNREADABLE_SOURCE"}
+        reason = row["unread"] or "UNREADABLE_SOURCE"
+        note = UNREAD_NOTES.get(reason)
+        return {"error": reason, **({"note": note} if note else {})}
     return {"title": name, "text": text}

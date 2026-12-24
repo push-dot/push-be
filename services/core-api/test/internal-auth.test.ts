@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { actAsAllowed } from "../src/internal-auth.ts";
@@ -238,6 +240,41 @@ test("act-as apply, offer accept and stage change need the approved card for tha
     const approved = await call({ "x-push-approval": approval }, true);
     assert.notEqual(await code(approved), "APPROVAL_REQUIRED", `${tool} with the approved card`);
   }
+});
+
+test("a proposed follow-up needs the approved card with the same at and note", async () => {
+  const approval = "51515151-5151-4151-8151-515151515151";
+  const at = "2026-10-21T00:10:00.000Z";
+  const note = "지원한 공고의 다음 단계를 확인해요";
+  const asked: Array<Array<unknown>> = [];
+  const query = async (sql: string, params: Array<unknown> = []) => {
+    if (sql.includes("UPDATE approvals")) {asked.push(params); return empty;}
+    return queryFor(COMPANY)(sql, params);
+  };
+  const call = (headers: Record<string, string>) => {
+    resetLimits();
+    return handle(new Request("https://core.example/api/v1/internal/bots/push/followups", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "idempotency-key": "61616161-6161-4161-8161-616161616161",
+        "x-push-internal-secret": SECRET, "x-push-act-as": USER, ...headers,
+      },
+      body: JSON.stringify({ at, note }),
+    }), env(), deps(query));
+  };
+
+  const bare = await call({});
+  assert.equal(bare.status, 403);
+  assert.equal(await code(bare), "APPROVAL_REQUIRED");
+  assert.deepEqual(asked, []);
+
+  const unapproved = await call({ "x-push-approval": approval });
+  assert.equal(unapproved.status, 403);
+  assert.equal(await code(unapproved), "APPROVAL_REQUIRED");
+  assert.deepEqual(asked[0], [
+    approval, USER, "propose_followup", JSON.stringify({ at, note }),
+    "61616161-6161-4161-8161-616161616161",
+  ]);
 });
 
 test("an apply card only approves the attachment ids it lists", async () => {
@@ -632,4 +669,44 @@ test("a failure before the route ran gives the card back, and a replay never re-
   assert.equal(replay.status, 200, "a finished call under the same key answers from its record");
   assert.equal(replay.wrote, 0, "without running the write again");
   assert.deepEqual(replay.released, [], "and keeps the card spent");
+});
+
+test("every Core route a Bot tool calls is on the act-as list", () => {
+  const ai = resolve(import.meta.dirname, "../../ai/src");
+  const calls = readdirSync(ai, { recursive: true, encoding: "utf8" })
+    .filter((name) => /^(app|push_agent)\/harness\/.*\.py$/.test(name))
+    .flatMap((name) => [...readFileSync(resolve(ai, name), "utf8")
+      .matchAll(/"(GET|POST|PATCH|PUT|DELETE)",\s*(?:lambda \w+:\s*)?f?"(\/api\/v1\/[^"?]*)/g)]
+      .map(([, method = "", path = ""]) => ({ name, method, path: path.replaceAll(/\{[^}]*\}/g, "11111111-1111-4111-8111-111111111111") })));
+  assert.ok(calls.length > 30, `found only ${calls.length} calls`);
+  assert.deepEqual(calls.filter(({ method, path }) => !actAsAllowed(method, path)), []);
+});
+
+test("every internal Core route the Code and browser workers call is on the act-as list", () => {
+  const calls = ["code-api", "browser-worker"].flatMap((service) => {
+    const root = resolve(import.meta.dirname, "../..", service, "src");
+    return readdirSync(root, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".ts") && !name.startsWith("bundles"))
+      .flatMap((name) => {
+        const text = readFileSync(resolve(root, name), "utf8");
+        const base = /const BASE = "([^"]+)"/.exec(text)?.[1] ?? "";
+        return [...text.replaceAll(/const BASE = "[^"]+";/g, "").replaceAll("${BASE}", base).replaceAll("${action.type}", "merge")
+          .matchAll(/["`](\/api\/v1\/internal\/[^"`]+)["`]/g)]
+          .map(([, path = ""]) => ({ file: `${service}/${name}`, path: path.replaceAll(/\$\{[^}]*\}/g, USER) }));
+      });
+  });
+  assert.ok(calls.length > 10, `found only ${calls.length} calls`);
+  assert.deepEqual(calls.filter(({ path }) => !["POST", "GET", "PUT"].some((method) => actAsAllowed(method, path))), []);
+});
+
+test("Code gets the answer of the PDF check through the act-as guard", async () => {
+  resetLimits();
+  const found = { readable: true, scannedPage: false, residentNumber: false, text: null };
+  const res = await handle(new Request("https://core.internal/api/v1/internal/pdf-check", {
+    method: "POST",
+    headers: { "x-push-internal-secret": SECRET, "x-push-act-as": USER, "content-type": "application/json" },
+    body: JSON.stringify({ pdf: btoa("%PDF-1.7") }),
+  }), { ...env(), AI_ORIGIN: "https://ai.example" }, { ...deps(queryFor(null)), fetch: async () => Response.json({ data: found }) });
+  assert.equal(res.status, 200);
+  assert.deepEqual((await jsonOf<{ data: typeof found }>(res)).data, found);
 });

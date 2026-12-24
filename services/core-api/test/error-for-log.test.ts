@@ -101,8 +101,7 @@ test("no Worker prints a raw error message", () => {
   const files = SERVICES.flatMap((name) => readdirSync(new URL(`../../${name}/src/`, import.meta.url), { recursive: true, encoding: "utf8" })
     .map((file) => `${name}/src/${file}`));
   for (const file of files) {
-    // project-repo-files.ts holds the text of a script for the user's own repository; it prints in their run, not here.
-    if (!file.endsWith(".ts") || file.includes("/bundles/") || file.endsWith("project-repo-files.ts")) {continue;}
+    if (!file.endsWith(".ts") || file.includes("/bundles/")) {continue;}
     const text = readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
     for (const { line, block } of consoleBlocks(text)) {
       if (/\.message|String\((error|err|e)\)/.test(block)) {findings.push(`${file}:${line}`);}

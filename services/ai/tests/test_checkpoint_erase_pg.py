@@ -190,3 +190,16 @@ async def test_a_database_without_the_checkpointer_tables_deletes_as_before(conn
         assert await AdminJobs(conn).sweep_orphan_checkpoints() == 0
     finally:
         await tx.rollback()
+
+
+async def test_the_servers_login_opens_and_uses_the_checkpoints_it_may_not_make(saver):
+    from app.db import open_chat_checkpointer
+
+    mine, pool = await open_chat_checkpointer(URL + ("&" if "?" in URL else "?") + "options=-crole%3Dpush_server")
+    thread = str(uuid.uuid4())
+    try:
+        await remember(mine, thread, "서버 로그인")
+        assert await mine.aget({"configurable": {"thread_id": thread}}) is not None
+    finally:
+        await mine.adelete_thread(thread)
+        await pool.close()

@@ -23,12 +23,16 @@ const OTHER = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const PNG = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 73, 72, 68, 82]);
 const PDF = new TextEncoder().encode("%PDF-1.7\n1 0 obj\n");
 
-function app(withBucket = true) {
+const READABLE_PDF: JsonObject = { readable: true, scannedPage: false, residentNumber: false, text: null };
+
+/** core-api's answer about a PDF; null: it does not answer. */
+function app(withBucket = true, pdf: JsonObject | null = READABLE_PDF) {
   const bucket = withBucket ? new MemoryBucket() : undefined;
   const store = new MemoryStore();
   const runner = new MockRunner();
   const runtime = new SessionRuntime(store, runner, () => NOW, { secret: "", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime() }, undefined, bucket);
-  const deps: CodeDeps = { store, agreedOf: async () => true, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket };
+  const deps: CodeDeps = { store, termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), bucket,
+    tools: { secret: "test", origin: "", fetchImpl: fetch, nowMs: () => NOW.getTime(), binding: { fetch: async () => (pdf ? Response.json({ data: pdf }) : new Response("", { status: 502 })) } } };
   return { store, runner, bucket, call: (request: Request) => handle(request, { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" }, deps) };
 }
 
@@ -209,7 +213,7 @@ test("when the row cannot be written the R2 object is deleted again", async () =
   store.insertAttachment = () => Promise.reject(new Error("db down"));
   const bucket = new MemoryBucket();
   const form = await multipart(PNG, "screen.png", "image/png");
-  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW), /db down/);
+  await assert.rejects(storeUpload(store, bucket, USER, form.body, form.contentType, NOW, () => Promise.reject(new Error("no PDF"))), /db down/);
   assert.equal(bucket.objects.size, 0);
   assert.equal(bucket.deleted.length, 1);
 });
@@ -245,4 +249,42 @@ test("the sweep removes day-old unused uploads and deletes the R2 objects of eve
   assert.deepEqual(bucket.deleted, [attachmentKey(USER, unused)]);
   assert.deepEqual(await api.store.pendingPurges(10), []);
   assert.deepEqual((await api.store.findAttachments(USER, [unused, used])).map((item) => item.id), [used]);
+});
+
+test("a PDF with a scanned page or without readable text is refused and not stored", async () => {
+  for (const answer of [{ ...READABLE_PDF, scannedPage: true }, { ...READABLE_PDF, readable: false }]) {
+    const api = app(true, answer);
+    const res = await upload(api, PDF, "scan.pdf", "application/pdf");
+    assert.equal(res.status, 422);
+    const error = await dataOf(res);
+    assert.equal(error.code, "UNREADABLE_SOURCE");
+    assert.deepEqual(error.details, { field: "file", textQuality: "UNREADABLE" });
+    assert.equal(api.bucket?.objects.size, 0);
+  }
+});
+
+test("a PDF that cannot be checked is 503 and not stored", async () => {
+  const api = app(true, null);
+  const res = await upload(api, PDF, "spec.pdf", "application/pdf");
+  assert.equal(res.status, 503);
+  assert.equal((await dataOf(res)).code, "TEMPORARILY_UNAVAILABLE");
+  assert.equal(api.bucket?.objects.size, 0);
+});
+
+test("a PDF with a registration number is stored as its masked text", async () => {
+  const text = "Kim, 900101-1******";
+  const api = app(true, { ...READABLE_PDF, residentNumber: true, text });
+  const res = await upload(api, PDF, "contract.PDF", "application/pdf");
+  assert.equal(res.status, 201);
+  const body = await dataOf(res);
+  assert.deepEqual([body.name, body.mediaType, body.kind, body.sizeBytes], ["contract.txt", "text/plain", "text", text.length]);
+  assert.deepEqual([...(api.bucket?.objects.values() ?? [])], [{ bytes: new TextEncoder().encode(text), contentType: "text/plain" }]);
+});
+
+test("a registration number in a text file is masked; the file keeps its name and type", async () => {
+  const api = app();
+  const res = await upload(api, new TextEncoder().encode("# 계약\n900101-1234567\n"), "a.md", "text/markdown");
+  const body = await dataOf(res);
+  assert.deepEqual([body.name, body.mediaType, body.kind], ["a.md", "text/markdown", "text"]);
+  assert.deepEqual([...(api.bucket?.objects.values() ?? [])].map((item) => new TextDecoder().decode(item.bytes)), ["# 계약\n900101-1******\n"]);
 });

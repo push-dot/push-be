@@ -26,6 +26,7 @@ PAGE = (
 def writes_on(monkeypatch):
     """Development and staging: the Bot may log in and write on outside sites."""
     monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("BOT_SITE_ACTIONS_ENABLED", "true")
 
 
 class FakeCore:
@@ -352,7 +353,7 @@ async def test_on_site_requires_https_and_the_site_host(site_browser, page):
 
 
 async def test_production_reads_several_pages_and_keeps_no_cookie(site_browser, monkeypatch):
-    monkeypatch.delenv("APP_ENV")
+    monkeypatch.delenv("BOT_SITE_ACTIONS_ENABLED")
     core = FakeCore({"cookies": [{"name": "old", "value": "x", "domain": DOMAIN, "path": "/"}], "origins": []})
     await route_open(site_browser, monkeypatch)
     session = await site_browser.open("u1", DOMAIN, core)

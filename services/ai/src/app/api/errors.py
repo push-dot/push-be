@@ -22,6 +22,10 @@ logger = logging.getLogger(__name__)
 _URL_USERINFO: Final = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:]+:[^@\s/]+@", re.I)
 _SECRET_ASSIGN: Final = re.compile(
     r"(?i)(password|secret|token|api_key|database_url)=([^\s,;]+)")
+# Routes whose path carries a push, invite, reset or share token.
+_SECRET_PATH: Final = re.compile(
+    r"(/me/devices/(?!unregister\b)|/auth/email/password-reset/|/companies/invites/|/invite/"
+    r"|/(?:conversations|documents)/shared/)[^/?#\s\"']+")
 _AUTH_HEADER: Final = re.compile(
     r"(?i)\b(authorization|proxy-authorization|x-api-key|x-goog-api-key)(\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")
 _BEARER: Final = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
@@ -33,8 +37,8 @@ _REQUEST_ID: Final = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
 
 def redact(text: str) -> str:
-    """Strip URL credentials, Authorization headers, bearer/API tokens and ``key=value`` secrets."""
-    out = _URL_USERINFO.sub(r"\1", text)
+    """Strip URL credentials, tokens in a path, Authorization headers, bearer/API tokens and ``key=value`` secrets."""
+    out = _SECRET_PATH.sub(r"\1***", _URL_USERINFO.sub(r"\1", text))
     out = _AUTH_HEADER.sub(r"\1\2***", out)
     out = _BEARER.sub("Bearer ***", out)
     out = _SECRET_ASSIGN.sub(r"\1=***", out)
@@ -50,6 +54,17 @@ def redact_value(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [redact_value(item) for item in value]
     return value
+
+
+def error_text(err: BaseException) -> str:
+    """Error text safe to store or log: a database error keeps only its
+    SQLSTATE and names, never row values."""
+    sqlstate = getattr(err, "sqlstate", None)
+    if isinstance(sqlstate, str) and sqlstate:
+        names = [f"{attr}={value}" for attr in ("constraint_name", "table_name")
+                 if isinstance(value := getattr(err, attr, None), str) and value]
+        return " ".join([f"database error {sqlstate}", *names])
+    return redact(str(err))[:500]
 
 
 redact_error = redact_value
@@ -151,7 +166,7 @@ class RequestIDMiddleware:
                 logger.info(json.dumps({
                     "event": "http_request", "requestId": rid,
                     "method": scope.get("method", ""),
-                    "path": scope.get("path", ""), "statusCode": status,
+                    "path": redact(scope.get("path", "")), "statusCode": status,
                     "durationMs": round(
                         (time.perf_counter() - started) * 1000, 2),
                     **get_datadog_trace_context()}))

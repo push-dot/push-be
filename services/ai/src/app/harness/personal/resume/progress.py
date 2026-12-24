@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from app.domain.app_screens import SCREENS
 from app.domain.posting_fit import FIT_DIMENSIONS, fit_view
 from app.harness.personal.resume.subject import github_links
 
@@ -640,7 +641,7 @@ def _material_rows(inputs: dict, analysis: dict) -> list[dict]:
     rows: list[dict] = []
     file_name = _file_name(inputs)
     if file_name:
-        sub = "마이 › 서류" if inputs.get("documentId") else "올린 파일"  # noqa: RUF001
+        sub = SCREENS["documents"].ko if inputs.get("documentId") else "올린 파일"
         rows.append({"id": "m_file", "label": file_name, "sub": sub, "action": "change"})
     posting = inputs.get("posting") if isinstance(inputs.get("posting"), dict) else {}
     company = str(posting.get("company") or "").strip()

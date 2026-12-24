@@ -3,9 +3,46 @@
  * previous single-module handler.
  */
 
+import errorCodes from "../../../packages/contracts/error-codes.json" with { type: "json" };
 import { pyJson } from "./time.ts";
 import { weakEtag } from "./middleware/cache.ts";
 import type { FrontEnv, Query } from "./types.ts";
+
+type Sentence = { ko: string; en: string };
+const CODES: Record<string, Sentence & { reasons?: Record<string, Sentence> }> = errorCodes;
+/** The sentence of details.reason when the code has one of its own for it. */
+const reasonOf = (code: string, details: unknown): Sentence | undefined =>
+  typeof details === "object" && details !== null && "reason" in details && typeof details.reason === "string"
+    ? CODES[code]?.reasons?.[details.reason] : undefined;
+export const userMessageOf = (code: string, details?: unknown): string => (reasonOf(code, details) ?? CODES[code] ?? CODES.INTERNAL).ko;
+
+export type Lang = "ko" | "en";
+export const langOf = (acceptLanguage: string | null, userLocale: string | null | undefined): Lang => {
+  const first = (acceptLanguage ?? "").split(",")[0]?.trim().toLowerCase() ?? "";
+  if (first.startsWith("en")) {return "en";}
+  if (first.startsWith("ko")) {return "ko";}
+  return (userLocale ?? "").toLowerCase().startsWith("en") ? "en" : "ko";
+};
+const localeOfRequest = new WeakMap<Request, string>();
+export const rememberLocale = (request: Request, locale: string): void => { localeOfRequest.set(request, locale); };
+export const requestLang = (request: Request): Lang =>
+  langOf(request.headers.get("accept-language"), localeOfRequest.get(request));
+/** English requests get the en sentence, and a reason with its own sentence gets it in both languages; every other body is returned unchanged. */
+export async function localizeError(response: Response, lang: Lang): Promise<Response> {
+  if (response.status < 400 || (lang === "ko" && response.status !== 402)) {return response;}
+  if (!(response.headers.get("content-type") || "").includes("application/json")) {return response;}
+  const body: unknown = await response.clone().json().catch(() => null);
+  if (typeof body !== "object" || body === null || !("error" in body)) {return response;}
+  const err: unknown = body.error;
+  if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {return response;}
+  const reason = reasonOf(err.code, "details" in err ? err.details : null);
+  if (lang === "ko" && !reason) {return response;}
+  const entry = reason ?? CODES[err.code] ?? CODES.INTERNAL;
+  const text = JSON.stringify({ ...body, error: { ...err, userMessage: entry[lang] } });
+  const headers = new Headers(response.headers);
+  headers.set("content-length", String(new TextEncoder().encode(text).byteLength));
+  return new Response(text, { status: response.status, headers });
+}
 
 type Row = Awaited<ReturnType<Query>>[number];
 const isRow = (item: unknown): item is Row => typeof item === "object" && item !== null;
@@ -105,9 +142,51 @@ export function jsonResponse(status: number, body: unknown, rid: string, content
 }
 
 export function errorResponse(status: number, code: string, message: string, rid: string, details: unknown = null): Response {
-  return jsonResponse(status, {
-    error: { code, message, requestId: rid, details },
+  const res = jsonResponse(status, {
+    error: { code, message, userMessage: userMessageOf(code, details), requestId: rid, details },
   }, rid, "application/json; charset=utf-8");
+  const wait = details && typeof details === "object" && "retryAfterSec" in details ? Number(details.retryAfterSec) : Number.NaN;
+  if ((status === 429 || status === 503) && Number.isFinite(wait)) {
+    res.headers.set("retry-after", String(Math.ceil(wait)));
+  }
+  return res;
+}
+
+export const rateLimited = (rid: string, nowMs = Date.now(), message = "too many requests"): Response =>
+  errorResponse(429, "RATE_LIMITED", message, rid, { retryAfterSec: Math.max(1, 60 - Math.floor(nowMs / 1000) % 60) });
+
+export const unavailable = (rid: string): Response =>
+  errorResponse(503, "TEMPORARILY_UNAVAILABLE", "upstream unavailable", rid, { retryAfterSec: 5 });
+
+// Error bodies are small; buffer only those.
+export async function finishError(res: Response, out: Headers, rid: string): Promise<Response> {
+  const json = (res.headers.get("content-type") || "").includes("application/json");
+  if (!json) {
+    return [502, 503, 504].includes(res.status)
+      ? unavailable(rid)
+      : new Response(res.body, { status: res.status, headers: out });
+  }
+  const body: unknown = await res.json().catch(() => null);
+  const err = typeof body === "object" && body !== null && "error" in body ? body.error : null;
+  if (typeof err !== "object" || err === null || !("code" in err) || typeof err.code !== "string") {
+    out.delete("content-length");
+    return new Response(JSON.stringify(body), { status: res.status, headers: out });
+  }
+  const message = "message" in err ? String(err.message ?? "") : "";
+  const upstreamRid = "requestId" in err ? String(err.requestId ?? rid) : rid;
+  const details = "details" in err ? err.details ?? null : null;
+  const fixed = errorResponse(res.status, err.code, message, upstreamRid, details);
+  for (const [name, value] of out) {
+    const lower = name.toLowerCase();
+    if (["content-type", "content-length", "retry-after"].includes(lower)) {continue;}
+    // Iteration yields each set-cookie on its own; set() would keep only the last one.
+    if (lower === "set-cookie") {fixed.headers.append(name, value);} else {fixed.headers.set(name, value);}
+  }
+  if (!fixed.headers.has("retry-after")) {
+    const retryAfter = out.get("retry-after");
+    if (retryAfter) {fixed.headers.set("retry-after", retryAfter);}
+  }
+  return fixed;
 }
 
 export function fieldError(field: string, message: string, rid: string): Response {

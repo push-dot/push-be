@@ -367,14 +367,3 @@ async def test_employer_fit_rejects_another_companys_posting(monkeypatch):
         reset_employer_plan(token)
     assert out == {"error": "NOT_FOUND"}
     assert seen == []
-
-
-def test_reference_writer_still_receives_fit_and_part_scores():
-    import inspect
-
-    from app.domain.services.job import JobService
-
-    source = inspect.getsource(JobService._write_reference_samples)
-    assert "document_fit_score" in source
-    assert "part_scores(" in source
-    assert "self.samples.insert" in source

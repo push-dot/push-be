@@ -1,8 +1,9 @@
-import { errorForLog } from "../error-log.ts";
 import { one, query } from "../db.ts";
 import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
 import { HttpError } from "../http.ts";
+import { errorForLog } from "../error-log.ts";
+import { termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { classifyByRules } from "../mail-classification.ts";
 import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";
@@ -86,7 +87,7 @@ const eventCandidates = async (
     const rows = await query(ctx.deps.query,
       `SELECT id, title, starts_at FROM calendar_events
        WHERE user_id = $1 AND type = 'INTERVIEW'
-         AND starts_at >= $2 AND starts_at < $3 LIMIT ${MAX_EVENT_BATCH}`,
+         AND starts_at >= $2 AND starts_at < $3 AND connection_consented(user_id, source) LIMIT ${MAX_EVENT_BATCH}`,
       [userId, start.toISOString(), end.toISOString()]);
     return map(rows.rows, (row) => ({
       eventKey: `interview:${String(row.id)}`, id: String(row.id),
@@ -119,13 +120,14 @@ const eventCandidates = async (
   }
   if (service === "EMAIL") {
     const rows = await query(ctx.deps.query,
-      `SELECT id, sender, subject, snippet, received_at FROM inbound_emails
+      `SELECT id, sender, sender_verified, subject, snippet, received_at FROM inbound_emails
        WHERE user_id = $1 AND created_at > $2 ORDER BY received_at LIMIT ${MAX_EVENT_BATCH}`,
       [userId, sinceIso]);
     return map(rows.rows, (row) => ({
       eventKey: eventKeyOf(service, String(row.id)), id: String(row.id),
       title: String(row.subject ?? ""), snippet: String(row.snippet ?? ""),
-      sender: String(row.sender ?? ""), at: String(row.received_at ?? ""),
+      sender: row.sender_verified === true ? String(row.sender ?? "") : "",
+      at: String(row.received_at ?? ""),
     }));
   }
   if (service === "GOOGLE_CALENDAR") {
@@ -142,7 +144,7 @@ const eventCandidates = async (
   if (service === "GOOGLE_DRIVE") {
     const rows = await query(ctx.deps.query,
       `SELECT id, file_name, external_id, created_at FROM sources
-       WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE' AND created_at > $2
+       WHERE user_id = $1 AND origin = 'GOOGLE_DRIVE' AND created_at > $2 AND connection_consented(user_id, origin)
        ORDER BY created_at LIMIT ${MAX_EVENT_BATCH}`, [userId, sinceIso]);
     return map(rows.rows, (row) => ({
       eventKey: eventKeyOf(service, String(row.external_id ?? row.id)),
@@ -233,7 +235,7 @@ const activeTriggers = async (ctx: Ctx): Promise<Array<Row>> => {
      JOIN bots b ON b.id = t.bot_id AND b.deleted_at IS NULL
      JOIN users u ON u.id = b.user_id AND u.deletion_requested_at IS NULL
      LEFT JOIN LATERAL (SELECT id FROM conversations WHERE bot_id = b.id ORDER BY created_at LIMIT 1) c ON true
-     WHERE t.enabled`, []);
+     WHERE t.enabled AND ${termsSql(ctx.env, ctx.now, "b.user_id")}`, []);
   const states = new Map<string, ServiceState>();
   const toggles = new Map<string, boolean>();
   const active: Array<Row> = [];
@@ -245,14 +247,15 @@ const activeTriggers = async (ctx: Ctx): Promise<Array<Row>> => {
       if (String(row.bot_kind) === "push") {active.push(row);}
       continue;
     }
-    if (!serviceFeature(ctx.env, service)) {continue;}
+    // The SELECT above already left out the users terms 1.4 do not apply to.
+    if (!serviceFeature(ctx.env, service, true)) {continue;}
     const userId = String(row.user_id);
     let state = states.get(userId);
     if (!state) {
       state = await serviceState(ctx, userId);
       states.set(userId, state);
     }
-    if (!serviceConnected(ctx.env, service, state)) {continue;}
+    if (!serviceConnected(ctx.env, service, state, true)) {continue;}
     const toggleKey = `${String(row.bot_id)}:${service}`;
     if (!toggles.has(toggleKey)) {
       const toggle = await one(ctx.deps.query,
@@ -270,6 +273,15 @@ const markTrigger = async (ctx: Ctx, trigger: Row, at: Date): Promise<void> => {
     `UPDATE bot_event_triggers SET last_checked_at = $4, updated_at = $4
      WHERE bot_id = $1 AND service = $2 AND event_type = $3`,
     [String(trigger.bot_id), String(trigger.service), String(trigger.event_type), at.toISOString()]);
+};
+
+/** Items a check routine already took up in the last day. The user hears about each once, not from the routine and the event. */
+const routineItems = async (ctx: Ctx, userId: string, now: Date): Promise<Array<string>> => {
+  const rows = await query(ctx.deps.query,
+    `SELECT DISTINCT jsonb_array_elements_text(payload->'items') AS item FROM bot_wakeups
+     WHERE user_id = $1 AND source = 'routine' AND status IN ('QUEUED', 'RUNNING', 'DONE') AND created_at > $2`,
+    [userId, new Date(now.getTime() - DAY_MS).toISOString()]);
+  return rows.rows.map((row) => String(row.item));
 };
 
 const runTrigger = async (ctx: Ctx, trigger: Row, now: Date): Promise<boolean> => {
@@ -313,7 +325,9 @@ const runTrigger = async (ctx: Ctx, trigger: Row, now: Date): Promise<boolean> =
       [candidates.map((c) => c.id), now.toISOString()]);
   }
   await markTrigger(ctx, trigger, now);
-  const wakes = wakeCandidates.filter((candidate) => fresh.has(candidate.eventKey));
+  const told = isExternal ? [] : await routineItems(ctx, userId, now);
+  const wakes = wakeCandidates.filter((candidate) => fresh.has(candidate.eventKey)
+    && !told.some((item) => item === candidate.eventKey || item.startsWith(`${candidate.eventKey}:`)));
   if (wakes.length === 0 || !conversationId) {return false;}
   const slotKey = `${service}:${eventType}:${wakes[0].eventKey}`;
   const dedupeKey = `event:${botId}:${slotKey}`;
@@ -350,6 +364,7 @@ const ensureMissingTriggers = async (ctx: Ctx): Promise<void> => {
     `SELECT b.id FROM bots b
      WHERE b.deleted_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM bot_event_triggers t WHERE t.bot_id = b.id)
+       AND ${termsSql(ctx.env, ctx.now, "b.user_id")}
      LIMIT 500`, []);
   for (const row of rows.rows) {
     await ensureEventTriggers(ctx.deps.query, String(row.id));

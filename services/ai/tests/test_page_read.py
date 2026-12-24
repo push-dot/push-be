@@ -25,9 +25,17 @@ def fake_web(monkeypatch, pages: dict) -> list[str]:
     _dns(monkeypatch, {host: ["93.184.216.34"] for host in hosts})
     fetched: list[str] = []
 
+    async def no_pause(_host):
+        return None
+
+    monkeypatch.setattr(web_page, "_pause_site", no_pause)
+
     def handler(request: httpx.Request) -> httpx.Response:
-        fetched.append(str(request.url))
         value = pages.get(str(request.url))
+        # robots.txt is a metadata check, not a page the test asked to read.
+        if request.url.path == "/robots.txt" and value is None:
+            return httpx.Response(404)
+        fetched.append(str(request.url))
         if value is None:
             return httpx.Response(404)
         if isinstance(value, tuple):

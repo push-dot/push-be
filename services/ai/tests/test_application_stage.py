@@ -142,7 +142,7 @@ async def test_stage_rows_show_the_title_and_old_to_new_stage():
     db = _RowsDb(uuid4(), {"stage": "SCREENING", "title": "백엔드 엔지니어"})
 
     assert await _rows(db) == [
-        {"label": "지원", "value": "백엔드 엔지니어"},
+        {"label": "지원", "value": "백엔드 엔지니어", "verbatim": True},
         {"label": "단계", "value": "서류 심사 → 면접"},
     ]
 
@@ -151,9 +151,18 @@ async def test_stage_rows_include_the_note():
     db = _RowsDb(uuid4(), {"stage": "APPLIED", "title": "백엔드 엔지니어"})
 
     assert (await _rows(db, note="면접 일정 조율"))[-1] == {
-        "label": "메모",
+        "label": "메모", "verbatim": True,
         "value": "면접 일정 조율",
     }
+
+
+async def test_withdrawing_says_that_applying_again_is_not_possible():
+    row = {"stage": "APPLIED", "title": "백엔드 엔지니어"}
+    line = {"label": "바뀌는 것", "value": "이 공고에는 다시 지원할 수 없어요"}
+
+    assert (await _rows(_RowsDb(uuid4(), {**row, "posting_id": uuid4()}), stage="WITHDRAWN"))[-1] == line
+    assert line not in await _rows(_RowsDb(uuid4(), {**row, "posting_id": None}), stage="WITHDRAWN")
+    assert line not in await _rows(_RowsDb(uuid4(), {**row, "posting_id": uuid4()}), stage="REJECTED")
 
 
 async def test_stage_rows_for_an_unknown_application_are_empty():

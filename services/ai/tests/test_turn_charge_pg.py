@@ -9,12 +9,14 @@ import pytest
 
 from app.db import DB
 from app.domain import entities as ent
+from app.domain.errors import DomainError
 from app.domain.services import ai as ai_service
 from app.domain.services.ai import AIGate
-from app.harness.model import settle_turn
+from app.harness.model import GateModel, settle_turn
 from app.queue.dispatcher import PgJobs
+from tests.permits import PERMIT
 from tests.test_credits_settle_pg import NOW, available, grant, job, pg, settle, write_offs  # noqa: F401 (pg: fixture)
-from tests.test_reported_cost import DEEPSEEK, _say, _turn, _usage
+from tests.test_reported_cost import DEEPSEEK, SONNET, _Gate, _OpenRouter, _say, _turn, _usage
 
 GRANT = 100_000
 RECORD = {"total_cost": 0.000186, "native_tokens_prompt": 8, "native_tokens_completion": 153}
@@ -172,3 +174,50 @@ async def test_a_real_cost_above_the_balance_stops_at_zero(pg):  # noqa: F811
     assert await write_offs(pool, "user_id", user) == [1_500]
     assert await available(pool, user) == 0
     assert await _open_holds(pool, user) == 0
+
+
+class _Short(_Gate):
+    """The scripted gate with the real hold."""
+
+    def __init__(self, pool):
+        super().__init__()
+        self.raise_hold = AIGate(DB(pool), "k", None).raise_hold
+
+
+async def _with_left(pool, user, left, *script, name=DEEPSEEK):
+    await grant(pool, left, user=user)
+    jid = await job(pool, user, left, 0)
+    model = GateModel(_Short(pool), user, ent.AiOptions(provider="OPENAI", model=name, effort="LOW"), jid, {},
+                      http_async_client=httpx.AsyncClient(transport=_OpenRouter(*script)))
+    model.permit = lambda: PERMIT
+    return model, jid
+
+
+async def test_a_free_user_with_20_000_left_gets_a_whole_normal_turn(pg):  # noqa: F811
+    pool, new_user, _ = pg
+    user = await new_user()
+    # The dearest measured turn: a first request with nothing in the cache, then cached ones.
+    script = [_usage(12_095, 54, 0.0036936), _usage(12_600, 120, 0.0009), _usage(13_100, 160, 0.0008)]
+    model, jid = await _with_left(pool, user, 20_000, *script)
+    for _ in script:
+        await _say(model)
+    assert ent.credits_for(model.turn["spent"]) == 13_484
+    assert await pool.fetchval("SELECT amount_micro FROM credit_reservations WHERE job_id = $1", jid) == 20_000
+
+
+async def test_a_turn_stops_when_less_than_the_floor_of_a_call_is_left(pg):  # noqa: F811
+    pool, new_user, _ = pg
+    user = await new_user()
+    model, _jid = await _with_left(pool, user, 10_000, _usage(12_095, 54, 0.0031))
+    await _say(model)
+    with pytest.raises(DomainError) as refused:
+        await _say(model)
+    assert refused.value.details == {"reason": "BALANCE"}
+
+
+async def test_a_claude_call_still_needs_its_worst_case(pg):  # noqa: F811
+    pool, new_user, _ = pg
+    user = await new_user()
+    model, _jid = await _with_left(pool, user, 20_000, name=SONNET)
+    with pytest.raises(DomainError):
+        await _say(model)

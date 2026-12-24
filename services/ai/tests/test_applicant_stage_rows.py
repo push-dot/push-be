@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.harness.approval import create_tool_approval, tool_action_event
+from app.harness.card_rows import MissingItem
 from app.harness.registry import REGISTRY
 
 P = "11111111-1111-4111-8111-111111111111"
@@ -74,20 +75,20 @@ async def test_stage_change_approval_names_the_applicant():
     assert "rows" not in db.options
 
 
-async def test_stage_change_without_a_company_row_adds_no_rows():
+async def test_a_stage_change_outside_the_company_is_never_asked():
     db = _Db(None)
     tool = _tool()
     args = tool.args_model.model_validate({
         "posting_id": P, "application_id": A, "stage": "SCREENING",
     })
-    event, _created = await create_tool_approval(
-        db, user_id=uuid4(), conversation_id=CONV, job_id=uuid4(),
-        tool=tool, args=args, tool_call_id="call-2",
-    )
-    assert "rows" not in event
+    with pytest.raises(MissingItem):
+        await create_tool_approval(
+            db, user_id=uuid4(), conversation_id=CONV, job_id=uuid4(),
+            tool=tool, args=args, tool_call_id="call-2",
+        )
 
 
-async def test_a_failed_rows_read_still_asks_without_rows():
+async def test_a_failed_rows_read_still_shows_the_stage_it_sends():
     class Broken(_Db):
         async def fetchrow(self, sql, *args):
             if "FROM approvals" in sql:
@@ -103,7 +104,8 @@ async def test_a_failed_rows_read_still_asks_without_rows():
         tool=tool, args=args, tool_call_id="call-3",
     )
     assert created is True
-    assert "rows" not in event
+    assert {"label": "단계", "value": "서류 심사"} in event["rows"]
+    assert {"label": "지원", "value": "이름을 확인하지 못했어요"} in event["rows"]
     assert event["kind"] == "TOOL_ACTION"
 
 
@@ -184,8 +186,11 @@ async def test_stage_rows_are_limited_to_the_conversation_company():
         assert await rows(conv_a, posting_a, app_a, "own") == [{
             "name": "김태윤", "initial": "김", "from": "APPLIED", "to": "SCREENING",
         }]
-        assert await rows(conv_a, posting_b, app_b, "other-posting") is None
-        assert await rows(conv_b, posting_a, app_a, "other-company") is None
-        assert await rows(conv_personal, posting_a, app_a, "personal") is None
+        for conversation, posting, application in (
+            (conv_a, posting_b, app_b), (conv_b, posting_a, app_a),
+            (conv_personal, posting_a, app_a),
+        ):
+            with pytest.raises(MissingItem):
+                await rows(conversation, posting, application, "other")
     finally:
         await pool.close()

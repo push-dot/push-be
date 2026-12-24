@@ -1,5 +1,5 @@
 import type { Deps, FrontEnv } from "../types.ts";
-import { clientIp, errorResponse, jsonResponse } from "../http.ts";
+import { clientIp, jsonResponse, rateLimited } from "../http.ts";
 import { allowShared } from "../middleware/ratelimit.ts";
 
 /** Unauthenticated liveness for `/health` and `/api/v1/health`. No database or rate limit. */
@@ -21,7 +21,7 @@ export async function health(
   if (path === "/api/v1/healthz" && !await allowShared(
     deps, "ip", clientIp(request), limits.public, limits.windowMs, now(),
   )) {
-    return errorResponse(429, "RATE_LIMITED", "too many requests", rid);
+    return rateLimited(rid);
   }
   return jsonResponse(200, { data: { status: "ok" } }, rid);
 }

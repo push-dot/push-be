@@ -78,7 +78,7 @@ async function setup() {
   };
   const runner = new ContainerRunner({ sandbox: containerSandbox(container), core: () => { throw new Error("core was asked for a run"); } });
   const runtime = new SessionRuntime(store, runner, () => NOW, tools);
-  const deps: CodeDeps = { store, agreedOf: async () => true, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
+  const deps: CodeDeps = { store, termsOf: async () => "1.4", transferOf: async () => ({ agreed: true, needs: null }), keyStateOf: async () => null, host: localHost(runtime), now: () => NOW, nowMs: () => NOW.getTime(), nonces: new MemoryNonceStore(), tools };
   const env: CodeEnv = { CODE_HMAC_SECRET: SECRET, CODE_ENABLED: "true" };
   const call = async (method: string, path: string, body = "", key = "") => {
     const res = await handle(await signedRequest(method, path, body, { key }), env, deps);

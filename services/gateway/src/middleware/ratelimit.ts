@@ -53,8 +53,11 @@ interface Lease {
 }
 export const leases = new Map<string, Lease>();
 
-// shortcut: counts open SSE streams per isolate and per bearer token, so the cap is MAX_STREAMS per isolate per token, not global per user; move the count to a Durable Object or a Neon row when exact per-user limits matter.
+// Open SSE streams are counted per user across isolates in concurrency_slots
+// (openSharedStream). This isolate map is only the no-DB fallback for local
+// dev and tests.
 export const MAX_STREAMS = 3;
+const STREAM_TTL_MS = 60_000;
 const streams = new Map<string, number>();
 export const openStream = (key: string): (() => void) | null => {
   const open = streams.get(key) ?? 0;
@@ -69,6 +72,41 @@ export const openStream = (key: string): (() => void) | null => {
     else {streams.delete(key);}
   };
 };
+
+export interface SharedStream {
+  release: () => void;
+  renew: () => Promise<void>;
+}
+
+export async function openSharedStream(
+  deps: Deps, key: string,
+): Promise<SharedStream | null | "unavailable"> {
+  const slots = deps.slots;
+  if (!slots) {
+    const release = openStream(key);
+    return release ? { release, renew: async () => {} } : null;
+  }
+  const scope = `sse:${key}`;
+  const holder = crypto.randomUUID();
+  try {
+    if (!await slots.acquire(scope, holder, MAX_STREAMS, STREAM_TTL_MS)) {return null;}
+  } catch {
+    return "unavailable";
+  }
+  let released = false;
+  return {
+    release: () => {
+      if (released) {return;}
+      released = true;
+      const pending = slots.release(scope, holder).catch(() => {});
+      if (deps.waitUntil) {deps.waitUntil(pending);}
+    },
+    renew: async () => {
+      try { await slots.renew(scope, holder, STREAM_TTL_MS); }
+      catch { /* the row expires on its own */ }
+    },
+  };
+}
 export const isolate = createIsolateCache();
 
 // A cold isolate claims 1. The batch doubles only after that grant is used

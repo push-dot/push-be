@@ -188,6 +188,9 @@ class Conn:
         self.fetched.append((sql, args))
         return self.rows
 
+    async def fetchval(self, sql, *args):
+        return 1
+
     @asynccontextmanager
     async def transaction(self):
         try:

@@ -85,6 +85,9 @@ test("a cleanup of one user's watch keys restarts only that user's keys from now
     deadline: `deadline:${crypto.randomUUID()}`,
   };
   await claimBaseline();
+  // Keys come back only for a user that exists.
+  await db.pg.query("INSERT INTO users (id, provider, provider_subject, display_name, plan) VALUES ($1, 'test', $1::uuid::text, 'watch', 'FREE')", [mine]);
+  users.push(mine);
   const baselineBefore = (await db.pg.query("SELECT created_at FROM notification_dedupes WHERE dedupe_key = 'watch:baseline'")).rows[0]?.created_at;
   await db.pg.query(
     "INSERT INTO notification_dedupes (dedupe_key, created_at) VALUES ($1, now() - interval '60 days'), ($2, now() - interval '60 days'), "

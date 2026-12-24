@@ -74,7 +74,10 @@ include = ["app*", "push_bot*", "push_agent*"]
 asyncio_mode = "auto"
 testpaths = ["tests"]
 pythonpath = ["src", "."]
-markers = ["real_permit: read the user's AI agreement from the database instead of assuming it"]
+markers = [
+    "network: may reach a remote host; not run in CI",
+    "real_permit: read the user's AI agreement from the database instead of assuming it",
+]
 
 [tool.ruff]
 target-version = "py312"

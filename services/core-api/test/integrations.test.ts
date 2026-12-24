@@ -56,7 +56,7 @@ test("google sync fetches gmail in parallel batches and writes every row in one 
   const writes = calls.filter((c) => c.sql.includes("INSERT INTO google_messages"));
   assert.equal(writes.length, 1);
   assert.deepEqual(parseJson<Array<{ external_id: string }>>(String(writes[0].params[2])).map((m) => m.external_id), ids);
-  assert.deepEqual(JSON.parse(String(writes[0].params[3])), ["e2"]);
+  assert.equal(writes[0].params[3], true);
   assert.deepEqual(parseJson<Array<{ external_id: string }>>(String(writes[0].params[4])).map((e) => e.external_id), ["e1"]);
 });
 
@@ -128,7 +128,8 @@ test("google sync continuation takes the page token from the body and skips the 
   assert.equal(out.value.gmailPageToken, undefined);
   const saved = out.calls.find((c) => c.sql.includes("INSERT INTO google_integrations") || c.sql.includes("UPDATE google_integrations"));
   assert.ok(saved, "integration row written");
-  assert.ok(saved.params.includes("s1") && !saved.params.includes("s2"), "calendar sync token left as it was");
+  const write = out.calls.find((c) => c.sql.includes("INSERT INTO google_messages"));
+  assert.equal(write?.params[3], false, "the stored calendar is left as it was");
 });
 
 test("google sync on the last gmail page reports no more pages", async () => {
@@ -189,6 +190,30 @@ test("an invalid_grant refresh marks the integration as needing reauthorization,
   assert.equal(body.data.needsReauth, true);
   assert.equal(body.data.gmailStatus, "NEEDS_REAUTH");
   assert.equal(body.data.calendarStatus, "NEEDS_REAUTH");
+});
+
+test("google connect asks for gmail only while the gmail beta flag is on (D5)", async () => {
+  const { googleConnect } = await import("../src/routes/integrations.ts");
+  const { masterKey } = await import("../src/crypto.ts");
+  const { ctxFor } = await import("../test-support/recorder.ts");
+  const master = Buffer.from(new Uint8Array(32).fill(7)).toString("base64");
+  await masterKey(master);
+  const off = { ...ENV, GOOGLE_CLIENT_ID: "c", GOOGLE_CLIENT_SECRET: "s", TOKEN_ENCRYPTION_KEY: master, GOOGLE_CALENDAR_ENABLED: "true" };
+  const on = { ...off, GOOGLE_GMAIL_BETA_ENABLED: "true" };
+  const scopeOf = async (env: typeof off): Promise<string> => {
+    const { query } = recorder();
+    const ctx = ctxFor({ query }, env, NOW);
+    ctx.request = new Request("https://core.example/api/v1/integrations/google/connect", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ codeChallenge: "x".repeat(43), codeChallengeMethod: "S256", redirectUri: "push://integrations/google/callback" }),
+    });
+    ctx.url = new URL(ctx.request.url);
+    const body = parseJson<{ data: { authorizationUrl: string } }>(await (await googleConnect(ctx)).text());
+    return new URL(body.data.authorizationUrl).searchParams.get("scope") ?? "";
+  };
+  assert.equal((await scopeOf(off)).includes("gmail"), false);
+  assert.equal((await scopeOf(off)).includes("calendar"), true);
+  assert.equal((await scopeOf(on)).includes("gmail.readonly"), true);
 });
 
 const statusReq = () => new Request("https://core.example/api/v1/integrations/google", { headers: { authorization: "Bearer t" } });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { hmacSha256Hex } from "../src/crypto.ts";
@@ -46,6 +47,12 @@ let dispatchResponse: () => Response = () => Response.json({});
 let artifactResponse: () => Response = () => Response.json({ artifacts: [] });
 let zipResponse: (() => Response) | null = null;
 let secretDeleteStatus = 204;
+// docs/ai-providers.json is what the privacy policy is written from.
+const providerTable: { uses: Array<{ use: string; providers: Array<string> }> } =
+  JSON.parse(readFileSync(new URL("../../../docs/ai-providers.json", import.meta.url), "utf8"));
+const projectProviders = providerTable.uses.find((row) => row.use === "project runs")?.providers;
+let guardrails: Array<unknown> = [{ id: "g1", name: "push-project-runs", allowed_providers: projectProviders }];
+let assignStatus = 200;
 const secretCalls: Array<{ method: string; url: string }> = [];
 const outbound: Array<{ method: string; url: string; body: unknown }> = [];
 
@@ -63,6 +70,8 @@ const fetchFor = (answer: Parameters<typeof recorder>[0]) => async (input: Reque
   if (url.includes("/artifacts")) {return artifactResponse();}
   if (url.includes("/dispatches")) {return dispatchResponse();}
   if (url.endsWith("/api/v1/keys") && method === "POST") {return Response.json({ key: "sk-or-run-1234567890", data: { hash: "h1" } });}
+  if (url.endsWith("/api/v1/guardrails")) {return Response.json({ data: guardrails });}
+  if (url.endsWith("/api/v1/guardrails/g1/assignments/keys")) {return Response.json({}, { status: assignStatus });}
   if (url.includes("/api/v1/keys/") && method === "DELETE") {return new Response(null, { status: 204 });}
   if (url.includes("/contents/")) {return Response.json({ content: {} });}
   if (url.includes("api.github.com/repos/")) {return repoResponse();}
@@ -249,12 +258,12 @@ const storedZip = (name: string, content: string): Uint8Array => {
 
 const approvalRow = (): Row => ({ revision: 1, kind: "PROJECT_RUN", target_id: RUN, payload_hash: "h", status: "APPROVED", expires_at: "2099-01-01T00:00:00Z" });
 
-test("cache reads are charged at 0.1x the input rate", async () => {
-  const { costMicro } = await import("../src/project-run-credits.ts");
+test("the fallback price of a project run uses the Sonnet rates, cache reads and writes included", async () => {
+  const { projectRunCostMicro: costMicro } = await import("../src/code-run-prices.ts");
   assert.equal(costMicro({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0 }), 2_000_000n);
-  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 0 }), 200_000n);
-  assert.equal(costMicro({ input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0 }), 800_000n);
-  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000 }), 2_000_000n);
+  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 0 }), 100_000n);
+  assert.equal(costMicro({ input: 0, output: 100_000, cacheRead: 0, cacheWrite: 0 }), 1_000_000n);
+  assert.equal(costMicro({ input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000 }), 2_500_000n);
 });
 
 test("the credit path reserves, seals the issued key into the Secret, and dispatches", async () => {
@@ -267,7 +276,10 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   const reserved = calls.find((c) => c.sql.startsWith("INSERT INTO project_run_credits"));
   assert.equal(reserved?.params[2], "1800000");
   const issued = outbound.find((c) => c.url.endsWith("/api/v1/keys") && c.method === "POST");
-  assert.match(String(issued?.body), /"limit":0\.72/);
+  assert.match(String(issued?.body), /"limit":0\.6/);
+  const pinned = outbound.findIndex((c) => c.url.endsWith("/guardrails/g1/assignments/keys") && String(c.body) === '{"key_hashes":["h1"]}');
+  assert.ok(pinned !== -1 && pinned < outbound.findIndex((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT"),
+    "the key is held to the provider before the workflow gets it");
   const secretPut = secretCalls.find((c) => c.method === "PUT");
   assert.ok(secretPut);
   const put = outbound.find((c) => c.url.includes("/actions/secrets/PUSH_USER_ANTHROPIC_KEY") && c.method === "PUT");
@@ -275,6 +287,29 @@ test("the credit path reserves, seals the issued key into the Secret, and dispat
   assert.ok(!String(put?.body).includes("sk-or-run-1234567890"));
   assert.ok(!calls.some((c) => c.params.some((p) => String(p).includes("sk-or-run-1234567890"))));
 });
+
+for (const [what, listed, status] of [
+  ["the provider list is missing", [], 200],
+  ["the provider list allows more", [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic", "other"] }], 200],
+  ["the key cannot be put on the list", [{ id: "g1", name: "push-project-runs", allowed_providers: ["anthropic"] }], 500],
+] as const) {
+  test(`a project run does not start and its key is deleted when ${what}`, async () => {
+    const before = guardrails;
+    guardrails = [...listed];
+    assignStatus = status;
+    outbound.length = 0;
+    try {
+      const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL }, startAnswer(approvalRow()));
+      assert.equal(res.status, 502);
+      assert.ok(outbound.some((c) => c.url.endsWith("/api/v1/keys/h1") && c.method === "DELETE"));
+      assert.ok(!outbound.some((c) => c.url.includes("/actions/secrets/") && c.method === "PUT"));
+      assert.ok(!outbound.some((c) => c.url.includes("/dispatches")));
+    } finally {
+      guardrails = before;
+      assignStatus = 200;
+    }
+  });
+}
 
 test("the BYOK path writes the user's key only to the Secret", async () => {
   dispatchResponse = () => Response.json({ workflow_run_id: 777, run_url: "https://github.com/ada/proj/actions/runs/777" });
@@ -334,7 +369,7 @@ const webhookRunAnswer = (keyMode: string | null, extra: (sql: string, params: A
     return null;
   };
 
-test("a successful credit run settles the reported tokens, capping at the reservation", async () => {
+test("a successful credit run ends with its token counts, turns its key off, and is not charged before the key's number is final", async () => {
   artifactResponse = () => Response.json({ artifacts: [{ id: 9, name: "push-evidence", digest: "sha256:abc", expired: false }] });
   const zip = storedZip("push-evidence.json", JSON.stringify({
     runId: RUN, conclusion: "success", usage: { inputTokens: 10_000_000, outputTokens: 1_000_000, cacheReadTokens: 10_000_000, cacheWriteTokens: 0 },
@@ -343,16 +378,9 @@ test("a successful credit run settles the reported tokens, capping at the reserv
   zipBytes.set(zip);
   zipResponse = () => new Response(zipBytes.buffer);
   secretCalls.length = 0;
-  let usageInsert: Array<unknown> | null = null;
-  let settlementCost: string | null = null;
-  const db = recorder(webhookRunAnswer("CREDIT", (sql, params) => {
-    if (sql.startsWith("UPDATE project_run_credits") && sql.includes("'SETTLED'")) {
-      settlementCost = String(params[1]);
-      return [{ settled_micro: String(Math.min(Number(params[1]), 12_000_000)) }];
-    }
-    if (sql.startsWith("INSERT INTO ai_usage")) {usageInsert = params; return [];}
-    if (sql.startsWith("UPDATE cli_runs SET revision = revision + 1, input_tokens")) {return [];}
-    if (sql.startsWith("INSERT INTO project_evidence")) {return [];}
+  outbound.length = 0;
+  const db = recorder(webhookRunAnswer("CREDIT", (sql) => {
+    if (sql.includes("SET ended_at = $3")) {return [{ run_id: RUN }];}
     if (sql.startsWith("UPDATE project_blueprints")) {return [{ id: BP }];}
     return null;
   }));
@@ -362,11 +390,13 @@ test("a successful credit run settles the reported tokens, capping at the reserv
     repository: { full_name: "ada/proj", html_url: "https://github.com/ada/proj" },
   }), ENV, { query: db.query, now: () => NOW, fetch: fetchFor(() => null) });
   assert.equal(res.status, 202);
-  assert.equal(settlementCost, "75000000");
-  assert.equal(usageInsert?.[4], "12000000");
-  assert.equal(usageInsert?.[6], 10_000_000);
+  // 10M x 2 + 1M x 10 + 10M x 0.1 = 31,000,000 micro-USD by the table.
+  const end = db.calls.find((c) => c.sql.includes("UPDATE project_run_credits SET ended_at = $3"));
+  assert.deepEqual(end?.params.slice(4), ["31000000", "0", 10_000_000, 1_000_000, 10_000_000, 0, "155000000"]);
+  assert.ok(!db.calls.some((c) => c.sql.includes("'SETTLED'") || c.sql.includes("'RELEASED'")));
   assert.ok(secretCalls.some((c) => c.method === "DELETE"));
-  assert.ok(outbound.some((c) => c.url.endsWith("/api/v1/keys/h1") && c.method === "DELETE"));
+  const keyCalls = outbound.filter((c) => c.url.endsWith("/api/v1/keys/h1"));
+  assert.deepEqual(keyCalls.map((c) => [c.method, c.body]), [["PATCH", JSON.stringify({ disabled: true })]]);
 });
 
 test("a failed credit run releases the reservation and deletes the Secret", async () => {
@@ -397,10 +427,12 @@ test("a second concurrent run is refused", async () => {
 test("a sixth BYOK dispatch in a day is refused", async () => {
   const base = startAnswer(approvalRow(), "BYOK");
   const answer = (sql: string, params: Array<unknown>): Array<Row> | null =>
-    sql.startsWith("SELECT count(*)::int AS n") ? [{ n: 5 }] : base(sql, params);
+    sql.startsWith("SELECT count(*)::int AS n") ? [{ n: 5, oldest: "2026-12-06T12:00:00.000Z" }] : base(sql, params);
   const { res } = await call(`/api/v1/projects/runs/${RUN}/start`, { approvalId: APPROVAL, key: "sk-ant-api03-user-key-1234567890" }, answer);
   assert.equal(res.status, 429);
-  assert.equal((await res.json()).error.code, "BYOK_DAILY_LIMIT");
+  const body = await res.json();
+  assert.equal(body.error.code, "BYOK_DAILY_LIMIT");
+  assert.equal(body.error.details.retryAfterSec, 43_200);
 });
 
 test("a Secret deletion that keeps failing is retried and recorded", async () => {

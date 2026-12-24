@@ -16,9 +16,11 @@ _FLOW_TIMEOUT_S = 5
 
 def obvious_flow_reply(text: str, labels: list[str]) -> bool:
     said = text.strip()
-    if said.startswith(_ANSWER_WORDS):
+    lowered = said.lower()
+    if said.startswith(_ANSWER_WORDS) or lowered.startswith(
+            ("cancel", "stop", "close", "never mind")):
         return True
-    return any(str(label).strip() and str(label).strip() in said for label in labels)
+    return any(str(label).strip() and str(label).strip().lower() in lowered for label in labels)
 
 
 async def about_flow(llm: object, title: str, labels: list[str], text: str) -> bool | None:

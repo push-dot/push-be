@@ -50,8 +50,18 @@ test("every route core serves is in openapi.json or listed as internal", async (
 
 test("every core route in openapi.json is served by core", async () => {
   const stale: Array<string> = [];
-  for (const route of specRoutes.filter((r) => r.owner === "core")) {
+  for (const route of specRoutes.filter((r) => r.owner === "core" && !r.planned)) {
     if (!(await serves(route.method, route.path))) {stale.push(`${route.method} ${route.template}`);}
   }
   assert.deepEqual(stale, []);
+});
+
+test("planned core routes are not served yet (drop planned: true in the commit that serves one)", async (t) => {
+  const planned = specRoutes.filter((r) => r.owner === "core" && r.planned);
+  t.diagnostic(`planned core routes: ${planned.map((r) => `${r.method} ${r.template}`).join(", ") || "none"}`);
+  const served: Array<string> = [];
+  for (const route of planned) {
+    if (await serves(route.method, route.path)) {served.push(`${route.method} ${route.template}`);}
+  }
+  assert.deepEqual(served, []);
 });

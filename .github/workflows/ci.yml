@@ -69,13 +69,13 @@ jobs:
           vps=false
           sms_api=false
           code=false
-          if match '^(services/ai/|packages/contracts/|\.github/workflows/ci\.yml)'; then ai=true; fi
+          if match '^(docs/ai-providers\.json|services/ai/|infra/vps/|packages/contracts/|services/code-api/src/models\.ts|\.github/workflows/ci\.yml)'; then ai=true; fi
           if match '^(services/gateway/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then gateway=true; fi
-          if match '^(services/core-api/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
+          if match '^(docs/ai-providers\.json|services/ai/src/(app|push_agent)/harness/|services/(core-api|code-api|browser-worker)/|packages/contracts/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then core=true; fi
           if match '^(db/|\.github/workflows/migrate\.yml|services/ai/scripts/migrate\.py|\.github/workflows/ci\.yml)'; then db=true; fi
           if match '^(services/ai/|infra/vps/|\.github/workflows/ci\.yml)'; then vps=true; fi
           if match '^(services/sms-api/|\.github/workflows/ci\.yml)'; then sms_api=true; fi
-          if match '^(services/code-api/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
+          if match '^(docs/ai-providers\.json|services/code-api/|services/browser-worker/|package\.json|package-lock\.json|\.github/workflows/ci\.yml)'; then code=true; fi
           deploy=false
           stage=production
           while IFS='=' read -r key value; do
@@ -182,6 +182,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -192,6 +193,20 @@ jobs:
         run: |
           npm ci
           npm run lint
+      - name: contracts tests
+        run: node --experimental-strip-types --test packages/contracts/test/*.test.ts
+      - name: dependency pins
+        run: |
+          node .github/scripts/check-pins.mjs
+          node --test .github/scripts/check-pins.test.mjs
+          node --test .github/scripts/check-config.test.mjs
+          shellcheck scripts/db-restore-rehearsal.sh scripts/db-backup.sh scripts/neon-backup-branch.sh
+      - name: contracts are generated
+        run: |
+          npm run contracts
+          git diff --exit-code packages/contracts/
+      - name: api compatibility with main
+        run: node --experimental-strip-types packages/contracts/scripts/api_compat.ts
 
   test-gateway:
     needs: changes
@@ -282,8 +297,8 @@ jobs:
         run: |
           set -euo pipefail
           register="$GITHUB_WORKSPACE/scripts/sql-check/register.mjs"
-          (cd services/core-api && node --expose-gc --experimental-strip-types --import "$register" --test 'test/**/*.ts')
-          (cd services/gateway && node --experimental-strip-types --import "$register" --test 'test/**/*.ts')
+          (cd services/core-api && node --expose-gc --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
+          (cd services/gateway && node --experimental-strip-types --import ./test-support/no-network.ts --import "$register" --test 'test/**/*.ts')
           (cd services/ai && PYTHONPATH="$GITHUB_WORKSPACE/scripts/sql-check" uv run --no-sync pytest -q -rs -p sql_capture)
       # The retention purge and the thread erase on the migrated schema (skipped elsewhere); -rs prints a skip if
       # the URL is lost. The erase runs the real LangGraph Postgres checkpointer, which is in the local extra.
@@ -399,6 +414,10 @@ jobs:
           npm ci
           npm run test:coverage -w code-api
           npm run typecheck -w code-api
+      - name: Test browser worker
+        run: |
+          npm test -w push-be-browser-worker
+          npm run typecheck -w push-be-browser-worker
 
   bundle-code-api:
     needs: changes
@@ -474,6 +493,9 @@ jobs:
             old=("$RUNNER_TEMP/base-harden.sh")
           fi
           sudo CI=true infra/vps/test/real-logrotate.sh "${old[@]}"
+      # After the purge above, so that sshd changes cannot disturb it.
+      - name: Install the log reader and read with it
+        run: sudo CI=true infra/vps/test/real-push-logs.sh
 
   # Staging: apply pending migrations before any worker/VPS deploy (idempotent on every develop push).
   migrate-staging:
@@ -556,6 +578,7 @@ jobs:
       (needs.migrate-check-production.result == 'success' || needs.migrate-check-production.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # The servers sign in with SERVER_DATABASE_URL (push_server: rows only); DATABASE_URL, the owner, is for migrations.
     # staging overrides DATABASE_URL, the shared secrets, DEV_AUTH_TOKEN, AI_HOST, AGENT_HOST,
     # DISPATCH_HOST and CORE_ORIGIN; everything else comes from the repository.
     environment: ${{ needs.changes.outputs.stage }}
@@ -614,6 +637,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check deploy config formats
+        env:
+          AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+          CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
+          INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
+          DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
+        run: node .github/scripts/check-config.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -633,13 +666,14 @@ jobs:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           # Public host key printed by harden.sh. Required: a scanned key would trust whoever answers.
           VPS_SSH_HOST_KEY: ${{ vars.VPS_SSH_HOST_KEY }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           DISPATCH_SECRET: ${{ secrets.DISPATCH_SECRET }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          ADMIN_TOKENS: ${{ secrets.ADMIN_TOKENS }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DISCORD_ALERT_WEBHOOK_URL: ${{ secrets.DISCORD_ALERT_WEBHOOK_URL }}
@@ -650,6 +684,8 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_FILES_BUCKET: ${{ secrets.R2_ACCESS_KEY_ID != '' && (needs.changes.outputs.stage == 'staging' && 'push-files-staging' || 'push-files') || '' }}
+          # Optional: pages that need JavaScript go to the Cloudflare browser worker (staging only).
+          BROWSER_WORKER_HMAC_SECRET: ${{ secrets.BROWSER_WORKER_HMAC_SECRET }}
           # Optional: sms-api answers 503 without them. Only the VPS gets these, never a Worker.
           SENS_ACCESS_KEY: ${{ secrets.SENS_ACCESS_KEY }}
           SENS_SECRET_KEY: ${{ secrets.SENS_SECRET_KEY }}
@@ -670,6 +706,13 @@ jobs:
           RERANK_PROVIDER: ${{ vars.RERANK_PROVIDER }}
           AI_BASE_URL: ${{ vars.AI_BASE_URL }}
           NEON_STORAGE_LIMIT_BYTES: ${{ vars.NEON_STORAGE_LIMIT_BYTES }}
+          # Optional: another model for the plan's chat. Empty keeps the default of the environment.
+          MODEL_PRO: ${{ vars.MODEL_PRO }}
+          MODEL_ULTRA: ${{ vars.MODEL_ULTRA }}
+          # One variable for the AI services here and for core below, so both change together.
+          MEMORY_CONSENT_2_REQUIRED: ${{ vars.MEMORY_CONSENT_2_REQUIRED }}
+          # The day terms 1.4 is published (YYYY-MM-DD), for the AI services here and for core and code-api below.
+          TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
           ALERT_EMAIL_TO: ${{ vars.ALERT_EMAIL_TO }}
           ALERT_EMAIL_FROM: ${{ vars.ALERT_EMAIL_FROM }}
           # The sender of the dispatcher's operator notice mail, the same address core mails from.
@@ -745,16 +788,17 @@ jobs:
           jq -nr '
             env
             | {DATABASE_URL, REDIS_PASSWORD, AI_SHARED_SECRET, INTERNAL_API_SECRET, INTERNAL_JOB_TOKEN,
-               DISPATCH_SECRET, ADMIN_TOKEN, OPENROUTER_API_KEY, RESEND_API_KEY,
+               DISPATCH_SECRET, ADMIN_TOKEN, ADMIN_TOKENS, OPENROUTER_API_KEY, RESEND_API_KEY,
                DISCORD_ALERT_WEBHOOK_URL, EXPO_ACCESS_TOKEN, DEV_AUTH_TOKEN, SENS_ACCESS_KEY, SENS_SECRET_KEY,
                SENS_SERVICE_ID, SMS_FROM, STAGING_AI_HOST,
                STAGING_AGENT_HOST, STAGING_DISPATCH_HOST, AI_HOST, AGENT_HOST, DISPATCH_HOST, CORE_ORIGIN, CODE_ORIGIN, CODE_HMAC_SECRET,
                QUEUE_BACKEND, EMBEDDING_PROVIDER,
-               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, ALERT_EMAIL_TO,
+               RERANK_PROVIDER, AI_BASE_URL, NEON_STORAGE_LIMIT_BYTES, MODEL_PRO, MODEL_ULTRA, MEMORY_CONSENT_2_REQUIRED, TERMS_1_4_PUBLISHED_ON, ALERT_EMAIL_TO,
                ALERT_EMAIL_FROM, MAIL_FROM, AI_WORKER_CONCURRENCY, AGENT_WORKER_CONCURRENCY,
                INGEST_WORKER_CONCURRENCY, SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE,
                DD_TRACES_SAMPLE_RATE, DD_API_KEY, DD_SITE, DD_ENV, OTEL_EXPORTER_OTLP_ENDPOINT,
-               R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_FILES_BUCKET}
+               R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_FILES_BUCKET,
+               BROWSER_WORKER_HMAC_SECRET}
             | to_entries[] | select((.value // "") != "")
             | if (.value | test("[\u0027\n\r]")) then error("\(.key) contains a quote or newline")
               else "\(.key)=\u0027\(.value)\u0027" end
@@ -832,7 +876,19 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm exec --no-install -- wrangler deploy $WRANGLER_ENV
+          TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
+        run: |
+          set -euo pipefail
+          # Unset means no --var at all. The value goes into a command line, so only a date passes.
+          terms=()
+          if [ -n "${TERMS_1_4_PUBLISHED_ON:-}" ]; then
+            if ! [[ "$TERMS_1_4_PUBLISHED_ON" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::the TERMS_1_4_PUBLISHED_ON variable must be a date, YYYY-MM-DD"
+              exit 1
+            fi
+            terms=(--var "TERMS_1_4_PUBLISHED_ON:$TERMS_1_4_PUBLISHED_ON")
+          fi
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV "${terms[@]}"
       - name: Set code-api secrets
         working-directory: services/code-api
         env:
@@ -841,7 +897,7 @@ jobs:
           # Same Neon URL, HMAC secret, and internal secret the environment gives
           # core and the gateway. CORE_ORIGIN is vars.CORE_ORIGIN (that environment's gateway origin).
           # The check step above already requires all four, so none of these is skipped.
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           CORE_ORIGIN: ${{ vars.CORE_ORIGIN }}
@@ -859,8 +915,20 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          TERMS_1_4_PUBLISHED_ON: ${{ vars.TERMS_1_4_PUBLISHED_ON }}
         # AGENT_ORIGIN only when push-agent has a public host; without it a company conversation's AI routes go to AI_ORIGIN.
-        run: npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }}
+        run: |
+          set -euo pipefail
+          # Unset means no --var at all. The value goes into a command line, so only a date passes.
+          terms=()
+          if [ -n "${TERMS_1_4_PUBLISHED_ON:-}" ]; then
+            if ! [[ "$TERMS_1_4_PUBLISHED_ON" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::the TERMS_1_4_PUBLISHED_ON variable must be a date, YYYY-MM-DD"
+              exit 1
+            fi
+            terms=(--var "TERMS_1_4_PUBLISHED_ON:$TERMS_1_4_PUBLISHED_ON")
+          fi
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV --var AI_ORIGIN:https://${{ vars.AI_HOST }} ${{ vars.AGENT_HOST != '' && format('--var AGENT_ORIGIN:https://{0}', vars.AGENT_HOST) || '' }} ${{ vars.MEMORY_CONSENT_2_REQUIRED == 'true' && '--var MEMORY_CONSENT_2_REQUIRED:true' || '' }} --var SENTRY_RELEASE:${{ github.sha }} --var DD_SITE:${{ vars.DD_SITE || 'datadoghq.com' }} "${terms[@]}"
       # Optional: uploads sourcemaps only when Sentry is configured.
       - name: Upload core sourcemaps to Sentry
         if: env.SENTRY_SOURCEMAPS == 'true'
@@ -883,7 +951,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
           # Vault data-key wrapper. Set on staging first; an empty value is skipped below and the vault routes answer 503.
           VAULT_MASTER_KEY: ${{ secrets.VAULT_MASTER_KEY }}
@@ -893,10 +961,12 @@ jobs:
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}
           INTERNAL_JOB_TOKEN: ${{ secrets.INTERNAL_JOB_TOKEN }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          NOTION_CLIENT_SECRET: ${{ secrets.NOTION_CLIENT_SECRET }}
           GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           DEV_AUTH_TOKEN: ${{ secrets.DEV_AUTH_TOKEN }}
           GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_CLIENT_ID }}
+          NOTION_CLIENT_ID: ${{ vars.NOTION_CLIENT_ID }}
           GH_OAUTH_CLIENT_ID: ${{ vars.GH_OAUTH_CLIENT_ID }}
           NTS_SERVICE_KEY: ${{ secrets.NTS_SERVICE_KEY }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
@@ -915,12 +985,25 @@ jobs:
                     CODE_HMAC_SECRET, INTERNAL_JOB_TOKEN,
                     GOOGLE_CLIENT_SECRET,
                     GITHUB_CLIENT_SECRET: .GH_OAUTH_CLIENT_SECRET, RESEND_API_KEY, GOOGLE_CLIENT_ID,
+                    NOTION_CLIENT_SECRET, NOTION_CLIENT_ID,
                     GITHUB_CLIENT_ID: .GH_OAUTH_CLIENT_ID,
                     DEV_AUTH_TOKEN, NTS_SERVICE_KEY, MAIL_FROM, BOT_STAFF_PHONES, BOT_REVIEW_PHONE, BOT_REVIEW_CODE,
                     SENTRY_DSN, DD_API_KEY}
                  | with_entries(select((.value // "") != ""))' >"$file"
           npm exec --no-install -- wrangler secret bulk "$file" $WRANGLER_ENV
           rm -f "$file"
+      # Staging only: production reads pages with the browser on the VPS. It reports browser time to core, signed with INTERNAL_API_SECRET.
+      - name: Deploy browser worker
+        if: env.WRANGLER_ENV != ''
+        working-directory: services/browser-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
+        run: |
+          set -euo pipefail
+          npm exec --no-install -- wrangler deploy $WRANGLER_ENV
+          printf '%s' "$INTERNAL_API_SECRET" | npm exec --no-install -- wrangler secret put INTERNAL_API_SECRET $WRANGLER_ENV
       - name: Deploy gateway worker
         working-directory: services/gateway
         env:
@@ -947,7 +1030,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL: ${{ secrets.SERVER_DATABASE_URL || secrets.DATABASE_URL }}
           AI_SHARED_SECRET: ${{ secrets.AI_SHARED_SECRET }}
           INTERNAL_API_SECRET: ${{ secrets.INTERNAL_API_SECRET }}
           CODE_HMAC_SECRET: ${{ secrets.CODE_HMAC_SECRET }}

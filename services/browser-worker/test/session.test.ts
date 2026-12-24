@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { BrowserActionInput } from "../src/core.ts";
+import type { BrowserActionInput, BrowserUsageInput } from "../src/core.ts";
 import type { BrowserDriver, DriverOpenOptions, DriverSnapshot, FieldFill } from "../src/driver.ts";
 import { formHash, sanitizeForm } from "../src/policy.ts";
 import { BrowserSession } from "../src/session.ts";
-import type { DoState, DoStorage } from "../src/session.ts";
+import type { DoState, DoStorage, StoredValue } from "../src/session.ts";
 import type { BrowserEnv, StorageState } from "../src/types.ts";
 
 function deferred<T>() {
@@ -21,13 +21,13 @@ const APPROVAL = "22222222-2222-4222-8222-222222222222";
 const DOMAIN = "shop.example.test";
 
 class MemoryStorage implements DoStorage {
-  data = new Map<string, unknown>();
+  data = new Map<string, StoredValue>();
   alarm: number | null = null;
-  async get(key: string): Promise<object | null> {
-    const value = this.data.get(key);
-    return typeof value === "object" && value !== null ? value : null;
+  async get(key: string): Promise<StoredValue> {
+    return this.data.get(key) ?? null;
   }
-  async put(key: string, value: unknown): Promise<void> {this.data.set(key, value);}
+  async put(key: string, value: StoredValue): Promise<void> {this.data.set(key, value);}
+  async delete(key: string): Promise<void> {this.data.delete(key);}
   async setAlarm(time: number): Promise<void> {this.alarm = time;}
   async getAlarm(): Promise<number | null> {return this.alarm;}
 }
@@ -44,6 +44,14 @@ class FakeCore {
   }
   async recordAction(input: BrowserActionInput): Promise<void> {
     this.actions.push(input);
+  }
+  usage: Array<BrowserUsageInput> = [];
+  creditsLeft = true;
+  usageDown = false;
+  async recordUsage(input: BrowserUsageInput): Promise<boolean> {
+    if (this.usageDown) {throw new Error("core is down");}
+    this.usage.push(input);
+    return this.creditsLeft;
   }
 }
 
@@ -353,4 +361,190 @@ test("close saves cookies and forgets the session", async () => {
   assert.equal(core.saved.length, 1);
   assert.equal(driver.closed, 1);
   assert.equal(storage.data.get("session"), null);
+});
+
+test("fill and submit are refused when the intent audit cannot be recorded", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  core.recordAction = async () => {
+    throw new Error("core unavailable");
+  };
+  const fill = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(fill.body, { status: "refused", reason: "AUDIT_UNAVAILABLE" });
+  assert.equal(driver.fills.length, 0);
+
+  const snapshot = await call(session, "/session/snapshot", {});
+  const hash = await formHash(sanitizeForm(snapshot.body.snapshot.form));
+  const submit = await call(session, "/session/submit", {
+    snapshotId: snapshot.body.snapshotId,
+    formHash: hash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.deepEqual(submit.body, { status: "refused", reason: "AUDIT_UNAVAILABLE" });
+  assert.equal(driver.clicks.length, 0);
+});
+
+test("an approved submit records the attempt before clicking and the result after", async () => {
+  const { session, driver, core } = setup();
+  const opened = await open(session);
+  const order: Array<string> = [];
+  core.recordAction = async (input) => {
+    core.actions.push(input);
+    order.push(input.outcome);
+  };
+  driver.clickSubmit = async (label) => {
+    driver.clicks.push(label);
+    order.push("click");
+  };
+  const hash = await formHash(sanitizeForm(opened.snapshot.form));
+  const result = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: hash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(result.body.status, "submitted");
+  assert.deepEqual(order, ["attempted", "click", "submitted"]);
+});
+
+test("live view locks fill and submit until handover ends or ten minutes pass", async () => {
+  let now = 1_000_000;
+  const { session, driver, storage } = setup({ now: () => now });
+  const opened = await open(session);
+  await call(session, "/session/live-view", {});
+  assert.equal(storage.data.get("handoverUntil"), now + 10 * 60_000);
+
+  const fill = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.deepEqual(fill.body, { status: "refused", reason: "HANDOVER" });
+  const submit = await call(session, "/session/submit", {
+    snapshotId: opened.snapshotId,
+    formHash: "00",
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.deepEqual(submit.body, { status: "refused", reason: "HANDOVER" });
+  assert.equal(driver.fills.length, 0);
+  assert.equal(driver.clicks.length, 0);
+
+  const ended = await call(session, "/session/handover-end", {});
+  assert.deepEqual(ended.body, { status: "ok" });
+  assert.equal(storage.data.has("handoverUntil"), false);
+  const afterEnd = await call(session, "/session/fill", {
+    snapshotId: opened.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.equal(afterEnd.body.status, "ok");
+  const endSnapshot = await call(session, "/session/snapshot", {});
+  const endHash = await formHash(sanitizeForm(endSnapshot.body.snapshot.form));
+  const endSubmit = await call(session, "/session/submit", {
+    snapshotId: endSnapshot.body.snapshotId,
+    formHash: endHash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(endSubmit.body.status, "submitted");
+
+  await call(session, "/session/live-view", {});
+  now += 10 * 60_000 + 1;
+  const snapshot = await call(session, "/session/snapshot", {});
+  const expiryFill = await call(session, "/session/fill", {
+    snapshotId: snapshot.body.snapshotId, fields: { 이름: "김철수" },
+  });
+  assert.equal(expiryFill.body.status, "ok");
+  const expirySnapshot = await call(session, "/session/snapshot", {});
+  const expiryHash = await formHash(sanitizeForm(expirySnapshot.body.snapshot.form));
+  const afterExpiry = await call(session, "/session/submit", {
+    snapshotId: expirySnapshot.body.snapshotId,
+    formHash: expiryHash,
+    label: "제출",
+    approvalId: APPROVAL,
+  });
+  assert.equal(afterExpiry.body.status, "submitted");
+});
+
+const JOB = "33333333-3333-4333-8333-333333333333";
+const minutes = (n: number): number => n * 60_000;
+
+test("a browser is one charge that grows with each step and ends with the close", async () => {
+  let now = 1_000_000;
+  const { session, core } = setup({ now: () => now });
+  await call(session, "/session/open", { domain: DOMAIN, jobId: JOB });
+  now += 10_000;
+  await call(session, "/session/snapshot", { jobId: JOB });
+  now += 5500;
+  await call(session, "/session/close", {});
+  assert.equal(new Set(core.usage.map((one) => one.id)).size, 1);
+  assert.deepEqual([core.usage.at(-1)?.ms, core.usage.at(-1)?.jobId], [15_500, JOB]);
+  const count = core.usage.length;
+  now += minutes(30);
+  await session.alarm();
+  assert.equal(core.usage.length, count);
+});
+
+test("waiting for the user counts until the idle limit; the time until the alarm does not", async () => {
+  let now = 1_000_000;
+  const { session, core, driver } = setup({ now: () => now });
+  await open(session);
+  now += minutes(4);
+  await session.alarm();
+  assert.equal(driver.closed, 0);
+  now += minutes(1) + 40_000;
+  await session.alarm();
+  assert.deepEqual([driver.closed, core.usage.at(-1)?.ms], [1, minutes(5)]);
+});
+
+test("a restarted object closes the idle browser it finds and charges it to the same user, also when Cloudflare closed it", async () => {
+  for (const alive of [true, false]) {
+    let now = 1_000_000;
+    const { session, storage, core } = setup({ now: () => now });
+    await open(session);
+    const next = new FakeDriver();
+    next.reconnectResult = alive;
+    const users: Array<string> = [];
+    const restarted = new BrowserSession({ storage, waitUntil: () => undefined }, {}, {
+      driverFactory: () => next, now: () => now, coreFactory: (_env, userId) => { users.push(userId); return core; },
+    });
+    now += minutes(20);
+    await restarted.alarm();
+    assert.deepEqual([new Set(core.usage.map((one) => one.id)).size, core.usage.at(-1)?.ms, next.closed], [1, minutes(5), 1]);
+    assert.deepEqual([...new Set(users)], [USER]);
+    assert.equal(storage.data.get("session"), null);
+  }
+});
+
+test("a site that did not open costs nothing and leaves no browser open", async () => {
+  const { session, driver, core } = setup();
+  driver.open = () => Promise.reject(new Error("no answer"));
+  assert.equal((await call(session, "/session/open", { domain: DOMAIN })).status, 500);
+  assert.deepEqual([core.usage.length, driver.closed], [0, 1]);
+});
+
+test("without credits left the step still answers, then the browser closes", async () => {
+  const { session, driver, core, storage } = setup();
+  await open(session);
+  core.creditsLeft = false;
+  const last = await call(session, "/session/snapshot", {});
+  assert.deepEqual([last.body.status, last.body.creditsUsedUp, driver.closed, storage.data.get("session")], ["ok", true, 1, null]);
+  assert.equal((await call(session, "/session/snapshot", {})).body.error.code, "NO_SESSION");
+});
+
+test("time that core did not take is reported again by the alarm", async () => {
+  let now = 1_000_000;
+  const { session, core, storage } = setup({ now: () => now });
+  await open(session);
+  const [{ id }] = core.usage;
+  core.usageDown = true;
+  now += 30_000;
+  await call(session, "/session/close", {});
+  await session.alarm();
+  core.usageDown = false;
+  now += minutes(3);
+  await session.alarm();
+  await session.alarm();
+  assert.deepEqual([core.usage.length, core.usage.at(-1)?.id, core.usage.at(-1)?.ms], [2, id, 30_000]);
+  assert.equal(storage.data.has("unpaid"), false);
 });

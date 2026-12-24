@@ -12,6 +12,7 @@ const NOW = 1_800_000_000_000;
 function envWith(calls: Array<{ user: string; path: string }>): BrowserEnv {
   return {
     BROWSER_HMAC_SECRET: SECRET,
+    BROWSER_SITE_ACTIONS_ENABLED: "true",
     BROWSER_SESSIONS: {
       getByName(user: string) {
         return {
@@ -76,4 +77,12 @@ test("a signed call goes to the Durable Object named by the signed user", async 
 test("a missing HMAC secret fails closed", async () => {
   const response = await handleWorker(await signed("{}"), { BROWSER_SESSIONS: envWith([]).BROWSER_SESSIONS }, () => NOW);
   assert.equal(response.status, 500);
+});
+
+test("site sessions are refused while site actions are off", async () => {
+  const calls: Array<{ user: string; path: string }> = [];
+  const env = { ...envWith(calls), BROWSER_SITE_ACTIONS_ENABLED: undefined };
+  const response = await handleWorker(await signed("{}"), env, () => NOW);
+  assert.equal(response.status, 403);
+  assert.deepEqual(calls, []);
 });

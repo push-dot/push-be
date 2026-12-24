@@ -19,6 +19,7 @@ from langchain_core.messages import (
 )
 from langgraph.types import Command
 
+from app.framework.tasks import spawn
 from app.framework.tokens import estimate_tokens
 from app.framework.untrusted import as_data, page_text, truncate_text
 from app.harness.message_order import provider_order
@@ -205,6 +206,35 @@ def _unmatched(messages: list) -> set[str]:
         elif isinstance(message, ToolMessage) and str(message.tool_call_id) in pending:
             pending.discard(str(message.tool_call_id))
     return pending
+
+
+def drop_unanswered_calls(messages: list) -> list:
+    """Request-only copy: AI tool calls with no ToolMessage are removed; an AI message left
+    with no text and no calls is dropped."""
+    ids = _unmatched(messages)
+    if not ids:
+        return messages
+    kept = []
+    for message in messages:
+        if isinstance(message, AIMessage) and ids.intersection(_call_ids(message)):
+            calls = [c for c in message.tool_calls if c["id"] not in ids]
+            update = {"tool_calls": calls}
+            extra = getattr(message, "additional_kwargs", None) or {}
+            raw = extra.get("tool_calls")
+            if raw:
+                update["additional_kwargs"] = {
+                    **extra,
+                    "tool_calls": [
+                        c for c in raw
+                        if (c.get("id") if isinstance(c, dict)
+                            else getattr(c, "id", None)) not in ids
+                    ],
+                }
+            message = message.model_copy(update=update)
+            if not calls and not message.content:
+                continue
+        kept.append(message)
+    return kept
 
 
 def plan_compaction(messages: list, summary: str) -> list | None:
@@ -469,7 +499,7 @@ def _start(thread: str, messages: list[BaseMessage], summary: str, llm: Any) -> 
         finally:
             _inflight.pop(thread, None)
 
-    _inflight[thread] = asyncio.get_running_loop().create_task(run())
+    _inflight[thread] = spawn(run(), name="memory.extract")
 
 
 def _drop(messages: list[BaseMessage], summary: str) -> list[str] | None:

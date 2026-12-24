@@ -5,6 +5,8 @@
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const SQLSTATE = /^[0-9A-Z]{5}$/;
+
 export type Json = string | number | boolean | null | Array<Json> | JsonObject;
 
 export interface JsonObject {
@@ -72,3 +74,8 @@ export function parseUuid(value: string): string | null {
   return UUID_RE.test(value) ? value.toLowerCase() : null;
 }
 
+export function base64Of(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x80_00) {binary += String.fromCodePoint(...bytes.subarray(i, i + 0x80_00));}
+  return btoa(binary);
+}

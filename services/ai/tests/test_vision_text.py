@@ -26,12 +26,17 @@ from app.ingest.vision_text import (
     render_pdf_pages,
     vision_read_pdf,
 )
-from tests.r2_fake import object_key
 from tests.permits import PERMIT
+from tests.r2_fake import object_key
 
 USER = UUID("88888888-8888-4888-8888-888888888888")
 SOURCE = UUID("13131313-1313-4313-8313-131313131313")
 OCR_TEXT = "한서윤 이력서 본문입니다. 결제 서버 장애를 줄였습니다."
+
+
+@pytest.fixture(autouse=True)
+def _scan_ocr_on(monkeypatch):
+    monkeypatch.setenv("SCAN_OCR_ENABLED", "true")
 
 
 def test_caps_live_in_one_place():
@@ -291,18 +296,20 @@ class _Db:
         return "UPDATE 1"
 
 
-def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text="", content=b"%PDF", ai_transfer=True):
+def _row(text=OCR_TEXT, *, mime="application/pdf", ocr_text=None, content=b"%PDF", agreed=True, needs=None,
+         is_employer=False):
     return {"object_key": object_key(content), "mime_type": mime, "ocr_text": ocr_text,
-            "ai_transfer": ai_transfer}
+            "agreed": agreed, "needs": needs, "is_employer": is_employer}
 
 
-async def test_a_scan_is_not_sent_without_the_ai_transfer_consent(monkeypatch):
+@pytest.mark.parametrize("agreed,code", [(False, "CONSENT_REQUIRED"), (True, "AI_TRANSFER_UPDATE_REQUIRED")])
+async def test_a_scan_is_not_sent_without_the_current_ai_transfer_notice(monkeypatch, agreed, code):
     monkeypatch.setattr(vision_text, "render_pdf_pages", _raises(AssertionError("no render")))
     monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
-    db = _Db(_row(ai_transfer=False))
+    db = _Db(_row(agreed=agreed, needs="2.0"))
     with pytest.raises(DomainError) as err:
         await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE")
-    assert (err.value.status, err.value.code) == (403, "CONSENT_REQUIRED")
+    assert (err.value.status, err.value.code) == (403, code)
     assert db.executed == []
 
 
@@ -310,6 +317,13 @@ async def test_ensure_ocr_text_returns_stored_text_without_calling_the_model(mon
     monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
     db = _Db(_row(ocr_text="stored"))
     assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == "stored"
+    assert db.executed == []
+
+
+async def test_a_scan_of_a_company_account_is_never_sent(monkeypatch):
+    monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no OCR call")))
+    db = _Db(_row(is_employer=True))
+    assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == ""
     assert db.executed == []
 
 
@@ -333,11 +347,13 @@ async def test_ensure_ocr_text_persists_text_and_readable_quality(monkeypatch):
     assert db.executed[1][1] == (SOURCE, USER, READABLE)
 
 
-async def test_ensure_ocr_text_quality_failure_returns_empty_without_writing(monkeypatch):
+async def test_a_reading_that_finds_nothing_is_stored_empty_and_not_sent_again(monkeypatch):
     monkeypatch.setattr(vision_text, "vision_read_pdf", _returns("짧음"))
     db = _Db(_row())
     assert await ensure_ocr_text(db, USER, SOURCE, config=None, plan="FREE") == ""
-    assert db.executed == []
+    assert [args[-1] for _sql, args in db.executed] == [""]
+    monkeypatch.setattr(vision_text, "vision_read_pdf", _raises(AssertionError("no second OCR call")))
+    assert await ensure_ocr_text(_Db(_row(ocr_text="")), USER, SOURCE, config=None, plan="FREE") == ""
 
 
 async def test_ensure_ocr_text_render_failure_is_a_quality_failure(monkeypatch):

@@ -33,7 +33,7 @@ class _Db:
 
 
 def _row(text: str) -> dict:
-    return {"file_name": "resume.txt", "mime_type": "text/plain",
+    return {"file_name": "resume.txt", "mime_type": "text/plain", "unread": None,
             "object_key": object_key(text.encode())}
 
 

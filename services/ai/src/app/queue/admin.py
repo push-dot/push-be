@@ -1,7 +1,9 @@
+import json
 from datetime import timedelta
 
 from app.domain.chat_turns import compaction
 from app.queue.credits import ShortBalance, available_micro, lock_owner, release_job, unless_busy
+from app.queue.notices import DUE_NOTICE_BATCH, notice_payload
 
 RETENTION = timedelta(days=30)
 STATS_WINDOW = timedelta(hours=24)
@@ -42,6 +44,10 @@ _DROP_ROWS = "DELETE FROM chat_events WHERE id = ANY($1::bigint[])"
 
 # A notice goes to every account that is not being deleted, or only to the listed ones.
 _NOTICE_USERS = "u.deletion_requested_at IS NULL AND ($1::uuid[] IS NULL OR u.id = ANY($1::uuid[]))"
+_NOTICE_MARKETING_USERS = (
+    _NOTICE_USERS + " AND EXISTS (SELECT 1 FROM user_consents c "
+    "WHERE c.user_id = u.id AND c.marketing)"
+)
 # The login address, else the confirmed contact address. The mail service refuses a whole batch over one
 # reserved test domain, so those are left out.
 _NOTICE_ADDRESS = (
@@ -55,20 +61,73 @@ _NOTICE_AUDIENCE = (
     "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS + ") AS devices "
     "FROM users u WHERE " + _NOTICE_USERS
 )
+_AD_NOTICE_AUDIENCE = (
+    "SELECT count(*) FILTER (WHERE NOT u.is_employer)::int AS personal, "
+    "count(*) FILTER (WHERE u.is_employer)::int AS employer, "
+    "count(*) FILTER (WHERE u.email IS NOT NULL)::int AS emails, "
+    "(SELECT count(*)::int FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
+    + _NOTICE_MARKETING_USERS + ") AS devices "
+    "FROM users u WHERE " + _NOTICE_MARKETING_USERS
+)
 _CLAIM_NOTICE = (
-    "INSERT INTO notice_broadcasts (key, title, body, target, effective_on, user_ids, created_at) "
-    "VALUES ($2, $3, $4, $5, $6, $1::uuid[], $7) ON CONFLICT (key) DO NOTHING RETURNING key"
+    "INSERT INTO notice_broadcasts (key, title, body, target, effective_on, user_ids, created_at, "
+    "publish_at, payload) "
+    "VALUES ($2, $3, $4, $5, $6, $1::uuid[], $7, $8, $9) ON CONFLICT (key) DO NOTHING RETURNING key"
 )
 _WRITE_NOTICES = (
-    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, source) "
-    "SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' FROM users u WHERE " + _NOTICE_USERS
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
+    "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
+    "FROM users u WHERE " + _NOTICE_USERS
 )
-_NOTICE_DEVICES = "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE " + _NOTICE_USERS
+_AD_WRITE_NOTICES = (
+    "INSERT INTO notifications (id, user_id, type, title, body, target, read_at, created_at, "
+    "source) SELECT gen_random_uuid(), u.id, 'NOTICE', $2, $3, $4, NULL, $5, 'push' "
+    "FROM users u WHERE " + _NOTICE_MARKETING_USERS
+)
+_NOTICE_DEVICES = (
+    "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
+    + _NOTICE_USERS
+)
+_AD_NOTICE_DEVICES = (
+    "SELECT d.token, d.app FROM user_devices d JOIN users u ON u.id = d.user_id WHERE "
+    + _NOTICE_MARKETING_USERS
+)
 _NOTICE_EMAILS = (
     "SELECT DISTINCT lower(" + _NOTICE_ADDRESS + ") AS email FROM users u WHERE " + _NOTICE_ADDRESS + " IS NOT NULL AND "
     + _NOTICE_USERS + " ORDER BY 1"
 )
+_AD_NOTICE_EMAILS = (
+    "SELECT u.email FROM users u WHERE u.email IS NOT NULL AND " + _NOTICE_MARKETING_USERS
+)
 _FINISH_NOTICE = "UPDATE notice_broadcasts SET pushed = $2, push_refused = $3, emailed = $4, finished_at = $5 WHERE key = $1"
+_DUE_NOTICES = (
+    "SELECT key FROM notice_broadcasts WHERE publish_at <= $1 "
+    "AND finished_at IS NULL AND withdrawn_at IS NULL ORDER BY publish_at, key LIMIT $2"
+)
+_LOCK_DUE_NOTICE = (
+    "SELECT key, title, body, target, effective_on, user_ids, publish_at, revision, payload "
+    "FROM notice_broadcasts WHERE key = $1 AND publish_at <= $2 "
+    "AND finished_at IS NULL AND withdrawn_at IS NULL FOR UPDATE SKIP LOCKED"
+)
+_SCHEDULE_NOTICE = (
+    "INSERT INTO notice_broadcasts (key, title, body, target, effective_on, user_ids, created_at, "
+    "publish_at, payload, revision) VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7, $8, $9, 1) "
+    "ON CONFLICT (key) DO NOTHING RETURNING revision"
+)
+_NOTICE_ROW = (
+    "SELECT key, title, body, target, effective_on, user_ids, publish_at, revision, payload, "
+    "finished_at, withdrawn_at FROM notice_broadcasts WHERE key = $1"
+)
+_PATCH_NOTICE = (
+    "UPDATE notice_broadcasts SET title = $3, body = $4, target = $5, effective_on = $6, "
+    "user_ids = $7::uuid[], publish_at = $8, payload = $9, revision = revision + 1 "
+    "WHERE key = $1 AND revision = $2 AND finished_at IS NULL AND publish_at > $10 "
+    "RETURNING revision"
+)
+_WITHDRAW_NOTICE = (
+    "UPDATE notice_broadcasts SET withdrawn_at = COALESCE(withdrawn_at, $2) WHERE key = $1 "
+    "RETURNING key, revision, withdrawn_at, finished_at"
+)
 
 
 def _iso(value):
@@ -168,6 +227,18 @@ class AdminJobs:
             "UPDATE approvals SET status = 'EXPIRED', updated_at = $1 "
             "WHERE status = 'PENDING' AND expires_at < $1", now)
 
+    async def expire_handovers(self, now) -> int:
+        error = json.dumps({
+            "code": "HANDOVER_EXPIRED",
+            "message": "시간이 지나서 멈췄어요. 다시 시작해 주세요.",
+            "retryable": False,
+        }, ensure_ascii=False)
+        tag = await self.conn.execute(
+            "UPDATE operations SET status = 'FAILED', input_request = NULL, error = $2::jsonb, "
+            "updated_at = $1::timestamptz WHERE type = 'BROWSER_HANDOVER' AND status = 'NEEDS_INPUT' "
+            "AND created_at < $1::timestamptz - interval '10 minutes'", now, error)
+        return int(tag.split()[-1])
+
     async def purge_finished(self, now) -> int:
         tag = await self.conn.execute(_PURGE_FINISHED, now - RETENTION)
         await self.conn.execute(
@@ -190,21 +261,64 @@ class AdminJobs:
             compacted += 1
         return compacted
 
-    async def notice_audience(self, user_ids) -> dict:
-        return dict(await self.conn.fetchrow(_NOTICE_AUDIENCE, user_ids))
+    async def notice_audience(self, user_ids, kind="notice") -> dict:
+        query = _AD_NOTICE_AUDIENCE if kind == "ad" else _NOTICE_AUDIENCE
+        return dict(await self.conn.fetchrow(query, user_ids))
 
     async def claim_notice(self, notice, now):
-        """(recipients, devices, employer emails) of a first send, None when the key was sent before."""
+        """(recipients, devices, emails) of a first send, None when the key was sent before."""
         async with self.conn.transaction():
-            if await self.conn.fetchval(_CLAIM_NOTICE, notice.user_ids, notice.key, notice.title, notice.body,
-                                        notice.target, notice.effective_on, now) is None:
+            if await self.conn.fetchval(
+                _CLAIM_NOTICE, notice.user_ids, notice.key, notice.title, notice.body,
+                notice.target, notice.effective_on, now, notice.publish_at or now,
+                notice_payload(notice)) is None:
                 return None
-            tag = await self.conn.execute(_WRITE_NOTICES, notice.user_ids, notice.title, notice.body, notice.target, now)
-            recipients = int(tag.split()[-1])
-            await self.conn.execute("UPDATE notice_broadcasts SET recipients = $2 WHERE key = $1", notice.key, recipients)
-            devices = [dict(row) for row in await self.conn.fetch(_NOTICE_DEVICES, notice.user_ids)]
-            emails = [row["email"] for row in await self.conn.fetch(_NOTICE_EMAILS, notice.user_ids)]
+            return await self.write_notice(notice, now)
+
+    async def write_notice(self, notice, now):
+        """Writes the NOTICE rows and reads the push devices and mail addresses of one send."""
+        ad = notice.kind == "ad"
+        write_notices = _AD_WRITE_NOTICES if ad else _WRITE_NOTICES
+        devices_query = _AD_NOTICE_DEVICES if ad else _NOTICE_DEVICES
+        emails_query = _AD_NOTICE_EMAILS if ad else _NOTICE_EMAILS
+        tag = await self.conn.execute(
+            write_notices, notice.user_ids, notice.title, notice.body, notice.target, now)
+        recipients = int(tag.split()[-1])
+        await self.conn.execute(
+            "UPDATE notice_broadcasts SET recipients = $2 WHERE key = $1", notice.key, recipients)
+        devices = [dict(row) for row in await self.conn.fetch(devices_query, notice.user_ids)]
+        emails = [row["email"] for row in await self.conn.fetch(emails_query, notice.user_ids)]
         return recipients, devices, emails
+
+    async def schedule_notice(self, parsed, notice, now):
+        """Stores a future notice without sending it. None when the key was used before."""
+        return await self.conn.fetchval(
+            _SCHEDULE_NOTICE, parsed.key, notice.title, notice.body, notice.target,
+            notice.effective_on, parsed.user_ids, now, parsed.publish_at, notice_payload(parsed))
+
+    async def notice_row(self, key):
+        row = await self.conn.fetchrow(_NOTICE_ROW, key)
+        return None if row is None else dict(row)
+
+    async def patch_notice(self, key, revision, parsed, notice, now):
+        """The new revision, or None when the row is missing, sent, due, or at another revision."""
+        return await self.conn.fetchval(
+            _PATCH_NOTICE, key, revision, notice.title, notice.body, notice.target,
+            notice.effective_on, parsed.user_ids, parsed.publish_at, notice_payload(parsed), now)
+
+    async def withdraw_notice(self, key, now):
+        """Hides the notice; a scheduled one is never sent. Keeps the first time."""
+        row = await self.conn.fetchrow(_WITHDRAW_NOTICE, key, now)
+        return None if row is None else dict(row)
+
+    async def due_notice_keys(self, now, limit=DUE_NOTICE_BATCH):
+        rows = await self.conn.fetch(_DUE_NOTICES, now, limit)
+        return [row["key"] for row in rows]
+
+    async def lock_due_notice(self, key, now):
+        """Locks one due row for the caller's transaction; None when another dispatcher has it."""
+        row = await self.conn.fetchrow(_LOCK_DUE_NOTICE, key, now)
+        return None if row is None else dict(row)
 
     async def finish_notice(self, key, pushed, refused, emailed, now) -> None:
         await self.conn.execute(_FINISH_NOTICE, key, pushed, refused, emailed, now)

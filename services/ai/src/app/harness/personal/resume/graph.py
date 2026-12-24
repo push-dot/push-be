@@ -90,8 +90,9 @@ from app.harness.personal.resume.tools import (
 )
 from app.harness.personal.resume.verify import verify_draft
 from app.harness.personal.resume.workspace import ledger_text, load_notes, save_notes
-from app.harness.source_text import read_source_text
 from app.harness.policy import Tier
+from app.harness.reply_lang import phase_note
+from app.harness.source_text import read_source_text
 from app.harness.status import (
     SAVE_DOCUMENT,
     SCORE_FIT,
@@ -926,7 +927,8 @@ def _cancelled(answer: dict) -> bool:
     if answer.get("option_id") == "cancel":
         return True
     text = str(answer.get("text") or "").strip()
-    return text.startswith(("그만", "취소", "중단", "닫기"))
+    return text.startswith(("그만", "취소", "중단", "닫기")) or text.lower().startswith(
+        ("cancel", "stop", "close", "never mind"))
 
 
 def _feedback_text(state: dict) -> str:
@@ -1346,6 +1348,8 @@ def merge_inputs(inputs: dict, extra: dict) -> dict:
     # A new posting or page re-freezes the fit terms on the next analyze.
     if any(extra.get(key) for key in ("pages", "posting", "postingId")):
         merged.pop("fit_posting", None)
+    if extra.get("document_language"):
+        merged["document_language"] = extra["document_language"]
     return merged
 
 
@@ -1514,6 +1518,7 @@ async def _output(model, phase: str, state: dict, ctx: ToolContext) -> dict:
             content=prompt
             + "\n\n결과는 JSON 객체 하나로만 답하고, 사용자에게 보여줄 한두 문장은 message 키에 넣는다."
             + "\n\n" + DATA_RULE
+            + phase_note(state.get("inputs"))
         ),
         HumanMessage(
             content=as_data(json.dumps(context, ensure_ascii=False), "resume_state", None)),
@@ -1796,6 +1801,7 @@ _ONE_QUESTION_NOTE = (
     "산출물, 말투, 자료 같은 다른 질문이나 선택지를 말풍선에 늘어놓지 않는다. "
     "빠진 자료가 있으면 카드에 답한 뒤 따로 묻는다. "
     "카드가 말풍선의 위인지 아래인지 말하지 않는다. "
+    "작업 방식, 모드, 단계, 수집 같은 내부 말과 아직 못 한다는 말을 쓰지 않는다. "
 )
 
 
@@ -2316,9 +2322,10 @@ def build_resume_graph(checkpointer, *, model=None, db=None):
 
             project = _chosen_project(merged)
             if project:
-                await ask_open_code(
-                    db, {**merged, "job_id": job_of(merged)}, blueprint_brief(project)
-                )
+                brief = blueprint_brief(project)
+                # The card asks about this text, so the user sees all of it first.
+                emit({"token": brief})
+                await ask_open_code(db, {**merged, "job_id": job_of(merged)}, brief)
         return _advance(merged, gate_id, update)
 
     def gate_node(gate_id: str):

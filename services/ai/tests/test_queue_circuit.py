@@ -4,7 +4,7 @@ from uuid import UUID
 import pytest
 from fakeredis.aioredis import FakeRedis
 
-from app.framework.provider_failure import ProviderHttpError
+from app.framework.provider_failure import AUTH, CREDIT, ProviderHttpError
 from app.queue.circuit import FAIL_WINDOW_S, ProviderCircuit
 from tests.test_queue_worker import CONV, MemoryJobs, queued, worker
 
@@ -20,6 +20,38 @@ IDS = [
 
 def circuit_on(redis):
     return ProviderCircuit(redis, now=lambda: NOW)
+
+
+class BlockDB:
+    def __init__(self):
+        self.blocks = {}
+        self.calls = []
+
+    def q(self):
+        return self
+
+    async def execute(self, sql, *args):
+        self.calls.append((sql, args))
+        if sql.startswith("INSERT INTO provider_blocks"):
+            self.blocks[args[0]] = args[1]
+        elif sql.startswith("DELETE FROM provider_blocks"):
+            self.blocks.pop(args[0], None)
+        return "OK"
+
+    async def fetch(self, sql, *args):
+        self.calls.append((sql, args))
+        return [{"provider": p} for p in self.blocks]
+
+
+class BrokenBlockDB:
+    def q(self):
+        return self
+
+    async def execute(self, sql, *args):
+        raise RuntimeError("db down")
+
+    async def fetch(self, sql, *args):
+        raise RuntimeError("db down")
 
 
 @pytest.mark.asyncio
@@ -59,6 +91,33 @@ async def test_probe_closes_the_circuit_after_success():
         return True
 
     assert await circuit.probe_open(healthy) is True
+    assert await circuit.is_open("OPENAI") is False
+
+
+@pytest.mark.asyncio
+async def test_opening_the_circuit_records_the_block_and_close_clears_it():
+    redis = FakeRedis(decode_responses=True)
+    db = BlockDB()
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=db)
+    for _ in range(4):
+        assert await circuit.record_failure("OPENAI", NOW, cause=CREDIT) is False
+    assert db.blocks == {}
+    assert await circuit.record_failure("OPENAI", NOW, cause=CREDIT) is True
+    assert db.blocks == {"OPENAI": "provider_credit"}
+    assert db.calls[-1][1][2] == NOW
+    await circuit.close("OPENAI")
+    assert db.blocks == {}
+
+
+@pytest.mark.asyncio
+async def test_a_provider_block_db_failure_does_not_break_the_worker():
+    redis = FakeRedis(decode_responses=True)
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=BrokenBlockDB())
+    for _ in range(4):
+        await circuit.record_failure("OPENAI", NOW, cause=AUTH)
+    assert await circuit.record_failure("OPENAI", NOW, cause=AUTH) is True
+    assert await circuit.is_open("OPENAI") is True
+    await circuit.close("OPENAI")
     assert await circuit.is_open("OPENAI") is False
 
 
@@ -143,3 +202,25 @@ async def test_held_job_runs_after_a_successful_probe():
     msg = (await box.queue.read("ai", "worker-a", ["q:chat"], 1, 0))[0]
     assert await box.process(msg) == "done"
     assert db.jobs[job_id]["status"] == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_a_block_row_without_its_redis_key_is_probed_and_cleared():
+    redis = FakeRedis(decode_responses=True)
+    db = BlockDB()
+    db.blocks["OPENAI"] = "provider_credit"
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=db)
+    assert await circuit.open_providers() == ["OPENAI"]
+
+    async def healthy(provider):
+        return True
+
+    assert await circuit.probe_open(healthy, NOW) is True
+    assert db.blocks == {}
+
+
+@pytest.mark.asyncio
+async def test_open_providers_survives_a_db_read_failure():
+    redis = FakeRedis(decode_responses=True)
+    circuit = ProviderCircuit(redis, now=lambda: NOW, db=BrokenBlockDB())
+    assert await circuit.open_providers() == []

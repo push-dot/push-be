@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import pytest
 import sentry_sdk
 from sentry_sdk.envelope import Envelope
@@ -22,6 +24,7 @@ from sentry_sdk.transport import Transport
 from app.api.errors import RequestIDMiddleware
 from app.observability import (
     _leave_model_errors_to_the_app,
+    _mask_span_paths,
     get_datadog_trace_context,
     init_observability,
     sanitize_event,
@@ -300,6 +303,46 @@ def test_otlp_export_posts_traces_and_logs_with_datadog_headers(
     assert all(body for _path, _headers, body in server.requests)
 
 
+@pytest.mark.asyncio
+async def test_audit_event_is_exported_as_one_otlp_log_record() -> None:
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
+    from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
+
+    from app.audit import AuditActor, record_audit_event
+    from tests.cov_fakes import USER, fake_db
+
+    exporter = InMemoryLogExporter()
+    provider = LoggerProvider()
+    provider.add_log_record_processor(SimpleLogRecordProcessor(exporter))
+    handler = LoggingHandler(level=logging.INFO, logger_provider=provider)
+    logger = logging.getLogger("app.events")
+    previous_level = logger.level
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        db, _ = fake_db()
+        await record_audit_event(
+            db,
+            event_code="memory.cross_bot_read",
+            trigger="bot_turn",
+            step="tool.execute",
+            actor=AuditActor("bot_turn", user_id=USER),
+            target_id="bot-2",
+            args={"query": "비밀"},
+        )
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        provider.shutdown()
+
+    logs = exporter.get_finished_logs()
+    assert len(logs) == 1
+    record = logs[0].log_record
+    assert "audit.recorded" in str(record.body) or any(
+        "audit.recorded" in str(value) for value in record.attributes.values()
+    )
+
+
 def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[str | None] = []
 
@@ -321,6 +364,30 @@ def test_sentry_gets_errors_and_no_span_even_from_a_caller_that_asks(monkeypatch
     assert not {"span", "transaction"} & set(sent)
 
 
+@pytest.mark.parametrize("path", [
+    "/api/v1/me/devices/", "/api/v1/auth/email/password-reset/", "/api/v1/companies/invites/", "https://web.example/invite/",
+    "/api/v1/conversations/shared/", "/api/v1/documents/shared/"])
+def test_a_token_in_a_path_reaches_no_event_and_no_span(path: str) -> None:
+    url = f"https://ai.example{path}s3cret"
+    event = sanitize_event({"request": {"url": url}, "exception": {"values": [{"value": f"failed at {url}"}]}})
+    assert "s3cret" not in json.dumps(event)
+
+    class Span:
+        def __init__(self) -> None:
+            self.attributes: dict[str, str] = {
+                "http.target": f"{path}s3cret?code=hidden", "http.url": url, "url.path": f"{path}s3cret",
+                "url.full": url, "url.query": "code=hidden", "http.method": "GET"}
+
+        def set_attribute(self, key: str, value: str) -> None:
+            self.attributes[key] = value
+
+    span = Span()
+    _mask_span_paths(span, {})
+    assert "s3cret" not in str(span.attributes) and "hidden" not in str(span.attributes)
+    assert span.attributes["url.path"] == f"{path}***"
+    assert span.attributes["http.method"] == "GET"
+
+
 def test_logs_keep_request_urls_and_database_values_out():
     import types
 
@@ -339,3 +406,27 @@ def test_logs_keep_request_urls_and_database_values_out():
         quiet_logs()
     assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
     assert str(err) == "duplicate key value"
+
+
+def test_an_exported_span_keeps_the_host_of_a_call_and_the_type_of_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    with otlp_server() as server:
+        base = f"127.0.0.1:{server.server_port}"
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", f"http://{base}")
+        monkeypatch.setenv("DD_TRACES_SAMPLE_RATE", "1")
+        init_observability("svc")
+        httpx.post(f"http://{base}/people/kim-link?q=kim-query")
+        with pytest.raises(ValueError), trace_span("work", {"key": "kept"}):
+            raise ValueError("kim-text")
+        shutdown_observability()
+
+    bodies = [body for path, _headers, body in server.requests if path == "/v1/traces"]
+    traces = b"".join(gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b for b in bodies)
+    assert f"http://{base}".encode() in traces
+    assert b"ValueError" in traces and b"kept" in traces
+    assert b"kim-" not in traces
+
+
+def test_a_sentry_breadcrumb_of_a_call_keeps_the_host_only() -> None:
+    crumb = {"type": "http", "data": {"url": "https://u:p@blog.example:8443/kim?x=1", "status_code": 200}}
+    event = sanitize_event({"breadcrumbs": {"values": [crumb]}})
+    assert event["breadcrumbs"]["values"][0]["data"] == {"url": "https://blog.example:8443", "status_code": 200}

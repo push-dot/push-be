@@ -56,7 +56,7 @@ export const routes: Array<Route> = [
   post("gateway", "/api/v1/bots/{id}/messages/stream", {
     tag: "bots",
     summary: "Send a message to a bot and stream the reply",
-    description: "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. " + botStreamDescription,
+    description: "Creates the bot's thread on the first send; two sends at once share one thread. 403 CONSENT_REQUIRED without AI overseas-transfer acknowledgment or with allowAiReadMyFiles off, before a thread exists. 409 ATTACHMENT_GONE with details.kind and details.id when an attached material is gone, archived, or not the caller's. 400 for more than 10 attachments or an unknown body key. 402 INSUFFICIENT_CREDITS and 429 QUEUE_BUSY as on a conversation send. 404 for an unknown bot, and for a bot deleted while the send was under way: no row of that send stays. A result that is not 202 from core is returned as is. " + botStreamDescription,
     params: [id, a2uiVersionHeader],
     body: body(ref("BotSendBody")),
     responses: { 200: sse(botEvents, "Bot reply stream") },
@@ -80,10 +80,23 @@ export const routes: Array<Route> = [
     params: [id],
     responses: { 200: ok(obj({ status: enumOf("CANCELLED"), resumable: bool })) },
   }),
+  post("core", "/api/v1/bots/{id}/turns/{turnId}/retry", {
+    tag: "bots",
+    summary: "Run an unanswered turn again",
+    description: "Runs the same job again in place. 200 with the transcript status when the turn is PENDING or RUNNING; nothing starts. 202 with status PENDING when it is queued again. 409 TURN_ANSWERED when the turn has a reply, a card, a file or a Code session, TURN_CANCELLED when the job is CANCELLED, TURN_NOT_LATEST when a newer chat job exists in the bot's thread. 404 for a bot that is not the caller's or a turn that is not a chat job of the bot's thread. The same consent, monthly limit and credit errors as a send.",
+    params: [id, pathParam("turnId")],
+    body: body(closed({}, [])),
+    responses: {
+      200: ok(obj({ turnId: uuid, status: enumOf("PENDING", "RUNNING") })),
+      202: ok(obj({ turnId: uuid, status: enumOf("PENDING") }), "Accepted; the turn runs again"),
+      404: { description: "NOT_FOUND" },
+      409: { description: "TURN_ANSWERED, TURN_CANCELLED, or TURN_NOT_LATEST" },
+    },
+  }),
   post("core", "/api/v1/bots/{id}/approvals/{approvalId}", {
     tag: "bots",
     summary: "Answer a card of the bot's thread",
-    description: "The answer rules of POST /conversations/{id}/approvals/{approvalId}. 202 when the answer resumes the run; follow GET /bots/{id}/stream. 403 CONSENT_REQUIRED without reference-data consent or with allowAiReadMyFiles off, because an answer starts a run. 404 for a bot with no thread or a card of another thread. 409 APPROVAL_ALREADY_RESOLVED, 410 APPROVAL_EXPIRED, 402 INSUFFICIENT_CREDITS.",
+    description: "The answer rules of POST /conversations/{id}/approvals/{approvalId}. 202 when the answer resumes the run; follow GET /bots/{id}/stream. 403 CONSENT_REQUIRED without AI overseas-transfer acknowledgment or with allowAiReadMyFiles off, because an answer starts a run. 404 for a bot with no thread or a card of another thread. 409 APPROVAL_ALREADY_RESOLVED, 410 APPROVAL_EXPIRED, 402 INSUFFICIENT_CREDITS.",
     params: [id, pathParam("approvalId")],
     body: body(closed({
       optionId: { type: "string", minLength: 1 },

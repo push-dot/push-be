@@ -1,17 +1,27 @@
 from __future__ import annotations
+
 from typing import Optional
 from uuid import UUID
 
 from app.domain.entities import GapAnalysis, JobPosting
 from app.domain.pagination import Cursor, Page
-from app.jsonutil import dump
 from app.infrastructure.store_common import Conds, Store, like_contains
+from app.jsonutil import dump
 
 _JOB_COLS = ("id, user_id, revision, company, title, source_kind, source_url, source_text, "
              "requirements, preferred, keywords, risks, deadline, language, archived, "
              "created_at, updated_at")
 _ANALYSIS_COLS = ("id, user_id, application_id, job_id, job_revision, evidence_ids, matched, "
                   "missing, preferred_missing, risks, fit_score, method, stale, created_at")
+_URL_SOURCE_KINDS = frozenset({"URL", "LINK", "DOM"})
+_URL_SOURCE_TEXT_CAP = 2000
+
+
+def stored_source_text(source_kind: str, source_text: str) -> str:
+    """A fetched posting keeps its link and a short excerpt; pasted text stays whole."""
+    if source_kind in _URL_SOURCE_KINDS:
+        return source_text[:_URL_SOURCE_TEXT_CAP]
+    return source_text
 
 
 def _job(row) -> JobPosting:
@@ -26,7 +36,8 @@ class JobStore(Store):
         await self.q().execute(
             f"INSERT INTO jobs ({_JOB_COLS}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
             j.id, j.user_id, j.revision, j.company, j.title, j.source_kind, j.source_url,
-            j.source_text, dump(j.requirements), dump(j.preferred), dump(j.keywords),
+            stored_source_text(j.source_kind, j.source_text),
+            dump(j.requirements), dump(j.preferred), dump(j.keywords),
             dump(j.risks), j.deadline.date() if j.deadline else None, j.language, j.archived, j.created_at, j.updated_at)
 
     async def get(self, user_id: UUID, id_: UUID) -> JobPosting:
@@ -62,7 +73,8 @@ class JobStore(Store):
             "preferred = $9, keywords = $10, risks = $11, deadline = $12, language = $13, "
             "archived = $14, updated_at = $15 "
             "WHERE id = $1 AND user_id = $2 AND revision = $16",
-            j.id, j.user_id, j.company, j.title, j.source_kind, j.source_url, j.source_text,
+            j.id, j.user_id, j.company, j.title, j.source_kind, j.source_url,
+            stored_source_text(j.source_kind, j.source_text),
             dump(j.requirements), dump(j.preferred), dump(j.keywords), dump(j.risks),
             j.deadline.date() if j.deadline else None, j.language, j.archived, j.updated_at, expected)
 
@@ -109,28 +121,34 @@ class GapAnalysisStore(Store):
             user_id, application_id)
 
 
+# The same switch as REFERENCE_AVAILABLE in core-api consents.ts: while it is off nobody's sample is written or used.
+REFERENCE_AVAILABLE = False
+
+
 class ReferenceSampleStore(Store):
-    # Every reference data consent so far came from an app that required it, so none counts as given:
-    # no sample is written or read until the app asks for it on its own.
+    # Only an agreement to the 2.0 text counts (core-api consents.ts REFERENCE_VERSION).
+    # connected: the user has or had Calendar, Drive or Notion connected. The row stays after a disconnect.
     async def context(self, user_id: UUID):
         return await self.q().fetchrow(
             "SELECT u.plan AS plan, p.job_category AS job_category, "
-            "p.tenure_years AS tenure_years, false AS reference_data "
+            "p.tenure_years AS tenure_years, "
+            "$2::boolean AND COALESCE(c.reference_data AND c.reference_version = '2.0', false) AS reference_data, "
+            "EXISTS (SELECT 1 FROM connection_consents k WHERE k.user_id = u.id) AS connected "
             "FROM users u "
             "LEFT JOIN profiles p ON p.user_id = u.id "
+            "LEFT JOIN user_consents c ON c.user_id = u.id "
             "WHERE u.id = $1",
-            user_id)
+            user_id, REFERENCE_AVAILABLE)
 
     async def insert(self, sample_id, source_user_id, job_category, tenure_years,
-                     fit_score, band, plan, features, sentence_templates,
-                     part_scores) -> None:
+                     fit_score, band, plan, features, part_scores) -> None:
         await self.q().execute(
             "INSERT INTO reference_samples ("
             "id, source_user_id, job_category, tenure_years, fit_score, score_band, "
-            "part_scores, plan, features, sentence_templates) "
-            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+            "part_scores, plan, features) "
+            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
             sample_id, source_user_id, job_category, tenure_years, fit_score, band,
-            dump(part_scores), plan, dump(features), dump(sentence_templates))
+            dump(part_scores), plan, dump(features))
 
     async def application_owner(self, application_id, company_id):
         return await self.q().fetchval(
@@ -147,16 +165,10 @@ class ReferenceSampleStore(Store):
             application_id)
 
     async def list_for_prompt(self, job_category):
+        if not REFERENCE_AVAILABLE:
+            return []
         rows = await self.q().fetch(
-            "SELECT job_category, tenure_years, score_band, features "
-            "FROM reference_samples WHERE job_category = $1 "
-            "ORDER BY created_at DESC LIMIT 500",
-            job_category)
-        return [dict(row) for row in rows]
-
-    async def list_writing_reference(self, job_category):
-        rows = await self.q().fetch(
-            "SELECT job_category, tenure_years, score_band, features, sentence_templates "
+            "SELECT source_user_id, job_category, tenure_years, score_band, features "
             "FROM reference_samples WHERE job_category = $1 "
             "ORDER BY created_at DESC LIMIT 500",
             job_category)

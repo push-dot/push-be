@@ -842,6 +842,106 @@ test("a second share revokes the first token", async () => {
   assert.equal(newRead.status, 200);
 });
 
+const errorBody = async (res: Response) => {
+  const parsed = await readJson<{ error: { code: string; message: string; requestId: string; details: unknown } }>(res);
+  const { requestId: _requestId, ...rest } = parsed.error;
+  return rest;
+};
+
+const shareFake = (doc: string, version: string, content: Row["content"]) => {
+  const shares: Array<{ hash: string; versionId: string; revoked: boolean; expiresAt: number }> = [];
+  const { query } = recorder((sql, params) => {
+    if (sql.includes("FROM documents WHERE id")) {return [{
+      id: doc, revision: 1, title: "이력서", kind: "RESUME", template: "SIMPLE", language: "ko", status: "DRAFT",
+      latest_version_id: version, application_id: null, finalized_version_id: null,
+      created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+    }];}
+    if (sql.includes("FROM document_versions")) {return [{ id: version, content, blocks: [] }];}
+    if (sql.includes("INSERT INTO document_shares")) {
+      for (const share of shares) {share.revoked = true;}
+      shares.push({
+        hash: String(params[3]), versionId: String(params[2]), revoked: false,
+        expiresAt: Date.parse(String(params[5])) + 30 * 86_400_000,
+      });
+      return [{ id: String(params[0]) }];
+    }
+    if (sql.includes("UPDATE document_shares")) {
+      const active = shares.filter((share) => !share.revoked);
+      for (const share of active) {share.revoked = true;}
+      return active.map(() => ({ id: "share" }));
+    }
+    if (sql.includes("token_hash")) {
+      const hit = shares.find((share) => share.hash === String(params[0])
+        && !share.revoked
+        && share.expiresAt > Date.parse(String(params[1])));
+      return hit ? [{ title: "현재 제목", kind: "RESUME", content, blocks: [] }] : [];
+    }
+    return null;
+  });
+  return { shares, query };
+};
+
+test("a shared document link stops working after 30 days", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const DOC = "d0000000-0000-4000-8000-0000000000d4";
+  const VER = "d0000000-0000-4000-8000-0000000000d5";
+  const { query } = shareFake(DOC, VER, { type: "doc", content: [] });
+  const created = await handle(postJson(`/api/v1/documents/${DOC}/share`, {}, "00000000-0000-4000-8000-0000000000d4"), ENV, { query, now: () => NOW });
+  assert.equal(created.status, 200);
+  const share = await readJson<{ data: { token: string } }>(created);
+  const later = new Date(NOW.getTime() + 31 * 86_400_000);
+  const read = await handle(new Request(`https://core.example/api/v1/documents/shared/${share.data.token}`), ENV, { query, now: () => later });
+  assert.equal(read.status, 404);
+  assert.equal((await readJson<{ error: { code: string } }>(read)).error.code, "NOT_FOUND");
+});
+
+test("a revoked share token reads 404", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const DOC = "d0000000-0000-4000-8000-0000000000d6";
+  const VER = "d0000000-0000-4000-8000-0000000000d7";
+  const { query } = shareFake(DOC, VER, { type: "doc", content: [] });
+  const created = await handle(postJson(`/api/v1/documents/${DOC}/share`, {}, "00000000-0000-4000-8000-0000000000d6"), ENV, { query, now: () => NOW });
+  const share = await readJson<{ data: { token: string } }>(created);
+  const del = await handle(new Request(`https://core.example/api/v1/documents/${DOC}/share`, {
+    method: "DELETE", headers: { authorization: "Bearer t" },
+  }), ENV, { query, now: () => NOW });
+  assert.equal(del.status, 200);
+  assert.equal((await readJson<{ data: { revoked: boolean } }>(del)).data.revoked, true);
+  const read = await handle(new Request(`https://core.example/api/v1/documents/shared/${share.data.token}`), ENV, { query, now: () => NOW });
+  assert.equal(read.status, 404);
+  assert.equal((await readJson<{ error: { code: string } }>(read)).error.code, "NOT_FOUND");
+});
+
+test("unknown, expired and revoked share tokens return the same error body", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const DOC = "d0000000-0000-4000-8000-0000000000d8";
+  const VER = "d0000000-0000-4000-8000-0000000000d9";
+  const { query } = shareFake(DOC, VER, { type: "doc", content: [] });
+  const created = await handle(postJson(`/api/v1/documents/${DOC}/share`, {}, "00000000-0000-4000-8000-0000000000d8"), ENV, { query, now: () => NOW });
+  const share = await readJson<{ data: { token: string } }>(created);
+  const read = (token: string, now: Date) => handle(
+    new Request(`https://core.example/api/v1/documents/shared/${token}`), ENV, { query, now: () => now });
+  const expired = await errorBody(await read(share.data.token, new Date(NOW.getTime() + 31 * 86_400_000)));
+  await handle(new Request(`https://core.example/api/v1/documents/${DOC}/share`, {
+    method: "DELETE", headers: { authorization: "Bearer t" },
+  }), ENV, { query, now: () => NOW });
+  const revoked = await errorBody(await read(share.data.token, NOW));
+  const unknown = await errorBody(await read("unknown-token", NOW));
+  assert.deepEqual(expired, unknown);
+  assert.deepEqual(revoked, unknown);
+});
+
+test("share response expiresAt is 30 days after now", async () => {
+  const { handle } = await import("../src/handler.ts");
+  const DOC = "d0000000-0000-4000-8000-0000000000da";
+  const VER = "d0000000-0000-4000-8000-0000000000db";
+  const { query } = shareFake(DOC, VER, {});
+  const created = await handle(postJson(`/api/v1/documents/${DOC}/share`, {}, "00000000-0000-4000-8000-0000000000da"), ENV, { query, now: () => NOW });
+  assert.equal(created.status, 200);
+  const share = await readJson<{ data: { expiresAt: string } }>(created);
+  assert.equal(Date.parse(share.data.expiresAt), NOW.getTime() + 30 * 86_400_000);
+});
+
 test("DELETE revokes and a second DELETE returns revoked false", async () => {
   const { handle } = await import("../src/handler.ts");
   const DOC = "d0000000-0000-4000-8000-0000000000e0";

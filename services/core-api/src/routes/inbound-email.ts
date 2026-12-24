@@ -22,10 +22,13 @@ const validDomain = (domain: string): boolean =>
     && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain);
 
 export const createEmailAlias = async (ctx: Ctx): Promise<Response> => {
+  if (ctx.env.EMAIL_INBOUND_ENABLED !== "true") {throw disabled();}
   const domain = domainOf(ctx);
   if (!validDomain(domain)) {throw notConfigured("inbound email domain is not configured");}
   // 32 random bytes: the local part cannot be guessed, and it carries no user id.
-  const address = `u${randomToken()}@${domain}`;
+  // Cloudflare has no catch-all on a subdomain: one rule for the mailbox takes every plus address.
+  const mailbox = ctx.env.INBOUND_EMAIL_MAILBOX || "push";
+  const address = `${mailbox}+${randomToken()}@${domain}`;
   const hash = await aliasHash(address);
   const now = ctx.now.toISOString();
   await query(ctx.deps.query,
@@ -49,9 +52,10 @@ export const getEmailAlias = async (ctx: Ctx): Promise<Response> => {
   const row = await one(ctx.deps.query,
     "SELECT alias_hash, created_at, rotated_at FROM user_email_aliases WHERE user_id = $1",
     [ctx.user.id]);
+  const configured = ctx.env.EMAIL_INBOUND_ENABLED === "true" && validDomain(domain);
   return data(200, {
-    configured: validDomain(domain),
-    domain: validDomain(domain) ? domain : null,
+    configured,
+    domain: configured ? domain : null,
     hasAlias: Boolean(row),
     createdAt: row?.created_at ?? null,
     rotatedAt: row?.rotated_at ?? null,
@@ -72,7 +76,8 @@ const secretMatches = (presented: string, expected: string): boolean => {
 
 /**
  * Internal endpoint called by the Email Worker. It is not user authenticated: the shared
- * EMAIL_INBOUND_SECRET is the credential, and an unknown alias is accepted but dropped.
+ * EMAIL_INBOUND_SECRET is the credential. An unknown alias is a 404 so the worker rejects the
+ * message instead of silently dropping it.
  */
 export const receiveInboundEmail = async (ctx: Ctx): Promise<Response> => {
   if (ctx.env.EMAIL_INBOUND_ENABLED !== "true") {throw disabled();}
@@ -89,6 +94,7 @@ export const receiveInboundEmail = async (ctx: Ctx): Promise<Response> => {
     snippet: { kind: "str" },
     bodyText: { kind: "str" },
     messageId: { kind: "str", nullable: true },
+    senderVerified: { kind: "bool" },
     receivedAt: { kind: "str", nullable: true },
   });
   const alias = String(values.alias).trim().toLowerCase();
@@ -96,23 +102,28 @@ export const receiveInboundEmail = async (ctx: Ctx): Promise<Response> => {
   const hash = await aliasHash(alias);
   const owner = await one(ctx.deps.query,
     "SELECT user_id FROM user_email_aliases WHERE alias_hash = $1", [hash]);
-  if (!owner) {return data(200, { stored: false }, ctx.rid);}
+  if (!owner) {throw new HttpError(404, "NOT_FOUND", "unknown alias");}
   const userId = String(owner.user_id);
   const bodyText = String(values.bodyText ?? "").slice(0, MAX_BODY);
   const snippet = String(values.snippet ?? "").slice(0, 2000) || bodyText.slice(0, 200);
-  const messageId = values.messageId === null || values.messageId === undefined
-    ? null : String(values.messageId).slice(0, 500);
+  const rawMessageId = String(values.messageId ?? "").trim();
+  const stripped = rawMessageId.startsWith("<") && rawMessageId.endsWith(">")
+    ? rawMessageId.slice(1, -1)
+    : rawMessageId;
+  const messageId = stripped ? stripped.slice(0, 500) : null;
+  const senderVerified = values.senderVerified === true;
+  const sender = senderVerified ? String(values.sender ?? "").slice(0, 320) : "";
   const receivedAt = values.receivedAt === null || values.receivedAt === undefined
     ? ctx.now.toISOString()
     : parseTimeField(values.receivedAt, "receivedAt");
   await query(ctx.deps.query,
     `INSERT INTO inbound_emails (id, user_id, alias_hash, sender, subject, snippet, body_text,
-       message_id, received_at, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       message_id, received_at, created_at, sender_verified)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
      ON CONFLICT (user_id, message_id) WHERE message_id IS NOT NULL DO NOTHING`,
-    [crypto.randomUUID(), userId, hash, String(values.sender ?? "").slice(0, 320),
+    [crypto.randomUUID(), userId, hash, sender,
       String(values.subject ?? "").slice(0, 1000), snippet, bodyText, messageId, receivedAt,
-      ctx.now.toISOString()]);
+      ctx.now.toISOString(), senderVerified]);
   await recordAuditEvent(ctx.deps.query, {
     eventCode: "email.received",
     trigger: "check",

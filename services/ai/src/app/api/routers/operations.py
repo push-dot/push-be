@@ -35,9 +35,9 @@ async def operation_input(id: str, request: Request):
 @router.post("/operations/{id}/cancel")
 async def cancel_operation(id: str, request: Request):
     d = deps(request)
-    op = await d.operations.cancel(current_user(request).id,
-                                   param_id(id, "id"))
-    return data(200, op)
+    op, changed = await d.operations.cancel(current_user(request).id,
+                                             param_id(id, "id"))
+    return data(202 if changed else 200, op)
 
 
 @router.get("/operations/{id}/events")

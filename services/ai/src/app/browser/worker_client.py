@@ -17,6 +17,15 @@ import httpx
 from app.config import load_config
 
 _TIMEOUT = 45.0
+_PAGE_READER = "00000000-0000-4000-8000-0000000b7075"
+
+
+def _running() -> tuple[str, str]:
+    """(user, job) of the running turn: the Worker reports its browser time to core under both."""
+    from app.harness.status import current_run  # the harness imports this module
+
+    run = current_run.get()
+    return (run.user_id, run.job_id) if run is not None else ("", "")
 
 
 class BrowserWorkerError(Exception):
@@ -66,6 +75,8 @@ class BrowserWorkerClient:
         self._now = now
 
     async def call(self, path: str, *, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if job := _running()[1]:
+            payload = {**payload, "jobId": job}
         body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
         ts = str(int(self._now()))
         signature, body_sha = sign(
@@ -133,8 +144,15 @@ class BrowserWorkerClient:
     async def live_view(self, user_id: str) -> dict[str, Any]:
         return await self.call("/session/live-view", user_id=user_id, payload={})
 
+    async def end_handover(self, user_id: str) -> dict[str, Any]:
+        return await self.call("/session/handover-end", user_id=user_id, payload={})
+
     async def close(self, user_id: str) -> dict[str, Any]:
         return await self.call("/session/close", user_id=user_id, payload={})
+
+    async def render(self, url: str) -> dict[str, Any]:
+        """{url, text} of one public page. The user of the running turn pays for the browser time."""
+        return await self.call("/render", user_id=_running()[0] or _PAGE_READER, payload={"url": url})
 
 
 def _flatten(result: dict[str, Any]) -> dict[str, Any]:
@@ -152,14 +170,16 @@ def _flatten(result: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def reader() -> BrowserWorkerClient:
+    cfg = load_config()
+    return BrowserWorkerClient(cfg.browser_worker_origin, cfg.browser_worker_hmac_secret)
+
+
 class RemoteGateway:
     """The same gateway operations, executed by the Cloudflare browser-worker."""
 
     def __init__(self, client: BrowserWorkerClient | None = None):
-        cfg = load_config()
-        self.client = client or BrowserWorkerClient(
-            cfg.browser_worker_origin, cfg.browser_worker_hmac_secret
-        )
+        self.client = client or reader()
 
     async def open(self, ctx: Any, domain: str) -> dict[str, Any]:
         return _flatten(await self.client.open(ctx.user_id, domain))
@@ -202,6 +222,9 @@ class RemoteGateway:
             "url": str(data.get("url") or ""),
             "expires_in": int(data.get("expiresIn") or 60),
         }
+
+    async def end_handover(self, ctx: Any) -> dict[str, Any]:
+        return await self.client.end_handover(ctx.user_id)
 
     async def close(self, ctx: Any) -> dict[str, Any]:
         return await self.client.close(ctx.user_id)

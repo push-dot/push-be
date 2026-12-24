@@ -6,7 +6,7 @@
  */
 
 import { CoreClient } from "./core.ts";
-import type { BrowserActionInput } from "./core.ts";
+import type { BrowserActionInput, BrowserUsageInput } from "./core.ts";
 import { CloudflareBrowserDriver, DriverError } from "./driver.ts";
 import type { BrowserDriver, DriverSnapshot, FieldFill } from "./driver.ts";
 import { errorForLog } from "./error-log.ts";
@@ -23,8 +23,9 @@ import {
 import type { ActionResult, BrowserEnv, Snapshot, StorageState } from "./types.ts";
 
 export interface DoStorage {
-  get(key: string): Promise<object | null>;
+  get(key: string): Promise<StoredValue>;
   put(key: string, value: unknown): Promise<void>;
+  delete(key: string): Promise<void>;
   setAlarm(time: number): Promise<void>;
   getAlarm(): Promise<number | null>;
 }
@@ -38,12 +39,23 @@ type StoredSession = {
   domain: string;
   sessionId: string | null;
   snapshotId: string | null;
+  /** Whose browser it is and since when it is open: an object that restarted still closes and charges it. */
+  userId: string;
+  chargeId: string;
+  openedAt: number;
+  lastUsed: number;
 };
+
+/** Time that could not be reported to core yet. */
+type Unpaid = BrowserUsageInput & { userId: string };
+
+export type StoredValue = StoredSession | Array<Unpaid> | number | null;
 
 export interface CoreLike {
   loadStorage(domain: string): Promise<StorageState>;
   saveStorage(domain: string, state: StorageState): Promise<void>;
   recordAction(input: BrowserActionInput): Promise<void>;
+  recordUsage(input: BrowserUsageInput): Promise<boolean>;
 }
 
 type SessionOptions = {
@@ -56,6 +68,7 @@ const DEFAULT_KEEP_ALIVE_MS = 600_000;
 const DEFAULT_IDLE_MS = 300_000;
 const ALARM_MS = 60_000;
 const MAX_FIELD_VALUE = 2000;
+const HANDOVER_MS = 10 * 60_000;
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status });
 
@@ -79,6 +92,10 @@ export class BrowserSession {
   private domain: string | null = null;
   private snapshotId: string | null = null;
   private lastUsed = 0;
+  private chargeId = "";
+  private openedAt = 0;
+  /** The turn that uses the browser now. */
+  private jobId: string | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(state: DoState, env: BrowserEnv, options: SessionOptions = {}) {
@@ -133,6 +150,10 @@ export class BrowserSession {
       domain: raw.domain,
       sessionId: typeof raw.sessionId === "string" ? raw.sessionId : null,
       snapshotId: typeof raw.snapshotId === "string" ? raw.snapshotId : null,
+      userId: typeof raw.userId === "string" ? raw.userId : "",
+      chargeId: typeof raw.chargeId === "string" ? raw.chargeId : "",
+      openedAt: Number(raw.openedAt) || 0,
+      lastUsed: Number(raw.lastUsed) || 0,
     };
   }
 
@@ -142,6 +163,10 @@ export class BrowserSession {
       domain: this.domain,
       sessionId,
       snapshotId: this.snapshotId,
+      userId: this.userId,
+      chargeId: this.chargeId,
+      openedAt: this.openedAt,
+      lastUsed: this.lastUsed,
     } satisfies StoredSession);
   }
 
@@ -151,39 +176,97 @@ export class BrowserSession {
     if (!stored) {throw new DriverError("NO_SESSION");}
     this.domain = stored.domain;
     this.snapshotId = stored.snapshotId;
+    this.chargeId = stored.chargeId;
+    this.openedAt = stored.openedAt;
+    this.userId ||= stored.userId;
     const driver = this.driverFactory(this.env);
-    if (stored.sessionId && (await driver.reconnect(stored.sessionId))) {
+    if (stored.sessionId && (await driver.reconnect(stored.sessionId).catch(() => false))) {
       this.driver = driver;
       return driver;
     }
     await driver.close();
+    // Cloudflare closed it: it was open for the user until it was idle for too long.
+    await this.charge(stored.lastUsed + this.idleMs());
+    this.chargeId = "";
+    await this.state.storage.put("session", null);
     throw new DriverError("NO_SESSION");
+  }
+
+  /** Reports the time the browser has been open, to `until` at the latest. False: the user has no credits left. */
+  private async charge(until = Number.POSITIVE_INFINITY): Promise<boolean> {
+    if (!this.chargeId || !this.openedAt) {return true;}
+    const ms = Math.max(1, Math.min(this.now(), until) - this.openedAt);
+    const input = { id: this.chargeId, ms, jobId: this.jobId };
+    try {
+      return await this.core().recordUsage(input);
+    } catch (error) {
+      console.error("browser time not reported", errorForLog(error));
+      const waiting = (await this.unpaid()).filter((one) => one.id !== input.id);
+      await this.state.storage.put("unpaid", [...waiting, { ...input, userId: this.userId }]);
+      await this.ensureAlarm();
+      return true;
+    }
+  }
+
+  private async unpaid(): Promise<Array<Unpaid>> {
+    const raw = await this.state.storage.get("unpaid");
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  /** Core keeps the longest time of a browser, so a late report never takes anything back or twice. */
+  private async payLate(): Promise<void> {
+    const waiting = await this.unpaid();
+    if (waiting.length === 0) {return;}
+    const left: Array<Unpaid> = [];
+    for (const { userId, ...input } of waiting) {
+      try {
+        await this.coreFactory(this.env, userId).recordUsage(input);
+      } catch (error) {
+        console.error("browser time not reported", errorForLog(error));
+        left.push({ userId, ...input });
+      }
+    }
+    await (left.length > 0 ? this.state.storage.put("unpaid", left) : this.state.storage.delete("unpaid"));
   }
 
   private core(): CoreLike {
     return this.coreFactory(this.env, this.userId);
   }
 
+  private actionTarget(url: string) {
+    try {
+      const parsed = new URL(url);
+      // The query can carry form values; only the path is recorded.
+      return { origin: parsed.origin, path: parsed.pathname };
+    } catch {
+      return { origin: `https://${this.domain}`, path: "" };
+    }
+  }
+
   private async record(input: Omit<BrowserActionInput, "origin" | "path"> & { url?: string }): Promise<void> {
     if (!this.domain) {return;}
     const url = input.url || `https://${this.domain}/`;
-    let origin: string;
-    let path: string;
-    try {
-      const parsed = new URL(url);
-      origin = parsed.origin;
-      // The query can carry form values; only the path is recorded.
-      path = parsed.pathname;
-    } catch {
-      origin = `https://${this.domain}`;
-      path = "";
-    }
     const { url: _url, ...rest } = input;
     try {
-      await this.core().recordAction({ ...rest, origin, path });
+      await this.core().recordAction({ ...rest, ...this.actionTarget(url) });
     } catch (error) {
       console.error("browser action record failed", errorForLog(error));
     }
+  }
+
+  /** Fail-closed: append the attempted row before acting. Unlike record() this never swallows. */
+  private async recordIntent(
+    input: Omit<BrowserActionInput, "origin" | "path"> & { url?: string },
+  ): Promise<void> {
+    if (!this.domain) {return;}
+    const url = input.url || `https://${this.domain}/`;
+    const { url: _url, ...rest } = input;
+    await this.core().recordAction({ ...rest, ...this.actionTarget(url), outcome: "attempted" });
+  }
+
+  private async inHandover(): Promise<boolean> {
+    const until = await this.state.storage.get("handoverUntil");
+    return typeof until === "number" && until > this.now();
   }
 
   private async snapshot(): Promise<Snapshot> {
@@ -233,8 +316,23 @@ export class BrowserSession {
     if (request.method !== "POST") {return json({ error: { code: "NOT_FOUND" } }, 404);}
     const parsed: unknown = await request.json().catch(() => ({}));
     const body = isRecord(parsed) ? parsed : {};
+    const { jobId } = body;
+    if (typeof jobId === "string") {this.jobId = jobId;}
+    const answer = await this.route(url.pathname, body);
+    return this.driver && !(await this.charge()) ? this.usedUp(answer) : answer;
+  }
+
+  /** The step is done and its answer goes out; the browser closes because no credits are left for more. */
+  private async usedUp(answer: Response): Promise<Response> {
+    const result: unknown = await answer.json();
+    await this.saveAndClose();
+    await this.state.storage.put("session", null);
+    return json(Object.fromEntries([...Object.entries(isRecord(result) ? result : {}), ["creditsUsedUp", true]]), answer.status);
+  }
+
+  private async route(path: string, body: unknown): Promise<Response> {
     try {
-      switch (url.pathname) {
+      switch (path) {
         case "/session/open":
           return await this.open(body);
         case "/session/snapshot":
@@ -247,6 +345,9 @@ export class BrowserSession {
           return await this.view();
         case "/session/live-view":
           return await this.liveView();
+        case "/session/handover-end":
+          await this.state.storage.delete("handoverUntil");
+          return json({ status: "ok" });
         case "/session/close":
           return await this.close();
         default:
@@ -267,18 +368,28 @@ export class BrowserSession {
     if (!domain) {return json({ status: "refused", reason: "BAD_DOMAIN" } satisfies ActionResult);}
     const core = this.core();
     const storage = filterStorageState(await core.loadStorage(domain), domain);
-    if (this.driver) {
+    // Also one that a restarted object left open.
+    if (await this.ensureDriver().catch(() => null)) {
       await this.saveAndClose();
     }
     const driver = this.driverFactory(this.env);
-    await driver.open({
-      domain,
-      storage,
-      keepAliveMs: this.keepAliveMs(),
-      allowedDomains: allowedDomainsFor(domain),
-    });
+    const openedAt = this.now();
+    try {
+      await driver.open({
+        domain,
+        storage,
+        keepAliveMs: this.keepAliveMs(),
+        allowedDomains: allowedDomainsFor(domain),
+      });
+    } catch (error) {
+      // Not opened for the user: nothing to charge, and nothing may stay open.
+      await driver.close();
+      throw error;
+    }
     this.driver = driver;
     this.domain = domain;
+    this.chargeId = crypto.randomUUID();
+    this.openedAt = openedAt;
     this.newSnapshotId();
     await this.persist(driver.sessionId);
     await this.ensureAlarm();
@@ -299,6 +410,9 @@ export class BrowserSession {
 
   private async fill(body: unknown): Promise<Response> {
     const driver = await this.ensureDriver();
+    if (await this.inHandover()) {
+      return json({ status: "refused", reason: "HANDOVER" } satisfies ActionResult);
+    }
     if (field(body, "snapshotId") !== this.snapshotId) {
       return json({ status: "changed", snapshot: await this.snapshot(), snapshotId: this.snapshotId });
     }
@@ -322,6 +436,18 @@ export class BrowserSession {
     if (forbiddenAction("", before.url)) {
       return json({ status: "refused", reason: "FORBIDDEN_ACTION" } satisfies ActionResult);}
     try {
+      await this.recordIntent({
+        action: "fill",
+        url: before.url,
+        outcome: "attempted",
+        snapshotId: this.snapshotId ?? undefined,
+        fieldLabels: fields.map((item) => item.label),
+      });
+    } catch (error) {
+      console.warn(`browser fill refused: intent audit unavailable (${error instanceof Error ? error.name : "Error"})`);
+      return json({ status: "refused", reason: "AUDIT_UNAVAILABLE" } satisfies ActionResult);
+    }
+    try {
       await driver.fillFields(fields);
     } catch (error) {
       const code = error instanceof DriverError ? error.code : "FILL_FAILED";
@@ -342,6 +468,9 @@ export class BrowserSession {
 
   private async submit(body: unknown): Promise<Response> {
     const driver = await this.ensureDriver();
+    if (await this.inHandover()) {
+      return json({ status: "refused", reason: "HANDOVER" } satisfies ActionResult);
+    }
     const rawLabel = field(body, "label");
     const rawApproval = field(body, "approvalId");
     const rawSnapshotId = field(body, "snapshotId");
@@ -372,6 +501,19 @@ export class BrowserSession {
         approvalId,
       });
       return json({ status: "refused", reason: "FORBIDDEN_ACTION" } satisfies ActionResult);
+    }
+    try {
+      await this.recordIntent({
+        action: "submit",
+        url: current.url,
+        elementLabel: label,
+        outcome: "attempted",
+        approvalId,
+        formHash: expected,
+      });
+    } catch (error) {
+      console.warn(`browser submit refused: intent audit unavailable (${error instanceof Error ? error.name : "Error"})`);
+      return json({ status: "refused", reason: "AUDIT_UNAVAILABLE" } satisfies ActionResult);
     }
     try {
       await driver.clickSubmit(label);
@@ -425,16 +567,18 @@ export class BrowserSession {
   private async liveView(): Promise<Response> {
     const driver = await this.ensureDriver();
     const url = await driver.liveView("tab", 60_000);
+    await this.state.storage.put("handoverUntil", this.now() + HANDOVER_MS);
     await this.record({ action: "live_view", outcome: "ok" });
     return json({ status: "live_view", url, expiresInMs: 60_000 } satisfies ActionResult);
   }
 
-  private async saveAndClose(): Promise<void> {
+  private async saveAndClose(until?: number): Promise<void> {
     const driver = this.driver;
     const domain = this.domain;
     this.driver = null;
     this.domain = null;
     this.snapshotId = null;
+    await this.state.storage.delete("handoverUntil");
     if (!driver) {return;}
     try {
       if (domain) {
@@ -445,6 +589,8 @@ export class BrowserSession {
       console.error("browser session save failed", errorForLog(error));
     } finally {
       await driver.close();
+      await this.charge(until);
+      this.chargeId = "";
     }
   }
 
@@ -455,13 +601,15 @@ export class BrowserSession {
   }
 
   private async expireIdle(): Promise<void> {
-    const idle = this.now() - this.lastUsed;
-    if (this.driver && idle >= this.idleMs()) {
-      await this.saveAndClose();
+    await this.payLate();
+    const stored = await this.loadStored();
+    const idleAt = Math.max(this.lastUsed, stored?.lastUsed ?? 0) + this.idleMs();
+    if (stored && this.now() >= idleAt && await this.ensureDriver().catch(() => null)) {
+      // The minute until this alarm is ours, not the user's.
+      await this.saveAndClose(idleAt);
       await this.state.storage.put("session", null);
-      return;
     }
-    if (this.driver) {
+    if (await this.loadStored() || (await this.unpaid()).length > 0) {
       await this.state.storage.setAlarm(this.now() + ALARM_MS);
     }
   }

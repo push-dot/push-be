@@ -1,7 +1,7 @@
 import { INVITE_USES, OPEN_SEATS, directSource, inviteUrl, newInviteCode, parseInviteCode } from "../bot-access.ts";
 import { isUnique, one, query } from "../db.ts";
 import type { Row } from "../db.ts";
-import { HttpError, data, fieldError } from "../http.ts";
+import { HttpError, data, fieldError, rateLimited } from "../http.ts";
 import { ts } from "../page.ts";
 import { allow } from "../ratelimit.ts";
 import type { Ctx } from "../types.ts";
@@ -59,9 +59,9 @@ const accessDto = ({ phone, status, row }: State) => ({
   admittedAt: status === "ADMITTED" ? ts(row?.admitted_at) : null,
 });
 
-const inviteDto = (row: Row) => ({
+const inviteDto = (env: Ctx["env"], row: Row) => ({
   code: String(row.code),
-  url: inviteUrl(String(row.code)),
+  url: inviteUrl(env, String(row.code)),
   createdAt: ts(row.created_at),
   usedAt: ts(row.used_at),
   remaining: Number(row.uses_remaining),
@@ -115,7 +115,7 @@ const redeem = async (ctx: Ctx): Promise<Response> => {
   const code = parseInviteCode((await readObject(ctx.request)).code);
   if (!code) {throw fieldError("code", "must be an invite code");}
   if (!(await allow(ctx.deps.query, "bot-redeem", ctx.user.id, REDEEM_PER_HOUR, ctx.now.getTime(), 1, HOUR_MINUTES))) {
-    throw new HttpError(429, "RATE_LIMITED", "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR });
+    throw rateLimited(ctx.now.getTime(), "too many attempts", { reason: "TOO_MANY_ATTEMPTS", maxAttempts: REDEEM_PER_HOUR }, HOUR_MINUTES);
   }
   const state = await stateOf(ctx);
   const phone = verifiedPhone(state);
@@ -146,18 +146,18 @@ const listInvites = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   if ((await stateOf(ctx)).status !== "ADMITTED") {return data(200, [], ctx.rid);}
   const row = (await linkOf(ctx)) ?? (await insertInvite(ctx)) ?? await linkOf(ctx);
-  return data(200, row ? [inviteDto(row)] : [], ctx.rid);
+  return data(200, row ? [inviteDto(ctx.env, row)] : [], ctx.rid);
 };
 
 const createInvite = async (ctx: Ctx): Promise<Response> => {
   personal(ctx);
   if ((await stateOf(ctx)).status !== "ADMITTED") {throw accessRequired();}
   const existing = await linkOf(ctx);
-  if (existing) {return data(200, inviteDto(existing), ctx.rid);}
+  if (existing) {return data(200, inviteDto(ctx.env, existing), ctx.rid);}
   const row = await insertInvite(ctx);
-  if (row) {return data(201, inviteDto(row), ctx.rid);}
+  if (row) {return data(201, inviteDto(ctx.env, row), ctx.rid);}
   const after = await linkOf(ctx);
-  if (after) {return data(200, inviteDto(after), ctx.rid);}
+  if (after) {return data(200, inviteDto(ctx.env, after), ctx.rid);}
   throw accessRequired();
 };
 

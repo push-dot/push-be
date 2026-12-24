@@ -6,7 +6,8 @@
   // enable_request_signal: request.signal aborts when a client disconnects; the Code stream proxy passes it on to code-api.
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   "workers_dev": true,
-  "observability": { "enabled": true },
+  // No invocation logs: they store every request URL, and some paths and OAuth callbacks carry a token or a code.
+  "observability": { "enabled": true, "redact_query_string": true, "logs": { "enabled": true, "invocation_logs": false } },
   // Neon runs in aws-ap-southeast-1; run next to it so each DB round trip stays short.
   "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
   // This script used to be the Python worker and still has that worker's

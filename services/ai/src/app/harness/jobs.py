@@ -2,16 +2,31 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 from contextlib import aclosing
 from time import monotonic
-from typing import Final
+from typing import Final, NoReturn
 
-from app.domain.errors import FAILED_REPLY, DomainError
+from app.domain.errors import FAILED_REPLY, NOT_CONFIGURED, DomainError
+from app.domain.ui_text import english_text
+from app.framework.provider_failure import (
+    ProviderHttpError,
+    provider_error_should_not_retry,
+    provider_failure,
+)
+from app.framework.tasks import spawn
+from app.harness.reply_lang import resolve_lang
 
 _CANCEL_CHECK_SECONDS: Final = 1.0
 # Tokens are stored as one chat_events row per batch, not per model chunk.
 _TOKEN_FLUSH_SECONDS: Final = 0.1
 _TOKEN_FLUSH_CHARS: Final = 200
+
+logger = logging.getLogger(__name__)
+
+
+class BackgroundRetry(Exception):
+    """A run nobody asked for failed for a passing reason: the worker runs it again, unannounced."""
 
 
 async def run_queue_turn(svc, ctx, cancelled) -> dict:
@@ -22,19 +37,28 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     job = ctx.job
     payload = dict(job.get("payload") or {})
     source = svc.graph
+    final = (
+        int(job.get("max_attempts") or 1) > 1
+        and int(job.get("attempts") or 0) + 1 >= int(job.get("max_attempts") or 1)
+    )
     state = {
         "user_id": job["user_id"],
         "conversation_id": job["conversation_id"],
         "text": payload.get("text") or "",
+        "lang": payload.get("lang"),
+        "system_note": bool(payload.get("system_note")),
         "context": payload.get("context") or {},
         "ai": payload.get("ai"),
         "access_mode": payload.get("access_mode") or payload.get("accessMode") or "AUTO",
         "job_id": str(job["id"]),
+        "final_attempt": final,
         **turn_from_payload(payload),
         **({"resume": payload["resume"]} if payload.get("resume") else {}),
         # A routine, check or briefing must not run with the rights and the replies of a user turn.
-        **{key: payload[key] for key in ("origin", "system_note") if payload.get(key)},
+        **({"origin": payload["origin"]} if payload.get("origin") else {}),
     }
+    # A card tap copies the origin of the run that showed the card, but the user is waiting for it.
+    unasked = (payload.get("origin") or "user_turn") != "user_turn" and not payload.get("resume")
     result: dict = {}
     pending: list[str] = []
     pending_chars = 0
@@ -57,9 +81,30 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
         await flush()
         if streamed:
             return False
+        text = FAILED_REPLY
+        if resolve_lang(str(payload.get("text") or ""), payload.get("lang")) == "en":
+            text = english_text(text)
         async with writing:
-            await ctx.emit("token", {"text": FAILED_REPLY})
+            await ctx.emit("token", {"text": text})
         return True
+
+    async def end_failed(err: DomainError) -> NoReturn:
+        error = {"code": err.code, "message": err.message, "details": err.details}
+        if unasked:
+            # Nobody asked, so nobody is told: one quiet retry, then only the job row and this log.
+            first = int(job.get("attempts") or 0) == 0
+            retry = (first and not streamed and (err.status >= 500 or err.status == 429)
+                     and err.code != NOT_CONFIGURED and not provider_error_should_not_retry(err))
+            logger.warning("turn.background_failed", extra={
+                "job_id": str(job["id"]), "code": err.code, "retry": retry})
+            if retry:
+                raise BackgroundRetry(err.code) from None
+            raise JobFailed(error) from None
+        fresh = await fallback()
+        await emit("error", {"error": error})
+        if fresh:
+            await store_failed_reply(svc, job)
+        raise JobFailed(error) from None
 
     async def emit(kind: str, body: dict) -> None:
         await flush()
@@ -77,7 +122,7 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
     stream = source.astream(
         state, config={"configurable": {"thread_id": str(job["conversation_id"])}},
         stream_mode=["custom", "values"])
-    ticker = asyncio.create_task(tick())
+    ticker = spawn(tick(), name="jobs.token_flush")
     try:
         # aclosing: close the graph stream here, in this Context, so its contextvar resets succeed.
         async with aclosing(stream):
@@ -112,28 +157,15 @@ async def run_queue_turn(svc, ctx, cancelled) -> dict:
                     await emit("done", done)
         await flush()
     except DomainError as err:
-        error = {"code": err.code, "message": err.message, "details": err.details}
-        fresh = await fallback()
-        await emit("error", {"error": error})
-        if fresh:
-            await store_failed_reply(svc, job)
-        raise JobFailed(error) from None
+        await end_failed(err)
     except JobCancelled:
         raise
     except Exception as err:
         await flush()
-        from app.framework.provider_failure import ProviderHttpError, provider_failure
-
         if isinstance(err, ProviderHttpError):
             ai = state.get("ai") or {}
-            dom = provider_failure(
-                err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown"))
-            error = {"code": dom.code, "message": dom.message, "details": dom.details}
-            fresh = await fallback()
-            await emit("error", {"error": error})
-            if fresh:
-                await store_failed_reply(svc, job)
-            raise JobFailed(error) from None
+            await end_failed(provider_failure(
+                err, str(ai.get("provider") or "OPENAI"), str(ai.get("model") or "unknown")))
         raise
     finally:
         # Waits out a batch the ticker is writing, so cancelling it never drops that batch.

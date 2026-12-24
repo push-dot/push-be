@@ -11,8 +11,14 @@ from app.domain import entities as ent
 from app.domain.employer_chat import bind_employer_plan, reset_employer_plan
 from app.domain.errors import DomainError, not_configured
 from app.domain.services.ai import AIGate, AIService
-from tests.stubs import (FakeDB, StubAiUsageStore, StubApplicationStore,
-                         StubChatCompleter, StubOperationStore, StubUserStore)
+from tests.stubs import (
+    FakeDB,
+    StubAiUsageStore,
+    StubApplicationStore,
+    StubChatCompleter,
+    StubOperationStore,
+    StubUserStore,
+)
 from tests.test_ai import _now, _user
 
 

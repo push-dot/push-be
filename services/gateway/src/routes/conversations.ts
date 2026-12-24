@@ -7,13 +7,13 @@ type Row = Awaited<ReturnType<Deps["query"]>>[number];
 const rowOf = (entries: Iterable<readonly [string, DbValue]>): Row => Object.fromEntries(entries);
 import {
   asBool, conditional, errorResponse, fieldError, freshRead, jsonResponse, jsonRows,
-  pageLimit, parseUuid, sha256Hex, USER_CACHE_CONTROL,
+  pageLimit, parseUuid, rateLimited, sha256Hex, unavailable, USER_CACHE_CONTROL,
 } from "../http.ts";
 import { proxy } from "./proxy.ts";
 import { interpretAuth, rememberBag, revalidateAuth, requireUser, tokenContext } from "../middleware/auth.ts";
 import {
   conversationRowSelect, employerOwnerPc, LIST_SQL, MESSAGE_ROWS, MESSAGES_SQL,
-  openStream, personalOwnerPc, queryToleratingCompany, rateParams, STREAM_SQL, tsText,
+  openSharedStream, personalOwnerPc, queryToleratingCompany, rateParams, STREAM_SQL, tsText,
 } from "../middleware/ratelimit.ts";
 
 function cursorPair(url: URL, rid: string): { at: string | null; id: string | null } | Response {
@@ -604,8 +604,10 @@ const keepaliveFrame = (seq: number, at: unknown): string => "data: " + pyJson({
 }) + "\n\n";
 
 const jobEvents = async (request: Request, jobId: string, start: number, env: FrontEnv, deps: Deps, rid: string, bot = false, conversationId: string | null = null, first: JsonObject | null = null): Promise<Response> => {
-  const release = openStream(await sha256Hex(request.headers.get("authorization") || ""));
-  if (!release) {return errorResponse(429, "RATE_LIMITED", "too many open streams", rid);}
+  const slot = await openSharedStream(deps, await sha256Hex(request.headers.get("authorization") || ""));
+  if (slot === "unavailable") {return unavailable(rid);}
+  if (!slot) {return rateLimited(rid, Date.now(), "too many open streams");}
+  const { release, renew } = slot;
   let after = start;
   const version = a2uiVersion(request);
   const polls = Math.min(MAX_POLLS, Math.max(1, Number(env.SSE_MAX_POLLS || "20") || 20));
@@ -636,8 +638,14 @@ const jobEvents = async (request: Request, jobId: string, start: number, env: Fr
       try {
         let idle = 0;
         let delivered = false;
+        let lastRenewed = Date.now();
         for (let i = 0; i < polls; i++) {
           if (!open) {break;}
+          const nowMs = Date.now();
+          if (nowMs - lastRenewed >= 20_000) {
+            lastRenewed = nowMs;
+            await renew();
+          }
           iteration = i;
           const rows = await readEvents();
           let terminal = false;

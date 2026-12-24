@@ -31,6 +31,7 @@ function isPython(method: string, path: string): boolean {
   if (method === "POST" && /^\/api\/v1\/documents\/[^/]+\/revisions$/.test(path)) {return true;}
   if (method === "GET" && /^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/export$/.test(path)) {return true;}
   if (method === "GET" && path === "/api/v1/me/profile/pdf") {return true;}
+  if (method === "POST" && /^\/api\/v1\/me\/tasks\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && path === "/api/v1/career-evidence/import") {return true;}
   if (method === "GET" && /^\/api\/v1\/sources\/[^/]+\/profile-draft$/.test(path)) {return true;}
   if (method === "POST" && path === "/api/v1/projects/blueprints") {return true;}
@@ -93,7 +94,7 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/vault\/secrets\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/vault/sites" || path === "/api/v1/vault/requests") {return method === "GET";}
   if (/^\/api\/v1\/vault\/sites\/[^/]+$/.test(path)) {return method === "DELETE";}
-  if (path === "/api/v1/ai/usage") {return method === "GET";}
+  if (path === "/api/v1/ai/usage" || path === "/api/v1/ai/usage/summary") {return method === "GET";}
   if (/^\/api\/v1\/ai\/jobs\/[^/]+$/.test(path)) {return method === "GET";}
   if (/^\/api\/v1\/documents\/[^/]+\/generate$/.test(path)) {return method === "POST";}
   // AI worker act-as routes; core checks document ownership.
@@ -107,6 +108,8 @@ function isCore(method: string, path: string): boolean {
   if (method === "GET" && /^\/api\/v1\/documents\/shared\/[^/]+$/.test(path)) {return true;}
   if (/^\/api\/v1\/documents\/[^/]+\/share$/.test(path)) {return method === "POST" || method === "DELETE";}
   if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/diff$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/documents\/[^/]+\/versions\/[^/]+\/restore$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/(review|finalize|archive|restore)$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/revisions\/[^/]+\/apply$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/documents\/[^/]+\/exports\/[^/]+\/result$/.test(path)) {return method === "POST";}
@@ -133,18 +136,33 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/projects\/[^/]+\/select$/.test(path)) {return method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/(runs|evidence)$/.test(path)) {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/projects\/[^/]+\/runs\/[^/]+\/(start|launch|recover|result)$/.test(path)) {return method === "POST";}
+  // Deleting stays in core, so it works on every plan and while Code is off. The other Code routes go to code-api.
+  if (/^\/api\/v1\/code\/sessions\/[^/]+$/.test(path)) {return method === "DELETE";}
   if (path === "/api/v1/integrations/email/alias") {
     return method === "GET" || method === "POST" || method === "DELETE";
   }
   // The Email Worker posts here with its own shared secret.
   if (path === "/api/v1/internal/email/inbound") {return method === "POST";}
   if (path === "/api/v1/integrations/drive/import") {return method === "POST";}
+  if (path === "/api/v1/integrations/drive/connect") {return method === "POST";}
+  if (path === "/api/v1/integrations/drive/callback") {return method === "GET";}
+  if (path === "/api/v1/integrations/drive/exchange") {return method === "POST";}
+  if (/^\/api\/v1\/integrations\/drive\/files\/[^/]+$/.test(path)) {return method === "DELETE";}
+  if (path === "/api/v1/integrations/drive") {return method === "GET" || method === "DELETE";}
+  if (path === "/api/v1/integrations/notion/connect") {return method === "GET";}
+  if (path === "/api/v1/integrations/notion/callback") {return method === "GET";}
   if (path === "/api/v1/integrations/notion/import") {return method === "POST";}
-  if (path === "/api/v1/integrations/notion") {return method === "DELETE";}
+  if (path === "/api/v1/integrations/notion/pages") {return method === "GET" || method === "PUT";}
+  if (/^\/api\/v1\/integrations\/notion\/pages\/[^/]+$/.test(path)) {return method === "DELETE";}
+  if (path === "/api/v1/integrations/notion/search") {return method === "GET";}
+  if (path === "/api/v1/integrations/notion") {return method === "GET" || method === "DELETE";}
   if (path === "/api/v1/integrations/github/contents") {return method === "GET";}
   if (path === "/api/v1/integrations/google") {return method === "GET" || method === "DELETE";}
   if (/^\/api\/v1\/integrations\/google\/(connect|complete|sync)$/.test(path)) {return method === "POST";}
-  if (/^\/api\/v1\/integrations\/google\/(callback|messages|events)$/.test(path)) {return method === "GET";}
+  if (/^\/api\/v1\/integrations\/google\/(callback|messages)$/.test(path)) {return method === "GET";}
+  if (path === "/api/v1/legal") {return method === "GET";}
+  if (/^\/api\/v1\/me\/consents\/connections\/(calendar|drive|notion|anthropic|openai)$/.test(path)) {return method === "PUT";}
+  if (path === "/api/v1/integrations/google/events") {return method === "GET" || method === "POST";}
   if (/^\/api\/v1\/integrations\/google\/messages\/[^/]+$/.test(path)) {return method === "GET";}
   if (path === "/api/v1/integrations/google/calendar/webhook") {return method === "POST";}
   if (path === "/api/v1/integrations/google/calendar/watch") {return method === "POST";}
@@ -168,7 +186,11 @@ function isCore(method: string, path: string): boolean {
   if (/^\/api\/v1\/calendar\/events\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
   // notifications/run is the in-process cron's (core-api/src/index.ts), never the public's.
   if (method === "POST" && path === "/api/v1/internal/notifications/ai-done") {return true;}
+  if (method === "POST" && path === "/api/v1/internal/notifications/doc-done") {return true;}
   if (method === "POST" && path === "/api/v1/internal/ingest") {return true;}
+  // The AI service writes an approved follow-up, and opens the live view of its browser.
+  if (method === "POST" && /^\/api\/v1\/internal\/bots\/[^/]+\/followups$/.test(path)) {return true;}
+  if (method === "POST" && path === "/api/v1/internal/browser/viewer-token") {return true;}
   if (method === "POST" && path === "/api/v1/internal/vault/requests") {return true;}
   if (method === "GET" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/status$/.test(path)) {return true;}
   if (method === "POST" && /^\/api\/v1\/internal\/vault\/secrets\/[^/]+\/reveal$/.test(path)) {return true;}
@@ -177,6 +199,8 @@ function isCore(method: string, path: string): boolean {
   }
   if (path === "/api/v1/companies" || path.startsWith("/api/v1/companies/")) {return true;}
   if (/^\/api\/v1\/routines\/[^/]+$/.test(path)) {return method === "PATCH" || method === "DELETE";}
+  if (path === "/api/v1/me/suggestion-outcomes") {return method === "POST";}
+  if (path === "/api/v1/me/suggestion-outcomes/summary") {return method === "GET";}
   if (isRecruiting(path)) {return true;}
   return false;
 }

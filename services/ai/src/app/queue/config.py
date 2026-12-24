@@ -23,6 +23,8 @@ PAUSE_PREFIX = "pause:"
 ALERT_PREFIX = "alert:"
 # One member per 5xx the gateway answered (POST /internal/server-error on the dispatcher).
 SERVER_ERRORS_KEY = "signal:server_errors"
+# The last hourly balance report of core (POST /internal/ai-balance).
+BALANCE_KEY = "signal:ai_balance"
 
 # push-bot's worker is group "ai" (q:chat*, q:document); push-agent's is "agent" (q:agent*).
 QUEUE_GROUPS = {

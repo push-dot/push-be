@@ -1,24 +1,45 @@
 import { requireAgentConsent } from "./agent-consent.ts";
-import { costCoveredBy } from "./credit-multiplier.ts";
+import { runModelCostCoveredBy } from "./credit-multiplier.ts";
 import { query } from "./db.ts";
 import { HttpError } from "./http.ts";
 import { asJsonObject } from "./json.ts";
 import type { Ctx } from "./types.ts";
 
+/** What a call about a run key needs: the hourly job has no request and no user. */
+export type KeyCtx = Pick<Ctx, "env" | "deps">;
+
 const DEFAULT_ORIGIN = "https://openrouter.ai";
 
-const origin = (ctx: Ctx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
+const origin = (ctx: KeyCtx): string => (ctx.env.OPENROUTER_API_ORIGIN || DEFAULT_ORIGIN).replace(/\/+$/, "");
+
+/** Keys under this guardrail reach only the providers it lists; it is set up on the OpenRouter account. */
+const PROJECT_GUARDRAIL = "push-project-runs";
+const PROJECT_PROVIDERS = ["anthropic"];
+
+/** The workflow picks its own requests, so only the key itself can hold a project run to the promised provider. */
+const pinProjectKey = async (ctx: Ctx, provisioning: string, hash: string): Promise<void> => {
+  const call = ctx.deps.fetch ?? fetch;
+  const headers = { authorization: `Bearer ${provisioning}`, "content-type": "application/json" };
+  const listed = await call(`${origin(ctx)}/api/v1/guardrails`, { headers });
+  const guardrails = listed.ok ? asJsonObject(await listed.json()).data : [];
+  const guardrail = (Array.isArray(guardrails) ? guardrails : []).map(asJsonObject).find((item) =>
+    item.name === PROJECT_GUARDRAIL && JSON.stringify(item.allowed_providers) === JSON.stringify(PROJECT_PROVIDERS));
+  const assigned = guardrail && await call(`${origin(ctx)}/api/v1/guardrails/${encodeURIComponent(String(guardrail.id))}/assignments/keys`, {
+    method: "POST", headers, body: JSON.stringify({ key_hashes: [hash] }),
+  });
+  if (!assigned || !assigned.ok) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
+};
 
 /**
  * Issues a per-run OpenRouter key capped in USD: the model cost the reserved micro-credits pay
- * for at CREDIT_MULTIPLIER (PRO 12M micro = $4.80). `store` keeps the hash with the run.
+ * for at RUN_MODEL_MULTIPLIER (PRO 12M micro = $4.00). `store` keeps the hash with the run.
  */
-export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>): Promise<{ key: string; hash: string }> => {
+export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, store: (hash: string) => Promise<void>, kind: "code" | "project" = "code"): Promise<{ key: string; hash: string }> => {
   // Every request of a run goes out with this key, so no key means nothing is sent.
   await requireAgentConsent(ctx, { ownFiles: false });
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {throw new HttpError(503, "NOT_CONFIGURED", "the credit path is not configured");}
-  const limit = Number(costCoveredBy(amountMicro)) / 1_000_000;
+  const limit = Number(runModelCostCoveredBy(amountMicro)) / 1_000_000;
   const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys`, {
     method: "POST",
     headers: { authorization: `Bearer ${provisioning}`, "content-type": "application/json" },
@@ -31,13 +52,14 @@ export const issueRunKey = async (ctx: Ctx, runId: string, amountMicro: bigint, 
   if (!key || !hash) {throw new HttpError(502, "MODEL_KEY_ERROR", "could not issue a run key");}
   // The caller takes the key back when this or anything after it fails.
   await store(hash);
+  if (kind === "project") {await pinProjectKey(ctx, provisioning, hash);}
   // Taken back before the hash was stored: stopRunKeys did not find this key. Taken back later: it does.
   await requireAgentConsent(ctx, { ownFiles: false });
   return { key, hash };
 };
 
 /** Turns a key off. Unlike a deleted key it still tells what it spent, so the run can be charged. */
-const disableRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => {
+export const disableRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -62,8 +84,8 @@ export const stopRunKeys = async (ctx: Ctx): Promise<void> => {
   if (left > 0) {console.error(`consent: ${left} run keys could not be turned off`);}
 };
 
-/** Revokes a run key after the workflow completes. A missing key counts as revoked. */
-export const revokeRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => {
+/** Deletes a run key once its spend is charged or not needed. A missing key counts as revoked. */
+export const revokeRunKey = async (ctx: KeyCtx, hash: string): Promise<boolean> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return false;}
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -77,7 +99,7 @@ export const revokeRunKey = async (ctx: Ctx, hash: string): Promise<boolean> => 
 };
 
 /** What a run key has spent so far, in micro-USD (rounded up), or null when OpenRouter does not answer. */
-export const runKeyUsageMicro = async (ctx: Ctx, hash: string): Promise<bigint | null> => {
+export const runKeyUsageMicro = async (ctx: KeyCtx, hash: string): Promise<bigint | null> => {
   const provisioning = ctx.env.OPENROUTER_PROVISIONING_KEY;
   if (!provisioning) {return null;}
   const res = await (ctx.deps.fetch ?? fetch)(`${origin(ctx)}/api/v1/keys/${encodeURIComponent(hash)}`, {

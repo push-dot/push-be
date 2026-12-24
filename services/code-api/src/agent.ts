@@ -12,8 +12,11 @@
  *    wait for the user to approve them (publish.ts). Approve pushes the branch and opens the pull request;
  * 5. core settles the tokens at the model's price and revokes the key, whatever the run's end.
  *
- * The GitHub token only reaches the git commands that need it (as an env value of that one command)
- * and the model key only the agent process. Both are scrubbed from every event before it is stored.
+ * A run on the user's own API key (own-key.ts) gets no OpenRouter key in step 2: OpenCode calls the company with a random
+ * token of the run, and the proxy outside the container puts the key in. There is no way from such a run to OpenRouter.
+ *
+ * The GitHub token only reaches the git commands that need it (as an env value of that one command).
+ * The model key only reaches the key proxy, never the container. Both are scrubbed from every event before it is stored.
  *
  * With a repository the agent also gets `push-action`, a command that proposes a merge, issue or comment
  * by writing it to a file. After the agent ends, each proposal becomes a pending action (actions.ts) that
@@ -25,9 +28,11 @@ import type { CheckpointTiming } from "./checkpoint.ts";
 import { MAX_PROPOSALS } from "./actions.ts";
 import type { ActionDraft } from "./actions.ts";
 import { workspaceName } from "./attachments.ts";
-import { HttpError, isJsonObject } from "./http.ts";
+import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
+import { keyCompanyOf } from "./models.ts";
+import type { KeyCompany } from "./models.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
 import { pluginSnapshot } from "./runner.ts";
 import { DiffTally, MAX_BUNDLE, totalsOf } from "./publish.ts";
@@ -43,6 +48,8 @@ import type { AttachmentFile } from "./types.ts";
  */
 /** What the agent gets as OPENROUTER_API_KEY when the key proxy adds the real one. */
 export const PROXIED_KEY = "push-proxied";
+/** Holds the token of a run on the user's own key. */
+export const TOKEN_ENV = "PUSH_RUN_TOKEN";
 /** A host name the status event may carry, and how many a run reports. */
 const HOST_NAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 const MAX_BLOCKED_HOSTS = 20;
@@ -85,9 +92,11 @@ const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 export class RunError extends Error {
   readonly code: string;
-  constructor(code: string, message: string) {
+  readonly details: JsonObject | null;
+  constructor(code: string, message: string, details: JsonObject | null = null) {
     super(message);
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -98,6 +107,7 @@ export function redactor(secrets: Array<string>): (text: string) => string {
     let out = text;
     for (const secret of exact) {out = out.split(secret).join("[redacted]");}
     return out
+      .replaceAll(/\bsk-(?:ant|proj|svcacct)-[\w-]{20,}/g, "[redacted]")
       .replaceAll(/sk-or-v1-[A-Za-z0-9]+/g, "[redacted]")
       .replaceAll(/\bgh[pousr]_[A-Za-z0-9]{20,}/g, "[redacted]")
       .replaceAll(/x-access-token:[^@\s]+@/g, "x-access-token:[redacted]@");
@@ -213,6 +223,46 @@ export function opencodeConfig(model: string): string {
   });
 }
 
+/** OpenCode's own package for each company. Both are part of the program. */
+const COMPANY_PACKAGE: Readonly<Record<KeyCompany, string>> = { ANTHROPIC: "@ai-sdk/anthropic", OPENAI: "@ai-sdk/openai" };
+
+/** What a company calls a models.ts model. */
+const companyModel = (model: string): string => model.slice(model.indexOf("/") + 1);
+
+/**
+ * OpenCode's config for a run on the user's own key: the company itself and the run's model, nothing else. The small model
+ * (titles) is the same one, so that no call of the run goes anywhere else.
+ */
+export function ownKeyConfig(company: KeyCompany, model: string): string {
+  const id = companyModel(model);
+  return JSON.stringify({
+    $schema: "https://opencode.ai/config.json",
+    autoupdate: false,
+    share: "disabled",
+    model: `push/${id}`,
+    small_model: `push/${id}`,
+    enabled_providers: ["push"],
+    provider: {
+      push: {
+        npm: COMPANY_PACKAGE[company],
+        name: "Push",
+        options: { apiKey: `{env:${TOKEN_ENV}}` },
+        models: {
+          [id]: {
+            name: id,
+            tool_call: true,
+            reasoning: true,
+            attachment: true,
+            modalities: { input: ["text", "image"], output: ["text"] },
+            limit: { context: CONTEXT.get(OPENROUTER_MODEL.get(model) ?? "") ?? 200_000, output: OUTPUT_TOKENS },
+          },
+        },
+      },
+    },
+    permission: { edit: "allow", bash: "allow", webfetch: "allow", external_directory: "deny" },
+  });
+}
+
 /** `git diff` output as one diff event per file. */
 export function diffEvents(patch: string, scrub: (text: string) => string): Array<RunnerEvent> {
   const files = patch.split(/^(?=diff --git )/m).filter((chunk) => chunk.startsWith("diff --git "));
@@ -234,6 +284,13 @@ export function diffEvents(patch: string, scrub: (text: string) => string): Arra
 const AGENT_CONFIG = "/home/agent/.config/opencode";
 
 /**
+ * OpenCode installs its plugin package into the config folder in the background of every run. On half a CPU that work holds the whole
+ * process for minutes, and the run stands still. Nothing in this container uses the package. OpenCode 1.19.6 skips the install when
+ * node_modules exists and the lock file's root names the package.
+ */
+const NO_INSTALL = JSON.stringify({ packages: { "": { dependencies: { "@opencode-ai/plugin": "1.19.6" } } } });
+
+/**
  * Enabled plugin bundles as files under the agent's config folder, one subfolder per plugin, so
  * OpenCode finds `skills/**\/SKILL.md` and `agents/**\/*.md` the way it finds its own. Push App ships
  * tools, not files: they are bot actions that need approval cards, and the coding agent does not get them.
@@ -251,12 +308,14 @@ export function pluginFiles(plugins: Array<ResolvedPlugin>): Array<{ path: strin
 }
 
 /** Replaces the config folder with the given files. Reads them as JSON from stdin. */
-const INSTALL_PLUGINS = `const fs = require("fs"), path = require("path");
+export const INSTALL_PLUGINS = `const fs = require("fs"), path = require("path");
 const root = ${JSON.stringify(AGENT_CONFIG)};
 let text = "";
 process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("end", () => {
   fs.rmSync(root, { recursive: true, force: true });
   fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(path.join(root, "node_modules"));
+  fs.writeFileSync(path.join(root, "package-lock.json"), ${JSON.stringify(NO_INSTALL)});
   for (const file of JSON.parse(text)) {
     const target = path.resolve(root, file.path);
     if (!target.startsWith(root + "/")) continue;
@@ -372,12 +431,6 @@ process.stdin.setEncoding("utf8").on("data", (chunk) => { text += chunk; }).on("
   if (!current.split("\\n").includes(line)) fs.appendFileSync(exclude, (current && !current.endsWith("\\n") ? "\\n" : "") + line + "\\n");
 });`;
 
-function base64Of(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x80_00) {binary += String.fromCodePoint(...bytes.subarray(i, i + 0x80_00));}
-  return btoa(binary);
-}
-
 /** The prompt the agent gets: the user's text, then where each attached file is. */
 export function promptWithAttachments(prompt: string, files: Array<{ name: string; mediaType: string; kind: string; path: string }>): string {
   if (!files.length) {return prompt;}
@@ -395,6 +448,16 @@ export function branchOf(sessionId: string): string {
 function titleOf(prompt: string): string {
   const line = prompt.split("\n").map((part) => part.trim()).find(Boolean) ?? "Code changes";
   return clip(line, 72);
+}
+
+/** The line stored when the agent ended without text: what it left for the user to review. */
+function blankReply(prompt: string, files: number, actions: number): string {
+  const english = /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
+  if (files === 0 && actions > 0) {
+    return english ? "I've added an action for you to review." : "확인할 작업을 올려 두었어요.";
+  }
+  if (files === 0) {return english ? "Please review the changes." : "변경 내용을 확인해 주세요.";}
+  return english ? `Please review the ${files} changed files.` : `변경한 파일 ${files}개를 확인해 주세요.`;
 }
 
 /** git reads the token from this env value through the credential helper, so no URL or file holds it. */
@@ -523,6 +586,12 @@ const GIT_IDENTITY = {
   GIT_COMMITTER_EMAIL: "code@push.app",
 };
 
+/** The model as OpenCode names it, and what tells it where to call. */
+interface Launch {
+  model: string;
+  env: Record<string, string>;
+}
+
 interface Collected {
   lines: Array<string>;
   exitCode: number;
@@ -570,6 +639,9 @@ export class ContainerRunner implements AgentRunner {
   /** The running run's event sink and the hosts it already reported as blocked. Null between runs. */
   private blocks: { emit: (event: RunnerEvent) => Promise<void>; hosts: Set<string> } | null = null;
 
+  /** The running run on the user's own key. Null between runs and for a run on credits. */
+  private own: { runId: string; company: KeyCompany; stop: AbortController } | null = null;
+
   constructor(deps: ContainerRunnerDeps) {
     this.sandbox = deps.sandbox;
     this.core = deps.core;
@@ -586,6 +658,15 @@ export class ContainerRunner implements AgentRunner {
     await blocks.emit({ kind: "status", payload: { phase: "network_blocked", host, message: `${host}에 접속하지 못했어요. 허용된 주소가 아니에요.` } });
   }
 
+  /** The key was deleted, refused, out of money or limits: the run ends with that code, never as cancelled, and never goes on with credits. */
+  endOwnRun(code: string, why: { runId?: string; retryAfterSec?: number | null } = {}): void {
+    const own = this.own;
+    if (!own || own.stop.signal.aborted || (why.runId !== undefined && why.runId !== own.runId)) {return;}
+    const details: JsonObject = { company: own.company };
+    if (code === "CODE_KEY_RATE_LIMITED") {details.retryAfterSec = why.retryAfterSec ?? null;}
+    own.stop.abort(new RunError(code, "the run on the user's own API key ended", details));
+  }
+
   /** The CA settings every network tool needs when the container reaches the internet only through the gate. */
   private net(): Record<string, string> {
     return this.sandbox.allowlist ? { ...CA_ENV } : {};
@@ -598,14 +679,22 @@ export class ContainerRunner implements AgentRunner {
       await emit({ kind: "error", payload: { code: "MODEL_REQUIRED", message: "choose a model for this session" } });
       return "failed";
     }
+    const company = input.ownKey ? keyCompanyOf(model) : null;
+    if (input.ownKey && !company) {
+      await emit({ kind: "error", payload: { code: "MODEL_NOT_ALLOWED", message: "this model runs on credits only" } });
+      return "failed";
+    }
     const core = this.core(input.userId);
     const runId = crypto.randomUUID();
+    const keyStop = new AbortController();
+    this.own = company ? { runId, company, stop: keyStop } : null;
     const usage = emptyUsage();
     const wall = AbortSignal.timeout(this.limits.wallMs);
-    const stop = AbortSignal.any([signal, wall]);
+    const stop = AbortSignal.any([signal, wall, keyStop.signal]);
     let scrub = redactor([]);
     let started = false;
     let proxied = false;
+    let waive = false;
     const began = this.nowMs();
     this.blocks = { emit, hosts: new Set() };
     const ms: PhaseMs = {
@@ -619,7 +708,7 @@ export class ContainerRunner implements AgentRunner {
     };
     try {
       await emit({ kind: "status", payload: { phase: "preparing", model } });
-      const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName });
+      const grant = await core.start({ runId, sessionId: input.sessionId, model, repoFullName: input.repoFullName, ownKey: company !== null, instance: this.sandbox.instance });
       ms.grant = this.nowMs() - began;
       ms.grantSteps = grant.timing ?? null;
       started = true;
@@ -630,7 +719,8 @@ export class ContainerRunner implements AgentRunner {
       // The key and the container are made ready together. A failed key stops the container work at once
       // (core has released the reservation); a failed container waits for the key so settle revokes it.
       const keyAt = this.nowMs();
-      const keying = core.key(runId).finally(() => { ms.key = this.nowMs() - keyAt; });
+      // A run on the user's own key never asks for a key of ours.
+      const keying = company ? Promise.resolve(randomToken()) : core.key(runId).finally(() => { ms.key = this.nowMs() - keyAt; });
       const halt = new AbortController();
       keying.catch(() => halt.abort());
       const [keyed, prepared] = await Promise.allSettled([
@@ -638,12 +728,13 @@ export class ContainerRunner implements AgentRunner {
         this.prepare(input, { githubToken: grant.githubToken, branch, cwd }, AbortSignal.any([stop, halt.signal]), scrub, emit, ms),
       ]);
       if (keyed.status === "rejected") {throw keyed.reason;}
-      const openrouterKey = keyed.value;
-      scrub = redactor([openrouterKey, grant.githubToken ?? ""]);
+      const secret = keyed.value;
+      scrub = redactor([secret, grant.githubToken ?? ""]);
       if (prepared.status === "rejected") {throw prepared.reason;}
       const { base, files } = prepared.value;
       const running: JsonObject = { phase: "running", model };
       if (repo) {running.branch = branch;}
+      if (grant.purchasedCredits) {running.purchasedCredits = true;}
       await emit({ kind: "status", payload: running });
       const prompt = promptWithAttachments(input.prompt, files);
       const texts: Array<string> = [];
@@ -653,15 +744,21 @@ export class ContainerRunner implements AgentRunner {
         return emit(event);
       };
       const proxy = this.sandbox.keyProxy;
-      if (proxy) {
-        proxied = true;
-        await proxy.setKey(openrouterKey);
+      if (!proxy) {throw new SandboxError("KEY_PROXY_UNAVAILABLE", "the key proxy is off; refusing to put the real key in the container");}
+      proxied = true;
+      let launch: Launch;
+      if (company) {
+        launch = { model: companyModel(model), env: { [TOKEN_ENV]: secret, OPENCODE_CONFIG_CONTENT: ownKeyConfig(company, model) } };
+        await proxy.setOwnRun({ runId, userId: input.userId, token: secret, company, model: launch.model });
+      } else {
+        launch = { model: routed, env: { OPENROUTER_API_KEY: PROXIED_KEY, OPENCODE_CONFIG_CONTENT: opencodeConfig(routed) } };
+        await proxy.setKey(secret);
       }
       const checkpointer = repo && input.checkpoint ? this.checkpointer(input.checkpoint, cwd, stop, () => scrub) : null;
       let agentError: string | null = null;
       let ended = false;
       try {
-        agentError = await this.agent(prompt, routed, proxy ? PROXIED_KEY : openrouterKey, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
+        agentError = await this.agent(prompt, launch, cwd, repo ? `${ACTION_BIN}:${PATH}` : PATH, stop, scrub, usage, texts, emitAgent, checkpointer);
         ended = agentError === null;
       } finally {
         // A run that ends badly (the agent failed, stalled, timed out, or was cancelled) gets one last checkpoint of what it changed.
@@ -673,13 +770,25 @@ export class ContainerRunner implements AgentRunner {
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];
       for (const event of changes) {await emit(event);}
-      const summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
+      let summary = clip(texts.join("\n\n").trim(), MAX_TEXT);
       const publishId = repo ? await this.stage(input, { runId, repo, branch, base, cwd, model, summary, stop, scrub, emit }) : null;
       if (repo) {await input.checkpoint?.clear().catch(() => { console.error(`code run ${runId} checkpoint clear failed`); });}
-      if (repo) {await this.proposeActions(input, stop, scrub, emit);}
+      const proposed = repo ? await this.proposeActions(input, stop, scrub, emit) : 0;
+      if (!summary) {
+        const changedFiles = changes.filter((event) => event.kind === "diff").length;
+        if (changedFiles === 0 && !publishId && proposed === 0) {
+          console.error(`code run ${runId} ended without a reply (${texts.length} agent text blocks)`);
+          waive = true;
+          throw new RunError("EMPTY_REPLY", "the agent ended without a reply");
+        }
+        summary = blankReply(input.prompt, changedFiles, proposed);
+        await emit({ kind: "token", payload: { text: summary } });
+        console.info(`code run ${runId} blank reply replaced (${texts.length} agent text blocks)`);
+      }
       const done: JsonObject = { summary, model, usage: { ...usage }, filesChanged: changes.filter((event) => event.kind === "diff").length };
       if (input.prUrl) {done.prUrl = input.prUrl;}
       if (publishId) {done.publishId = publishId;}
+      if (grant.purchasedCredits) {done.purchasedCredits = true;}
       ms.commit = this.nowMs() - agentDone;
       done.timing = timing();
       await emit({ kind: "done", payload: done });
@@ -689,22 +798,24 @@ export class ContainerRunner implements AgentRunner {
         if (started) {timing();}
         return "cancelled";
       }
-      const failure = failureOf(error, wall.aborted, scrub);
+      const failure = failureOf(keyStop.signal.aborted ? keyStop.signal.reason : error, wall.aborted && !keyStop.signal.aborted, scrub);
       console.error(`code run ${runId} failed: ${failure.code}`);
       if (started) {failure.timing = timing();}
       await emit({ kind: "error", payload: failure });
       return "failed";
     } finally {
       this.blocks = null;
+      this.own = null;
       // A finished run's key must not stay usable through the container's intercept.
       if (proxied) {
-        await this.sandbox.keyProxy?.setKey("").catch((error: unknown) => {
+        const { keyProxy } = this.sandbox;
+        await (company ? keyProxy?.setOwnRun(null) : keyProxy?.setKey(""))?.catch((error: unknown) => {
           console.error(`code run ${runId} key proxy reset failed: ${error instanceof SandboxError ? error.code : "error"}`);
         });
       }
       if (started) {
-        await core.settle(runId, usage, this.sandbox.instance).catch((error: unknown) => {
-          // core settles it from the key's own spend on the user's next run.
+        await core.settle(runId, usage, this.sandbox.instance, waive, codeOf(keyStop.signal.reason) === "CODE_KEY_REFUSED").catch((error: unknown) => {
+          // If this settle fails, the stale settle charges the key's spend as today; accepted.
           console.error(`code run ${runId} settle failed: ${error instanceof HttpError ? error.code : "error"}`);
         });
       }
@@ -765,12 +876,12 @@ export class ContainerRunner implements AgentRunner {
   }
 
   private async agent(
-    prompt: string, model: string, key: string, cwd: string, path: string, stop: AbortSignal, scrub: (text: string) => string,
+    prompt: string, launch: Launch, cwd: string, path: string, stop: AbortSignal, scrub: (text: string) => string,
     usage: RunUsage, texts: Array<string>, emit: (event: RunnerEvent) => Promise<void>, checkpointer: Checkpointer | null,
   ): Promise<string | null> {
     const silent = new AbortController();
     const signal = AbortSignal.any([stop, silent.signal]);
-    const argv = ["opencode", "run", "--format", "json", "--model", `push/${model}`, "--dangerously-skip-permissions"];
+    const argv = ["opencode", "run", "--format", "json", "--model", `push/${launch.model}`, "--dangerously-skip-permissions"];
     if (this.agentSession) {argv.push("--session", this.agentSession);}
     argv.push("--", prompt);
     const base = {
@@ -778,8 +889,7 @@ export class ContainerRunner implements AgentRunner {
         HOME: "/home/agent",
         CI: "1",
         GIT_TERMINAL_PROMPT: "0",
-        OPENROUTER_API_KEY: key,
-        OPENCODE_CONFIG_CONTENT: opencodeConfig(model),
+        ...launch.env,
         OPENCODE_DISABLE_AUTOUPDATE: "1",
         OPENCODE_DISABLE_MODELS_FETCH: "1",
         // The repository's own opencode.json must not reroute the model or the key.
@@ -789,7 +899,7 @@ export class ContainerRunner implements AgentRunner {
     // Bun (opencode) honours NODE_EXTRA_CA_CERTS: the proxy's TLS is signed by Cloudflare's CA.
     const env = this.sandbox.allowlist
       ? { ...base, ...CA_ENV }
-      : key === PROXIED_KEY ? { ...base, NODE_EXTRA_CA_CERTS: CA_SOURCE, SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" } : base;
+      : { ...base, NODE_EXTRA_CA_CERTS: CA_SOURCE, SSL_CERT_FILE: "/etc/ssl/certs/ca-certificates.crt" };
     const proc = await this.sandbox.exec(argv, { cwd, env, signal });
     let timer = setTimeout(() => silent.abort(), this.limits.silentMs);
     const onStop = (): void => proc.kill();
@@ -955,16 +1065,18 @@ export class ContainerRunner implements AgentRunner {
    * The proposals push-action left, scrubbed like every event (the model could copy its key into one), as
    * pending actions. A refused one is reported, not fatal: the run's work stands.
    */
-  private async proposeActions(input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<void> {
+  private async proposeActions(input: RunInput, signal: AbortSignal, scrub: (text: string) => string, emit: (event: RunnerEvent) => Promise<void>): Promise<number> {
     const propose = input.proposeAction;
-    if (!propose) {return;}
+    if (!propose) {return 0;}
     const read = await this.collect(["bash", "-c", `test -f ${ACTIONS_FILE} && cat ${ACTIONS_FILE} || true`], { cwd: WORKSPACE, env: { PATH }, signal }, scrub);
     const drafts = read.lines.map(actionDraftOf).filter((draft): draft is ActionDraft => draft !== null).slice(0, MAX_PROPOSALS);
+    let created = 0;
     for (const draft of drafts) {
       const proposal = await propose(draft);
       if ("refused" in proposal) {
         await emit({ kind: "status", payload: { phase: "action_refused", actionType: draft.type, code: proposal.refused } });
       } else if (proposal.created) {
+        created += 1;
         const { action } = proposal;
         await emit({
           kind: "action_pending",
@@ -972,6 +1084,7 @@ export class ContainerRunner implements AgentRunner {
         });
       }
     }
+    return created;
   }
 
   private async placeBundle(bundle: Uint8Array | null, signal: AbortSignal, scrub: (text: string) => string, file = BUNDLE_FILE): Promise<void> {
@@ -1042,9 +1155,27 @@ function lastLines(lines: Array<string>): string {
   return clip(lines.slice(-5).join("\n"), 500);
 }
 
+const codeOf = (reason: unknown): string => (reason instanceof RunError ? reason.code : "");
+
+/** The token the container gets in place of the user's key. It works only from this container and until the run ends. */
+const randomToken = (): string => `push-run-${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "");
+
+/** Refusals of a run start whose details the app shows. */
+const WITH_DETAILS: ReadonlySet<string> = new Set([
+  "CODE_LIMIT_REACHED", "CODE_KEY_REQUIRED", "CODE_KEY_REFUSED", "CONNECTION_CONSENT_REQUIRED", "TERMS_UPDATE_REQUIRED",
+]);
+
 function failureOf(error: unknown, timedOut: boolean, scrub: (text: string) => string): JsonObject {
   if (timedOut) {return { code: "RUN_TIMEOUT", message: "the run took longer than 30 minutes" };}
-  if (error instanceof RunError || error instanceof SandboxError) {return { code: error.code, message: scrub(error.message) };}
-  if (error instanceof HttpError) {return { code: error.code, message: scrub(error.message) };}
+  if (error instanceof RunError || error instanceof SandboxError) {
+    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
+    if (error instanceof RunError && error.details) {failure.details = error.details;}
+    return failure;
+  }
+  if (error instanceof HttpError) {
+    const failure: JsonObject = { code: error.code, message: scrub(error.message) };
+    if (WITH_DETAILS.has(error.code) && isJsonObject(error.details)) {failure.details = error.details;}
+    return failure;
+  }
   return { code: "RUN_FAILED", message: "the run failed" };
 }

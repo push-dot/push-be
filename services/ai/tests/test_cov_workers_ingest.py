@@ -28,7 +28,7 @@ class Query:
             hit = self.sources.get(args[0])
             return None if hit is None else {
                 "id": args[0], "user_id": hit[0], "mime_type": "text/plain", "file_name": "a.txt",
-                "path": "p", "object_key": object_key(hit[1].encode())}
+                "ocr_text": None, "path": "p", "object_key": object_key(hit[1].encode())}
         if "FROM job_postings" in sql:
             if args[0] not in self.postings:
                 return None
@@ -430,6 +430,66 @@ async def test_profile_document_transient_ocr_error_writes_nothing(monkeypatch):
 
 async def _scan_without_consent(*_args, **_kwargs):
     raise DomainError(403, "CONSENT_REQUIRED", "no AI transfer consent")
+
+
+class AttachmentQuery:
+    def __init__(self, row):
+        self.row = row
+
+    async def fetchrow(self, sql, *args):
+        assert "FROM conversation_attachments" in sql
+        return self.row
+
+
+class Attachments:
+    def __init__(self):
+        self.dropped = []
+
+    async def drop_original(self, attachment_id, masked):
+        self.dropped.append((attachment_id, masked))
+
+
+def attachment_handler(monkeypatch, query, raw):
+    attachments = Attachments()
+
+    async def stored(_row):
+        return b"%PDF"
+
+    async def read_raw(_data):
+        if isinstance(raw, Exception):
+            raise raw
+        return raw
+
+    monkeypatch.setattr("app.workers.handlers.ingest.stored_bytes", stored)
+    monkeypatch.setattr("app.workers.handlers.ingest.read_pdf_raw", read_raw)
+    monkeypatch.setattr("app.workers.handlers.ingest.AttachmentStore", lambda _db: attachments)
+    ingest, _ingestor = handler(query)
+    return ingest, attachments
+
+
+async def test_attachment_payload_drops_the_original_when_the_pdf_has_a_number(monkeypatch):
+    attachment_id = uuid4()
+    ingest, attachments = attachment_handler(
+        monkeypatch, AttachmentQuery({"mime_type": "application/pdf", "object_key": "k"}),
+        "주민 900101-1234567")
+    assert await ingest(ctx({"attachmentId": str(attachment_id)})) == {"checked": True}
+    assert attachments.dropped == [(attachment_id, "주민 900101-1******")]
+
+
+async def test_attachment_payload_without_a_number_keeps_the_file(monkeypatch):
+    ingest, attachments = attachment_handler(
+        monkeypatch, AttachmentQuery({"mime_type": "application/pdf", "object_key": "k"}),
+        "번호 없는 이력서")
+    assert await ingest(ctx({"attachmentId": str(uuid4())})) == {"checked": True}
+    assert attachments.dropped == []
+
+
+async def test_an_unreadable_attachment_pdf_is_not_checked(monkeypatch):
+    ingest, attachments = attachment_handler(
+        monkeypatch, AttachmentQuery({"mime_type": "application/pdf", "object_key": "k"}),
+        ValueError("broken pdf"))
+    assert await ingest(ctx({"attachmentId": str(uuid4())})) == {"checked": False}
+    assert attachments.dropped == []
 
 
 async def test_a_scan_without_consent_keeps_the_file_and_says_why(monkeypatch):

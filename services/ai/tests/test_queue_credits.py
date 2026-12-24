@@ -269,7 +269,7 @@ async def test_pg_settle_and_release_round_trip():
             "input_tokens int NULL, output_tokens int NULL, "
             "cost_micro_credits bigint NOT NULL, status text NOT NULL, "
             "created_at timestamptz NULL, job_id uuid NULL, "
-            "reservation_gen bigint NOT NULL DEFAULT 1)")
+            "reservation_gen bigint NOT NULL DEFAULT 1, error_cause text NULL, provider_request_id text NULL)")
         await conn.execute(
             "CREATE TABLE ai_jobs (id uuid PRIMARY KEY, status text NOT NULL, error jsonb NULL, "
             "result jsonb NULL)")
