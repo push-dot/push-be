@@ -258,3 +258,45 @@ async def test_a_document_archived_while_it_is_embedded_keeps_no_nodes(db):
     job = {"id": uuid4(), "user_id": user, "company_id": None, "payload": {"documentId": str(doc)}}
     await handle(SimpleNamespace(job=job, heartbeat=beat))
     assert await nodes(db, "document", doc) == 0
+
+
+@pytest.mark.parametrize(
+    ("key", "kind", "insert", "archive"),
+    [
+        (
+            "evidenceId",
+            "evidence",
+            "INSERT INTO career_evidence (id, user_id, kind, title, source_text) "
+            "VALUES ($1, $2, 'PROJECT', 't', 's')",
+            "UPDATE career_evidence SET archived = true WHERE id = $1",
+        ),
+        (
+            "jobId",
+            "job",
+            "INSERT INTO jobs (id, user_id, company, title, source_kind, source_text) "
+            "VALUES ($1, $2, 'c', 't', 'TEXT', 's')",
+            "UPDATE jobs SET archived = true WHERE id = $1",
+        ),
+    ],
+    ids=["evidence", "job"],
+)
+async def test_evidence_or_a_job_archived_while_it_is_embedded_keeps_no_nodes(
+    db, key, kind, insert, archive
+):
+    user = await seed_user(db)
+    source = uuid4()
+    await db.q().execute(insert, source, user)
+    store = RagNodeStore(db)
+
+    class ArchivingEmbedder(Embedder):
+        async def embed(self, texts):
+            await db.q().execute(archive, source)
+            return await super().embed(texts)
+
+    async def beat():
+        return None
+
+    handle = make_ingest(db.q, store, Ingestor(store, ArchivingEmbedder()))
+    job = {"id": uuid4(), "user_id": user, "company_id": None, "payload": {key: str(source)}}
+    await handle(SimpleNamespace(job=job, heartbeat=beat))
+    assert await nodes(db, kind, source) == 0
