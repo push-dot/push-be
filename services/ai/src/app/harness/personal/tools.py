@@ -787,7 +787,7 @@ async def _get_agenda(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
 async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str, Any]:
     bot = ctx.bot_id or "push"
     try:
-        return await ctx.core.call(
+        booked = await ctx.core.call(
             "POST",
             f"/api/v1/internal/bots/{bot}/followups",
             user_id=ctx.user_id,
@@ -803,6 +803,7 @@ async def _propose_followup(ctx: ToolContext, args: ProposeFollowup) -> dict[str
             "error": "FOLLOWUP_LIMIT",
             "text": "예약은 한 번에 5개, 하루에 10개까지 만들 수 있어요.",
         }
+    return {**booked, "what_happens": "그 시각이 되면 Bot이 먼저 확인하고 이 대화에 글을 남겨요."}
 
 
 async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any]:
