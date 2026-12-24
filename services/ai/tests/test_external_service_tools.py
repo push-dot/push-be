@@ -81,7 +81,7 @@ async def test_drive_and_notion_imports_wrap_text(monkeypatch):
     assert "결제 시스템" in notion_out["text"]
 
 
-async def test_drive_list_files_wraps_names(monkeypatch):
+async def test_drive_list_files_gives_plain_names(monkeypatch):
     monkeypatch.setenv("GOOGLE_DRIVE_ENABLED", "true")
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -112,8 +112,7 @@ async def test_drive_list_files_wraps_names(monkeypatch):
     assert result["connected"] is True
     assert result["needsReauth"] is False
     assert result["files"][0]["id"] == "file123"
-    assert result["files"][0]["name"].startswith('<data source="google_drive">')
-    assert "이력서" in result["files"][0]["name"]
+    assert result["files"][0]["name"] == "이력서"
     assert result["files"][0]["mimeType"] == "text/plain"
     assert result["files"][0]["status"] == "READY"
 
@@ -330,8 +329,7 @@ async def test_the_picked_notion_pages_are_listed_with_the_id_the_import_takes(m
     result = await tool.run(_ctx(handler), tool.args_model.model_validate({}))
     assert seen == [("GET", "/api/v1/integrations/notion/pages")]
     assert result["pages"][0]["id"] == page
-    assert result["pages"][0]["title"].startswith('<data source="notion">')
-    assert "등산 계획" in result["pages"][0]["title"]
+    assert result["pages"][0]["title"] == "등산 계획"
 
 
 @pytest.mark.parametrize("code", ["NOTION_RECONNECT_REQUIRED", "NOT_CONNECTED", "CONNECTION_CONSENT_REQUIRED"])

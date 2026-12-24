@@ -822,7 +822,7 @@ async def _drive_list_files(ctx: ToolContext, _args: EmptyArgs) -> dict[str, Any
     files = [
         {
             "id": str(item.get("id") or ""),
-            "name": as_data(str(item.get("name") or ""), "google_drive"),
+            "name": str(item.get("name") or ""),
             "mimeType": str(item.get("mimeType") or ""),
             "status": str(item.get("status") or ""),
         }
@@ -877,7 +877,7 @@ async def _notion_list_pages(ctx: ToolContext, _args: EmptyArgs) -> dict[str, An
             raise
         return {"error": err.code}
     return {"pages": [
-        {"id": str(page.get("id") or ""), "title": as_data(str(page.get("title") or ""), "notion")}
+        {"id": str(page.get("id") or ""), "title": str(page.get("title") or "")}
         for page in result.get("pages") or [] if isinstance(page, dict)]}
 
 
