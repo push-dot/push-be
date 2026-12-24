@@ -6,6 +6,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from app.framework.untrusted import as_data
+from app.harness.personal.tasks import other_active_jobs
 
 KST = ZoneInfo("Asia/Seoul")
 WEEKDAYS = "월화수목금토일"
@@ -239,7 +240,7 @@ SELECT kind, line FROM (
            '진행 중인 작업: ' || j.type || ' (' || j.status || ')' AS line,
            j.created_at AS sort_at
     FROM ai_jobs j
-    WHERE j.user_id = $1 AND j.status IN ('QUEUED', 'RUNNING', 'RETRY')
+    WHERE j.user_id = $1 AND """ + other_active_jobs("$7") + """
     UNION ALL
     SELECT 'application' AS kind,
            '지원 변경: ' || a.company || ' ' || a.title || ' (' || a.stage || ')' AS line,
@@ -253,7 +254,7 @@ LIMIT 20
 
 
 async def active_work_lines(
-    db: Any, user_id: Any, *, now: datetime | None = None
+    db: Any, user_id: Any, *, job_id: Any = None, now: datetime | None = None
 ) -> str | None:
     """O-61: pending cards, deadlines, interviews, running jobs and application changes.
 
@@ -275,6 +276,7 @@ async def active_work_lines(
         now,
         now + timedelta(days=7),
         now - timedelta(hours=24),
+        _uuid(job_id),
     )
     lines = [
         f"- {line}"
