@@ -197,3 +197,21 @@ test("a session is free to delete once its run ended, and the open charge stays"
   await settleDueRuns(world(() => 0.01, later(6)).ctx);
   assert.deepEqual((await usageRows(user)).map((one) => one.cost), [30_000]);
 });
+
+test("a run whose model calls were all refused keeps only its container time and gives the rest of the hold back", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await paid();
+  const id = await reserved(user, "code_run");
+  const container = 40_000n;
+  const w = world(() => 0);
+  assert.equal(await endRun(w.ctx, "code_run", { id, userId: user.id }, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, { table: 0n, container }), true);
+  closeSoon(w.ctx, "code_run", id);
+  await w.finish();
+  // Seconds after the end, not at the charge: the hold is down to the container time.
+  assert.equal(String((await row("code_run", id)).amount_micro), "40000");
+  assert.equal(String(await availableMicro(db!.pg.query, user.id)), String(5_000_000 - 40_000));
+
+  await settleDueRuns(world(() => 0, later(10)).ctx);
+  assert.equal((await row("code_run", id)).status, "SETTLED");
+  assert.equal(String((await row("code_run", id)).settled_micro), "40000");
+  assert.equal(String(await availableMicro(db!.pg.query, user.id)), String(5_000_000 - 40_000));
+});

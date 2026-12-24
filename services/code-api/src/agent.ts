@@ -31,6 +31,7 @@ import { workspaceName } from "./attachments.ts";
 import { HttpError, base64Of, isJsonObject } from "./http.ts";
 import type { Json, JsonObject } from "./http.ts";
 import type { CoreRuns, RunUsage } from "./core-runs.ts";
+import { NO_FUNDS_MARK } from "./egress.ts";
 import { keyCompanyOf } from "./models.ts";
 import type { KeyCompany } from "./models.ts";
 import type { ResolvedPlugin } from "./plugins.ts";
@@ -451,8 +452,10 @@ function titleOf(prompt: string): string {
 }
 
 /** The line stored when the agent ended without text: what it left for the user to review. */
+const isEnglish = (prompt: string): boolean => /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
+
 function blankReply(prompt: string, files: number, actions: number): string {
-  const english = /[A-Za-z]/.test(prompt) && !/[가-힣]/.test(prompt);
+  const english = isEnglish(prompt);
   if (files === 0 && actions > 0) {
     return english ? "I've added an action for you to review." : "확인할 작업을 올려 두었어요.";
   }
@@ -766,6 +769,11 @@ export class ContainerRunner implements AgentRunner {
       }
       const agentDone = this.nowMs();
       ms.agent = agentDone - agentAt;
+      if (agentError?.includes(NO_FUNDS_MARK)) {
+        console.error("code run refused: the AI provider answered 402");
+        // No word about credits: the run's container time is still charged.
+        throw new RunError("AGENT_FAILED", isEnglish(input.prompt) ? "I can't answer right now. Please try again later." : "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요.");
+      }
       if (agentError) {throw new RunError("AGENT_FAILED", agentError);}
       const diff = await this.collect(["bash", "-c", "git add -A && git -c core.quotepath=off diff --cached --no-color --no-ext-diff"], { cwd, env: { PATH }, signal: stop }, scrub);
       const changes = diff.exitCode === 0 ? diffEvents(diff.lines.join("\n"), scrub) : [];

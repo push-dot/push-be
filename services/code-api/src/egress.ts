@@ -22,6 +22,9 @@ const PINNED_PATHS: ReadonlySet<string> = new Set([
   "/api/v1/responses",
 ]);
 
+/** Stands for a 402 answer, so the provider's own text never enters the container. agent.ts looks for it. */
+export const NO_FUNDS_MARK = "push_provider_no_funds";
+
 /**
  * The request.url comes from the Host header the container controls, so protocol and host are checked before the key is added.
  * Model calls are pinned to the approved US providers (D4): the container's provider choice is replaced, and a model
@@ -51,7 +54,8 @@ export async function forwardToOpenRouter(request: Request, key: string, fetchIm
     delete body.models;
     headers.delete("content-length");
     headers.set("content-type", "application/json");
-    return fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
+    const answer = await fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
+    return answer.status === 402 ? json(402, { error: { message: NO_FUNDS_MARK, code: 402 } }) : answer;
   }
   // The upstream Response is returned as is, so an SSE stream is not buffered.
   return fetchImpl(new Request(request, { headers }));

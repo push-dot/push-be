@@ -15,6 +15,7 @@ import type { Publish, PublishDraft } from "../src/publish.ts";
 import type { JsonObject } from "../src/http.ts";
 import { allowedModels } from "../src/models.ts";
 import type { ResolvedPlugin } from "../src/plugins.ts";
+import { forwardToOpenRouter } from "../src/egress.ts";
 import { forwardOwnKey } from "../src/own-key.ts";
 import type { CheckpointStore, Proposal, RunInput, RunnerEvent, StoredCheckpoint } from "../src/runner.ts";
 import { bucketCheckpoint } from "../src/checkpoint.ts";
@@ -367,6 +368,36 @@ test("cancel kills the agent, ends cancelled, and still settles what was used", 
   assert.deepEqual(core.settled[0]?.usage, { input: 100, output: 10, reasoning: 0, cacheRead: 0, cacheWrite: 0 });
   assert.equal(core.pulls.length, 0);
 });
+
+for (const [prompt, said] of [
+  ["버그를 고쳐 주세요", "지금은 답을 만들 수 없어요. 잠시 뒤 다시 해 주세요."],
+  ["Please fix the bug", "I can't answer right now. Please try again later."],
+] as const) {
+  test(`a model call refused for the provider's funds says only: ${said}`, async (t) => {
+    const logged = t.mock.method(console, "error", () => undefined);
+    const refused = await forwardToOpenRouter(
+      new Request("https://openrouter.ai/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: OPENROUTER_MODEL.values().next().value }) }),
+      OR_KEY,
+      async () => Response.json({ error: { message: "This request requires more credits, or fewer max_tokens. To increase, visit https://openrouter.ai/settings/credits", code: 402 } }, { status: 402 }),
+    );
+    assert.equal(refused.status, 402);
+    const answered: unknown = await refused.json();
+    assert.ok(isJsonObject(answered) && isJsonObject(answered.error));
+    // OpenCode reports the answer's message, here with the status text in front.
+    const sandbox = new FakeSandbox([line({ type: "error", error: { name: "APIError", data: { message: `Payment Required: ${String(answered.error.message)}` } } })]);
+    sandbox.agentExit = 1;
+    const core = new FakeCore();
+    const { outcome, events } = await run(sandbox, core, { prompt });
+    assert.equal(outcome, "failed");
+    assert.equal(events.at(-1)?.payload.code, "AGENT_FAILED");
+    assert.equal(events.at(-1)?.payload.message, said);
+    assert.doesNotMatch(JSON.stringify(events), /openrouter\.ai|max_tokens|requires more/);
+    assert.equal(core.settled.length, 1);
+    const lines = logged.mock.calls.map((call) => String(call.arguments[0]));
+    assert.equal(lines.filter((text) => text === "code run refused: the AI provider answered 402").length, 1);
+    assert.doesNotMatch(lines.join("\n"), /openrouter|max_tokens/);
+  });
+}
 
 test("an agent error ends failed with AGENT_FAILED and settles", async () => {
   const sandbox = new FakeSandbox([step(10, 1), line({ type: "error", error: { name: "APIError", data: { message: `rate limited for ${OR_KEY}` } } })]);
