@@ -91,7 +91,7 @@ export interface ExecOptions {
  */
 export interface KeyProxy {
   /** Makes the proxy use `key` ("" stops it) and checks the container trusts the proxy's CA. Throws SandboxError if it cannot. */
-  setKey(key: string): Promise<void>;
+  setKey(key: string, runId?: string): Promise<void>;
   /** Lets the container make the model calls of `run` on the user's own key (own-key.ts). Null stops it. */
   setOwnRun(run: OwnRun | null): Promise<void>;
 }
@@ -162,7 +162,7 @@ export const CA_ENV = {
 } as const satisfies Record<string, string>;
 
 /** Builds the proxy's entrypoint stub for a key (ctx.exports.OpenRouterEgress({ props: { key } })). */
-export type EgressFactory = (key: string) => EgressBinding;
+export type EgressFactory = (key: string, runId?: string) => EgressBinding;
 /** Builds the own-key proxy's entrypoint stub for a run (ctx.exports.OwnKeyEgress({ props: { sessionId, run } })). */
 export type OwnKeyFactory = (run: OwnRun | null) => EgressBinding;
 
@@ -254,9 +254,9 @@ export function containerSandbox(
     for (const host of Object.values(OWN_KEY_HOSTS)) {await container.interceptOutboundHttps(host, own(run));}
   };
   const keyProxy: KeyProxy | undefined = egress && {
-    async setKey(key) {
+    async setKey(key, runId) {
       // Registered every time, not once: a container that outlives its Durable Object keeps the intercept, and a re-registration replaces the handler.
-      await container.interceptOutboundHttps(PROXIED_HOST, egress(key));
+      await container.interceptOutboundHttps(PROXIED_HOST, egress(key, runId));
       if (key) {await trustCa();}
     },
     async setOwnRun(ownRun) {

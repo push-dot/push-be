@@ -2,7 +2,7 @@ import type { WorkerEntrypoint } from "cloudflare:workers";
 
 import { ownRunKey } from "./core-runs.ts";
 import { toolEnv } from "./durable.ts";
-import { forwardToOpenRouter, gateRequest, reportBlocked } from "./egress.ts";
+import { forwardToOpenRouter, gateRequest, reportAnswer, reportBlocked } from "./egress.ts";
 import { forwardOwnKey, reportStop } from "./own-key.ts";
 import type { OwnRun } from "./sandbox.ts";
 import type { CodeEnv } from "./types.ts";
@@ -15,10 +15,11 @@ class Unavailable<Env, Props> {
 // "cloudflare:workers" exists only in the Workers runtime. The node tests import index.ts, so they get an inert base.
 const Base: typeof WorkerEntrypoint = await import("cloudflare:workers").then((module) => module.WorkerEntrypoint, () => Unavailable);
 
-/** ctx.exports.OpenRouterEgress({ props: { key } }): the binding passed to ctx.container.interceptOutboundHttps. */
-export class OpenRouterEgress extends Base<unknown, { key?: string }> {
+/** ctx.exports.OpenRouterEgress({ props: { key, sessionId, runId } }): the binding passed to ctx.container.interceptOutboundHttps. */
+export class OpenRouterEgress extends Base<CodeEnv, { key?: string; sessionId?: string; runId?: string }> {
   fetch(request: Request): Promise<Response> {
-    return forwardToOpenRouter(request, this.ctx.props.key ?? "");
+    const { key = "", sessionId = "", runId = "" } = this.ctx.props;
+    return forwardToOpenRouter(request, key, undefined, reportAnswer(this.env.CODE_SESSIONS, sessionId, runId));
   }
 }
 

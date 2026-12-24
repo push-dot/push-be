@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
 import type { CoreEnv } from "../src/handler.ts";
+import { availableMicro } from "../src/jobs/credits.ts";
 import { asJsonObject } from "../src/json.ts";
 import { botsPg } from "../test-support/bots-pg.ts";
 import type { BotsPg, Person } from "../test-support/bots-pg.ts";
@@ -221,4 +222,51 @@ test("codeEnabled is false exactly when opening a Code session is refused with C
   assert.equal(await open(old), "CODE_UNAVAILABLE");
   assert.deepEqual(await enabled(await withTerms("FREE", "1.4"), on), [200, true]);
   assert.deepEqual(await enabled(await withTerms("FREE", "1.3"), on), [200, false]);
+});
+
+const settle = async (user: Person, runId: string, over: { waive?: boolean; providerRefused?: boolean }, input = 0) => {
+  const usage = { input, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 };
+  // Ten minutes after the start, so there is container time to charge.
+  const res = await db!.call(user, "POST", `/internal/code-runs/${runId}/settle`, { usage, ...over }, { now: () => at(0.17) },
+    { env: { INTERNAL_API_SECRET: SECRET }, headers: { "x-push-internal-secret": SECRET, "x-push-act-as": user.id } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.data;
+};
+const runRow = async (runId: string) => (await db!.pg.query("SELECT status, settled_micro::int AS settled, container_micro::int AS container FROM code_run_credits WHERE run_id = $1", [runId])).rows[0];
+const free = async (user: Person) => String(await availableMicro(db!.pg.query, user.id));
+
+test("a run the provider refused is free every time, gives the whole hold back and uses no free blank run", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  for (let nth = 1; nth <= 4; nth += 1) {
+    const before = await free(user);
+    const { runId } = await start(user, 0);
+    assert.notEqual(await free(user), before);
+    assert.equal((await settle(user, runId, { providerRefused: true })).chargedMicro, "0");
+    assert.deepEqual(await runRow(runId), { status: "SETTLED", settled: 0, container: 0 });
+    assert.equal(await free(user), before);
+  }
+  const before = await free(user);
+  for (let nth = 1; nth <= 3; nth += 1) {
+    const { runId } = await start(user, 0);
+    await settle(user, runId, { waive: true });
+    assert.deepEqual(await runRow(runId), { status: "SETTLED", settled: 0, container: 0 });
+  }
+  assert.equal(await free(user), before);
+  const { runId } = await start(user, 0);
+  await settle(user, runId, { waive: true });
+  assert.ok(Number((await runRow(runId)).container) > 0, "the 4th blank run is charged");
+});
+
+test("providerRefused is ignored for a run with tokens and for a run on the user's own key", { skip: URL_ ? false : SKIP }, async () => {
+  const user = await person();
+  const counted = await start(user, 0);
+  assert.equal((await settle(user, counted.runId, { providerRefused: true }, 1000)).status, "ENDED");
+  assert.ok(Number((await runRow(counted.runId)).container) > 0);
+
+  const own = await start(user, 0);
+  await db!.pg.query("UPDATE code_run_credits SET own_key = 'ANTHROPIC' WHERE run_id = $1", [own.runId]);
+  await settle(user, own.runId, { providerRefused: true });
+  const row = await runRow(own.runId);
+  assert.equal(row.status, "SETTLED");
+  assert.ok(Number(row.settled) > 0 && Number(row.container) > 0, "server time is charged");
 });
