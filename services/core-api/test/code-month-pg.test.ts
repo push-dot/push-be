@@ -112,3 +112,32 @@ test("on the 1st, a user who used up last month can choose the credit path and c
   assert.equal(run.status, 201, JSON.stringify(run.body));
   assert.deepEqual(await grants(user), [monthKey(TODAY), monthKey(NEXT)]);
 });
+
+// The bot chat route answers once the job is written; nothing streams from core.
+const chat = (user: Person, now: Date) => db!.call(user, "POST", "/bots/push/messages/stream", { text: "안녕" }, { now: () => now },
+  { env: { QUEUE_BACKEND: "redis", MANAGED_AI: "1" } });
+
+/** Both routes at once, each in its own transaction on its own pool connection. */
+const chatAndRun = async (user: Person, runFirst: boolean) => {
+  const [first, second] = await Promise.all(runFirst ? [start(user, NEXT), chat(user, NEXT)] : [chat(user, NEXT), start(user, NEXT)]);
+  const [run, sent] = runFirst ? [first, second] : [second, first];
+  assert.deepEqual([sent.status, run.status], [202, 201], JSON.stringify([sent.body, run.body]));
+  assert.equal((await db!.pg.query("SELECT 1 FROM ai_jobs WHERE user_id = $1", [user.id])).rows.length, 1);
+};
+
+test("a chat message and a Code run at the same moment on the 1st write one entry", { skip }, async () => {
+  for (let index = 0; index < 10; index += 1) {
+    const user = await db!.person("PRO");
+    await usedUp(user, TODAY);
+    await chatAndRun(user, index % 2 === 1);
+    assert.deepEqual(await grants(user), [monthKey(TODAY), monthKey(NEXT)]);
+  }
+});
+
+test("a chat message and a Code run at the same moment write one entry for a user with no ledger row", { skip }, async () => {
+  for (let index = 0; index < 10; index += 1) {
+    const user = await db!.person("PRO");
+    await chatAndRun(user, index % 2 === 1);
+    assert.deepEqual(await grants(user), [monthKey(NEXT)]);
+  }
+});
