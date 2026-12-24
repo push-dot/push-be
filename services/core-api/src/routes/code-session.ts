@@ -12,9 +12,9 @@
 
 import { applyCodeHeaders, signCodeRequest } from "../../../code-api/src/hmac.ts";
 import type { CodeSignInput } from "../../../code-api/src/hmac.ts";
-import { CODE_OFF_MESSAGE, codeOff, codePlan } from "../../../code-api/src/plan.ts";
+import { CODE_OFF_MESSAGE, codePlan } from "../../../code-api/src/plan.ts";
 import { HttpError } from "../http.ts";
-import { termsApply } from "../switches.ts";
+import { codeEnabled } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 
 /** One HMAC-signed POST to code-api as the user of `ctx`. `publicPath` is the path behind CODE_ORIGIN. */
@@ -71,7 +71,7 @@ export const endCodeSession = async (ctx: Ctx, sessionId: string, code: string):
 };
 
 export async function openCodeSession(ctx: Ctx, conversationId: string, approvalId: string): Promise<{ id: string; path: string }> {
-  if (codeOff(ctx.env) || !termsApply(ctx)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+  if (!codeEnabled(ctx)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
   const res = await callCode(ctx, {
     path: "/internal/code/sessions",
     publicPath: "/api/v1/internal/code/sessions",
