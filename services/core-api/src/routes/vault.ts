@@ -558,7 +558,7 @@ const revealSecret = async (ctx: Ctx, refRaw: string): Promise<Response> => {
 
 export const dispatchVaultInternal = async (ctx: Ctx, path: string): Promise<Response | null> => {
   const method = ctx.request.method;
-  refuseSwitchedOff(ctx.env, method, path);
+  refuseSwitchedOff(ctx, method, path);
   if (method === "POST" && path === `${INTERNAL}requests`) {return createRequest(ctx);}
   const status = path.match(/^\/api\/v1\/internal\/vault\/secrets\/([^/]+)\/status$/);
   if (method === "GET" && status) {return secretStatus(ctx, status[1]);}

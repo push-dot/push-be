@@ -11,7 +11,7 @@ import { isJsonObject, readObject } from "./recruiting-shared.ts";
 import { runEventTriggers } from "./event-wakeups.ts";
 import { routineJobOutcome } from "./routine-outcomes.ts";
 import { runProposedFollowups, runRoutines } from "./routines.ts";
-import { switchedOff } from "../switches.ts";
+import { switchedOff, termsSql } from "../switches.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -364,9 +364,10 @@ export const watchNotices = (rows: ReadonlyArray<Row>): Array<Notice> => rows.ma
   };
 });
 
-const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tasks
+const dueWaitingTasks = (ctx: Ctx): string => `SELECT id, user_id, title, waiting_since FROM bot_tasks
   WHERE status = 'waiting' AND waiting_since IS NOT NULL
     AND waiting_since <= $1::timestamptz - interval '3 days'
+    AND ${termsSql(ctx.env, ctx.now, "bot_tasks.user_id")}
   ORDER BY waiting_since LIMIT 500`;
 
 /**
@@ -374,7 +375,7 @@ const DUE_WAITING_TASKS = `SELECT id, user_id, title, waiting_since FROM bot_tas
  * leaving and re-entering waiting starts a new episode; hourly reruns do not repeat.
  */
 export const runTaskReminders = async (ctx: Ctx): Promise<number> => {
-  const due = await query(ctx.deps.query, DUE_WAITING_TASKS, [ctx.now.toISOString()]);
+  const due = await query(ctx.deps.query, dueWaitingTasks(ctx), [ctx.now.toISOString()]);
   let sent = 0;
   for (const row of due.rows) {
     const waitingSince = new Date(String(row.waiting_since)).getTime();

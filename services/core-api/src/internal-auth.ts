@@ -8,7 +8,8 @@ import type { CoreEnv, UserRow } from "./types.ts";
 
 const ACT_AS_USER = `SELECT id, display_name, locale, plan, subscription_status, stripe_customer_id, period_ends_at, created_at, is_employer, email, provider,
   (SELECT company_id FROM company_members WHERE company_members.user_id = users.id) AS company_id,
-  (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role
+  (SELECT role FROM company_members WHERE company_members.user_id = users.id) AS company_role,
+  (SELECT c.terms_version FROM user_consents c WHERE c.user_id = users.id AND c.age14_at IS NOT NULL) AS consented_terms_version
   FROM users WHERE id = $1`;
 
 // claimed: the card this call holds. A failed call gives it back (releaseApproval), so a request the
@@ -273,7 +274,7 @@ const textOrNull = (value: unknown): string | null => (isNil(value) || value ===
 type UserColumns = {
   id?: unknown; display_name?: unknown; locale?: unknown; email?: unknown; provider?: unknown; plan?: unknown;
   subscription_status?: unknown; stripe_customer_id?: unknown; period_ends_at?: unknown; created_at?: unknown;
-  is_employer?: unknown; company_id?: unknown; company_role?: unknown;
+  is_employer?: unknown; company_id?: unknown; company_role?: unknown; consented_terms_version?: unknown;
 };
 
 const userFrom = (row: UserColumns, companyId: string | null): UserRow => ({
@@ -290,6 +291,7 @@ const userFrom = (row: UserColumns, companyId: string | null): UserRow => ({
   accountType: row.is_employer === true || row.is_employer === "t" || row.is_employer === "true" || row.is_employer === 1 ? "EMPLOYER" : "PERSONAL",
   companyId: companyId ?? textOrNull(row.company_id),
   companyRole: textOrNull(row.company_role),
+  termsVersion: textOrNull(row.consented_terms_version),
 });
 
 export const actAs = async (request: Request, env: CoreEnv, query: Query): Promise<ActAs | null> => {

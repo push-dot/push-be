@@ -3,6 +3,7 @@ import type { Row } from "../db.ts";
 import { asJsonObject, isJsonObject } from "../json.ts";
 import { HttpError } from "../http.ts";
 import { errorForLog } from "../error-log.ts";
+import { termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { classifyByRules } from "../mail-classification.ts";
 import { ensureEventTriggers, eventServiceOf } from "./event-triggers.ts";
@@ -234,7 +235,7 @@ const activeTriggers = async (ctx: Ctx): Promise<Array<Row>> => {
      JOIN bots b ON b.id = t.bot_id AND b.deleted_at IS NULL
      JOIN users u ON u.id = b.user_id AND u.deletion_requested_at IS NULL
      LEFT JOIN LATERAL (SELECT id FROM conversations WHERE bot_id = b.id ORDER BY created_at LIMIT 1) c ON true
-     WHERE t.enabled`, []);
+     WHERE t.enabled AND ${termsSql(ctx.env, ctx.now, "b.user_id")}`, []);
   const states = new Map<string, ServiceState>();
   const toggles = new Map<string, boolean>();
   const active: Array<Row> = [];
@@ -362,6 +363,7 @@ const ensureMissingTriggers = async (ctx: Ctx): Promise<void> => {
     `SELECT b.id FROM bots b
      WHERE b.deleted_at IS NULL
        AND NOT EXISTS (SELECT 1 FROM bot_event_triggers t WHERE t.bot_id = b.id)
+       AND ${termsSql(ctx.env, ctx.now, "b.user_id")}
      LIMIT 500`, []);
   for (const row of rows.rows) {
     await ensureEventTriggers(ctx.deps.query, String(row.id));

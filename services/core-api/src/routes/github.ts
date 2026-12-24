@@ -13,6 +13,7 @@ import { disableRunKey } from "../openrouter-keys.ts";
 import { managedKeyOf, releaseRunCredits } from "../project-run-credits.ts";
 import { dropRunKey, endRun, closeSoon } from "../run-settle.ts";
 import { formatJsonTimestamp } from "../time.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 
 const BASE = "/api/v1/integrations/github";
@@ -495,7 +496,7 @@ const validContentPath = (path: string): boolean =>
 
 /** O-191: one file from a repository the user's GitHub App installation can read. */
 export const githubContents = async (ctx: Ctx): Promise<Response> => {
-  if (ctx.env.GITHUB_READ_ENABLED !== "true") {
+  if (ctx.env.GITHUB_READ_ENABLED !== "true" || !termsApply(ctx)) {
     throw new HttpError(403, "FEATURE_DISABLED", "github read tools are not enabled");
   }
   const repo = ctx.url.searchParams.get("repo") ?? "";

@@ -17,6 +17,7 @@ import { openCodeSession } from "./code-session.ts";
 import { enqueueJob, kickDispatcher, withDispatcher } from "../jobs/enqueue.ts";
 import type { JsonObject } from "../json.ts";
 import { revisionUpdate, ts } from "../page.ts";
+import { termsApply } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { DOCUMENT_MAX_BYTES, assertCompanyStorageRoom, declaredTooLarge, isPdf } from "../upload-rules.ts";
 import { langOf } from "./agenda.ts";
@@ -622,7 +623,7 @@ export const resolveApproval = async (ctx: Ctx, idRaw: string, approvalRaw: stri
   if (row.status !== "PENDING") {throw new HttpError(409, "APPROVAL_ALREADY_RESOLVED", "approval already resolved");}
   // Checked before the card is spent so a FREE user can still answer it later.
   if (optionId === "start_code") {
-    if (codeOff(ctx.env)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
+    if (codeOff(ctx.env) || !termsApply(ctx)) {throw new HttpError(403, "CODE_UNAVAILABLE", CODE_OFF_MESSAGE);}
     assertPlanAllows(ctx.user.plan, "code_session");
     await requireAgentConsent(ctx, { ownFiles: false });
   }

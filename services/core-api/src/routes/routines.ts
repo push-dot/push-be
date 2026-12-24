@@ -3,6 +3,7 @@ import { parseTimeField, strictBody } from "../body.ts";
 import { one, query } from "../db.ts";
 import type { Query, Row, Transaction } from "../db.ts";
 import { HttpError, data, fieldError, requireUuid, uuid5Url } from "../http.ts";
+import { termsSql } from "../switches.ts";
 import type { Ctx } from "../types.ts";
 import { enqueueResumeJob } from "../ai-jobs.ts";
 import { asJsonObject } from "../json.ts";
@@ -653,7 +654,7 @@ export const runRoutines = async (ctx: Ctx): Promise<number> => {
   const rows = await query(ctx.deps.query,
     `SELECT r.*, u.plan AS plan FROM bot_routines r
      JOIN users u ON u.id = r.user_id AND u.deletion_requested_at IS NULL
-     WHERE r.enabled`, []);
+     WHERE r.enabled AND ${termsSql(ctx.env, ctx.now, "r.user_id")}`, []);
   let queued = 0;
   for (const routine of rows.rows) {
     try {
@@ -687,6 +688,7 @@ export const runProposedFollowups = async (ctx: Ctx): Promise<number> => {
      WHERE id IN (
        SELECT id FROM bot_wakeups
        WHERE source = 'proposed' AND status = 'QUEUED' AND scheduled_for <= $1
+         AND ${termsSql(ctx.env, ctx.now, "bot_wakeups.user_id")}
        ORDER BY scheduled_for LIMIT 50 FOR UPDATE SKIP LOCKED
      )
      RETURNING id, user_id, bot_id, payload`,
