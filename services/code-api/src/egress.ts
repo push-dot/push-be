@@ -25,12 +25,20 @@ const PINNED_PATHS: ReadonlySet<string> = new Set([
 /** Stands for a 402 answer, so the provider's own text never enters the container. agent.ts looks for it. */
 export const NO_FUNDS_MARK = "push_provider_no_funds";
 
+/** The session Durable Object path the key proxy tells about a model call. */
+export const ANSWER_PATH = "/internal/model-answer";
+
+/** True: a model answer arrived. False: OpenRouter refused the call with 402. */
+export type AnswerReport = (answered: boolean) => Promise<void>;
+
 /**
  * The request.url comes from the Host header the container controls, so protocol and host are checked before the key is added.
  * Model calls are pinned to the approved US providers (D4): the container's provider choice is replaced, and a model
  * with no pin is refused. Other requests pass through untouched.
  */
-export async function forwardToOpenRouter(request: Request, key: string, fetchImpl: (request: Request) => Promise<Response> = fetch): Promise<Response> {
+export async function forwardToOpenRouter(
+  request: Request, key: string, fetchImpl: (request: Request) => Promise<Response> = fetch, report?: AnswerReport,
+): Promise<Response> {
   const url = new URL(request.url);
   if (url.protocol !== "https:" || url.hostname !== PROXIED_HOST) {
     return json(403, { error: { code: "EGRESS_FORBIDDEN" } });
@@ -55,7 +63,11 @@ export async function forwardToOpenRouter(request: Request, key: string, fetchIm
     headers.delete("content-length");
     headers.set("content-type", "application/json");
     const answer = await fetchImpl(new Request(request, { method: "POST", body: JSON.stringify(body), headers }));
-    return answer.status === 402 ? json(402, { error: { message: NO_FUNDS_MARK, code: 402 } }) : answer;
+    // Not caught: an answer that could not be put on record never reaches the container.
+    if (answer.ok) {await report?.(true);}
+    if (answer.status !== 402) {return answer;}
+    await report?.(false).catch(() => undefined);
+    return json(402, { error: { message: NO_FUNDS_MARK, code: 402 } });
   }
   // The upstream Response is returned as is, so an SSE stream is not buffered.
   return fetchImpl(new Request(request, { headers }));
@@ -120,3 +132,13 @@ export async function reportBlocked(namespace: SessionNamespace | undefined, ses
     body: JSON.stringify({ host }),
   }));
 }
+
+/** Tells the session's Durable Object what a model call of the run `runId` got. */
+export const reportAnswer = (namespace: SessionNamespace | undefined, sessionId: string, runId: string): AnswerReport => async (answered) => {
+  if (!namespace || !sessionId || !runId) {return;}
+  await namespace.get(namespace.idFromName(sessionId)).fetch(new Request(`https://code-session${ANSWER_PATH}`, {
+    method: "POST",
+    headers: { "x-code-session": sessionId, "content-type": "application/json" },
+    body: JSON.stringify({ runId, answered }),
+  }));
+};

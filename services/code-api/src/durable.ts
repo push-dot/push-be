@@ -6,7 +6,7 @@
 
 import { neon } from "@neondatabase/serverless";
 
-import { BLOCKED_PATH } from "./egress.ts";
+import { ANSWER_PATH, BLOCKED_PATH } from "./egress.ts";
 import { data, errorResponse, isJsonObject, requestIdOf } from "./http.ts";
 import { postgresStore, rowsOf } from "./postgres.ts";
 import type { Sql } from "./postgres.ts";
@@ -27,7 +27,7 @@ interface DoState {
   container?: ContainerLike;
   /** This worker's exports: OpenRouterEgress is the key proxy's entrypoint (egress-entry.ts). */
   exports?: {
-    OpenRouterEgress?: (options: { props: { key: string } }) => EgressBinding;
+    OpenRouterEgress?: (options: { props: { key: string; sessionId: string; runId?: string } }) => EgressBinding;
     /** The allowlist's catch-all entrypoint (egress-entry.ts). */
     EgressGate?: (options: { props: { sessionId: string } }) => EgressBinding;
     /** The proxy of runs on the user's own API key (egress-entry.ts). */
@@ -63,6 +63,8 @@ export class CodeSession {
     if (request.method === "POST" && new URL(request.url).pathname === BLOCKED_PATH) {return this.blocked(request, rid);}
     // Only OwnKeyEgress reaches this one, the same way.
     if (request.method === "POST" && new URL(request.url).pathname === STOP_PATH) {return this.endOwnRun(request, rid);}
+    // Only OpenRouterEgress reaches this one, the same way.
+    if (request.method === "POST" && new URL(request.url).pathname === ANSWER_PATH) {return this.modelAnswer(request, rid);}
     if (!this.env.DATABASE_URL) {return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", "DATABASE_URL is not configured", rid));}
     if (!this.runtime) {
       const tools = toolEnv(this.env, globalThis.fetch.bind(globalThis), () => Date.now());
@@ -70,7 +72,7 @@ export class CodeSession {
       let runner: AgentRunner;
       try {
         const gate = gateOf(this.state, this.env, sessionId);
-        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env), gate, ownKeyOf(this.state, sessionId));
+        runner = runnerOf(this.state.container, tools, this.env.CODE_INSTANCE, this.env.CODE_IDLE_MS, egressOf(this.state, this.env, sessionId), gate, ownKeyOf(this.state, sessionId));
       } catch (error) {
         return Promise.resolve(errorResponse(500, "NOT_CONFIGURED", error instanceof Error ? error.message : "sandbox is not configured", rid));
       }
@@ -95,6 +97,14 @@ export class CodeSession {
     return data(202, { ok: true }, rid);
   }
 
+  private async modelAnswer(request: Request, rid: string): Promise<Response> {
+    const body: unknown = await request.json().catch(() => null);
+    if (isJsonObject(body) && typeof body.runId === "string" && typeof body.answered === "boolean") {
+      this.runner?.modelAnswer?.(body.runId, body.answered);
+    }
+    return data(202, { ok: true }, rid);
+  }
+
   private async endOwnRun(request: Request, rid: string): Promise<Response> {
     const body: unknown = await request.json().catch(() => null);
     if (isJsonObject(body) && typeof body.runId === "string" && typeof body.code === "string") {
@@ -111,7 +121,7 @@ function ownKeyOf(state: DoState, sessionId: string): OwnKeyFactory | undefined 
 }
 
 /** The key proxy's entrypoint factory, or undefined when CODE_KEY_PROXY is "0". */
-export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefined {
+export function egressOf(state: DoState, env: CodeEnv, sessionId = ""): EgressFactory | undefined {
   if (env.CODE_KEY_PROXY === "0") {
     if ((env.APP_ENV || "production") !== "development") {
       throw new Error("CODE_KEY_PROXY=0 is not allowed in production: the key proxy pins Code model calls to approved US providers (D4)");
@@ -121,7 +131,7 @@ export function egressOf(state: DoState, env: CodeEnv): EgressFactory | undefine
   }
   const make = state.exports?.OpenRouterEgress;
   if (!make) {throw new Error("CODE_KEY_PROXY is on but the OpenRouterEgress export is missing");}
-  return (key) => make({ props: { key } });
+  return (key, runId) => make({ props: { key, sessionId, runId } });
 }
 
 /**
