@@ -400,7 +400,7 @@ for (const [prompt, said] of [
 }
 
 /** A run whose model calls, with these provider statuses, go through the key proxy and the session's object. */
-const settledAfter = async (statuses: Array<number>, over: Partial<RunInput> = {}) => {
+const settledAfter = async (statuses: Array<number>, over: Partial<RunInput> = {}, unpinned: Array<"GET" | "POST"> = []) => {
   const env = { CODE_KEY_PROXY: "1" };
   let runner: ContainerRunner | null = null;
   let runId = "";
@@ -417,6 +417,10 @@ const settledAfter = async (statuses: Array<number>, over: Partial<RunInput> = {
     }),
   };
   const sandbox = new FakeSandbox(async function* () {
+    // Calls outside the pinned paths, each answered 200, before the others.
+    for (const method of unpinned) {
+      await forwardToOpenRouter(new Request("https://openrouter.ai/api/v1/messages", { method }), env.CODE_KEY_PROXY, async () => Response.json({}), reportAnswer(namespace, SESSION, runId));
+    }
     for (const status of statuses) {
       await forwardToOpenRouter(
         new Request("https://openrouter.ai/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: OPENROUTER_MODEL.values().next().value }) }),
@@ -441,6 +445,16 @@ test("the settle says providerRefused when the proxy saw a 402 and no answer", a
 test("the settle does not say providerRefused when a model answer came before the 402", async (t) => {
   t.mock.method(console, "error", () => undefined);
   assert.equal(await settledAfter([200, 402]), false);
+});
+
+test("a POST outside the pinned paths that was answered counts as a model answer", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([402], {}, ["POST"]), false);
+});
+
+test("a GET outside the pinned paths does not count as a model answer", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  assert.equal(await settledAfter([402], {}, ["GET"]), true);
 });
 
 test("the settle of a run on the user's own key never says providerRefused", async (t) => {
